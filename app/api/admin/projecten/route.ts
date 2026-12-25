@@ -165,8 +165,13 @@ export async function POST(req: NextRequest) {
       }
       if (typeof b.client_id === 'string' && !(await magKlantKoppelen(t.user.id, b.client_id))) return NextResponse.json({ error: 'Deze klant hoort bij het andere bedrijf.' }, { status: 403 })
       const id = await nieuwProject(admin, { ...b, bedrijf }, t.door)
-      if (soortF) await zetFacturatie(admin, id, { soort: soortF, [soortF === 'uren' ? 'uurtarief' : 'projectwaarde']: bedragF }, t.door)
-      return NextResponse.json({ ok: true, id })
+      // Het project staat er al: een fout hierna is een waarschuwing, anders maakt een tweede klik het nog eens.
+      let waarschuwing: string | null = null
+      if (soortF) {
+        try { await zetFacturatie(admin, id, { soort: soortF, [soortF === 'uren' ? 'uurtarief' : 'projectwaarde']: bedragF }, t.door) }
+        catch (e) { safeMessage(e, 'projecten.nieuw'); waarschuwing = 'De facturatie (per uur of vaste prijs) kon niet bewaard worden. Kijk ze na in het project.' }
+      }
+      return NextResponse.json({ ok: true, id, ...(waarschuwing ? { waarschuwing } : {}) })
     }
     // Tijd: de timer en eigen uren (de server kijkt per kaart na of je erop staat).
     if (actie === 'tijd.stop') return NextResponse.json({ ok: true, gestopt: await stopTimer(admin, t.wie, b.minuten, b.notitie) })

@@ -64,7 +64,8 @@ async function postMetAkkoord(req: NextRequest) {
       case 'gebroken.stap': return NextResponse.json({ ok: true, ...(await zetStap(admin, mij, b.id)) })
       case 'punt.besproken': {
         if (typeof b.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(b.id)) throw new MedewerkerFout('Onbekend punt.')
-        await admin.from('een_op_een_punten').update({ besproken_op: new Date().toISOString() }).eq('id', b.id).is('besproken_op', null)
+        const { error } = await admin.from('een_op_een_punten').update({ besproken_op: new Date().toISOString() }).eq('id', b.id).is('besproken_op', null)
+        if (error) throw new Error(error.message)
         return NextResponse.json({ ok: true })
       }
       case 'deadline.verschuif': return NextResponse.json({ ok: true, ...(await verschuifDeadline(admin, mij, b)) })

@@ -5,6 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesProfiel, geldigEmail, wachtwoordFout, magLoginAdresKiezen } from '@/lib/account-server'
 import { huidigeSessie, trekAndereSessiesIn, wachtwoordMetLimiet, type Sessie } from '@/lib/twofa/server'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,7 +30,8 @@ export async function PATCH(req: NextRequest) {
     if (!b) return NextResponse.json({ error: 'Ongeldige gegevens.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const actie = String(b.actie ?? '')
-    const { data: staff } = await admin.from('staff_members').select('id').eq('auth_user_id', user.id).maybeSingle()
+    // Naam en e-mail staan ook op de werknemersfiche: is die niet te lezen, dan veranderen we de login ook niet.
+    const staff = actie === 'wachtwoord' ? null : rijOfFout(await admin.from('staff_members').select('id').eq('auth_user_id', user.id).maybeSingle())
 
     if (actie === 'naam') {
       const voornaam = String(b.voornaam ?? '').trim().slice(0, 80)
@@ -38,7 +40,10 @@ export async function PATCH(req: NextRequest) {
       const naam = `${voornaam} ${achternaam}`.trim()
       const { error } = await admin.auth.admin.updateUserById(user.id, { user_metadata: { ...(user.user_metadata ?? {}), name: naam, full_name: naam, voornaam, achternaam } })
       if (error) throw new Error(error.message)
-      if (staff) await admin.from('staff_members').update({ name: naam, voornaam, achternaam, updated_at: new Date().toISOString() }).eq('id', (staff as { id: string }).id)
+      if (staff) {
+        const { error: sErr } = await admin.from('staff_members').update({ name: naam, voornaam, achternaam, updated_at: new Date().toISOString() }).eq('id', (staff as { id: string }).id)
+        if (sErr) throw new Error(sErr.message)
+      }
       await logAudit({ actorUserId: user.id, actorEmail: user.email ?? null, action: 'account.naam', entityType: 'account', entityId: user.id, summary: `Naam gewijzigd naar ${naam}`, ...requestMeta(req) })
       try { revalidatePath('/admin', 'layout') } catch { /* */ }
       return NextResponse.json({ ok: true, profiel: await leesProfiel((await admin.auth.admin.getUserById(user.id)).data.user ?? user) })
@@ -57,7 +62,7 @@ export async function PATCH(req: NextRequest) {
         const nieuw = String(b.email ?? '').trim().toLowerCase()
         if (!geldigEmail(nieuw)) return NextResponse.json({ error: 'Dat is geen geldig e-mailadres.' }, { status: 400 })
         if (nieuw === (user.email ?? '').toLowerCase()) return NextResponse.json({ error: 'Dat is al je e-mailadres.' }, { status: 400 })
-        const { data: bezet } = await admin.from('staff_members').select('id, auth_user_id').eq('email', nieuw).maybeSingle()
+        const bezet = rijOfFout(await admin.from('staff_members').select('id, auth_user_id').eq('email', nieuw).maybeSingle())
         if (bezet && (bezet as { auth_user_id: string | null }).auth_user_id !== user.id) return NextResponse.json({ error: 'Dat adres is al van een andere werknemer.' }, { status: 409 })
         if (!(await magLoginAdresKiezen(user.id, nieuw))) return NextResponse.json({ error: 'Dat adres kan je niet als login kiezen. Vraag het aan een zaakvoerder.' }, { status: 409 })
         const { error } = await admin.auth.admin.updateUserById(user.id, { email: nieuw, email_confirm: true })

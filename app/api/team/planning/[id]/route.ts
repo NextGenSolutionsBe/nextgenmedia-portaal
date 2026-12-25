@@ -21,7 +21,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
     if (b.werkstatus !== undefined) { if (!isWerkstatus(b.werkstatus)) return NextResponse.json({ error: 'Onbekende status.' }, { status: 400 }); patch.werkstatus = b.werkstatus }
     if (b.voortgang !== undefined) patch.voortgang = tekst(b.voortgang, 5000)
-    await g.admin.from('personeel_planning').update(patch).eq('id', id)
+    const { error } = await g.admin.from('personeel_planning').update(patch).eq('id', id)
+    if (error) throw new Error(error.message)
     await audit(g.admin, { personeel_id: g.lid.id, entiteit: 'planning', entiteit_id: id, actie: 'voortgang_bijgewerkt', oud: { werkstatus: p.werkstatus, voortgang: p.voortgang }, nieuw: patch, actor_email: g.lid.email, actor_id: g.lid.auth_user_id })
     if (patch.werkstatus && patch.werkstatus !== p.werkstatus && ['klaar_voor_controle', 'geblokkeerd'].includes(String(patch.werkstatus))) {
       const naam = [g.lid.voornaam, g.lid.achternaam].filter(Boolean).join(' ')
@@ -54,7 +55,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const reden = tekst(b.reden, 500)
     if (nieuw === 'geweigerd' && !reden) return NextResponse.json({ error: 'Laat kort weten waarom het niet lukt.' }, { status: 400 })
     const nu = new Date().toISOString()
-    await g.admin.from('personeel_planning').update({ bevestiging: nieuw, bevestigd_op: nieuw === 'bevestigd' ? nu : null, bevestiging_reden: reden, updated_at: nu }).eq('id', id)
+    const { error } = await g.admin.from('personeel_planning').update({ bevestiging: nieuw, bevestigd_op: nieuw === 'bevestigd' ? nu : null, bevestiging_reden: reden, updated_at: nu }).eq('id', id)
+    if (error) throw new Error(error.message)
     await audit(g.admin, { personeel_id: g.lid.id, entiteit: 'planning', entiteit_id: id, actie: nieuw === 'bevestigd' ? 'werkblok_bevestigd' : 'werkblok_geweigerd', oud: { bevestiging: huidig }, nieuw: { bevestiging: nieuw }, reden, actor_email: g.lid.email, actor_id: g.lid.auth_user_id })
     const clickup = nieuw === 'bevestigd' ? await syncWerkblokNaarClickup(g.admin, id) : null
     const naam = [g.lid.voornaam, g.lid.achternaam].filter(Boolean).join(' ')

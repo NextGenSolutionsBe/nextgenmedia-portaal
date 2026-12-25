@@ -9,6 +9,7 @@ import { normaliseerTarief, periodeKost, type Tarief, type Werkstuk } from './ko
 import { besluitBoeking, bronSleutel, boekdatum, kostNaam, type ActuelePost } from './kostenposten'
 import { dagBrussel, gewerkteMinuten, type Pauze } from './tijd'
 import { ilikeExact } from '@/lib/ilike'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { tweedeStapVoltooid } from '@/lib/twofa/server'
 import { enigeOpEmail, magOpEmailKoppelen } from './koppel-regels'
 import { normaliseerMeldingInstellingen, type MeldingEvent, type MeldingInstellingen } from './model'
@@ -301,11 +302,13 @@ export async function herboekMaand(admin: Admin, personeelId: string, periode: s
 
 // ── Meldingen ────────────────────────────────────────────────────────────────
 
-export async function leesMeldingInstellingen(admin: Admin): Promise<MeldingInstellingen> {
+/** De instellingen per soort. Lukt het lezen niet, dan de standaard (om te melden) of een fout (`streng`: om te tonen en te bewaren). */
+export async function leesMeldingInstellingen(admin: Admin, streng = false): Promise<MeldingInstellingen> {
   try {
-    const { data } = await admin.from('app_settings').select('value').eq('key', 'personeel_meldingen').maybeSingle()
+    const { data, error } = await admin.from('app_settings').select('value').eq('key', 'personeel_meldingen').maybeSingle()
+    if (streng) stopBijLeesfout({ error })
     return normaliseerMeldingInstellingen(data?.value)
-  } catch { return normaliseerMeldingInstellingen(null) }
+  } catch (e) { if (streng) throw e; return normaliseerMeldingInstellingen(null) }
 }
 
 /**
@@ -317,9 +320,11 @@ export async function leesMeldingInstellingen(admin: Admin): Promise<MeldingInst
 export async function meld(admin: Admin, m: { personeel_id: string | null; event: MeldingEvent; titel: string; tekst?: string; link?: string; sleutel?: string; mail?: { tekst: string; knop?: string } }): Promise<void> {
   try {
     const inst = (await leesMeldingInstellingen(admin))[m.event]
+    // Documenten komen elke dag opnieuw langs. Weten we niet of er al gemeld is, dan volgt het morgen en vertrekt er nu geen (tweede) mail.
+    const dagelijks = m.event === 'documenten'
     if (inst.inapp) {
       const { error } = await admin.from('personeel_meldingen').insert({ personeel_id: m.personeel_id, event: m.event, titel: m.titel, tekst: m.tekst ?? null, link: m.link ?? null, sleutel: m.sleutel ?? null })
-      if (error && /duplicate|unique/i.test(error.message)) return // al gemeld
+      if (error && (/duplicate|unique/i.test(error.message) || dagelijks)) return // al gemeld
     }
     if (!inst.email) return
     let naar: string | null = null
@@ -338,7 +343,7 @@ export async function meld(admin: Admin, m: { personeel_id: string | null; event
         to_email: naar, subject: m.titel, body: m.mail?.tekst ?? m.tekst ?? m.titel, kind: 'personeel_melding', audience: 'medewerker', trigger_type: 'auto',
         status: 'bezig', verzend_sleutel: `personeel-${m.sleutel}`,
       }).select('id').single()
-      if (error && /duplicate|unique/i.test(error.message)) return // al gemaild
+      if (error && (/duplicate|unique/i.test(error.message) || dagelijks)) return // al gemaild
       logId = (log as { id: string } | null)?.id ?? null
     }
     const verstuur = async (mail: Parameters<typeof sendEmail>[0]) => {

@@ -11,7 +11,8 @@ export async function GET() {
     const g = await eisPersoneel('bekijken'); if (!g.ok) return g.response
     const [{ data }, instellingen] = await Promise.all([
       g.admin.from('personeel_meldingen').select('*').is('personeel_id', null).order('created_at', { ascending: false }).limit(100),
-      leesMeldingInstellingen(g.admin),
+      // Nooit de standaard tonen als de echte instellingen niet te lezen zijn: Bewaren zou ze dan overschrijven.
+      leesMeldingInstellingen(g.admin, true),
     ])
     return NextResponse.json({ meldingen: data ?? [], instellingen })
   } catch (err) {

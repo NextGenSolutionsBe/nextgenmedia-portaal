@@ -1,6 +1,7 @@
 import 'server-only'
 import { appPersonen, kiesPersoon, maakAppTaak, appTaakMetRef, werkAppTaakBij, zetAppToegewezen, verwijderAppTaak } from '@/lib/agenda/app-taken-server'
 import { brusselNaarIso } from './tijd'
+import { rijOfFout } from '@/lib/leesfout'
 import type { Admin } from './server'
 
 export type ClickupSyncResultaat = { status: 'toegewezen' | 'zonder_toegewezene' | 'fout'; toegewezen: string | null; fout: string | null }
@@ -23,14 +24,16 @@ export async function syncWerkblokNaarClickup(admin: Admin, planningId: string):
   try {
     const { data: w } = await admin.from('personeel_planning').select('*').eq('id', planningId).maybeSingle()
     if (!w) return { status: 'fout', toegewezen: null, fout: 'Werkblok niet gevonden' }
-    const [{ data: p }, klant, opdracht] = await Promise.all([
+    const [medewerker, klant, opdracht] = await Promise.all([
       admin.from('personeel').select('voornaam, achternaam, email, auth_user_id').eq('id', w.personeel_id).maybeSingle(),
       w.client_id ? admin.from('clients').select('company_name').eq('id', w.client_id).maybeSingle().then((r: { data: { company_name?: string } | null }) => r.data?.company_name as string | undefined) : Promise.resolve(undefined),
       w.opdracht_id ? admin.from('opdrachten').select('titel').eq('id', w.opdracht_id).maybeSingle().then((r: { data: { titel?: string } | null }) => r.data?.titel as string | undefined) : Promise.resolve(undefined),
     ])
-    const pp = p as { voornaam?: string | null; achternaam?: string | null; email?: string | null; auth_user_id?: string | null } | null
+    // Zonder de medewerker of de personen zou het blok bij niemand in de agenda komen: dan liever een fout op het werkblok.
+    const pp = rijOfFout(medewerker) as { voornaam?: string | null; achternaam?: string | null; email?: string | null; auth_user_id?: string | null } | null
     const naam = [pp?.voornaam, pp?.achternaam].filter(Boolean).join(' ') || 'Medewerker'
     const personen = await appPersonen(admin)
+    if (!personen.length) throw new Error('De personen konden niet gelezen worden.')
     const persoon = kiesPersoon(personen, { userId: pp?.auth_user_id ?? null, email: pp?.email ?? null, naam })
     const toegewezen = persoon ? personen.find((x) => x.id === persoon)?.naam ?? naam : null
     const status = (persoon ? 'toegewezen' : 'zonder_toegewezene') as ClickupSyncResultaat['status']

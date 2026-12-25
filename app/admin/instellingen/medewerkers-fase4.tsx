@@ -88,11 +88,12 @@ export function NieuwAccount({ onSluit, onKlaar }: { onSluit: () => void; onKlaa
     for (let i = 0; i < 3; i++) { const f = foutInStap(i, invoer); if (f) { setStap(i); setFout(f); return } }
     setBezig(true); setFout(null)
     try {
-      const r = await json<{ id: string }>(await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voornaam, achternaam, email: email.trim(), functie, rol, permissions: perms, bedrijven, sjabloon, start_datum: start || null, eind_datum: eind || null }) }))
+      const r = await json<{ id: string; waarschuwing?: string }>(await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voornaam, achternaam, email: email.trim(), functie, rol, permissions: perms, bedrijven, sjabloon, start_datum: start || null, eind_datum: eind || null }) }))
       if (uitnodigen) {
         try { await json(await fetch(`${API}/${r.id}/uitnodiging`, { method: 'POST' })); toast.success(`Account aangemaakt en uitnodiging verstuurd naar ${email.trim()}.`) }
         catch (e) { toast.error(`Account aangemaakt, maar de uitnodiging lukte niet: ${e instanceof Error ? e.message : 'onbekend'}. Probeer het opnieuw met het envelopje.`) }
       } else toast.success('Account aangemaakt. Verstuur de uitnodiging met het envelopje zodra de persoon mag inloggen.')
+      if (r.waarschuwing) toast.error(r.waarschuwing, { duration: 15000 })
       onKlaar()
     } catch (e) { setFout(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { eisPersoneel, audit, ruimNieuwOp, BUCKET } from '@/lib/personeel/server'
 import { isUuid, MAX_FOTO_BYTES } from '@/lib/personeel/invoer'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -75,7 +76,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       await g.admin.storage.from(BUCKET).remove([pad])
       return NextResponse.json({ error: 'Enkel een foto tot 15 MB (JPG, PNG, WebP of GIF).' }, { status: 400 })
     }
-    const { data: p } = await g.admin.from('personeel').select('profielfoto_pad').eq('id', id).maybeSingle()
+    const p = rijOfFout(await g.admin.from('personeel').select('profielfoto_pad').eq('id', id).maybeSingle())
     if (!p) { await g.admin.storage.from(BUCKET).remove([pad]); return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 }) }
     const { error } = await g.admin.from('personeel').update({ profielfoto_pad: pad, updated_at: new Date().toISOString() }).eq('id', id)
     if (error) throw new Error(error.message)

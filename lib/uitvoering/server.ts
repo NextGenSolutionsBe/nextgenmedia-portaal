@@ -3,6 +3,7 @@ import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { kolomVan } from '@/lib/opdrachten-kanban'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import {
   KIEZEN, FASES_SLEUTEL, SOORTEN, BEDRIJF_NAAM, isNgsSoort, isUitvoeringBedrijf, fasesVan, faseVanKaart, beginFase, kaartenVoorProject,
   controleerFases, soortLabel, soortInfo, leesDeadline, leesWie, pipelineRegel, waaromNietNaarSoort,
@@ -76,6 +77,8 @@ async function pipelineKaart(admin: Admin, opdrachtId: string): Promise<(Pipelin
     k.client_id ? admin.from('clients').select('company_name').eq('id', k.client_id).maybeSingle() : Promise.resolve({ data: null }),
     k.contract_id ? admin.from('contracts').select('ngs_soort').eq('id', k.contract_id).maybeSingle() : Promise.resolve({ data: null }),
   ])
+  // Zonder de naam van de klant liever nog geen kaart: die naam komt er later niet meer vanzelf bij.
+  stopBijLeesfout(klant)
   return {
     ...k,
     klant_naam: ((klant as { data: { company_name?: string | null } | null }).data?.company_name ?? null) || k.klant_vrij,
@@ -97,7 +100,9 @@ export async function maakUitvoeringKaarten(admin: Admin, opdrachtId: string, do
   const { bedrijf, soorten } = kaartenVoorProject({ merk: p.merk, bedrijf: p.bedrijf, diensten: p.diensten })
   if (!soorten.length) return { bedrijf, nieuw: [] }
   const inst = await leesFaseInstellingen(admin)
-  const { data: al } = await admin.from('uitvoering_kaarten').select('soort').eq('opdracht_id', p.id)
+  const { data: al, error: alFout } = await admin.from('uitvoering_kaarten').select('soort').eq('opdracht_id', p.id)
+  // Niet te lezen is niet "nog geen kaart": anders krijgt een project dat al bij Audit of Implementatie staat er nog een in de wachtrij.
+  stopBijLeesfout({ error: alFout })
   const bestaand = new Set(((al ?? []) as { soort: string }[]).map((r) => r.soort))
   // Solutions: heeft het project al een kaart (wachtrij, audit of implementatie), dan niet nog eens.
   const teMaken = soorten.filter((s) => !bestaand.has(s) && !(bedrijf === 'nextgensolutions' && bestaand.size > 0))

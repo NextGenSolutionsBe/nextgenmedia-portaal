@@ -13,6 +13,7 @@ import { zonderDealwaarden } from '@/lib/werking/medewerkers'
 import { blokkeerLogin, laatLoginToe } from '@/lib/team/login-server'
 import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
 import { stopSessiesVan } from '@/lib/remote/server'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -97,7 +98,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         const { data: huidig } = await admin.auth.admin.getUserById(uid)
         if (nieuw !== (huidig?.user?.email ?? '').toLowerCase()) {
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(nieuw)) return NextResponse.json({ error: 'Dat is geen geldig e-mailadres.' }, { status: 400 })
-          const { data: bezet } = await admin.from('staff_members').select('id').eq('email', nieuw).maybeSingle()
+          const bezet = rijOfFout(await admin.from('staff_members').select('id').eq('email', nieuw).maybeSingle())
           if (bezet) return NextResponse.json({ error: 'Dat adres is al van een werknemer.' }, { status: 409 })
           login.email = nieuw; wijzigingen.push(`e-mail → ${nieuw}`)
         }
@@ -146,7 +147,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if ('rol_sjabloon' in b) { patch.rol_sjabloon = typeof b.rol_sjabloon === 'string' && /^[a-z][a-z0-9_]{1,40}$/.test(b.rol_sjabloon) ? b.rol_sjabloon : null; wijzigingen.push(`sjabloon → ${patch.rol_sjabloon ?? 'geen'}`) }
     // Uitvoerder Solutions ziet nooit dealwaarden of cijfers (versie 3, fase 4): de pipeline gaat er altijd af.
     if ('permissions' in patch || 'rol_sjabloon' in patch) {
-      const { data: huidig } = await admin.from('staff_members').select('permissions, rol_sjabloon').eq('id', id).maybeSingle()
+      const huidig = rijOfFout(await admin.from('staff_members').select('permissions, rol_sjabloon').eq('id', id).maybeSingle())
       const h = huidig as { permissions?: string[] | null; rol_sjabloon?: string | null } | null
       const sjabloonNa = 'rol_sjabloon' in patch ? (patch.rol_sjabloon as string | null) : h?.rol_sjabloon ?? null
       const perms = (patch.permissions as string[] | undefined) ?? h?.permissions ?? []
@@ -173,7 +174,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     let oudEmail: string | null = null
     if (nieuwEmail && nieuwEmail !== (staff.email ?? '').toLowerCase()) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(nieuwEmail)) return NextResponse.json({ error: 'Dat is geen geldig e-mailadres.' }, { status: 400 })
-      const { data: bezet } = await admin.from('staff_members').select('id').eq('email', nieuwEmail).neq('id', id).maybeSingle()
+      const bezet = rijOfFout(await admin.from('staff_members').select('id').eq('email', nieuwEmail).neq('id', id).maybeSingle())
       if (bezet) return NextResponse.json({ error: 'Dat adres is al van een andere medewerker.' }, { status: 409 })
       login.email = nieuwEmail; patch.email = nieuwEmail; wijzigingen.push(`e-mail → ${nieuwEmail}`)
     }
@@ -194,7 +195,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ;({ error } = await admin.from('staff_members').update(patch).eq('id', id))
     }
     if (error) {
-      if (oudEmail && staff.auth_user_id) await admin.auth.admin.updateUserById(staff.auth_user_id, { email: oudEmail, email_confirm: true }).catch(() => {})
+      const terug = oudEmail && staff.auth_user_id ? await admin.auth.admin.updateUserById(staff.auth_user_id, { email: oudEmail, email_confirm: true }) : null
+      if (terug?.error) return NextResponse.json({ error: `De login is nu ${nieuwEmail}, maar de medewerker heeft nog het oude adres en terugzetten lukte niet. Bewaar opnieuw.` }, { status: 500 })
       throw new Error(error.message)
     }
     // Inloggen fysiek blokkeren of weer toelaten — de middleware weigert een

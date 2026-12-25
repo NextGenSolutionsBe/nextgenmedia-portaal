@@ -289,7 +289,10 @@ export async function POST(req: NextRequest) {
         })
         if (zetErr) return NextResponse.json({ error: `Wachtwoord instellen mislukt: ${zetErr.message}` }, { status: 400 })
         // Ook een oude koppeling (login verwijderd en later opnieuw gemaakt) wijst nu naar deze login.
-        if (l.auth_user_id !== bestaand.id) await admin.from('kantoor_leden').update({ auth_user_id: bestaand.id }).eq('id', l.id)
+        if (l.auth_user_id !== bestaand.id) {
+          const { error: koppelFout } = await admin.from('kantoor_leden').update({ auth_user_id: bestaand.id }).eq('id', l.id)
+          if (koppelFout) throw new Error(koppelFout.message)
+        }
       } else {
         const { data: gemaakt, error: maakErr } = await admin.auth.admin.createUser({
           email: l.email, password: wachtwoord, email_confirm: true,
@@ -297,7 +300,9 @@ export async function POST(req: NextRequest) {
         if (maakErr || !gemaakt?.user) {
           return NextResponse.json({ error: `Account aanmaken mislukt: ${maakErr?.message ?? 'onbekend'}` }, { status: 400 })
         }
-        await admin.from('kantoor_leden').update({ auth_user_id: gemaakt.user.id }).eq('id', l.id)
+        // Hangt het lid nog aan een oude login, dan komt de partner zonder deze koppeling niet binnen.
+        const { error: koppelFout } = await admin.from('kantoor_leden').update({ auth_user_id: gemaakt.user.id }).eq('id', l.id)
+        if (koppelFout) throw new Error(koppelFout.message)
       }
 
       const meta = requestMeta(req)

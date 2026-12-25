@@ -5,6 +5,7 @@ import { periodeBereik } from './tijd'
 import { isWerkstatus, PRIORITEITEN } from './model'
 import { tekst, dagOf, uurOf, uuidOf, linksOf, getal } from './invoer'
 import type { Admin } from './server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 /** Briefing- en projectvelden van een werkblok uit een verzoek. */
 export function werkblokDetails(b: Record<string, unknown>, personeelId: string): Record<string, unknown> {
@@ -37,11 +38,14 @@ export async function controleerInplanning(admin: Admin, w: { id?: string; perso
   const datum = dagOf(w.datum)!, start = uurOf(w.start_tijd)!, eind = uurOf(w.eind_tijd)!
   const maand = periodeBereik('maand', datum), week = periodeBereik('week', datum)
   const van = week.van < maand.van ? week.van : maand.van, tot = week.tot > maand.tot ? week.tot : maand.tot
-  const [{ data: bestaand }, { data: p }, { data: beschikbaar }] = await Promise.all([
+  const [planning, medewerker, vrijeUren] = await Promise.all([
     admin.from('personeel_planning').select('id, datum, start_tijd, eind_tijd, status').eq('personeel_id', w.personeel_id).gte('datum', van).lte('datum', tot),
     admin.from('personeel').select('voornaam, max_uren_dag, max_uren_week, max_uren_maand, actief').eq('id', w.personeel_id).maybeSingle(),
     admin.from('personeel_beschikbaarheid').select('id, datum, start_tijd, eind_tijd, status').eq('personeel_id', w.personeel_id).eq('datum', datum),
   ])
+  // Niet kunnen lezen wat er al staat, is niet "er staat niets": dan geen tweede werkblok op hetzelfde uur.
+  stopBijLeesfout(planning, medewerker, vrijeUren)
+  const bestaand = planning.data, p = medewerker.data, beschikbaar = vrijeUren.data
   if (!p) return { ok: false, response: NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 }) }
   const aanbodLijst = (beschikbaar ?? []) as Aanbod[]
   const aanbod = binnenBeschikbaarheid({ datum, start_tijd: start, eind_tijd: eind }, aanbodLijst)
