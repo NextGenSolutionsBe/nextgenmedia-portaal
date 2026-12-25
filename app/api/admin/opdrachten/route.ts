@@ -4,8 +4,9 @@ import { klantOntbreekt } from '@/lib/opdrachten-keuze'
 import { NextRequest, NextResponse } from 'next/server'
 import { vastBedrijf } from '@/lib/team/rollen'
 import { pipelineZonderBedragen as zonderBedragen } from '@/lib/werking/medewerkers'
-import { klantenVoor, magKaartZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
-import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { klantenVoor, magKaartZien, magKlantKoppelen, vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { contractVanVast, factuurVanVast, keuzesVoorVast } from '@/lib/opdrachten-koppelen'
+import { createAdminSupabaseClient, getStaffRow, getUserRole, requireStaff } from '@/lib/supabase/server'
 import {
   isStatus, statusInfo, magAutomatischNaar, vandaagISO, waardeVan,
   type OpdrachtStatus, type Koppelingen, type ContractKoppeling, type FactuurKoppeling,
@@ -297,7 +298,7 @@ export async function GET() {
     // Medewerker die aan één bedrijf vastzit: dat weten we meteen (tegelijk met de kaarten), zodat
     // de server enkel die kaarten verder verwerkt (2 dec 2026, sneller voor hem, en niets van het andere bedrijf).
     const identPromise = leesAdminIdentiteit().catch(() => null)
-    const beperkingPromise = identPromise.then((i) => (i?.role === 'admin' ? null : pipelineBeperking(admin, ik.id))).catch(() => null)
+    const beperkingPromise = identPromise.then((i) => (i?.role === 'admin' ? null : pipelineBeperking(admin, ik.id))).catch(() => 'fout' as const)
     let nieuweKolommen = true
     let data: unknown = null
     let error: { message: string } | null = null
@@ -313,14 +314,16 @@ export async function GET() {
     }
     // Sinds 29 nov 2026 staat elke kaart op het bord, ook een vroeger naar de Pipeline verhuisde Solutions-kaart (die hangt aan haar deal).
     const beperking = await beperkingPromise
+    // Niet te lezen of iemand aan één bedrijf vastzit: dan niets tonen, anders kreeg hij even alles van het andere bedrijf.
+    if (beperking === 'fout') return NextResponse.json({ error: 'De databank reageert even niet. Probeer het zo meteen opnieuw.' }, { status: 503 })
     const rijen = ((data ?? []) as Rij[]).filter((o) => !beperking?.vast || bedrijfVanKaart({ merk: o.merk as string | null | undefined, bedrijf: (o as { bedrijf?: string | null }).bedrijf, diensten: Array.isArray(o.diensten) ? o.diensten as string[] : [] }) === beperking.vast)
 
     const leadIds = [...new Set(rijen.map((r) => r.lead_id).filter(Boolean))] as string[]
     const [{ data: klantRijen }, { data: contractRijen }, { data: factuurRijen }, koppelingen, notities, { data: leadRijen }, offerteVan, extra, ident, voorstelR, mijnKlanten] = await Promise.all([
       admin.from('clients').select('id, company_name, contact_name, email, sales_verantwoordelijke, btw_nummer, adres_straat, adres_postcode, adres_gemeente').is('archived_at', null).order('company_name'),
       // Keuzelijsten voor het koppelen: recente contracten en facturen.
-      admin.from('contracts').select('id, title, status, client_id, created_at, bedrijf, ngs_deal_id').neq('status', 'template').order('created_at', { ascending: false }).limit(400),
-      admin.from('invoices').select('id, description, status, invoice_date, client_id, contract_id, amount_incl').order('invoice_date', { ascending: false }).limit(400),
+      admin.from('contracts').select('id, title, status, client_id, created_at, created_by, bedrijf, ngs_deal_id').neq('status', 'template').order('created_at', { ascending: false }).limit(400),
+      admin.from('invoices').select('id, description, status, invoice_date, client_id, contract_id, amount_incl, bedrijf, created_by').order('invoice_date', { ascending: false }).limit(400),
       nieuweKolommen ? laadKoppelingen(admin, rijen) : Promise.resolve(new Map<string, Koppelingen>()),
       notitieSamenvatting(admin, rijen.map((r) => r.id)).catch(() => new Map()),
       leadIds.length ? admin.from('sales_leads').select('id, leadbron').in('id', leadIds) : Promise.resolve({ data: [] }),
@@ -430,7 +433,7 @@ export async function GET() {
     const contracten = ((contractRijen ?? []) as { id: string; title: string | null; status: string | null; client_id: string | null }[])
       .map((c) => ({ id: c.id, titel: c.title ?? '(zonder titel)', status: canonicalStatus(c.status), label: contractStatusInfo(c.status).label, client_id: c.client_id }))
     const facturen = ((factuurRijen ?? []) as { id: string; description: string | null; status: string; invoice_date: string | null; client_id: string | null; contract_id: string | null; amount_incl: number | null }[])
-      .map((f) => ({ ...f, klant_naam: f.client_id ? naamVan.get(f.client_id) ?? null : null }))
+      .map((f) => ({ id: f.id, description: f.description, status: f.status, invoice_date: f.invoice_date, client_id: f.client_id, contract_id: f.contract_id, amount_incl: f.amount_incl, klant_naam: f.client_id ? naamVan.get(f.client_id) ?? null : null }))
 
     // Medewerkers (2 dec 2026): wie aan één bedrijf vastzit, ziet enkel de kaarten van dat bedrijf;
     // een Uitvoerder Solutions ziet de Pipeline zonder bedragen (nooit dealwaarden, versie 3).
@@ -441,11 +444,16 @@ export async function GET() {
       // Keuzelijsten (klant, contract, factuur koppelen): enkel wat van zijn bedrijf is.
       const kaartKlanten = new Set(rijen.map((o) => o.client_id ? String(o.client_id) : '').filter(Boolean))
       const eigenKlant = (id: string | null | undefined) => !mijnKlanten || (!!id && (mijnKlanten.has(id) || kaartKlanten.has(id)))
+      const mag = keuzesVoorVast({
+        vast: beperking.vast, userId: ik.id, kaarten: rijen, eigenKlant,
+        contracten: (contractRijen ?? []) as Parameters<typeof keuzesVoorVast>[0]['contracten'],
+        facturen: (factuurRijen ?? []) as Parameters<typeof keuzesVoorVast>[0]['facturen'],
+      })
       return NextResponse.json({
         opdrachten: zicht,
         klanten: klanten.filter((c) => eigenKlant(c.id)),
-        contracten: contracten.filter((c) => eigenKlant(c.client_id)),
-        facturen: beperking.zonderBedragen ? [] : facturen.filter((f) => eigenKlant(f.client_id)),
+        contracten: contracten.filter((c) => mag.contracten.has(c.id)),
+        facturen: beperking.zonderBedragen ? [] : facturen.filter((f) => mag.facturen.has(f.id)),
         verantwoordelijken: [...PROJECT_VERANTWOORDELIJKEN], ik: ik.id, ikNaam: projectVerantwoordelijke(ident?.naam ?? null), ikVolledig: ident?.naam ?? null, zonderBedragen: beperking.zonderBedragen,
       })
     }
@@ -456,17 +464,26 @@ export async function GET() {
   }
 }
 
-/** Koppelingen uit het verzoek lezen en controleren dat ze bestaan. */
-async function leesKoppelingen(admin: Admin, b: Record<string, unknown>, patch: Record<string, unknown>, eigenId?: string): Promise<string | null> {
+const ANDER_BEDRIJF = 'Deze klant hoort bij het andere bedrijf. Vraag het aan een zaakvoerder.'
+
+/** Wie koppelt, zijn vaste bedrijf (of null) en wat er nu al aan de kaart hangt. */
+type Koppelaar = { userId: string; vast: string | null; nu?: { contract_id?: string | null; invoice_id?: string | null } | null }
+
+/**
+ * Koppelingen uit het verzoek lezen en controleren dat ze bestaan. Wie aan één bedrijf vastzit,
+ * koppelt enkel van dat bedrijf: via zijn kaart zag hij anders het contract of de bedragen van het andere.
+ */
+async function leesKoppelingen(admin: Admin, b: Record<string, unknown>, patch: Record<string, unknown>, wie: Koppelaar, eigenId?: string): Promise<string | null> {
   if ('contract_id' in b) {
     const id = uuid(b.contract_id)
     if (b.contract_id && !id) return 'Dat contract begrijpen we niet.'
     if (id) {
-      const { data } = await admin.from('contracts').select('id').eq('id', id).maybeSingle()
-      if (!data) return 'Dat contract bestaat niet.'
+      const { data } = await admin.from('contracts').select('id, bedrijf, ngs_deal_id, created_by').eq('id', id).maybeSingle()
+      if (!data || (id !== wie.nu?.contract_id && !contractVanVast(wie.vast, wie.userId, data))) return 'Dat contract bestaat niet.'
       // Eén contract hoort bij één kaart: zeg bij welke, in plaats van een vage fout van de databank.
       const { data: al } = await admin.from('opdrachten').select('id, titel, verantwoordelijke').eq('contract_id', id).limit(1)
       const andere = ((al ?? []) as { id: string; titel: string | null; verantwoordelijke: string | null }[]).find((o) => o.id !== eigenId)
+      if (andere && !(await magKaartZien(wie.userId, andere.id))) return 'Dit contract hangt al aan een andere kaart.'
       if (andere) return `Dit contract hangt al aan de kaart "${andere.titel ?? 'zonder titel'}"${andere.verantwoordelijke ? ` (${andere.verantwoordelijke})` : ''}. Zet Iedereen aan in de Pipeline om ze te zien.`
     }
     patch.contract_id = id
@@ -475,8 +492,8 @@ async function leesKoppelingen(admin: Admin, b: Record<string, unknown>, patch: 
     const id = uuid(b.invoice_id)
     if (b.invoice_id && !id) return 'Die factuur begrijpen we niet.'
     if (id) {
-      const { data } = await admin.from('invoices').select('id').eq('id', id).maybeSingle()
-      if (!data) return 'Die factuur bestaat niet.'
+      const { data } = await admin.from('invoices').select('id, bedrijf, created_by').eq('id', id).maybeSingle()
+      if (!data || (id !== wie.nu?.invoice_id && !factuurVanVast(wie.vast, wie.userId, data))) return 'Die factuur bestaat niet.'
     }
     patch.invoice_id = id
   }
@@ -569,10 +586,12 @@ export async function POST(req: NextRequest) {
     // Klant: ofwel een bestaand dossier, ofwel een vrije naam. Een client_id
     // van buiten controleren we — anders hangt de opdracht aan niets.
     const admin = createAdminSupabaseClient()
+    const vastBij = await vastVoor(actor.id)
     let clientId: string | null = null
     if (b.client_id) {
       const { data: k } = await admin.from('clients').select('id').eq('id', String(b.client_id)).maybeSingle()
       if (!k) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 400 })
+      if (vastBij && !(await magKlantKoppelen(actor.id, String(b.client_id)))) return NextResponse.json({ error: ANDER_BEDRIJF }, { status: 403 })
       clientId = String(b.client_id)
     }
 
@@ -591,14 +610,13 @@ export async function POST(req: NextRequest) {
       status_bron: 'handmatig',
       status_gewijzigd_op: new Date().toISOString(),
     }
-    const fout = (await leesKoppelingen(admin, b, rij)) ?? leesKanban(b, rij)
+    const fout = (await leesKoppelingen(admin, b, rij, { userId: actor.id, vast: vastBij })) ?? leesKanban(b, rij)
     if (fout) return NextResponse.json({ error: fout }, { status: 400 })
     if (rij.offerte_via && !rij.offerte_op && kolomVan(status) === 'offerte') rij.offerte_op = vandaagISO()
     if (!rij.datum) rij.datum = vandaagISO()
     if (!rij.merk) rij.merk = bedrijfVan(null, (rij.diensten as string[] | undefined) ?? [])
     // Wie aan één bedrijf vastzit (bv. Jonathan bij Solutions) maakt altijd een kaart van dat bedrijf (3 dec 2026);
     // anders werd ze Media volgens de diensten en verdween ze meteen van zijn bord.
-    const vastBij = await vastVoor(actor.id)
     if (vastBij) rij.merk = vastBij
     const verplicht = await controleerVerplicht(admin, status, {
       client_id: clientId, klant_vrij: (rij.klant_vrij as string | null) ?? null,
@@ -660,6 +678,8 @@ export async function PATCH(req: NextRequest) {
     if (vastBij && b.merk && b.merk !== vastBij) return NextResponse.json({ error: 'Je kan deze kaart niet naar een ander bedrijf zetten.' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
+    const { data: voor } = await admin.from('opdrachten').select('client_id, klant_vrij, contract_id, invoice_id').eq('id', id).maybeSingle()
+    const oudeKaart = (voor as { client_id?: string | null; klant_vrij?: string | null; contract_id?: string | null; invoice_id?: string | null } | null) ?? null
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
 
     if ('titel' in b) {
@@ -677,6 +697,7 @@ export async function PATCH(req: NextRequest) {
       if (b.client_id) {
         const { data: k } = await admin.from('clients').select('id').eq('id', String(b.client_id)).maybeSingle()
         if (!k) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 400 })
+        if (vastBij && String(b.client_id) !== oudeKaart?.client_id && !(await magKlantKoppelen(actor.id, String(b.client_id)))) return NextResponse.json({ error: ANDER_BEDRIJF }, { status: 403 })
         patch.client_id = String(b.client_id)
         patch.klant_vrij = null
       } else {
@@ -690,12 +711,12 @@ export async function PATCH(req: NextRequest) {
       patch.bedrag_excl = w
     }
 
-    const fout = (await leesKoppelingen(admin, b, patch, id)) ?? leesKanban(b, patch)
+    const fout = (await leesKoppelingen(admin, b, patch, { userId: actor.id, vast: vastBij, nu: oudeKaart }, id)) ?? leesKanban(b, patch)
     if (fout) return NextResponse.json({ error: fout }, { status: 400 })
+    // Ook leegmaken mag niet: het bedrijf zou dan uit de diensten volgen.
+    if (vastBij && 'merk' in patch) patch.merk = vastBij
 
     let oud: { status?: string; titel?: string } | null = null
-    const { data: voorKlant } = await admin.from('opdrachten').select('client_id, klant_vrij').eq('id', id).maybeSingle()
-    const oudKlant = (voorKlant as { client_id?: string | null; klant_vrij?: string | null } | null) ?? null
     if ('status' in b) {
       const s = geldigeStatus(b.status)
       if (!s) return NextResponse.json({ error: 'Onbekende status.' }, { status: 400 })
@@ -725,7 +746,7 @@ export async function PATCH(req: NextRequest) {
     }
     // Btw van een klant met dossier hoort bij de klant (controleerVerplicht zette het daar), niet op de kaart.
     if ('btw_nummer' in patch) {
-      const klantId = 'client_id' in patch ? patch.client_id : oudKlant?.client_id
+      const klantId = 'client_id' in patch ? patch.client_id : oudeKaart?.client_id
       if (klantId && patch.btw_nummer) {
         const { data: c } = await admin.from('clients').select('btw_nummer').eq('id', String(klantId)).maybeSingle()
         if (!normaliseerBtw((c as { btw_nummer?: string | null } | null)?.btw_nummer)) await admin.from('clients').update({ btw_nummer: patch.btw_nummer }).eq('id', String(klantId))
@@ -814,7 +835,9 @@ export async function DELETE(req: NextRequest) {
       actorUserId: actor.id, actorEmail: actor.email ?? null, actorRole: 'admin',
       ip: meta.ip, userAgent: meta.userAgent,
     })
-    return NextResponse.json({ ok: true, naar: uit.naar })
+    // De titel van een kaart die hij niet mag zien, geven we niet mee.
+    const naar = uit.naar && (await magKaartZien(actor.id, uit.naar.id)) ? uit.naar : null
+    return NextResponse.json({ ok: true, naar })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
@@ -826,14 +849,20 @@ export async function DELETE(req: NextRequest) {
  * (`staff_members.bedrijven`). Bedragen zijn sinds 2 dec 2026 ook voor de
  * Uitvoerder Solutions zichtbaar (op vraag); `zonderBedragen` blijft bestaan
  * voor sjablonen die het ooit wel nodig hebben (`SJABLONEN_ZONDER_BEDRAGEN`, nu leeg).
- * Null = geen beperking.
+ * Null = geen beperking. Lukt het lezen niet, dan een fout.
  */
 const SJABLONEN_ZONDER_BEDRAGEN: string[] = []
 async function pipelineBeperking(admin: ReturnType<typeof createAdminSupabaseClient>, userId: string): Promise<{ vast: string | null; zonderBedragen: boolean } | null> {
-  const { data } = await admin.from('staff_members').select('bedrijven, rol_sjabloon').eq('auth_user_id', userId).maybeSingle()
-  const r = data as { bedrijven: string[] | null; rol_sjabloon: string | null } | null
-  if (!r) return null
+  if ((await getUserRole(userId)) === 'admin') return null
+  // requireStaff liet hem net door, dus geen rij = een leesfout: nog één keer proberen, dan een fout (nooit "geen beperking").
+  const r = (await getStaffRow(userId)) ?? (await getStaffRow(userId))
+  if (!r) throw new Error('staff_members niet te lezen')
   const vast = vastBedrijf(r.bedrijven ?? null)
-  const zonder = !!r.rol_sjabloon && SJABLONEN_ZONDER_BEDRAGEN.includes(r.rol_sjabloon)
+  let zonder = false
+  if (SJABLONEN_ZONDER_BEDRAGEN.length) {
+    const { data, error } = await admin.from('staff_members').select('rol_sjabloon').eq('auth_user_id', userId).maybeSingle()
+    if (error) throw new Error(error.message)
+    zonder = SJABLONEN_ZONDER_BEDRAGEN.includes((data as { rol_sjabloon: string | null } | null)?.rol_sjabloon ?? '')
+  }
   return vast || zonder ? { vast: vast ?? null, zonderBedragen: zonder } : null
 }

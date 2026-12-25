@@ -50,6 +50,7 @@ export async function GET(req: NextRequest) {
     if (bijlage) {
       const b = await bijlageAdres(admin, bijlage)
       if (!b || b.doel.soort !== 'opdracht') return NextResponse.json({ error: 'Dit bestand bestaat niet meer.' }, { status: 404 })
+      if (!(await magKaartZien(ik.id, b.doel.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
       return NextResponse.redirect(b.adres)
     }
     const k = await kaart(admin, sp.get('opdracht'))
