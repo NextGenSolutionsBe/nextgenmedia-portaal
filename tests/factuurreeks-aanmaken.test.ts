@@ -34,6 +34,9 @@ test('tellen de artikelen niet op tot het bedrag per maand, dan komt er geen ree
   assert.deepEqual(db.tabellen.recurring_invoices, [])
   // Zonder artikelen (enkel een bedrag) kan nog altijd.
   assert.equal((await maak(db, { lines: undefined })).status, 200)
+  // Zonder titel heet de reeks zoals haar eerste artikel, zoals een gewone factuur.
+  await maak(db, { description: null, aanmaak_sleutel: undefined })
+  assert.equal(db.tabellen.recurring_invoices.at(-1)!.description, 'Beheer')
 })
 
 test('dezelfde opslagactie geeft dezelfde reeks, ook als twee verzoeken tegelijk komen', async () => {

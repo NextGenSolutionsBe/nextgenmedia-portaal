@@ -417,7 +417,8 @@ async function postHandler(req: NextRequest) {
       if (end !== null && end < start) return NextResponse.json({ error: 'De laatste maand ligt vóór de eerste maand.' }, { status: 400 })
       // De artikelen komen op elke factuur van de reeks: samen moeten ze het bedrag per maand geven.
       const lijnen = Array.isArray(b.lines) ? b.lines : []
-      const som = berekenTotalen(normaliseerRegels(lijnen, vat)).excl
+      const artikelen = normaliseerRegels(lijnen, vat), som = berekenTotalen(artikelen).excl
+      const naam = b.description || artikelen[0]?.omschrijving || null
       if (lijnen.length > 0 && Math.abs(som - excl) > 0.01) return NextResponse.json({ error: `De artikelen tellen op tot € ${som.toFixed(2)}, maar het bedrag per maand is € ${excl.toFixed(2)}. Vernieuw de pagina en probeer opnieuw.` }, { status: 400 })
       // Dezelfde opslagactie (dubbelklik, een verbinding die wegviel) maakt nooit een tweede reeks.
       const sleutel = aanmaakSleutelVan(b.aanmaak_sleutel)
@@ -429,11 +430,11 @@ async function postHandler(req: NextRequest) {
       const al = await alReeks()
       if (al) return al
       const invoiceDay = INVOICE_DAYS.includes(b.invoice_day) ? b.invoice_day : 'last'
-      const revenueId = b.revenue_id || await linkOrCreateForecast(admin, { client_id: b.client_id || null, service_slug: b.service_slug || null, month: start, amount_excl: excl, description: b.description || null, recurring: true, start_month: start, end_month: end })
+      const revenueId = b.revenue_id || await linkOrCreateForecast(admin, { client_id: b.client_id || null, service_slug: b.service_slug || null, month: start, amount_excl: excl, description: naam, recurring: true, start_month: start, end_month: end })
       let id: string
       try { id = await safeInsertId(admin, 'recurring_invoices', {
         client_id: b.client_id || null, service_slug: b.service_slug || null,
-        start_month: start, end_month: end, description: b.description || null,
+        start_month: start, end_month: end, description: naam,
         amount_excl: excl, vat_pct: vat, amount_incl: inclFromExcl(excl, vat),
         active: b.active !== false, revenue_id: revenueId, invoice_day: invoiceDay, created_by: actor.id,
         contract_id: b.contract_id || null, verantwoordelijke: b.verantwoordelijke ? String(b.verantwoordelijke).slice(0, 120) : null,
