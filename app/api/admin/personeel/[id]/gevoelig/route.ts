@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
-import { encryptSecret } from '@/lib/crypto'
+import { encryptSecret, isOnleesbaar } from '@/lib/crypto'
 import { eisPersoneel, magGevoelig, audit } from '@/lib/personeel/server'
 import { tekst, dagOf, isUuid } from '@/lib/personeel/invoer'
 
@@ -28,10 +28,12 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const iban = tekst(b.iban, 40)?.replace(/\s+/g, '').toUpperCase() ?? null
     if (iban && !/^[A-Z]{2}\d{2}[A-Z0-9]{8,30}$/.test(iban)) return NextResponse.json({ error: 'Dat lijkt geen geldig rekeningnummer (IBAN).' }, { status: 400 })
 
+    // Kon het scherm de bewaarde waarde niet tonen (sleutel niet beschikbaar), dan is leeg geen keuze om te wissen.
+    const bewaar = (nieuw: string | null, vorig: unknown) => (nieuw ? encryptSecret(nieuw) : typeof vorig === 'string' && isOnleesbaar(vorig) ? vorig : null)
     const rij = {
       personeel_id: id,
       adres: tekst(b.adres, 500), geboortedatum: dagOf(b.geboortedatum), noodcontact: tekst(b.noodcontact, 500),
-      rijksregisternummer_enc: rrn ? encryptSecret(rrn) : null, iban_enc: iban ? encryptSecret(iban) : null,
+      rijksregisternummer_enc: bewaar(rrn, oud?.rijksregisternummer_enc), iban_enc: bewaar(iban, oud?.iban_enc),
       updated_by: g.persoon.email, updated_at: new Date().toISOString(),
     }
     const { error } = await g.admin.from('personeel_gevoelig').upsert(rij, { onConflict: 'personeel_id' })
