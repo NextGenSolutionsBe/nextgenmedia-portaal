@@ -54,17 +54,20 @@ export async function stops(admin: Admin, clientId: string): Promise<Stop[]> {
   return (data ?? []) as Stop[]
 }
 
-/** Wie mag stoppen bij elke tak, en mag ik dat. */
+/** Wie iets stopt: `naam` komt in de geschiedenis, `magNaam` (zie vasteNaam) beslist of het mag. */
+type Stopper = { naam: string | null; email: string | null; magNaam: string | null }
+
+/** Wie mag stoppen bij elke tak, en mag ik dat. Geef de vaste naam mee, nooit de naam die iemand zelf koos. */
 export async function stopRechten(admin: Admin, ikNaam: string | null): Promise<Record<Tak, { wie: string; mag: boolean }>> {
   const w = await werking(admin)
   const r = (t: Tak) => { const wie = stopperVan(w, t); return { wie, mag: zelfdePersoon(wie, ikNaam) } }
   return { nextgenmedia: r('nextgenmedia'), nextgensolutions: r('nextgensolutions') }
 }
 
-export async function stopKlant(admin: Admin, clientId: string, v: { tak?: unknown; soort?: unknown; reden?: unknown }, ik: { naam: string | null; email: string | null }): Promise<Stop> {
+export async function stopKlant(admin: Admin, clientId: string, v: { tak?: unknown; soort?: unknown; reden?: unknown }, ik: Stopper): Promise<Stop> {
   const c = controleerStop(v)
   if (!c.ok) throw new KlantFout(c.fout)
-  const rechten = await stopRechten(admin, ik.naam)
+  const rechten = await stopRechten(admin, ik.magNaam)
   if (!rechten[c.tak].mag) throw new KlantFout(`Enkel ${rechten[c.tak].wie || 'de verantwoordelijke van die tak'} kan een klant van ${c.tak === 'nextgenmedia' ? 'Media' : 'Solutions'} stoppen.`, 403)
   const open = (await stops(admin, clientId)).find((s) => s.bedrijf === c.tak && !s.teruggezet_op)
   if (open) throw new KlantFout('Deze klant staat bij die tak al op gestopt of geweigerd.', 409)
@@ -73,10 +76,10 @@ export async function stopKlant(admin: Admin, clientId: string, v: { tak?: unkno
   return data as Stop
 }
 
-export async function stopTerugzetten(admin: Admin, clientId: string, stopId: string, ik: { naam: string | null; email: string | null }): Promise<void> {
+export async function stopTerugzetten(admin: Admin, clientId: string, stopId: string, ik: Stopper): Promise<void> {
   const s = (await stops(admin, clientId)).find((x) => x.id === stopId)
   if (!s) throw new KlantFout('Niet gevonden.', 404)
-  const rechten = await stopRechten(admin, ik.naam)
+  const rechten = await stopRechten(admin, ik.magNaam)
   if (!rechten[s.bedrijf].mag) throw new KlantFout(`Enkel ${rechten[s.bedrijf].wie || 'de verantwoordelijke van die tak'} kan dit terugzetten.`, 403)
   await admin.from('klant_stops').update({ teruggezet_op: new Date().toISOString(), teruggezet_door: ik.naam ?? ik.email }).eq('id', stopId).is('teruggezet_op', null)
 }

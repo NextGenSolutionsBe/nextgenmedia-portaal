@@ -3,12 +3,12 @@ import { revalidatePath } from 'next/cache'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { leesInstellingen, bewaarInstelling } from '@/lib/instellingen/laden'
+import { leesInstellingen, leesInstellingenStrikt, bewaarInstelling } from '@/lib/instellingen/laden'
 import { eisBeheer } from '@/lib/instellingen/api'
 import { vergeetInstellingenCache } from '@/lib/instellingen/edge'
 import { leesWerking } from '@/lib/werking/instellingen'
 import { INSTELLINGEN_SLEUTELS, MODULES, type InstellingenSleutel, type AlleInstellingen } from '@/lib/instellingen/model'
-import { valideerOrganisatie, valideerFacturatie, valideerDocumenten, valideerModules, valideerRechten, valideerVerkoop, verschillen, uittreksel } from '@/lib/instellingen/valideer'
+import { valideerOrganisatie, valideerFacturatie, valideerDocumenten, valideerModules, valideerRechten, valideerVerkoop, redenNietVoorBeheerder, verschillen, uittreksel } from '@/lib/instellingen/valideer'
 
 export const dynamic = 'force-dynamic'
 
@@ -69,6 +69,15 @@ export async function PUT(req: NextRequest) {
         break
       }
       default: return NextResponse.json({ error: 'Onbekende instelling.' }, { status: 400 })
+    }
+
+    // Een beheerder werkt binnen zijn eigen modules en rechten. Vergelijken kan enkel met wat er echt
+    // bewaard staat: met de standaardwaarden na een leesfout zou hij alles mogen.
+    if (!g.persoon.isAdmin) {
+      const bewaard = await leesInstellingenStrikt()
+      if (!bewaard) return NextResponse.json({ error: 'De instellingen konden niet gelezen worden. Probeer het zo opnieuw.' }, { status: 503 })
+      const reden = redenNietVoorBeheerder(g.persoon, bewaard, sleutel, nieuw)
+      if (reden) return NextResponse.json({ error: reden }, { status: 403 })
     }
 
     const admin = createAdminSupabaseClient()

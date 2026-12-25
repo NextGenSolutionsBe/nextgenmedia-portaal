@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
+import { magIk } from '@/lib/instellingen/laden'
 import { logAudit } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { KlantcallFout, klantcallStand, logCall, verwijderCall } from '@/lib/klantcall-server'
@@ -36,6 +37,7 @@ export async function POST(req: NextRequest) {
     if (!(await magKlantZien(user.id, typeof b.client_id === 'string' ? b.client_id : null))) throw new KlantcallFout('Klant niet gevonden.', 404)
     const admin = createAdminSupabaseClient()
     if (b.actie === 'weg') {
+      if (!(await magIk('clients', 'verwijderen'))) return NextResponse.json({ error: 'Je hebt geen recht om een call weg te halen.' }, { status: 403 })
       await verwijderCall(admin, b.client_id, b.id)
       return NextResponse.json({ ok: true })
     }

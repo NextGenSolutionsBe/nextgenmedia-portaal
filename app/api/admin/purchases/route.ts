@@ -112,7 +112,8 @@ async function patchMetAkkoord(req: NextRequest) {
 
     if (action === 'decide') {
       const decision = body.decision === 'rejected' ? 'rejected' : 'approved'
-      if ((p.requester_email ?? '').toLowerCase() === (actor.email ?? '').toLowerCase()) {
+      // Ook op de login: na een ander e-mailadres blijft het je eigen aanvraag.
+      if (p.requester_user_id === actor.id || (p.requester_email ?? '').toLowerCase() === (actor.email ?? '').toLowerCase()) {
         return NextResponse.json({ error: 'Je kan je eigen aanvraag niet goedkeuren' }, { status: 400 })
       }
       const regels = await aankoopRegels(admin, { userId: p.requester_user_id ?? null, email: p.requester_email ?? null })

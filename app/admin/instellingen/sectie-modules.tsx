@@ -88,7 +88,7 @@ export function SectieModules({ ctx }: { ctx: Ctx }) {
                       <button type="button" onClick={() => verplaats(lijst, i, -1)} disabled={i === 0 || uit} className="h-4 w-5 flex items-center justify-center rounded hover:bg-gray-100 disabled:opacity-20" aria-label="Omhoog"><ChevronUp className="h-3.5 w-3.5" /></button>
                       <button type="button" onClick={() => verplaats(lijst, i, 1)} disabled={i === lijst.length - 1 || uit} className="h-4 w-5 flex items-center justify-center rounded hover:bg-gray-100 disabled:opacity-20" aria-label="Omlaag"><ChevronDown className="h-3.5 w-3.5" /></button>
                     </div>
-                    <Schakelaar aan={!!inst?.zichtbaar} onChange={(aan) => zetZichtbaar(m, aan)} disabled={slot || uit} label={`${m.label} zichtbaar`} />
+                    <Schakelaar aan={!!inst?.zichtbaar} onChange={(aan) => zetZichtbaar(m, aan)} disabled={slot || uit || !ctx.isAdmin} label={`${m.label} zichtbaar`} />
                     <div className="min-w-[160px] flex-1">
                       <div className="text-sm font-medium flex items-center gap-1.5 flex-wrap">
                         {m.label}
@@ -104,7 +104,7 @@ export function SectieModules({ ctx }: { ctx: Ctx }) {
                       <span className="text-gray-400">Rollen:</span>
                       <label className="flex items-center gap-1 opacity-60"><input type="checkbox" checked readOnly disabled />{ROL_LABEL.hoofdbeheerder}</label>
                       {STAFF_ROLLEN.map((rol) => {
-                        const geblokkeerd = uit || slot && m.key !== MODULE_INSTELLINGEN_KEY || !!m.adminOnly || (m.key === MODULE_INSTELLINGEN_KEY && rol !== 'beheerder')
+                        const geblokkeerd = uit || slot && m.key !== MODULE_INSTELLINGEN_KEY || !!m.adminOnly || (m.key === MODULE_INSTELLINGEN_KEY && rol !== 'beheerder') || (!ctx.isAdmin && rol === ctx.rol)
                         return (
                           <label key={rol} className={`flex items-center gap-1 ${geblokkeerd ? 'opacity-40' : ''}`}>
                             <input type="checkbox" disabled={geblokkeerd} checked={!!inst?.rollen.includes(rol)} onChange={() => wisselRol(m.key, rol)} />{ROL_LABEL[rol]}

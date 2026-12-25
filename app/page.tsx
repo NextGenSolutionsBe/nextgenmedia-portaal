@@ -96,11 +96,14 @@ export default async function Home() {
   }
   if (teamLid && teamLid.actief !== false && teamLid.account_status !== 'geblokkeerd' && teamLid.account_status !== 'geen') redirect('/team')
 
-  const kantoor = (kolom: 'auth_user_id' | 'email', waarde: string) =>
-    admin.from('kantoor_leden').select('id').eq(kolom, waarde).eq('actief', true).limit(1).maybeSingle()
-  const { data: kantoorLid } = await kantoor('auth_user_id', user.id)
+  // Eerst op account, anders op e-mail: enkel een uitnodiging die nog aan geen login hangt.
+  const kantoor = async () => {
+    const lid = () => admin.from('kantoor_leden').select('id').eq('actief', true).limit(1)
+    const { data } = await lid().eq('auth_user_id', user.id).maybeSingle()
+    return data ?? (user.email ? (await lid().is('auth_user_id', null).eq('email', user.email).maybeSingle()).data : null)
+  }
+  const kantoorLid = await kantoor()
   if (kantoorLid) redirect('/kantoor')
-  if (user.email && (await kantoor('email', user.email)).data) redirect('/kantoor')
 
   // Oude partnerrol zonder Kantoor: enkel naar het partnerportaal als dat aanstaat.
   if (role === 'freelancer' && FEATURES.partners) redirect('/partner')

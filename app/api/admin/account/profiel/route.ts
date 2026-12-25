@@ -3,10 +3,16 @@ import { revalidatePath } from 'next/cache'
 import { requireStaff, createAdminSupabaseClient } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { leesProfiel, geldigEmail, wachtwoordFout } from '@/lib/account-server'
-import { wachtwoordMetLimiet } from '@/lib/twofa/server'
+import { leesProfiel, geldigEmail, wachtwoordFout, magLoginAdresKiezen } from '@/lib/account-server'
+import { huidigeSessie, trekAndereSessiesIn, wachtwoordMetLimiet, type Sessie } from '@/lib/twofa/server'
 
 export const dynamic = 'force-dynamic'
+
+/** Wie elders nog ingelogd is, moet na een ander adres of wachtwoord opnieuw inloggen. Lukt dat niet, dan blijft de wijziging zelf gelden en zegt het antwoord het. */
+async function anderenUitloggen(sessie: Sessie | null): Promise<string | undefined> {
+  if (sessie && (await trekAndereSessiesIn(sessie))) return undefined
+  return 'Je andere toestellen konden niet uitgelogd worden. Log daar zelf uit.'
+}
 
 /** Mijn account: eigen naam, e-mail en wachtwoord. Enkel voor de ingelogde gebruiker zelf. */
 export async function GET() {
@@ -42,8 +48,10 @@ export async function PATCH(req: NextRequest) {
       const huidig = String(b.huidigWachtwoord ?? '')
       if (!huidig) return NextResponse.json({ error: 'Vul je huidige wachtwoord in.' }, { status: 400 })
       const ww = await wachtwoordMetLimiet(user.id, user.email, huidig)
-      if (ww === 'te_veel') return NextResponse.json({ error: 'Te veel pogingen. Probeer het over een kwartier opnieuw.' }, { status: 429 })
-      if (ww === 'fout') return NextResponse.json({ error: 'Je huidige wachtwoord klopt niet.' }, { status: 400 })
+      if (ww === 'te_veel') return NextResponse.json({ error: 'Te veel foute pogingen. Probeer het over een kwartier opnieuw.' }, { status: 429 })
+      if (ww !== 'ok') return NextResponse.json({ error: 'Je huidige wachtwoord klopt niet.' }, { status: 400 })
+      // Vóór de wijziging lezen: daarna kan Supabase de sessie al beëindigd hebben.
+      const sessie = await huidigeSessie()
 
       if (actie === 'email') {
         const nieuw = String(b.email ?? '').trim().toLowerCase()
@@ -51,12 +59,25 @@ export async function PATCH(req: NextRequest) {
         if (nieuw === (user.email ?? '').toLowerCase()) return NextResponse.json({ error: 'Dat is al je e-mailadres.' }, { status: 400 })
         const { data: bezet } = await admin.from('staff_members').select('id, auth_user_id').eq('email', nieuw).maybeSingle()
         if (bezet && (bezet as { auth_user_id: string | null }).auth_user_id !== user.id) return NextResponse.json({ error: 'Dat adres is al van een andere werknemer.' }, { status: 409 })
+        if (!(await magLoginAdresKiezen(user.id, nieuw))) return NextResponse.json({ error: 'Dat adres kan je niet als login kiezen. Vraag het aan een zaakvoerder.' }, { status: 409 })
         const { error } = await admin.auth.admin.updateUserById(user.id, { email: nieuw, email_confirm: true })
         if (error) return NextResponse.json({ error: /already|exists|registered/i.test(error.message) ? 'Dat adres is al in gebruik als login.' : error.message }, { status: 400 })
-        if (staff) await admin.from('staff_members').update({ email: nieuw, updated_at: new Date().toISOString() }).eq('id', (staff as { id: string }).id)
+        if (staff) {
+          const { error: sErr } = await admin.from('staff_members').update({ email: nieuw, updated_at: new Date().toISOString() }).eq('id', (staff as { id: string }).id)
+          if (sErr) {
+            // De login terugzetten, anders verschillen login en werknemersfiche.
+            const { error: tErr } = await admin.auth.admin.updateUserById(user.id, { email: user.email, email_confirm: true })
+            if (tErr) {
+              console.error('[account] e-mail terugzetten mislukt:', tErr.message)
+              return NextResponse.json({ error: `Je logt nu in met ${nieuw}, maar je werknemersfiche heeft nog het oude adres. Laat het aan een zaakvoerder weten.` }, { status: 500 })
+            }
+            return NextResponse.json({ error: 'Je e-mailadres is niet gewijzigd. Probeer het zo opnieuw.' }, { status: 500 })
+          }
+        }
         await logAudit({ actorUserId: user.id, actorEmail: user.email ?? null, action: 'account.email', entityType: 'account', entityId: user.id, summary: `E-mailadres gewijzigd naar ${nieuw}`, ...requestMeta(req) })
+        const waarschuwing = await anderenUitloggen(sessie)
         try { revalidatePath('/admin', 'layout') } catch { /* */ }
-        return NextResponse.json({ ok: true, email: nieuw })
+        return NextResponse.json({ ok: true, email: nieuw, waarschuwing })
       }
 
       const nieuw = String(b.nieuwWachtwoord ?? '')
@@ -66,7 +87,8 @@ export async function PATCH(req: NextRequest) {
       const { error } = await admin.auth.admin.updateUserById(user.id, { password: nieuw })
       if (error) return NextResponse.json({ error: error.message }, { status: 400 })
       await logAudit({ actorUserId: user.id, actorEmail: user.email ?? null, action: 'account.wachtwoord', entityType: 'account', entityId: user.id, summary: 'Wachtwoord gewijzigd', ...requestMeta(req) })
-      return NextResponse.json({ ok: true })
+      const waarschuwing = await anderenUitloggen(sessie)
+      return NextResponse.json({ ok: true, waarschuwing })
     }
 
     return NextResponse.json({ error: 'Onbekende actie.' }, { status: 400 })

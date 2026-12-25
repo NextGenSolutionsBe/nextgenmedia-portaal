@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { sanitizeModules } from '@/lib/staff'
+import { loginOokVoor } from '@/lib/instellingen/medewerkers-server'
 import { revalidatePath } from 'next/cache'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -121,6 +122,11 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const admin = createAdminSupabaseClient()
     const { data: staff } = await admin.from('staff_members').select('auth_user_id, email').eq('id', id).maybeSingle()
     if (!staff) return NextResponse.json({ error: 'Werknemer niet gevonden' }, { status: 404 })
+
+    // Zelfde sloten als bij Instellingen → Medewerkers: deze route gooit ook de login weg.
+    if (staff.auth_user_id === actor.id) return NextResponse.json({ error: 'Je kunt je eigen account niet verwijderen.' }, { status: 400 })
+    const ookVoor = staff.auth_user_id ? await loginOokVoor(admin, staff.auth_user_id) : []
+    if (ookVoor.length) return NextResponse.json({ error: `Deze login wordt ook gebruikt als ${ookVoor.join(', ')}. Verwijder de medewerker via Instellingen → Medewerkers.` }, { status: 409 })
 
     const { error } = await admin.from('staff_members').delete().eq('id', id)
     if (error) throw new Error(error.message)

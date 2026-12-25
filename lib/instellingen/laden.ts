@@ -16,19 +16,24 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
 
-/** Alle instellingen, één keer per verzoek. Faalt de lezing, dan de standaard. */
-export const leesInstellingen = cache(async (): Promise<AlleInstellingen> => {
+/** Alle instellingen, één keer per verzoek. Faalt de lezing, dan null. */
+export const leesInstellingenStrikt = cache(async (): Promise<AlleInstellingen | null> => {
   try {
     const admin = createAdminSupabaseClient()
     const { data, error } = await admin.from('app_settings').select('key, value').in('key', [...INSTELLINGEN_SLEUTELS])
-    if (error) return standaardInstellingen()
+    if (error) return null
     const ruw: Partial<Record<InstellingenSleutel, unknown>> = {}
     for (const r of (data ?? []) as { key: string; value: unknown }[]) (ruw as Record<string, unknown>)[r.key] = r.value
     return samenvoegen(ruw)
   } catch {
-    return standaardInstellingen()
+    return null
   }
 })
+
+/** Alle instellingen. Faalt de lezing, dan de standaard: een storing zet nooit alles dicht. */
+export async function leesInstellingen(): Promise<AlleInstellingen> {
+  return (await leesInstellingenStrikt()) ?? standaardInstellingen()
+}
 
 /** Eén sleutel opslaan (één upsert = atomisch). Geeft de vorige waarde terug voor het logboek. */
 export async function bewaarInstelling(admin: Admin, sleutel: InstellingenSleutel, waarde: unknown, actorEmail: string | null): Promise<{ oud: unknown }> {
