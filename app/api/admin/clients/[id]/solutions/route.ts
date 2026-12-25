@@ -49,9 +49,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!UUID.test(id)) return NextResponse.json({ error: 'Onbekende klant' }, { status: 400 })
     const p = await toegang(id, 'aanpassen')
     if (!p) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const b = (await req.json().catch(() => ({}))) as { diensten?: unknown }
+    const b = (await req.json().catch(() => ({}))) as { diensten?: unknown; dienst?: unknown; aan?: unknown }
     const admin = createAdminSupabaseClient()
-    const diensten = await zetNgsDiensten(admin, id, b.diensten)
+    // Eén dienst aan of uit, op wat er nu staat: wat een collega intussen aanduidde, blijft.
+    const keuze = typeof b.dienst === 'string' ? [...(await ngsDienstenVan(admin, id)).filter((d) => d !== b.dienst), ...(b.aan === true ? [b.dienst] : [])] : b.diensten
+    const diensten = await zetNgsDiensten(admin, id, keuze)
     const namen = NGS_DIENSTEN.filter((d) => diensten.includes(d.key)).map((d) => d.label)
     await logAudit({ action: 'client.ngs_diensten', entityType: 'client', entityId: id, summary: namen.length ? `NextGenSolutions: ${namen.join(', ')}` : 'Geen klant meer van NextGenSolutions', actorUserId: p.userId, actorEmail: p.email, ...requestMeta(req) })
     return NextResponse.json({ ok: true, diensten })

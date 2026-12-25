@@ -1,10 +1,11 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Globe, Loader2, Save, Check, KeyRound, Database, RefreshCw, ExternalLink, Wrench, AlertTriangle } from 'lucide-react'
 import { toast } from 'sonner'
 import { urenTekst, type OnderhoudStand } from '@/lib/website-onderhoud'
 import type { OnderhoudPakket } from '@/lib/werking/uitvoering'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Field = { id: string; name: string; type: string; editable?: boolean }
 type Collection = {
@@ -36,6 +37,8 @@ export function ClientCms({ clientId }: { clientId: string }) {
   const [maintMonths, setMaintMonths] = useState(12)
   const [maintPakket, setMaintPakket] = useState('')
   const [maintDb, setMaintDb] = useState(false)
+  /** Zoals de kaart het laadde: Opslaan stuurt enkel wat je daarna zelf veranderde. */
+  const begin = useRef<{ site: Record<string, unknown>; onderhoud: Record<string, unknown> }>({ site: {}, onderhoud: {} })
 
   const base = `/api/admin/clients/${clientId}/framer`
 
@@ -57,6 +60,10 @@ export function ClientCms({ clientId }: { clientId: string }) {
         setMaintMonths(j.maintenance?.months ?? 12)
         setMaintPakket(j.maintenance?.pakket ?? '')
         setMaintDb(!!j.maintenance?.database)
+        begin.current = {
+          site: { platform: j.platform ?? '', adminUrl: j.adminUrl ?? '', projectUrl: j.projectUrl ?? '', cmsEnabled: !!j.cmsEnabled },
+          onderhoud: { included: !!j.maintenance?.included, startDate: j.maintenance?.startDate ?? '', months: j.maintenance?.months ?? 12, pakket: j.maintenance?.pakket || null, database: !!j.maintenance?.database },
+        }
       }
     } catch { /* stil */ } finally { setLoading(false) }
   }, [base])
@@ -65,17 +72,17 @@ export function ClientCms({ clientId }: { clientId: string }) {
   const save = async () => {
     setSaving(true)
     try {
-      const body: Record<string, unknown> = {
-        platform, adminUrl,
-        maintenance: { included: maintIncluded, startDate: maintStart, months: maintMonths || 12, pakket: maintPakket || null, database: maintDb },
-      }
-      if (platform === 'framer') {
-        body.projectUrl = projectUrl
-        body.cmsEnabled = cmsIncluded
-        if (apiKey.trim()) body.apiKey = apiKey
+      const site = { platform, adminUrl, ...(platform === 'framer' ? { projectUrl, cmsEnabled: cmsIncluded } : {}) }
+      const onderhoud = { included: maintIncluded, startDate: maintStart, months: maintMonths || 12, pakket: maintPakket || null, database: maintDb }
+      const maintenance = enkelGewijzigd(onderhoud, begin.current.onderhoud)
+      const body = {
+        ...enkelGewijzigd(site, begin.current.site),
+        ...(Object.keys(maintenance).length ? { maintenance } : {}),
+        ...(platform === 'framer' && apiKey.trim() ? { apiKey } : {}),
       }
       const res = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
+      begin.current = { site: { ...begin.current.site, ...site }, onderhoud }
       setApiKey('')
       await load()
       if (j.importError) toast.warning(`Opgeslagen, maar de CMS ophalen gaf: ${j.importError}`, { duration: 8000 })

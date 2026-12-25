@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useVuilMelder } from '@/lib/vuil-register'
 import { useRouter } from 'next/navigation'
 import { Loader2, RefreshCw, CalendarClock, Save } from 'lucide-react'
@@ -11,7 +11,15 @@ export function ContractLinkManager({
   contractId, initialExpiresAt,
 }: { contractId: string; initialExpiresAt: string | null }) {
   const router = useRouter()
-  const [expiresAt, setExpiresAt] = useState(initialExpiresAt ? initialExpiresAt.slice(0, 10) : '')
+  const bewaard = initialExpiresAt ? initialExpiresAt.slice(0, 10) : ''
+  const [expiresAt, setExpiresAt] = useState(bewaard)
+  // Ververst de pagina, dan volgt een datum die je niet aanraakte; wat je koos blijft staan.
+  const gezien = useRef(bewaard)
+  useEffect(() => {
+    const was = gezien.current
+    gezien.current = bewaard
+    setExpiresAt((x) => (x === was ? bewaard : x))
+  }, [bewaard])
   const [savingExpiry, setSavingExpiry] = useState(false)
   const [regenerating, setRegenerating] = useState(false)
 
@@ -29,7 +37,7 @@ export function ContractLinkManager({
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setSavingExpiry(false) }
   }, [contractId, expiresAt, router])
   // Gewijzigde vervaldatum die nog niet opgeslagen is → de contractnavigatie vraagt eerst.
-  useVuilMelder(`tekenlink:${contractId}`, 'Vervaldatum tekenlink', expiresAt !== (initialExpiresAt ? initialExpiresAt.slice(0, 10) : ''), saveExpiry)
+  useVuilMelder(`tekenlink:${contractId}`, 'Vervaldatum tekenlink', expiresAt !== bewaard, saveExpiry)
 
   const regenerate = async () => {
     if (!confirm('Nieuwe tekenlink genereren? De oude link werkt dan niet meer.')) return

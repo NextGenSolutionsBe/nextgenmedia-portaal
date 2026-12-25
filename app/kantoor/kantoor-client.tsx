@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   Loader2, Plus, X, Check, Building2, ArrowRight, Handshake, Search, Eye, EyeOff, Pencil, Trash2,
@@ -13,6 +13,7 @@ import {
 } from '@/lib/kantoor/model'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { kantoorWerkmap } from '@/lib/excel/rapporten/kantoor'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /** Zoals de server ze stuurt: gefilterd per bedrijf, plus wie mag verwijderen en wie afrondt. */
 type Opdracht = ZichtbareOpdracht & { mag_verwijderen?: boolean; enkel_wij_ronden_af?: boolean }
@@ -317,31 +318,30 @@ function BewerkDialoog({ o, onClose, onOpgeslagen }: {
   const [vergoeding, setVergoeding] = useState<number | null>(o.vergoeding_cents / 100)
   const [zichtbaar, setZichtbaar] = useState(o.bedragen_zichtbaar)
   const [bezig, setBezig] = useState(false)
+  const velden = {
+    titel: titel.trim(), klant_naam: klant, omschrijving,
+    ...(ikFactureer ? { bedragen: { totaal: totaal ?? 0, ...(gebruikPct ? { vergoeding_pct: pct } : { vergoeding: vergoeding ?? 0 }) }, bedragen_zichtbaar: zichtbaar } : {}),
+  }
+  const begin = useRef(velden)
 
   const bewaar = async () => {
     if (!titel.trim()) { toast.error('De titel mag niet leeg zijn'); return }
-    const body: Record<string, unknown> = {
-      id: o.id, titel: titel.trim(), klant_naam: klant, omschrijving,
-    }
     if (ikFactureer) {
-      const t = totaal ?? 0
-      if (gebruikPct) {
-        if (pct === null || pct < 0 || pct > 100) { toast.error('Het percentage moet tussen 0 en 100 liggen'); return }
-        body.vergoeding_pct = pct
-      } else {
-        if ((vergoeding ?? 0) > t) { toast.error('De vergoeding kan niet hoger zijn dan het totaalbedrag'); return }
-        body.vergoeding = vergoeding ?? 0
-      }
-      body.totaal = t
-      body.bedragen_zichtbaar = zichtbaar
+      if (gebruikPct && (pct === null || pct < 0 || pct > 100)) { toast.error('Het percentage moet tussen 0 en 100 liggen'); return }
+      if (!gebruikPct && (vergoeding ?? 0) > (totaal ?? 0)) { toast.error('De vergoeding kan niet hoger zijn dan het totaalbedrag'); return }
     }
+    // Enkel wat je zelf veranderde gaat mee; het totaal en de vergoeding horen samen.
+    const { bedragen, ...rest } = enkelGewijzigd(velden, begin.current)
+    const anders = { ...rest, ...bedragen }
     setBezig(true)
     try {
-      const res = await fetch('/api/kantoor/opdrachten', {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      })
-      const j = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(j.error ?? 'Opslaan mislukt')
+      if (Object.keys(anders).length > 0) {
+        const res = await fetch('/api/kantoor/opdrachten', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: o.id, ...anders }),
+        })
+        const j = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(j.error ?? 'Opslaan mislukt')
+      }
       toast.success('Opgeslagen.')
       onOpgeslagen()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt') } finally { setBezig(false) }

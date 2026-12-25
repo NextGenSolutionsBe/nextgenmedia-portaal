@@ -1,4 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { volgendeVerlenging, dagenTotVerlenging, perMaand, type Facturatie } from '@/lib/framer-sites'
@@ -18,7 +19,7 @@ export const dynamic = 'force-dynamic'
 const MIST_TABEL = /framer_sites|does not exist|could not find/i
 const HINT = 'De tabel voor Framer-sites bestaat nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.'
 
-function velden(b: Record<string, unknown>, bijAanmaak: boolean) {
+function velden(b: Record<string, unknown>) {
   const naam = String(b.naam ?? '').trim()
   if (!naam) return { fout: 'Geef een naam op.' } as const
 
@@ -44,9 +45,7 @@ function velden(b: Record<string, unknown>, bijAanmaak: boolean) {
       vat_pct: btw,
       facturatie: b.facturatie === 'monthly' ? 'monthly' : 'annual',
       renew_op: datum(b.renew_op),
-      // Enkel aanraken als het veld meekomt: een wijziging zonder opgezegd_op
-      // mag een opgezegde site niet stil weer actief maken.
-      ...(bijAanmaak || Object.prototype.hasOwnProperty.call(b, 'opgezegd_op') ? { opgezegd_op: datum(b.opgezegd_op) } : {}),
+      opgezegd_op: datum(b.opgezegd_op),
       notitie: String(b.notitie ?? '').trim().slice(0, 1000) || null,
     },
   } as const
@@ -99,7 +98,7 @@ export async function POST(req: NextRequest) {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
-    const v = velden(await req.json().catch(() => ({})), true)
+    const v = velden(await req.json().catch(() => ({})))
     if ('fout' in v) return NextResponse.json({ error: v.fout }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
@@ -148,11 +147,17 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ ok: true })
     }
 
-    const v = velden(b, false)
+    // Wat niet meekomt, blijft zoals het bewaard staat: nakijken gebeurt op het geheel, schrijven enkel wat veranderde.
+    const bestaand = rijOfFout(await admin.from('framer_sites').select('*').eq('id', id).maybeSingle())
+    if (!bestaand) return NextResponse.json({ error: 'Site niet gevonden' }, { status: 404 })
+    const v = velden({ ...bestaand, ...b })
     if ('fout' in v) return NextResponse.json({ error: v.fout }, { status: 400 })
+    const patch = Object.fromEntries(Object.entries(v.payload).filter(([k]) => k in b))
 
-    const { error } = await admin.from('framer_sites').update(v.payload).eq('id', id)
-    if (error) throw new Error(error.message)
+    if (Object.keys(patch).length > 0) {
+      const { error } = await admin.from('framer_sites').update(patch).eq('id', id)
+      if (error) throw new Error(error.message)
+    }
 
     const meta = requestMeta(req)
     await logAudit({

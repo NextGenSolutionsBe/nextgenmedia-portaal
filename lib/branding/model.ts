@@ -77,12 +77,17 @@ export function brandingSom(facturen: { id: string; amount_excl: number | string
 /**
  * Staat met de facturen van het schema heel het contract klaar? Is er nog geen contractwaarde (gewoon bij het tekenen),
  * dan telt wat de klant op de offertes aanvaardde. Is dat meer (bv. ook social media) of weten we het niet, dan nee:
- * de rest moet nog gepland worden. Wat verrekend werd, is al gefactureerd.
+ * de rest moet nog gepland worden. Bij een deal (`verrekend` = wat van de audit afging, dat is al gefactureerd) moet het precies
+ * kloppen, met of zonder die aftrek: zijn de audit en de workflows samen meer waard, dan is er werk bij van een ander contract.
  */
 export function brandingDekt(b: { facturen: Parameters<typeof brandingSom>[0]; aanvaard: number | null; verrekend?: number } | undefined, contractwaarde: number | string | null | undefined): boolean {
   if (!b?.facturen.length) return false
-  const waarde = contractwaarde === null || contractwaarde === undefined || contractwaarde === '' ? b.aanvaard : Number(contractwaarde)
-  return waarde !== null && brandingSom(b.facturen) + (b.verrekend ?? 0) >= waarde - 0.005
+  const leeg = contractwaarde === null || contractwaarde === undefined || contractwaarde === ''
+  const waarde = leeg ? b.aanvaard : Number(contractwaarde)
+  if (waarde === null) return false
+  const som = brandingSom(b.facturen), metAftrek = som + (b.verrekend ?? 0)
+  if (leeg || b.verrekend === undefined) return metAftrek >= waarde - 0.005
+  return [som, metAftrek].some((x) => Math.abs(x - waarde) <= 0.005)
 }
 
 /** Een oplevering telt als goedgekeurd zodra de klant ze goedkeurde of de finale versie gedeeld is. */
@@ -116,20 +121,21 @@ export type StartStap = { key: 'offerte' | 'voorschot' | 'vragenlijst'; label: s
  * de laatste van de drie (een vragenlijst die vóór het akkoord terugkwam, telt
  * vanaf het akkoord). `sjabloon` = er bestaat een sjabloon Intake huisstijl in
  * Formulieren; `verstuurd` = de klant kreeg al een link naar die vragenlijst.
+ * `viaContract` = er komt geen aparte voorschotfactuur, dus daar wacht de start niet op.
  */
-export function starttoestand(o: { aanvaardOp: string | null; voorschotBetaaldOp: string | null; voorschotBestaat: boolean; vragenlijstOp: string | null; sjabloon: boolean; verstuurd: boolean }): { stappen: StartStap[]; start: string | null } {
+export function starttoestand(o: { aanvaardOp: string | null; voorschotBetaaldOp: string | null; voorschotBestaat: boolean; vragenlijstOp: string | null; sjabloon: boolean; verstuurd: boolean; viaContract?: boolean }): { stappen: StartStap[]; start: string | null } {
   const stappen: StartStap[] = [
     { key: 'offerte', label: 'Offerte getekend', klaar: !!o.aanvaardOp, op: o.aanvaardOp ? dag(o.aanvaardOp) : null, uitleg: null },
     {
-      key: 'voorschot', label: 'Voorschot betaald', klaar: !!o.voorschotBetaaldOp, op: o.voorschotBetaaldOp ? dag(o.voorschotBetaaldOp) : null,
-      uitleg: o.voorschotBetaaldOp ? null : o.voorschotBestaat ? 'Klik op Voorschot ontvangen zodra de factuur verstuurd is en het geld er is.' : 'De voorschotfactuur staat nog niet bij Te factureren.',
+      key: 'voorschot', label: o.viaContract ? 'Voorschot' : 'Voorschot betaald', klaar: !!o.voorschotBetaaldOp || !!o.viaContract, op: o.voorschotBetaaldOp ? dag(o.voorschotBetaaldOp) : null,
+      uitleg: o.voorschotBetaaldOp ? null : o.viaContract ? 'Het voorschot zit in de facturen van het contract.' : o.voorschotBestaat ? 'Klik op Voorschot ontvangen zodra de factuur verstuurd is en het geld er is.' : 'De voorschotfactuur staat nog niet bij Te factureren.',
     },
     {
       key: 'vragenlijst', label: 'Vragenlijst terug (Intake huisstijl)', klaar: !!o.vragenlijstOp, op: o.vragenlijstOp ? dag(o.vragenlijstOp) : null,
       uitleg: o.vragenlijstOp ? null : !o.sjabloon ? 'Het sjabloon Intake huisstijl ontbreekt in Formulieren.' : o.verstuurd ? 'De klant kreeg de vragenlijst, nog geen antwoord.' : 'Stuur de vragenlijst via Formulieren (sjabloon Intake huisstijl).',
     },
   ]
-  const data = stappen.map((s) => s.op as string).sort()
+  const data = stappen.flatMap((s) => s.op ?? []).sort()
   return { stappen, start: stappen.every((s) => s.klaar) ? data[data.length - 1] : null }
 }
 

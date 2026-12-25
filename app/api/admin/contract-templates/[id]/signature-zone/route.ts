@@ -21,7 +21,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const ons = body.ons ? zoneKolommen(controleerZone(body.ons)) : {}
 
     const admin = createAdminSupabaseClient()
-    const basis = klantZone(body)
+    // Enkel de zone die meekomt; de andere blijft zoals ze staat.
+    const basis = 'sig_page' in body ? klantZone(body) : {}
+    if (!Object.keys({ ...basis, ...ons }).length) return NextResponse.json({ ok: true })
     let { error } = await admin.from('contract_templates').update({ ...basis, ...ons }).eq('id', id)
     // Vóór de migratie: zonder de kolommen voor onze handtekening.
     if (error && /ons_sig/.test(error.message)) ({ error } = await admin.from('contract_templates').update(basis).eq('id', id))

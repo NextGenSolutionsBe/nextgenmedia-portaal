@@ -1,11 +1,12 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Pencil, Loader2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { maandVoortgang, STANDAARD_DOELEN, type Maanddoelen } from '@/lib/financieel/fase7'
 import { euro } from '@/lib/facturatie/planner-model'
 import { NaarBody } from '@/components/admin/naar-body'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 const NAAM: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgensolutions: 'NextGenSolutions' }
 
@@ -58,11 +59,12 @@ export function MaanddoelPerBedrijf({ rijen, doelen, kanAanpassen, onDoelen }: {
 
 function DoelenVenster({ doelen, onSluit, onBewaard }: { doelen: Maanddoelen; onSluit: () => void; onBewaard: (d: Maanddoelen) => void }) {
   const [v, setV] = useState({ totaal: String(doelen.totaal), ambitie: String(doelen.ambitie), nextgenmedia: doelen.nextgenmedia ? String(doelen.nextgenmedia) : '', nextgensolutions: doelen.nextgensolutions ? String(doelen.nextgensolutions) : '' })
+  const begin = useRef(v)
   const [bezig, setBezig] = useState(false)
   const bewaar = async () => {
     setBezig(true)
     try {
-      const r = await fetch('/api/admin/invoices/maanddoel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(v) })
+      const r = await fetch('/api/admin/invoices/maanddoel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(enkelGewijzigd(v, begin.current)) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
       toast.success('Maanddoelen bewaard.'); onBewaard(j.doelen)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }

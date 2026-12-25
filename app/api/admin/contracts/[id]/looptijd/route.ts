@@ -27,7 +27,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!actor) return NextResponse.json({ error: 'Je hebt geen recht om contracten aan te passen.' }, { status: 403 })
     if (!(await magRijZien(actor.userId, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
-    const v = valideerWijziging(await req.json().catch(() => ({})))
+    const b = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>
+    const v = valideerWijziging(b)
     if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
@@ -43,8 +44,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const update: Record<string, unknown> = { looptijd_status: v.status, looptijd_gewijzigd_op: nu }
     // Stopdatum en reden horen enkel bij "stopgezet"; bij een andere status blijven ze
     // bewaard in de geschiedenis (contract_events), niet op het contract.
-    update.stop_datum = v.status === 'stopgezet' ? v.stopDatum : null
-    update.stop_reden = v.status === 'stopgezet' ? v.stopReden : null
+    // Was het al stopgezet, dan blijft wat niet meekomt zoals het staat.
+    const blijft = (veld: string) => oud === 'stopgezet' && !(veld in b)
+    update.stop_datum = v.status !== 'stopgezet' ? null : blijft('stop_datum') ? c.stop_datum : v.stopDatum
+    update.stop_reden = v.status !== 'stopgezet' ? null : blijft('stop_reden') ? c.stop_reden : v.stopReden
 
     const { error } = await admin.from('contracts').update(update).eq('id', id)
     if (error) throw new Error(error.message)
@@ -55,7 +58,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const rm = requestMeta(req)
     await logAudit({
       action: 'contract.looptijd_gewijzigd', entityType: 'contract', entityId: id,
-      summary: `${c.title}: ${LOOPTIJD_INFO[oud].label} → ${LOOPTIJD_INFO[v.status].label}${v.stopReden ? ` (${v.stopReden})` : ''}`,
+      summary: `${c.title}: ${LOOPTIJD_INFO[oud].label} → ${LOOPTIJD_INFO[v.status].label}${update.stop_reden ? ` (${update.stop_reden})` : ''}`,
       actorUserId: actor.userId, actorEmail: wie, actorRole: 'staff', metadata: meta, ip: rm.ip, userAgent: rm.userAgent,
     })
 

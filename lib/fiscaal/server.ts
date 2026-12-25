@@ -4,6 +4,7 @@ import { appPersonen, deadlineVan, kiesPersoon, notitieBijAppTaak } from '@/lib/
 import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
 import { leesWerking, verantwoordelijkeVanDomein } from '@/lib/werking/instellingen'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { opBewaard } from '@/lib/op-bewaard'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { billingDateFor, termijnOfStandaard } from '@/lib/invoices'
 import { maandInhoud } from '@/lib/facturatie/reeks'
@@ -458,8 +459,10 @@ export async function zetHerhaling(admin: Admin, serie: string, aan: boolean): P
   await synchroniseer(admin)
 }
 
-export async function bewaarInstellingen(admin: Admin, ruw: unknown): Promise<Instellingen> {
-  const inst = leesInstellingen(ruw)
+/** `gezien` = wat het scherm toonde: enkel wat daar zelf veranderde komt erbij (de UBO-datum of het boekjaar kan intussen veranderd zijn). */
+export async function bewaarInstellingen(admin: Admin, ruw: unknown, gezien?: unknown): Promise<Instellingen> {
+  const nieuw = leesInstellingen(ruw)
+  const inst = gezien ? leesInstellingen(opBewaard(await leesFiscaal(admin), leesInstellingen(gezien), nieuw)) : nieuw
   await bewaarSetting(admin, 'fiscaal', inst)
   await synchroniseer(admin)
   return leesFiscaal(admin)

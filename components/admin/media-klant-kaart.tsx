@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { kwartalen, maandNaam } from '@/lib/contentplanning/kwartaal'
 import type { MediaPakket } from '@/lib/werking/instellingen'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Klant = { media_pakket: string | null; media_opties: string[]; media_start: string | null; media_start_bron: string | null; stil_akkoord: boolean; stil_akkoord_sinds: string | null }
 type Antwoord = {
@@ -47,7 +48,10 @@ export function MediaKlantKaart({ clientId }: { clientId: string }) {
 
   const I = a.instellingen
   const pakket = I.pakketten.find((p) => p.key === k.media_pakket)
-  const gewijzigd = form.pakket !== (k.media_pakket ?? '') || form.community !== k.media_opties.includes('community_management') || form.start !== (k.media_start ?? '')
+  const velden = { media_pakket: form.pakket || null, media_opties: form.community ? ['community_management'] : [], media_start: form.start || null }
+  /** Enkel wat je hier zelf veranderde: vulde het contract intussen de start in, dan blijft die. */
+  const anders = enkelGewijzigd(velden, { media_pakket: k.media_pakket, media_opties: k.media_opties.filter((o) => o === 'community_management'), media_start: k.media_start })
+  const gewijzigd = Object.keys(anders).length > 0
   const shoots = k.media_start ? kwartalen(k.media_start, `${new Date().getUTCFullYear() + 1}-12-31`).filter((q) => `${q.shootMaand}-31` >= vandaag()).slice(0, 3) : []
 
   const post = async (body: Record<string, unknown>) => {
@@ -60,7 +64,7 @@ export function MediaKlantKaart({ clientId }: { clientId: string }) {
   }
   const bewaar = async () => {
     try {
-      await post({ actie: 'gegevens', media_pakket: form.pakket || null, media_opties: form.community ? ['community_management'] : [], media_start: form.start || null })
+      await post({ actie: 'gegevens', ...anders })
       toast.success('Bewaard.'); laad()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
   }

@@ -11,6 +11,7 @@ import { ONTLENER_TYPES, datumKort, datumLang, naamVan, vandaagBE } from '@/lib/
 import type { Data, Item, Ontlener, Uitlening, Doe } from './types'
 import { zoekVeld } from '@/lib/zoekveld'
 import { naarInvoer, vanInvoer, LAATSTE_MOMENT } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 export const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-1'
 const lbl = 'block text-xs font-medium text-gray-700 mb-1'
@@ -161,6 +162,8 @@ export function ItemFormulier({ data, item, doe, onSluit }: { data: Data; item: 
   const [stuk, setStuk] = useState(0)
   const camera = useRef<HTMLInputElement>(null)
   const kiezer = useRef<HTMLInputElement>(null)
+  /** Zoals het venster openging: bij bewerken gaat enkel mee wat veranderde. */
+  const begin = useRef(v)
   const laatste = useRef(v)
   laatste.current = v
   const zet = (k: keyof Velden, w: string) => setV((x) => ({ ...x, [k]: w }))
@@ -223,10 +226,9 @@ export function ItemFormulier({ data, item, doe, onSluit }: { data: Data; item: 
     }
   }
 
-  const lichaam = (w: Velden, cat: string) => ({
-    ...w, categorie_id: cat, inhoud: regelsUit(w.inhoud), kenmerken: regelsUit(w.kenmerken),
-    factuur: factuur ?? undefined, factuur_weg: !factuur && factuurWeg,
-  })
+  const velden = (w: Velden, cat: string) => ({ ...w, categorie_id: cat, inhoud: regelsUit(w.inhoud), kenmerken: regelsUit(w.kenmerken) })
+  const metFactuur = { factuur: factuur ?? undefined, factuur_weg: !factuur && factuurWeg }
+  const lichaam = (w: Velden, cat: string) => ({ ...velden(w, cat), ...metFactuur })
 
   const bewaar = async () => {
     if (!v.naam.trim()) { toast.error('Geef het materiaal een naam.'); return }
@@ -238,7 +240,9 @@ export function ItemFormulier({ data, item, doe, onSluit }: { data: Data; item: 
       cat = String(rc.id)
     }
     if (!cat) { setBezig(false); toast.error('Kies een categorie.'); return }
-    const r = await doe(item ? 'item.wijzig' : 'item.maak', { ...lichaam(v, cat), ...(item ? { id: item.id } : {}) }, { stil: true })
+    const r = item
+      ? await doe('item.wijzig', { id: item.id, ...enkelGewijzigd(velden(v, cat), velden(begin.current, begin.current.categorie_id)), ...metFactuur }, { stil: true })
+      : await doe('item.maak', lichaam(v, cat), { stil: true })
     if (r && foto) {
       const fd = new FormData(); fd.append('item_id', String(r.id)); fd.append('file', await alsJpeg(foto))
       const f = await fetch('/api/admin/materiaal/foto', { method: 'POST', body: fd })
@@ -395,11 +399,15 @@ type Lezing = { status: 'bezig' } | { status: 'fout'; fout: string } | { status:
 /** Medewerker (ontlener) toevoegen of bewerken. Uit Personeel: naam komt uit Personeel. */
 export function OntlenerFormulier({ ontlener, doe, onSluit }: { ontlener: Ontlener | null; doe: Doe; onSluit: () => void }) {
   const [v, setV] = useState({ voornaam: ontlener?.voornaam ?? '', achternaam: ontlener?.achternaam ?? '', email: ontlener?.email ?? '', telefoon: ontlener?.telefoon ?? '', type: ontlener?.type ?? '' })
+  const begin = useRef({ ...v, type: v.type || null })
   const [bezig, setBezig] = useState(false)
   const uitPersoneel = !!ontlener?.personeel_id
   const bewaar = async () => {
     setBezig(true)
-    const r = await doe(ontlener ? 'ontlener.wijzig' : 'ontlener.maak', { ...v, type: v.type || null, ...(ontlener ? { id: ontlener.id } : {}) }, { stil: true })
+    const velden = { ...v, type: v.type || null }
+    const r = ontlener
+      ? await doe('ontlener.wijzig', { id: ontlener.id, ...enkelGewijzigd(velden, begin.current) }, { stil: true })
+      : await doe('ontlener.maak', velden, { stil: true })
     setBezig(false)
     if (r) { toast.success(ontlener ? 'Medewerker bijgewerkt.' : `${v.voornaam} toegevoegd.`); onSluit() }
   }

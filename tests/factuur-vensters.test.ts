@@ -238,7 +238,8 @@ test('een factuur van 31 december over januari blijft over januari gaan, wat je 
     if (!('invoiceId' in props)) await s.klik('Geen interne kost')
     await s.klik('Volgende')
     await s.klik('Opslaan')
-    return vragen.filter((v) => v.body && !v.url.endsWith('/kosten')).at(-1)!.body
+    // Van een bestaande factuur gaat enkel mee wat veranderde: hier telt wat er daarna bewaard staat.
+    return 'invoiceId' in props ? bewaard.factuur : vragen.filter((v) => v.body && !v.url.endsWith('/kosten')).at(-1)!.body
   }
   bewaard = { ...bewaard, factuur: { ...factuur, invoice_date: '2026-12-31', periode: '2027-01' } }
   assert.deepEqual([(await bewaarde({ invoiceId: 'i1' })).periode, bewaard.factuur.invoice_date], ['2027-01', '2026-12-31'])
@@ -277,5 +278,6 @@ test('verstuurd vlak na middernacht: het venster toont en bewaart de Belgische d
   const s = await editor()
   assert.match(s.tekst(), /verstuurd op 01\/01\/2027/)
   await s.typ('bv. 2026-09 of Q4 2026', '2027-02'); await s.klik('Opslaan')
-  assert.equal(patch().sent_at, '2027-01-01')
+  // De verzenddatum veranderde niet: ze gaat niet mee en blijft dus staan.
+  assert.deepEqual([patch().periode, 'sent_at' in patch()], ['2027-02', false])
 })

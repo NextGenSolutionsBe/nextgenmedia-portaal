@@ -20,6 +20,7 @@ import { laadCatalogus } from '@/lib/bedrijven/server'
 import { STANDAARD_CATALOGUS } from '@/lib/bedrijven/model'
 import { minimumCheck, controleerReden } from '@/lib/financieel/fase7'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { alleRijen } from '@/lib/alle-rijen'
 
 /**
  * Offertes opmaken in de app (serverkant). Een opgemaakte offerte is een
@@ -97,13 +98,15 @@ async function contactMetFoto(admin: Admin, wie: Verantwoordelijke): Promise<{ c
 
 export async function volgendNummer(admin: Admin): Promise<string> {
   const jaar = Number(vandaagBrussel().slice(0, 4))
-  const { data } = await admin.from('offertes').select('offertenummer').ilike('offertenummer', `OF-${jaar}-%`).limit(2000)
-  return volgendOffertenummer(((data ?? []) as { offertenummer: string | null }[]).map((r) => r.offertenummer), jaar)
+  // Alles: de databank geeft er per keer hoogstens 1000, en een mislukte lezing mag niet opnieuw bij 001 beginnen.
+  const rijen = await alleRijen<{ offertenummer: string | null }>((van, tot) => admin.from('offertes').select('offertenummer').ilike('offertenummer', `OF-${jaar}-%`).order('id').range(van, tot))
+  return volgendOffertenummer(rijen.map((r) => r.offertenummer), jaar)
 }
 
 async function nummerVrij(admin: Admin, nummer: string, behalve: string | null): Promise<boolean> {
-  const { data } = await admin.from('offertes').select('id').ilike('offertenummer', nummer.replace(/[%_]/g, '')).limit(5)
-  return !((data ?? []) as { id: string }[]).some((r) => r.id !== behalve)
+  const r = await admin.from('offertes').select('id').ilike('offertenummer', nummer.replace(/[%_]/g, '')).limit(5)
+  stopBijLeesfout(r)
+  return !((r.data ?? []) as { id: string }[]).some((x) => x.id !== behalve)
 }
 
 // ── Klant ───────────────────────────────────────────────────────────────────
@@ -277,6 +280,8 @@ export async function wijzigOpgemaakteOfferte(admin: Admin, id: string, b: Recor
   if (!o) throw new OfferteFout('Offerte niet gevonden.', 404)
   if (o.bron !== 'opgemaakt') throw new OfferteFout('Deze offerte is een pdf; die pas je niet aan in de app.', 409)
   if (o.status !== 'concept') throw new OfferteFout('Een verstuurde offerte verandert niet meer. Maak een kopie en pas die aan.', 409)
+  // Een offerte half van de ene en half van de andere wil niemand: paste een collega ze intussen aan, dan eerst herladen.
+  if (typeof b.versie === 'string' && Date.parse(b.versie) !== Date.parse(o.updated_at ?? '')) throw new OfferteFout('Dit werd intussen aangepast. Herlaad de pagina.', 409)
   const v = await leesInvoer(admin, { ...b, client_id: b.client_id ?? o.client_id, klant_naam: b.klant_naam ?? o.klant_naam, opdracht_id: o.opdracht_id }, id)
   const klant = await klantVoorPdf(admin, v.clientId, v.klantNaam)
   if (!klant) throw new OfferteFout('Die klant bestaat niet.')

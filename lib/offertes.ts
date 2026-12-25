@@ -28,7 +28,7 @@ export type Offerte = {
   ontvanger_email: string | null; ontvanger_naam: string | null; geldig_tot: string | null
   verstuurd_op: string | null; klant_geopend_op: string | null; laatst_geopend_op: string | null; aantal_keer_geopend: number
   geaccepteerd_op: string | null; geaccepteerd_door: string | null; ingetrokken_op: string | null
-  created_at: string; created_by_email: string | null
+  created_at: string; created_by_email: string | null; updated_at?: string | null
   /** 'opgemaakt' = in de app opgemaakt met de invulfiches (lib/offerte-fiche.ts); 'pdf' = sjabloon of eigen pdf. */
   bron?: 'pdf' | 'opgemaakt' | null
   inhoud?: unknown

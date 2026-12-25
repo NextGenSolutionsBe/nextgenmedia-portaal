@@ -5,7 +5,7 @@ import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/s
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { canonicalStatus } from '@/lib/contract-status'
 import type { ContractField } from '@/lib/contract-field'
-import { saneerVelden } from '@/lib/contracten/ons-velden'
+import { saneerVelden, zelfdeVelden } from '@/lib/contracten/ons-velden'
 import { logContractEvent } from '@/lib/contract-audit'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -30,8 +30,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const fields: ContractField[] = saneerVelden(b.detected_fields)
 
     const admin = createAdminSupabaseClient()
-    const contract = rijOfFout(await admin.from('contracts').select('status').eq('id', id).maybeSingle())
+    const contract = rijOfFout(await admin.from('contracts').select('status, detected_fields').eq('id', id).maybeSingle())
     if (canonicalStatus(contract?.status) === 'getekend') return NextResponse.json({ error: 'Dit contract is al getekend. De velden en handtekeningzones kunnen niet meer veranderen.' }, { status: 409 })
+    // Veranderde iemand de velden sinds dit scherm ze toonde (of zocht de AI ze net), dan blijven die staan.
+    if (b.gezien !== undefined && !zelfdeVelden(contract?.detected_fields, b.gezien)) return NextResponse.json({ error: 'Dit werd intussen aangepast. Herlaad de pagina.' }, { status: 409 })
     const { error } = await admin.from('contracts').update({ detected_fields: fields }).eq('id', id)
     if (error) throw new Error(error.message)
     await logContractEvent(admin, id, 'fields_edited', { actor: user.email ?? user.id, meta: { fields: fields.length } })

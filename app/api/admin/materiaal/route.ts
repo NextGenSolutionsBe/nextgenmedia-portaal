@@ -266,20 +266,26 @@ export async function POST(req: NextRequest) {
     const nee = mag('beheren'); if (nee) return nee
 
     if (actie === 'item.maak' || actie === 'item.wijzig') {
-      const naam = tekst(b.naam, 160)
-      const categorie = typeof b.categorie_id === 'string' && UUID.test(b.categorie_id) ? b.categorie_id : null
+      const id = String(b.id ?? '')
+      const oud = actie === 'item.wijzig' ? rijOfFout<Record<string, unknown> | null>(await admin.from('materiaal_items').select('*').eq('id', id).maybeSingle()) : null
+      if (actie === 'item.wijzig' && !oud) return NextResponse.json({ error: 'Materiaal niet gevonden.' }, { status: 404 })
+      // Bij wijzigen komt enkel mee wat in het venster veranderde; de rest blijft zoals het bewaard staat.
+      const w: Record<string, unknown> = { ...oud, ...b }
+      const naam = tekst(w.naam, 160)
+      const categorie = typeof w.categorie_id === 'string' && UUID.test(w.categorie_id) ? w.categorie_id : null
       if (!naam) return NextResponse.json({ error: 'Geef het materiaal een naam.' }, { status: 400 })
       if (!categorie) return NextResponse.json({ error: 'Kies een categorie.' }, { status: 400 })
-      const waarde = leesGetal(b.aankoopwaarde)
-      if (String(b.aankoopwaarde ?? '').trim() && (waarde === null || waarde < 0)) return NextResponse.json({ error: 'De waarde is geen geldig bedrag.' }, { status: 400 })
-      const velden: Record<string, unknown> = {
-        naam, categorie_id: categorie, merk: tekst(b.merk, 120), model: tekst(b.model, 120), serienummer: tekst(b.serienummer, 120),
-        aankoopdatum: typeof b.aankoopdatum === 'string' && ISO.test(b.aankoopdatum) ? b.aankoopdatum : null, aankoopwaarde: waarde === null ? null : Math.round(waarde * 100) / 100, opmerkingen: tekst(b.opmerkingen, 2000),
+      const waarde = leesGetal(w.aankoopwaarde)
+      if (String(w.aankoopwaarde ?? '').trim() && (waarde === null || waarde < 0)) return NextResponse.json({ error: 'De waarde is geen geldig bedrag.' }, { status: 400 })
+      const alles: Record<string, unknown> = {
+        naam, categorie_id: categorie, merk: tekst(w.merk, 120), model: tekst(w.model, 120), serienummer: tekst(w.serienummer, 120),
+        aankoopdatum: typeof w.aankoopdatum === 'string' && ISO.test(w.aankoopdatum) ? w.aankoopdatum : null, aankoopwaarde: waarde === null ? null : Math.round(waarde * 100) / 100, opmerkingen: tekst(w.opmerkingen, 2000),
         // Wat het is, wat erbij zit en de aankoop (ook uit de factuur gelezen).
-        omschrijving: tekst(b.omschrijving, 1000), inhoud: lijstVan(b.inhoud), kenmerken: lijstVan(b.kenmerken),
-        leverancier: tekst(b.leverancier, 160), factuurnummer: tekst(b.factuurnummer, 80),
-        garantie_tot: typeof b.garantie_tot === 'string' && ISO.test(b.garantie_tot) ? b.garantie_tot : null,
+        omschrijving: tekst(w.omschrijving, 1000), inhoud: lijstVan(w.inhoud), kenmerken: lijstVan(w.kenmerken),
+        leverancier: tekst(w.leverancier, 160), factuurnummer: tekst(w.factuurnummer, 80),
+        garantie_tot: typeof w.garantie_tot === 'string' && ISO.test(w.garantie_tot) ? w.garantie_tot : null,
       }
+      const velden = oud ? Object.fromEntries(Object.entries(alles).filter(([k]) => k in b)) : alles
       // De factuur: een net opgeladen bestand (moet echt in de opslag staan) of weghalen. Anders blijft ze zoals ze is.
       const f = b.factuur as { pad?: unknown; naam?: unknown } | null | undefined
       if (f && typeof f.pad === 'string') {
@@ -299,14 +305,11 @@ export async function POST(req: NextRequest) {
         await log(admin, { soort: 'item_toegevoegd', item_id: data.id, door: ik, meta: velden })
         return NextResponse.json({ ok: true, id: data.id })
       }
-      const id = String(b.id ?? '')
-      const { data: oud } = await admin.from('materiaal_items').select('*').eq('id', id).maybeSingle()
-      if (!oud) return NextResponse.json({ error: 'Materiaal niet gevonden.' }, { status: 404 })
       let { error } = await admin.from('materiaal_items').update({ ...velden, updated_at: nu }).eq('id', id)
       if (kolomOntbreekt(error)) ({ error } = await admin.from('materiaal_items').update({ ...zonderNieuw(velden), updated_at: nu }).eq('id', id))
       if (error) throw new Error(error.message)
-      const gewijzigd = Object.fromEntries(Object.entries(velden).filter(([k, v]) => String(oud[k] ?? '') !== String(v ?? '')))
-      if (Object.keys(gewijzigd).length) await log(admin, { soort: 'item_gewijzigd', item_id: id, door: ik, meta: { oud: Object.fromEntries(Object.keys(gewijzigd).map((k) => [k, oud[k]])), nieuw: gewijzigd } })
+      const gewijzigd = Object.fromEntries(Object.entries(velden).filter(([k, v]) => String(oud?.[k] ?? '') !== String(v ?? '')))
+      if (Object.keys(gewijzigd).length) await log(admin, { soort: 'item_gewijzigd', item_id: id, door: ik, meta: { oud: Object.fromEntries(Object.keys(gewijzigd).map((k) => [k, oud?.[k]])), nieuw: gewijzigd } })
       return NextResponse.json({ ok: true, id })
     }
     if (actie === 'item.archiveer' || actie === 'item.herstel') {
@@ -328,11 +331,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, id: data.id })
     }
     if (actie === 'ontlener.maak' || actie === 'ontlener.wijzig') {
-      const voornaam = tekst(b.voornaam, 80), achternaam = tekst(b.achternaam, 80), email = tekst(b.email, 200)
+      const id = String(b.id ?? '')
+      const oud = actie === 'ontlener.wijzig' ? rijOfFout<Record<string, unknown> | null>(await admin.from('materiaal_ontleners').select('*').eq('id', id).maybeSingle()) : null
+      if (actie === 'ontlener.wijzig' && !oud) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
+      const w: Record<string, unknown> = { ...oud, ...b }
+      const voornaam = tekst(w.voornaam, 80), achternaam = tekst(w.achternaam, 80), email = tekst(w.email, 200)
       if (!voornaam || !achternaam) return NextResponse.json({ error: 'Voornaam en achternaam zijn verplicht.' }, { status: 400 })
       if (!email || !EMAIL.test(email)) return NextResponse.json({ error: 'Een geldig e-mailadres is nodig voor de bevestigingsmails.' }, { status: 400 })
-      const type = ONTLENER_TYPES.some((t) => t.key === b.type) ? b.type : null
-      const velden = { voornaam, achternaam, email, telefoon: tekst(b.telefoon, 40), type }
+      const type = ONTLENER_TYPES.some((t) => t.key === w.type) ? w.type : null
+      const velden = { voornaam, achternaam, email, telefoon: tekst(w.telefoon, 40), type }
       if (actie === 'ontlener.maak') {
         const al = rijOfFout<{ voornaam: string; achternaam: string | null } | null>(await admin.from('materiaal_ontleners').select('id, voornaam, achternaam').ilike('email', email).limit(1).maybeSingle())
         if (al) return NextResponse.json({ error: `${al.voornaam} ${al.achternaam ?? ''} staat al in de lijst met dit e-mailadres.`.trim() }, { status: 409 })
@@ -341,14 +348,12 @@ export async function POST(req: NextRequest) {
         await log(admin, { soort: 'ontlener_toegevoegd', ontlener_id: data.id, door: ik, meta: velden })
         return NextResponse.json({ ok: true, id: data.id })
       }
-      const id = String(b.id ?? '')
-      const { data: oud } = await admin.from('materiaal_ontleners').select('*').eq('id', id).maybeSingle()
-      if (!oud) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
-      // Gekoppeld aan Personeel: naam komt uit Personeel (één bron); e-mail, telefoon en type mogen hier.
-      const patch = oud.personeel_id ? { email, telefoon: velden.telefoon, type } : velden
+      // Gekoppeld aan Personeel: naam komt uit Personeel (één bron); e-mail, telefoon en type mogen hier. Enkel wat meekomt, verandert.
+      const patch = Object.fromEntries(Object.entries(oud?.personeel_id ? { email, telefoon: velden.telefoon, type } : velden).filter(([k]) => k in b))
+      if (!Object.keys(patch).length) return NextResponse.json({ ok: true, id })
       const { error } = await admin.from('materiaal_ontleners').update({ ...patch, updated_at: nu }).eq('id', id)
       if (error) throw new Error(error.message)
-      await log(admin, { soort: 'ontlener_gewijzigd', ontlener_id: id, door: ik, meta: { oud: Object.fromEntries(Object.keys(patch).map((k) => [k, oud[k]])), nieuw: patch } })
+      await log(admin, { soort: 'ontlener_gewijzigd', ontlener_id: id, door: ik, meta: { oud: Object.fromEntries(Object.keys(patch).map((k) => [k, oud?.[k]])), nieuw: patch } })
       return NextResponse.json({ ok: true, id })
     }
     if (actie === 'ontlener.archiveer' || actie === 'ontlener.herstel') {

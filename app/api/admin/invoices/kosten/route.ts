@@ -150,7 +150,7 @@ export async function POST(req: NextRequest) {
         const bestaand = voor.lijnen.find((l) => l.id === lineId)
         if (!lineId || !bestaand) return NextResponse.json({ error: 'Lijn niet gevonden bij deze factuur.' }, { status: 404 })
         oud = bestaand; nieuw = velden
-        // Het venster stuurt altijd elk veld mee: enkel wat echt anders is, telt als zelf aangepast.
+        // Een venster van vroeger stuurt elk veld mee: enkel wat echt anders is, telt als zelf aangepast.
         const anders = Object.keys(velden).filter((k) => velden[k] !== bestaand[k as keyof typeof bestaand])
         // De prijs leegmaken liet een regel van € 0 op de factuur staan.
         if (anders.includes('prijs_excl') && !velden.prijs_excl) return NextResponse.json({ error: 'Een lijn zonder verkoopprijs noteer je als kost. Geef een prijs of verwijder de lijn.' }, { status: 400 })

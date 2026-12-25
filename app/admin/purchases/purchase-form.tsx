@@ -42,11 +42,12 @@ export function PurchaseForm({ purchase, onClose, regels }: { purchase?: Bewerkb
   const [error, setError] = useState<string | null>(null)
   const today = dagBrussel(new Date())
   const leeg = { title: '', description: '', amount_excl: '', vat_pct: '21', supplier: '', category: 'Hardware', entry_date: today, bestel_link: '' }
-  const start = purchase ? {
+  /** Zoals het venster openging: ook als de pagina intussen ververst, telt enkel wat je zelf veranderde. */
+  const [start] = useState(() => purchase ? {
     title: purchase.title ?? '', description: purchase.description ?? '', amount_excl: String(Number(purchase.amount_excl)), vat_pct: String(Number(purchase.vat_pct)),
     supplier: purchase.supplier ?? '', category: purchase.category ?? 'Hardware', entry_date: (purchase.entry_date ?? today).slice(0, 10),
     bestel_link: purchase.bestel_link ?? '',
-  } : leeg
+  } : leeg)
   const [form, setForm] = useState(start)
   const [file, setFile] = useState<File | null>(null)
   const [overzicht, setOverzicht] = useState(false)
@@ -102,7 +103,9 @@ export function PurchaseForm({ purchase, onClose, regels }: { purchase?: Bewerkb
     if (!purchase) return
     setLoading(true); setError(null)
     try {
-      const res = await fetch(`/api/admin/purchases/${purchase.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, opmerking }) })
+      // Enkel wat je zelf veranderde (en een categorie die er nog niet stond); de rest laat de server zoals het bewaard staat.
+      const velden = [...wijzigingen.map((w) => w.veld), ...(purchase.category ? [] : ['category' as const])]
+      const res = await fetch(`/api/admin/purchases/${purchase.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...Object.fromEntries(velden.map((k) => [k, form[k]])), opmerking }) })
       const j = await readJson(res)
       toast.success('De aanvraag werd succesvol aangepast.')
       if (j.goedkeuringenVervallen) toast.info('De eerder gegeven goedkeuringen zijn vervallen; de aanvraag wacht opnieuw op goedkeuring.')

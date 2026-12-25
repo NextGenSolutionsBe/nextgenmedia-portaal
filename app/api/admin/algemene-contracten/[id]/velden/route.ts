@@ -23,7 +23,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 /**
  * POST { zoeken: true } — de AI zoekt de velden in de pdf en zet ze op de lijnen (enkel een voorstel om na te kijken).
  * Met `vanzelf: true` erbij (het scherm begon zelf te zoeken) blijft wat een collega intussen bewaarde.
- * POST { velden: [...] } — de velden zoals je ze verplaatste, toevoegde of weghaalde.
+ * POST { velden: [...], gezien: [...] }: de velden zoals je ze verplaatste, toevoegde of weghaalde (gezien = zoals het scherm ze toonde).
  * Wat al op de pdf staat, blijft altijd exact zoals het was.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -41,7 +41,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       await logEvent(admin, id, 'velden_gezocht', user.email ?? null, { aantal: r.velden.length })
       return NextResponse.json({ ok: true, ...r })
     }
-    if (Array.isArray(b.velden)) return NextResponse.json({ ok: true, velden: await bewaarVelden(admin, id, c.paginas ?? 1, b.velden) })
+    if (Array.isArray(b.velden)) return NextResponse.json({ ok: true, velden: await bewaarVelden(admin, id, c.paginas ?? 1, b.velden, b.gezien) })
     return NextResponse.json({ error: 'Niets te doen.' }, { status: 400 })
   } catch (e) { return fout(e) }
 }

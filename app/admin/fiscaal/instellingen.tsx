@@ -1,9 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
 import { leesHerinneringen, maandNaam, serieNaam, type Instellingen } from '@/lib/fiscaal/model'
+import { opBewaard } from '@/lib/op-bewaard'
 import { api, type Data } from './gedeeld'
 
 /**
@@ -13,6 +14,14 @@ import { api, type Data } from './gedeeld'
 export function InstellingenScherm({ data, onBewaard }: { data: Data; onBewaard: () => void }) {
   const [inst, setInst] = useState<Instellingen>(data.instellingen)
   const [herinneringen, setHerinneringen] = useState(data.instellingen.herinneringen.join(', '))
+  /** Wat er bewaard stond toen dit scherm het toonde. Komen er verse gegevens, dan blijft enkel staan wat je zelf al veranderde. */
+  const [begin, setBegin] = useState<Instellingen>(data.instellingen)
+  useEffect(() => {
+    const vers = data.instellingen
+    setInst((x) => opBewaard(vers, begin, x))
+    setHerinneringen((h) => (h === begin.herinneringen.join(', ') ? vers.herinneringen.join(', ') : h))
+    setBegin(vers)
+  }, [data.instellingen]) // eslint-disable-line react-hooks/exhaustive-deps
   const [bezig, setBezig] = useState(false)
   const ez = (k: keyof Instellingen['eenmanszaak'], v: unknown) => setInst((x) => ({ ...x, eenmanszaak: { ...x.eenmanszaak, [k]: v } }))
   const bv = (k: keyof Instellingen['bv'], v: unknown) => setInst((x) => ({ ...x, bv: { ...x.bv, [k]: v } }))
@@ -20,7 +29,8 @@ export function InstellingenScherm({ data, onBewaard }: { data: Data; onBewaard:
     const h = leesHerinneringen(herinneringen.split(/[,;\s]+/).filter(Boolean))
     if (!h) { toast.error('Ongeldige herinneringen. Schrijf het zoals 30, 14, 7, 3, 1, 0.'); return }
     setBezig(true)
-    try { await api({ actie: 'instellingen', instellingen: { ...inst, herinneringen: h } }); toast.success('Bewaard. De toekomstige taken zijn bijgewerkt.'); onBewaard() }
+    const nieuw = { ...inst, herinneringen: h }
+    try { await api({ actie: 'instellingen', instellingen: nieuw, gezien: begin }); setBegin(nieuw); toast.success('Bewaard. De toekomstige taken zijn bijgewerkt.'); onBewaard() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
   const veld = 'block text-[11px] font-semibold text-gray-500 mb-1'

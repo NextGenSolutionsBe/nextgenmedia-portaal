@@ -1,7 +1,7 @@
 import 'server-only'
 import { factuurBestaat } from '@/lib/invoices'
 import { rijenBijIds } from '@/lib/alle-rijen'
-import { contractStaatVoor } from '@/lib/ngs/facturatie'
+import { contractStaatVoor, type ContractBijDeal } from '@/lib/ngs/facturatie'
 import type { BrandingBijContract, BrandingRij } from '@/lib/branding/server'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -37,7 +37,7 @@ export async function eigenFacturatie(admin: Admin, contractIds: string[]): Prom
  */
 export async function dealFacturenVan(admin: Admin, contractIds: string[]): Promise<Map<string, BrandingBijContract>> {
   const [contracten, kaarten, gekozen] = await Promise.all([
-    rijenBijIds<{ id: string; ngs_deal_id: string | null; ngs_soort: string | null }>(contractIds, (blok, van, tot) => admin.from('contracts').select('id, ngs_deal_id, ngs_soort').in('id', blok).order('id').range(van, tot)),
+    rijenBijIds<ContractBijDeal & { id: string }>(contractIds, (blok, van, tot) => admin.from('contracts').select('id, ngs_deal_id, ngs_soort, bedrijf').in('id', blok).order('id').range(van, tot)),
     rijenBijIds<{ contract_id: string; ngs_deal_id: string | null }>(contractIds, (blok, van, tot) => admin.from('opdrachten').select('contract_id, ngs_deal_id').in('contract_id', blok).order('id').range(van, tot)),
     rijenBijIds<{ id: string; audit_contract_id: string }>(contractIds, (blok, van, tot) => admin.from('ngs_deals').select('id, audit_contract_id').in('audit_contract_id', blok).order('id').range(van, tot)),
   ])
@@ -48,9 +48,11 @@ export async function dealFacturenVan(admin: Admin, contractIds: string[]): Prom
     ...deals.map((id) => ({ deal: id, soort: 'audit' as const, sleutel: `ngs-audit:${id}`, verrekend: 0 })),
     ...workflows.map((w) => ({ deal: w.deal_id, soort: 'implementatie' as const, sleutel: `ngs-workflow:${w.id}`, verrekend: Number(w.verrekend_bedrag ?? 0) })),
   ]
-  const facturen = (await rijenBijIds<BrandingRij & { voorstel_sleutel: string }>(werk.map((w) => w.sleutel), (blok, van, tot) => admin.from('invoices').select('id, description, amount_excl, status, gebundeld_in, voorstel_sleutel').in('voorstel_sleutel', blok).order('id').range(van, tot), 100)).filter(factuurBestaat)
+  const facturen = (await rijenBijIds<BrandingRij & { contract_bedrag_excl: number | string | null; voorstel_sleutel: string }>(werk.map((w) => w.sleutel), (blok, van, tot) => admin.from('invoices').select('id, description, amount_excl, contract_bedrag_excl, status, gebundeld_in, voorstel_sleutel').in('voorstel_sleutel', blok).order('id').range(van, tot), 100)).filter(factuurBestaat)
+    // Kilometers en andere extra kosten horen niet bij de waarde van een contract.
+    .map((f) => ({ ...f, amount_excl: f.contract_bedrag_excl ?? f.amount_excl }))
   return new Map(contracten.map((c) => {
-    const klaar = werk.filter((w) => dealsVan(c).includes(w.deal) && contractStaatVoor(c.ngs_soort, w.soort)).flatMap((w) => facturen.filter((f) => f.voorstel_sleutel === w.sleutel).map((f) => ({ f, verrekend: w.verrekend })))
+    const klaar = werk.filter((w) => dealsVan(c).includes(w.deal) && contractStaatVoor(c, w.soort)).flatMap((w) => facturen.filter((f) => f.voorstel_sleutel === w.sleutel).map((f) => ({ f, verrekend: w.verrekend })))
     // Zonder contractwaarde weten we enkel van een contract voor de audit dat de auditfactuur volstaat.
     return [c.id, { facturen: klaar.map((x) => x.f), verrekend: klaar.reduce((n, x) => n + x.verrekend, 0), aanvaard: c.ngs_soort === 'audit' ? 0 : null }]
   }))
