@@ -16,7 +16,7 @@ const STREEP = { backgroundImage: 'repeating-linear-gradient(-45deg, currentColo
 
 const STAND: Record<MaandStand, { tekst: (n: number) => string; Icoon: typeof Check; klasse: string }> = {
   doel: { tekst: (n) => `${n} ${n === 1 ? 'maand haalt' : 'maanden halen'} het doel`, Icoon: Check, klasse: 'bg-green-100 text-green-800' },
-  gedekt: { tekst: (n) => `${n} ${n === 1 ? 'maand dekt' : 'maanden dekken'} de kosten`, Icoon: Minus, klasse: 'bg-gray-100 text-gray-700' },
+  gedekt: { tekst: (n) => `${n} ${n === 1 ? 'maand dekt' : 'maanden dekken'} de kosten, nog onder het doel`, Icoon: Minus, klasse: 'bg-gray-100 text-gray-700' },
   tekort: { tekst: (n) => `${n} ${n === 1 ? 'maand komt' : 'maanden komen'} tekort`, Icoon: TriangleAlert, klasse: 'bg-red-50 text-red-700' },
 }
 
@@ -50,7 +50,7 @@ export function DoelGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesM
     `${maandLabel(m.maand)}: ${e0(s.binnen)} binnen, ${e0(s.kosten)} kosten, ${s.over < 0 ? `${e0(-s.over)} tekort` : `${e0(s.over)} winst`}`
 
   return (
-    <div>
+    <div className="[container-type:inline-size]">
       <div className="flex flex-wrap gap-1.5 mb-4">
         {(['doel', 'gedekt', 'tekort'] as MaandStand[]).filter((k) => standen[k] > 0).map((k) => {
           const { tekst, Icoon, klasse } = STAND[k]
@@ -58,8 +58,8 @@ export function DoelGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesM
         })}
       </div>
 
-      {/* Computer en tablet: een kolom per maand. */}
-      <div className="hidden sm:block" onMouseLeave={() => setActief(null)}>
+      {/* Genoeg plaats: een kolom per maand. */}
+      <div className="hidden [@container(min-width:760px)]:block" onMouseLeave={() => setActief(null)}>
         <div className="flex">
           <div className="relative w-16 shrink-0 h-64" aria-hidden>
             {lijnen.map((v) => <span key={v} className="absolute right-2.5 translate-y-1/2 whitespace-nowrap font-mono text-[10px] text-gray-400 tabular-nums" style={{ bottom: `${y(v)}%` }}>{eKort(v)}</span>)}
@@ -92,8 +92,8 @@ export function DoelGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesM
         </div>
       </div>
 
-      {/* Gsm: een rij per maand, dezelfde vakken maar liggend. */}
-      <ul className="sm:hidden space-y-1">
+      {/* Smal (gsm, tablet): een rij per maand, dezelfde vakken maar liggend. */}
+      <ul className="[@container(min-width:760px)]:hidden space-y-1">
         {rijen.map(({ m, s }) => (
           <li key={m.maand}>
             <button type="button" onClick={() => kiesMaand(m.maand)} aria-label={beschrijving({ m, s })} className="w-full text-left rounded-lg px-1 py-1.5 active:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900">
@@ -113,7 +113,7 @@ export function DoelGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesM
         ))}
       </ul>
 
-      <div className="mt-4 sm:pl-16">
+      <div className="mt-4 [@container(min-width:760px)]:pl-16">
         <Legende items={[
           { label: 'Dekt de kosten', klasse: 'bg-gray-900' }, { label: 'Winst', klasse: 'bg-green-600' }, { label: 'Nog te factureren', klasse: 'bg-gradient-to-r from-gray-400 from-50% to-green-300 to-50%' },
           { label: 'Tekort', klasse: 'bg-red-400' }, ...(plan.doel.perMaand > 0 ? [{ label: `Doel: kosten + ${e0(plan.doel.perMaand)}`, klasse: 'border-gray-400', streep: true }] : []),
