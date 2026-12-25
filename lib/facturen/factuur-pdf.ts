@@ -16,6 +16,7 @@ import {
   FACTUUR_AFZENDER, MERK_INFO, datumBe, euroBe, getalBe, onderaanTeksten, regelBedrag, type FactuurDocument,
 } from '@/lib/facturen/factuur-document'
 import { VOORWAARDEN_URL } from '@/lib/facturen/voorwaarden'
+import { passendeTekens } from '@/lib/pdf-knip'
 
 const A4 = { w: 595.28, h: 841.89 }
 const KOLOM = 132
@@ -72,8 +73,7 @@ function wikkel(font: PDFFont, tekst: string, grootte: number, breedte: number):
       if (huidig) regels.push(huidig)
       let rest = woord
       while (font.widthOfTextAtSize(rest, grootte) > breedte && rest.length > 1) {
-        let n = rest.length
-        while (n > 1 && font.widthOfTextAtSize(rest.slice(0, n), grootte) > breedte) n--
+        const n = passendeTekens(rest, (s) => font.widthOfTextAtSize(s, grootte) <= breedte)
         regels.push(rest.slice(0, n)); rest = rest.slice(n)
       }
       huidig = rest
