@@ -177,7 +177,7 @@ export async function workflowActie(admin: Admin, b: Record<string, unknown>, do
         const f = await maakWorkflowFactuur(admin, w.id, door)
         if (f) return { ok: true, factuur: f }
       } catch (e) {
-        return { ok: true, waarschuwing: `De factuur kon niet klaargezet worden (${e instanceof Error ? e.message : 'onbekende fout'}). Maak ze met de hand bij Facturen.` }
+        return { ok: true, waarschuwing: `De factuur kon niet klaargezet worden (${e instanceof Error ? e.message : 'onbekende fout'}). De app probeert het opnieuw bij de volgende stap van deze workflow.` }
       }
     }
     return { ok: true }

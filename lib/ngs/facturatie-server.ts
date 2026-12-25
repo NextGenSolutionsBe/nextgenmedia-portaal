@@ -4,7 +4,8 @@ import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { factuurBestaat, inclFromExcl } from '@/lib/invoices'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
-import { verrekening, vervaldag, auditRegels, workflowRegels, opFactuur, totaalVan, type FactuurRegel } from './facturatie'
+import { berekenRegel } from '@/lib/facturen/regels'
+import { verrekening, vervaldag, auditOpFactuur, auditRegels, workflowRegels, opFactuur, totaalVan, type FactuurRegel } from './facturatie'
 
 /**
  * Facturen van NextGenSolutions (nieuwe werking fase 5). Ze komen bij Te
@@ -98,23 +99,23 @@ export async function maakWorkflowFactuur(admin: Admin, workflowId: string, door
   if (!clientId) return null
 
   // Verrekening: enkel als de audit gefactureerd is (niet geannuleerd) en nog geen andere workflow ze verrekende.
-  // Op haar factuur kan meer staan (kilometers, een andere factuur erbij): nooit meer dan de prijs van de audit.
   let auditBedrag = 0
   if (deal?.audit_factuur_id) {
     type Factuur = { amount_excl: number | null; status: string; cancelled_at: string | null; gebundeld_in: string | null }
     const lees = (id: string) => admin.from('invoices').select('amount_excl, status, cancelled_at, gebundeld_in').eq('id', id).maybeSingle()
-    const [af, al] = await Promise.all([
+    const [af, al, lijnen] = await Promise.all([
       lees(deal.audit_factuur_id),
       admin.from('ngs_workflows').select('id').eq('deal_id', deal.id).gt('verrekend_bedrag', 0).neq('id', w.id).limit(1),
+      admin.from('invoice_lines').select('artikel, aantal, prijs_excl, korting_pct, korting_eur').eq('invoice_id', deal.audit_factuur_id),
     ])
     const a = af.data as Factuur | null
     // Samengevoegd met een andere factuur: dan telt of die nog bestaat.
     const h = a?.gebundeld_in ? await lees(a.gebundeld_in) : af
-    const fout = af.error ?? al.error ?? h.error
+    const fout = af.error ?? al.error ?? h.error ?? lijnen.error
     if (fout) throw new Error(fout.message)
     if (a && h.data && factuurBestaat(h.data as Factuur) && !(al.data ?? []).length) {
-      const bedrag = Number(a.amount_excl ?? 0)
-      auditBedrag = Number(deal.audit_prijs) > 0 ? Math.min(bedrag, Number(deal.audit_prijs)) : bedrag
+      const regels = ((lijnen.data ?? []) as Record<string, unknown>[]).map((r) => ({ artikel: r.artikel as string | null, excl: berekenRegel({ aantal: Number(r.aantal ?? 1), prijs_excl: Number(r.prijs_excl ?? 0), btw_pct: 0, korting_pct: Number(r.korting_pct ?? 0), korting_eur: Number(r.korting_eur ?? 0) }).excl }))
+      auditBedrag = auditOpFactuur(Number(a.amount_excl ?? 0), regels, deal.audit_prijs)
     }
   }
   const v = verrekening(auditBedrag, Number(w.prijs))

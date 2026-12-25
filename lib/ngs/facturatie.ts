@@ -16,6 +16,15 @@ export function verrekening(audit: number | null | undefined, workflow: number):
   return { verrekend, teFactureren: rond(w - verrekend) }
 }
 
+/**
+ * Wat de audit kost op haar eigen factuur: de regel Audit zelf, ook als de prijs op de deal intussen anders is. Staat die regel
+ * er niet meer (hernoemd), dan het bedrag van de factuur, hoogstens de prijs van de audit: er kan meer op staan (kilometers …).
+ */
+export function auditOpFactuur(factuur: number, regels: { artikel: string | null; excl: number }[], auditPrijs: number | null | undefined): number {
+  const regel = rond(regels.filter((r) => r.artikel?.trim() === AUDIT_ARTIKEL).reduce((s, r) => s + r.excl, 0))
+  return Math.min(factuur, regel > 0 ? regel : Number(auditPrijs) > 0 ? Number(auditPrijs) : factuur)
+}
+
 /** De vervaldatum: factuurdatum + betaaltermijn. */
 export function vervaldag(datum: string, termijn: number): string {
   const d = new Date(`${datum.slice(0, 10)}T12:00:00Z`)
@@ -30,11 +39,12 @@ export function betaaltermijn(vanBedrijf: number | null | undefined, standaard: 
 }
 
 export type FactuurRegel = { artikel: string; omschrijving: string; prijs: number }
+const AUDIT_ARTIKEL = 'Audit'
 
 /** De auditfactuur: één regel, het aantal processen in de omschrijving. */
 export function auditRegels(processen: number | null, prijs: number): FactuurRegel[] {
   const n = processen ?? 0
-  return [{ artikel: 'Audit', omschrijving: n ? `Audit van ${n} ${n === 1 ? 'proces' : 'processen'}, met rapport en presentatie.` : 'Audit met rapport en presentatie.', prijs: rond(prijs) }]
+  return [{ artikel: AUDIT_ARTIKEL, omschrijving: n ? `Audit van ${n} ${n === 1 ? 'proces' : 'processen'}, met rapport en presentatie.` : 'Audit met rapport en presentatie.', prijs: rond(prijs) }]
 }
 
 /** De factuur van een workflow, met de verrekening van de audit als tweede regel (een negatief bedrag). */

@@ -23,6 +23,9 @@ export async function aankoopRegels(admin: Admin, aanvrager: { userId: string | 
     aanvrager.userId ? admin.from('user_roles').select('role').eq('user_id', aanvrager.userId).eq('role', 'admin').maybeSingle() : Promise.resolve({ data: null }),
     aanvrager.userId ? admin.from('personeel').select('een_op_een_door, verlof_goedkeurder').eq('auth_user_id', aanvrager.userId).maybeSingle() : Promise.resolve({ data: null }),
   ])
+  // Zonder de rol of het dossier zou de aankoop bij de verkeerde persoon terechtkomen.
+  const leesfout = (rol as { error?: { message: string } | null }).error ?? (dossier as { error?: { message: string } | null }).error
+  if (leesfout) throw new Error(leesfout.message)
   const isZaakvoerder = FOUNDER_EMAILS.some((e) => e.toLowerCase() === email) || !!(rol as { data: unknown }).data
   // Vroeg een zaakvoerder iets aan met een ander adres dan nu, dan telt zijn huidige: hij keurt nooit zichzelf goed.
   if (isZaakvoerder && aanvrager.userId && !FOUNDER_EMAILS.some((e) => e.toLowerCase() === email)) {

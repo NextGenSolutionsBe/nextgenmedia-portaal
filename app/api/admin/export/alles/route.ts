@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
     const [core, vesting, stats, payouts, statistieken] = await Promise.all([
       loadCore(year),
       // Vesting: dezelfde data en berekening als het scherm (inkomsten en kosten via registraties).
-      laadVestingData(admin),
+      laadVestingData(admin, { streng: true }),
       statsFor(monthPeriod(nu)).catch(() => []),
       payoutsFor(nu).catch(() => []),
       laadStatistieken({ periode: { van: new Date(year, 0, 1), tot: new Date(year, 11, 31, 23, 59, 59) } }).catch(() => null),

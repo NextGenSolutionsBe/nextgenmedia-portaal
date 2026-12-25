@@ -87,7 +87,7 @@ function naarKandidaat(r: Record<string, unknown>): KandidaatContract {
   }
 }
 
-/** `streng`: een fout zodra iets waarvoor getekend wordt niet gelezen kon worden (de taken in de agenda). Zonder: het scherm toont wat wel lukte. */
+/** `streng`: een fout zodra iets waarvoor getekend wordt niet gelezen kon worden (tekenen, certificaat, verwijderen, export en de taken in de agenda). Zonder: het scherm toont wat wel lukte. */
 export async function laadVestingData(admin: Admin = createAdminSupabaseClient(), { streng = false }: { streng?: boolean } = {}): Promise<VestingData> {
   const [inst, contracten, registratieRijen, oud, moduleContracten, klanten, contractTermijnen, kostLijnen, handtekeningen, instellingen, certificaatRijen, wamRes, wamTermijnRes] = await Promise.all([
     admin.from('vesting_instellingen').select('*').eq('id', 1).maybeSingle(),
@@ -105,7 +105,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
     admin.from('vesting_wam').select('*').order('nr'),
     admin.from('vesting_wam_termijnen').select('*').order('factuurdatum').order('volgnr'),
   ])
-  if (streng) stopBijLeesfout(inst, contracten, registratieRijen, moduleContracten, kostLijnen, wamRes, wamTermijnRes)
+  if (streng) stopBijLeesfout(inst, contracten, registratieRijen, moduleContracten, kostLijnen, instellingen, wamRes, wamTermijnRes)
   const setting = (k: string) => ((instellingen.data ?? []) as { key: string; value: unknown }[]).find((r) => r.key === k)?.value
   const ids = (setting(NIET_MEETELLEN_SLEUTEL) as { ids?: unknown } | undefined)?.ids
   const nietMeetellen = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
