@@ -2,7 +2,9 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff, insertResilient } from '@/lib/supabase/server'
 import { commissionForSale } from '@/lib/utils'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { revalidatePath } from 'next/cache'
+import { randomUUID } from 'crypto'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -105,11 +107,19 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const direction = deal.direction === 'partner_pays_us' ? 'partner_pays_us' : 'we_pay_partner'
       const wePay = direction === 'we_pay_partner'
 
+      // Een commissie zonder haar verkoop kan niemand nog weghalen: komt de verkoop er niet, dan gaat ook de post eraf.
+      // Haar id kiezen we zelf, dan kan dat ook als we op de post geen antwoord kregen.
+      const ledgerId = randomUUID()
+      const postWeg = () => admin.from('partner_ledger_entries').delete().eq('id', ledgerId).eq('status', 'pending')
+      const geenAntwoord = (e: { message: string; code?: string }) => !e.code
+      const half = () => NextResponse.json({ error: 'De verkoop is misschien maar half bewaard. Vernieuw de pagina en kijk na voor je ze opnieuw toevoegt.' }, { status: 500 })
+
       // 1) Create the ledger entry for the commission, in the correct direction
-      const { data: ledger, error: ledgerErr } = await insertResilient(
+      const { error: ledgerErr } = await insertResilient(
         admin,
         'partner_ledger_entries',
         {
+          id: ledgerId,
           freelancer_id: freelancerId,
           kind: 'commission_owed',
           direction,
@@ -123,10 +133,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         },
         { select: '*', required: ['freelancer_id', 'amount'] },
       )
-      if (ledgerErr) throw new Error(ledgerErr.message)
+      if (ledgerErr) {
+        if (geenAntwoord(ledgerErr) && (await postWeg()).error) return half()
+        throw new Error(ledgerErr.message)
+      }
 
-      // 2) Record the sale (best effort — table may not be migrated yet)
-      await insertResilient(
+      // 2) De verkoop zelf (bestaat de tabel nog niet, dan telt enkel de post)
+      const { error: saleErr } = await insertResilient(
         admin,
         'partner_commission_sales',
         {
@@ -139,10 +152,18 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           commission_year: year,
           commission_pct: pct,
           commission_amount: amount,
-          ledger_id: ledger?.id ?? null,
+          ledger_id: ledgerId,
         },
         { required: ['deal_id', 'freelancer_id', 'sale_amount'] },
       )
+      if (saleErr && !/does not exist|could not find/i.test(saleErr.message)) {
+        // Kwam er geen antwoord, dan zegt de databank zelf of de verkoop er staat.
+        const er = geenAntwoord(saleErr) ? await admin.from('partner_commission_sales').select('id').eq('ledger_id', ledgerId).maybeSingle() : null
+        if (!er?.data) {
+          if (er?.error || (await postWeg()).error) return half()
+          throw new Error(saleErr.message)
+        }
+      }
 
       try { revalidatePath(`/admin/partners/${freelancerId}`) } catch { }
       return NextResponse.json({ ok: true, year, pct, amount })
@@ -175,8 +196,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       // Ledgerpost moet nog open staan.
       let ledgerRow: { id: string; status: string } | null = null
       if (sale.ledger_id) {
-        const { data: l } = await admin.from('partner_ledger_entries')
-          .select('id, status').eq('id', sale.ledger_id).eq('freelancer_id', freelancerId).maybeSingle()
+        const l = rijOfFout(await admin.from('partner_ledger_entries')
+          .select('id, status').eq('id', sale.ledger_id).eq('freelancer_id', freelancerId).maybeSingle())
         ledgerRow = (l ?? null) as { id: string; status: string } | null
         if (ledgerRow && ledgerRow.status !== 'pending') {
           return NextResponse.json({
@@ -251,17 +272,16 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 
     // Delete a single sale (and its ledger entry if still pending)
     if (saleId) {
-      const { data: sale } = await admin
+      const sale = rijOfFout(await admin
         .from('partner_commission_sales')
         .select('*')
         .eq('id', saleId)
         .eq('freelancer_id', freelancerId)
-        .maybeSingle()
+        .maybeSingle())
       if (sale?.ledger_id) {
         // Only remove the ledger entry if it hasn't been settled yet.
-        try {
-          await admin.from('partner_ledger_entries').delete().eq('id', sale.ledger_id).eq('status', 'pending')
-        } catch { }
+        // Lukt dat niet, dan blijft ook de verkoop staan.
+        stopBijLeesfout(await admin.from('partner_ledger_entries').delete().eq('id', sale.ledger_id).eq('status', 'pending'))
       }
       const { error } = await admin.from('partner_commission_sales').delete().eq('id', saleId).eq('freelancer_id', freelancerId)
       if (error) throw new Error(error.message)
@@ -278,9 +298,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (!deal) return NextResponse.json({ error: 'Doorverwijzing niet gevonden' }, { status: 404 })
 
     // Delete the referral. Its sales cascade; also clean up pending ledger entries.
-    try {
-      await admin.from('partner_ledger_entries').delete().eq('commission_deal_id', dealId).eq('freelancer_id', freelancerId).eq('status', 'pending')
-    } catch { }
+    // Lukt dat laatste niet, dan blijft ook de doorverwijzing staan.
+    stopBijLeesfout(await admin.from('partner_ledger_entries').delete().eq('commission_deal_id', dealId).eq('freelancer_id', freelancerId).eq('status', 'pending'))
     const { error } = await admin
       .from('partner_commission_deals')
       .delete()

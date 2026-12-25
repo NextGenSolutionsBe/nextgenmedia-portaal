@@ -19,7 +19,8 @@ const M = Module as any
 const vorige = M._load
 M._load = function (req: string, parent: unknown, isMain: boolean) {
   const m = vorige.call(this, req, parent, isMain)
-  return /instellingen\/laden(\.ts)?$/.test(req) ? { ...m, leesInstellingen: async () => ({ ...(await m.leesInstellingen()), werking: STANDAARD_WERKING }) } : m
+  const lees = async () => ({ ...(await m.leesInstellingen()), werking: STANDAARD_WERKING })
+  return /instellingen\/laden(\.ts)?$/.test(req) ? { ...m, leesInstellingen: lees, leesInstellingenStrikt: lees } : m
 }
 const { syncAkkoordTaken } = require('../lib/agenda/akkoord-taken-server') as typeof import('../lib/agenda/akkoord-taken-server')
 const { syncFactuurTaken } = require('../lib/facturatie/factuur-taken-server') as typeof import('../lib/facturatie/factuur-taken-server')

@@ -26,7 +26,8 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
 
     const versieParam = req.nextUrl.searchParams.get('version')
     const versie = versieParam && /^\d+$/.test(versieParam) ? Number(versieParam) : null
-    let cert = await vindCertificaat(admin, params.id, versie)
+    // Altijd van deze versie van de aanvraag: een document van een vorige versie is niet het huidige, ook niet als het nog op actueel staat.
+    let cert = await vindCertificaat(admin, params.id, versie ?? p.version)
     if (!cert && !versie && BEVESTIGD.includes(String(p.status)) && !p.deleted_at) cert = await bevestigAankoop(admin, params.id, actor.email)
     if (!cert) return NextResponse.json({ error: 'Er is geen bewijsdocument voor deze aanvraag (nog niet bevestigd).' }, { status: 404 })
 

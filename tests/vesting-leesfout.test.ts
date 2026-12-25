@@ -19,7 +19,7 @@ M._load = function (req: string, parent: unknown, isMain: boolean) {
   if (req === '@/lib/audit') return { logAudit: async () => {}, requestMeta: () => ({}) }
   if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: () => db, requireAdmin: async () => ({ id: 'u-marco', email: mail('marco') }) }
   if (req === '@/lib/agenda/akkoord-taken-server') return { metAkkoordTaken: (_s: any, h: any) => h }
-  if (req === '@/lib/instellingen/laden') return { leesInstellingen: async () => ({ werking: STANDAARD_WERKING }) }
+  if (req === '@/lib/instellingen/laden') return { leesInstellingen: async () => ({ werking: STANDAARD_WERKING }), leesInstellingenStrikt: async () => ({ werking: STANDAARD_WERKING }) }
   const uit = origineel.call(this, req, parent, isMain) as any
   return req === 'react' && !uit.cache ? { ...uit, cache: (f: unknown) => f } : uit
 }

@@ -7,6 +7,7 @@ import { founderName } from '@/lib/founders'
 import { tekstWinAnsi } from '@/lib/pdf-tekst'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { BEVESTIGD } from './status'
 
 /**
@@ -49,11 +50,13 @@ export async function volgendNummer(admin: Admin, soort: 'aanvraag' | 'bewijs', 
 
 /** Zorgt dat een aanvraag een aanvraagnummer heeft (oude rijen, of net aangemaakt). */
 export async function zorgReferentie(admin: Admin, purchaseId: string): Promise<string> {
-  const { data: p } = await admin.from('purchases').select('reference, created_at').eq('id', purchaseId).maybeSingle()
+  const p = rijOfFout<{ reference: string | null; created_at: string } | null>(await admin.from('purchases').select('reference, created_at').eq('id', purchaseId).maybeSingle())
   if (p?.reference) return String(p.reference)
   const jaar = new Date(p?.created_at ?? Date.now()).getFullYear()
   const ref = await volgendNummer(admin, 'aanvraag', jaar)
-  await admin.from('purchases').update({ reference: ref }).eq('id', purchaseId)
+  // Op het document komt nooit een nummer dat niet bij de aanvraag staat.
+  const { error } = await admin.from('purchases').update({ reference: ref }).eq('id', purchaseId)
+  if (error) throw new Error(error.message)
   return ref
 }
 
@@ -193,8 +196,8 @@ export async function maakBewijsPdf(p: AankoopVolledig, goedkeuringen: Goedkeuri
 export async function vindCertificaat(admin: Admin, purchaseId: string, version?: number | null): Promise<Certificaat | null> {
   let q = admin.from('purchase_certificates').select('*').eq('purchase_id', purchaseId)
   q = version ? q.eq('version', version) : q.eq('status', 'actueel')
-  const { data } = await q.order('version', { ascending: false }).limit(1).maybeSingle()
-  return (data as Certificaat | null) ?? null
+  // Niet te lezen is niet "nog geen document": anders gaat er een nieuw nummer af en komt het bestaande op vervangen te staan.
+  return rijOfFout<Certificaat | null>(await q.order('version', { ascending: false }).limit(1).maybeSingle())
 }
 
 /**
@@ -216,7 +219,9 @@ export async function bevestigAankoop(admin: Admin, purchaseId: string, actorEma
     p.confirmed_at = nu; p.confirmed_by_email = actorEmail
     await admin.from('purchases').update({ confirmed_at: nu, confirmed_by_email: actorEmail }).eq('id', purchaseId)
   }
-  const { data: goedkeuringen } = await admin.from('purchase_approvals').select('approver_email, decision, comment, decided_at').eq('purchase_id', purchaseId).order('decided_at')
+  const gelezen = await admin.from('purchase_approvals').select('approver_email, decision, comment, decided_at').eq('purchase_id', purchaseId).order('decided_at')
+  stopBijLeesfout(gelezen) // het document blijft: nooit een zonder de goedkeuringen
+  const goedkeuringen = gelezen.data
 
   const certificateNo = await volgendNummer(admin, 'bewijs', new Date(p.confirmed_at!).getFullYear())
   const certificateId = randomUUID()
