@@ -17,7 +17,7 @@ export const metadata: Metadata = { title: 'Afspraak aanvragen', robots: { index
  */
 export default async function AfspraakPagina({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
-  const l = await linkVoorToken(createAdminSupabaseClient(), token).catch(() => null)
+  const l = await linkVoorToken(createAdminSupabaseClient(), token)
   const ngs = l?.bedrijf === 'nextgensolutions'
   const Schil = ngs ? NgsSchil : NgmSchil
   const inhoud = !l ? (

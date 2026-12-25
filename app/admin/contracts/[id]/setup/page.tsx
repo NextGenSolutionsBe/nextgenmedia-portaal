@@ -5,17 +5,18 @@ import Link from 'next/link'
 import { ChevronLeft } from 'lucide-react'
 import { SignatureZoneEditor } from './signature-zone-editor'
 import { onsZoneVan } from '@/lib/contracten/tegenhandtekening'
+import { rijOfFout } from '@/lib/leesfout'
 
 export default async function ContractSetupPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const admin = createAdminSupabaseClient()
 
   // Use select('*') so missing sig_* columns don't error
-  const { data: contractRaw } = await admin
+  const contractRaw = rijOfFout(await admin
     .from('contracts')
     .select('*')
     .eq('id', id)
-    .maybeSingle()
+    .maybeSingle())
 
   if (!contractRaw || contractRaw.status === 'signed') notFound()
   if (!(await magRijZien((await getSessionUser())?.id, 'contracts', id))) notFound()

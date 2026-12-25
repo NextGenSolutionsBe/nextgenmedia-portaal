@@ -12,6 +12,7 @@ import { TegentekenScherm } from './tegenteken-scherm'
 import { isTegentekenaar } from '@/lib/contracten/verantwoordelijke'
 import { onsVelden, saneerVelden } from '@/lib/contracten/ons-velden'
 import { BEDRIJF } from '@/lib/offerte-afzender'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,7 +22,7 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
   // Vanuit de taak "contracten tegentekenen" van Marco, Bram of Chiara: enkel hun contracten (+ gezamenlijk en zonder verantwoordelijke).
   const van = isTegentekenaar(searchParams?.van) ? searchParams.van : null
   const qs = van ? `?van=${van}` : ''
-  const [{ data: c }, { data: openRijen }, enkelRijen] = await Promise.all([
+  const [contract, { data: openRijen }, enkelRijen] = await Promise.all([
     admin.from('contracts').select('*').eq('id', params.id).maybeSingle(),
     // Alles wat nog op onze handtekening wacht (de klant tekende in de app), recentste eerst: zelfde lijst als het Command Center.
     admin.from('contracts').select(`id, ${KLANT_TEKENDE_IN_APP}`).in('status', ['signed', 'getekend']).is('tegengetekend_op', null)
@@ -30,6 +31,7 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
     admin.from('contracts').select('id, status, pdf_path, signed_pdf_path, tegengetekend_op, enkel_ons')
       .eq('enkel_ons', true).is('tegengetekend_op', null).order('created_at', { ascending: false }).limit(200),
   ])
+  const c = rijOfFout(contract)
   if (!c || !(await magRijZien((await getSessionUser())?.id, 'contracts', params.id))) notFound()
   const viaLink = ((openRijen ?? []) as { id: string }[]).map((r) => r.id)
   const enkel = (enkelRijen.error ? [] : (enkelRijen.data ?? []) as { id: string; status: string | null; pdf_path: string | null; signed_pdf_path: string | null; tegengetekend_op: string | null; enkel_ons: boolean | null }[])

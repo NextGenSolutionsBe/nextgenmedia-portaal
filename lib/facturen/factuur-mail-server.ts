@@ -28,6 +28,7 @@ import { FACTUUR_BCC, LINK_DAGEN, VERKOOPFACTUUR_KOP, betaalBlokHtml, betaalTeks
 import { naarClearfacts } from './clearfacts-verkoop-server'
 import { waitUntil } from '@vercel/functions'
 import { VOORWAARDEN_URL } from './voorwaarden'
+import { rijOfFout } from '@/lib/leesfout'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 const BUCKET = 'documenten'
@@ -272,8 +273,7 @@ async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorber
 /** De link van de klant (publieke pagina en downloads). null = onbekend, verlopen of een mail die niet vertrok. */
 export async function leesFactuurLink(admin: Admin, token: string): Promise<FactuurLink | null> {
   if (!isToken(token)) return null
-  const { data } = await admin.from('factuur_links').select(VELDEN).eq('token_hash', tokenHash(token)).neq('status', 'mislukt').maybeSingle()
-  const l = data as FactuurLink | null
+  const l = rijOfFout(await admin.from('factuur_links').select(VELDEN).eq('token_hash', tokenHash(token)).neq('status', 'mislukt').maybeSingle()) as FactuurLink | null
   if (!l || new Date(l.verloopt_op).getTime() < Date.now()) return null
   return l
 }

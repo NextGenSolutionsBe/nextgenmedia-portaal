@@ -40,17 +40,18 @@ import { ClientContracten, type BibliotheekRij, type KlantContractRij } from './
 import { formulierKlant } from '@/lib/klanten/formulier'
 import { contractenVanKlant } from '@/lib/algemene-contracten/server'
 import { STATUS_INFO, statusLabel, statusVan } from '@/lib/algemene-contracten/model'
+import { rijOfFout } from '@/lib/leesfout'
 
 async function getClient(id: string) {
   const admin = createAdminSupabaseClient()
 
   // Fetch the client first — this alone decides 404 vs render.
   // select('*') so a missing column can never turn into a silent null result.
-  const { data: client } = await admin
+  const client = rijOfFout(await admin
     .from('clients')
     .select('*')
     .eq('id', id)
-    .maybeSingle()
+    .maybeSingle())
 
   if (!client) {
     return { client: null, services: [], contracts: [], scontracts: [] }

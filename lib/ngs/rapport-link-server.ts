@@ -14,6 +14,7 @@ import { akkoordVoorwaardenTekst, controleerAkkoord, eigenVoorwaardenVoor, zelfd
 import { klantWorkflow, type KlantWorkflow } from './audit'
 import { laadRapport } from './audit-server'
 import { controleerBuitenApp, controleerKeuze, gekozenTotaal, rapportMail, rapportStand, viaLabel, type RapportStand } from './verkoop-v3'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Het auditrapport naar de klant (werking versie 3, fase 5): een persoonlijke
@@ -74,6 +75,7 @@ async function leesDeal(admin: Admin, id: unknown): Promise<DealRij> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new RapportLinkFout('Deal niet gevonden.', 404)
   const { data, error } = await admin.from('ngs_deals').select(DEAL_KOL).eq('id', id).is('verwijderd_op', null).maybeSingle()
   if (error && /rapport_getekend|schema cache/i.test(error.message)) throw new RapportLinkFout('Het rapport laten tekenen kan pas na de update van de databank.', 503)
+  stopBijLeesfout({ error })
   if (!data) throw new RapportLinkFout('Deal niet gevonden.', 404)
   return data as DealRij
 }
@@ -122,14 +124,14 @@ export async function maakRapportLink(admin: Admin, dealId: string, email: strin
 /** Het rapport achter een link, of null (onbekend, verlopen of het rapport is niet meer afgerond). */
 export async function rapportVanToken(admin: Admin, token: string): Promise<{ linkId: string; deal: DealRij; rapport: RapportVoorKlant } | null> {
   if (!/^[A-Za-z0-9_-]{30,80}$/.test(token)) return null
-  const { data: l } = await admin.from('ngs_rapport_links').select('id, deal_id, verloopt_op').eq('token_hash', tokenHash(token)).maybeSingle()
+  const l = rijOfFout<{ id: string; deal_id: string; verloopt_op: string } | null>(await admin.from('ngs_rapport_links').select('id, deal_id, verloopt_op').eq('token_hash', tokenHash(token)).maybeSingle())
   if (!l) return null
   try {
     const deal = await leesDeal(admin, l.deal_id)
     // Getekend blijft altijd te bekijken; anders enkel zolang de link geldt en het rapport afgerond is.
     if (!deal.rapport_getekend_op && (new Date(l.verloopt_op).getTime() < Date.now() || !deal.rapport_afgerond_op)) return null
     return { linkId: l.id, deal, rapport: await voorKlant(admin, deal) }
-  } catch { return null }
+  } catch (e) { if (e instanceof RapportLinkFout) return null; throw e }
 }
 
 /** De klant opende het rapport (niet het team, geen linkvoorbeeld: dat beslist de pagina). */

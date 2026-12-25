@@ -3,7 +3,7 @@ import { notFound, redirect } from 'next/navigation'
 import { ChevronLeft } from 'lucide-react'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { leesProfiel } from '@/lib/account-server'
-import { laadContract, pdfLink } from '@/lib/algemene-contracten/server'
+import { pdfLink, vindContract } from '@/lib/algemene-contracten/server'
 import { laadVelden } from '@/lib/algemene-contracten/velden-server'
 import { handtekeningenOns, persoonVan, redenOnsNiet, standaardZone, wieMoetNog, zoneVoor, type AlgemeenContract } from '@/lib/algemene-contracten/model'
 import { AcTekenScherm } from './teken-scherm'
@@ -17,7 +17,7 @@ export default async function AcTekenenPagina({ params }: { params: Promise<{ id
   const { id } = await params
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound()
   const admin = createAdminSupabaseClient()
-  const c = await laadContract(admin, id).catch(() => null)
+  const c = await vindContract(admin, id)
   if (!c) notFound()
   const [pdfUrl, profiel, { data: open }, velden] = await Promise.all([
     pdfLink(admin, c, { seconden: 3600 }),

@@ -14,6 +14,7 @@ import {
   OFFERTE_BUCKET, OFFERTE_AKKOORD_PRIVACY, offerteVoorwaardenTekst, geldigSjabloonPad, veiligePdfNaam, offerteLink, valideerOfferte,
   type Offerte, type Sjabloon,
 } from '@/lib/offertes'
+import { rijOfFout } from '@/lib/leesfout'
 
 /**
  * Offertes — serverkant. Altijd service-role, altijd na de toegangscontrole
@@ -261,8 +262,7 @@ export async function verwijderOfferte(admin: Admin, id: string, door: string | 
 
 export async function offerteVanToken(admin: Admin, token: string): Promise<Offerte | null> {
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null
-  const { data } = await admin.from('offertes').select('*').eq('token', token).maybeSingle()
-  return (data ?? null) as Offerte | null
+  return (rijOfFout(await admin.from('offertes').select('*').eq('token', token).maybeSingle()) ?? null) as Offerte | null
 }
 
 /** De klant opende de offerte (niet het team, geen linkvoorbeeld: dat beslist de pagina). */

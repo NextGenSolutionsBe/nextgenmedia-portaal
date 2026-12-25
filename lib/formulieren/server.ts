@@ -5,6 +5,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import type { Actie } from '@/lib/instellingen/model'
 import { linkStatusVan, normaliseerVelden, normaliseerInstellingen, type LinkStatus, type Veld, type FormulierInstellingen } from './model'
+import { rijOfFout } from '@/lib/leesfout'
 
 /**
  * Serverlaag van Formulieren: de module-guard voor admin-routes, tokens, en
@@ -54,13 +55,13 @@ export type PubliekeLink = {
 export async function laadPubliekeLink(token: unknown): Promise<PubliekeLink> {
   if (!isTokenVorm(token)) return { status: 'onbekend' }
   const admin = createAdminSupabaseClient()
-  const { data: link } = await admin.from('formulier_links')
+  const link = rijOfFout(await admin.from('formulier_links')
     .select('id, formulier_id, client_id, eenmalig, verloopt_op, ingetrokken_op')
-    .eq('token', token).maybeSingle()
+    .eq('token', token).maybeSingle())
   if (!link) return { status: 'onbekend' }
-  const { data: formulier } = await admin.from('formulieren')
+  const formulier = rijOfFout(await admin.from('formulieren')
     .select('id, titel, beschrijving, velden, instellingen, status, gearchiveerd_op')
-    .eq('id', link.formulier_id).maybeSingle()
+    .eq('id', link.formulier_id).maybeSingle())
   if (!formulier) return { status: 'onbekend' }
 
   // Een formulier blijft altijd opnieuw invulbaar: elke inzending komt er

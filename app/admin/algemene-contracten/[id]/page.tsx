@@ -1,6 +1,6 @@
 import { notFound, redirect } from 'next/navigation'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
-import { klantNamen, laadContract, laadOverzicht, tijdlijn } from '@/lib/algemene-contracten/server'
+import { klantNamen, laadOverzicht, tijdlijn, vindContract } from '@/lib/algemene-contracten/server'
 import { labelsInGebruik, persoonVan } from '@/lib/algemene-contracten/model'
 import { leesProfiel } from '@/lib/account-server'
 import { AcDetail } from './detail'
@@ -14,7 +14,7 @@ export default async function AcDetailPagina({ params, searchParams }: { params:
   const { id } = await params
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound()
   const admin = createAdminSupabaseClient()
-  const c = await laadContract(admin, id).catch(() => null)
+  const c = await vindContract(admin, id)
   if (!c) notFound()
   const [{ mappen, contracten }, t, profiel, klant] = await Promise.all([laadOverzicht(admin), tijdlijn(admin, id), leesProfiel(ik).catch(() => null), klantNamen(admin, [c.client_id]).then((l) => l[0] ?? null).catch(() => null)])
   const naam = (profiel ? `${profiel.voornaam} ${profiel.achternaam}`.trim() : '') || (ik.email ?? '').split('@')[0]

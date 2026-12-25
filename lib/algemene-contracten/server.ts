@@ -18,6 +18,7 @@ import {
 } from './model'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { inBlokken } from '@/lib/alle-rijen'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Algemene contracten, de serverkant (regels in ./model.ts). Enkel de
@@ -80,6 +81,7 @@ export async function laadOverzicht(admin: Admin): Promise<{ mappen: Map[]; cont
   ])
   if (m.error) throw new AcFout(/does not exist|schema cache/i.test(m.error.message) ? 'De tabellen voor algemene contracten bestaan nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.' : m.error.message, 500)
   const c = zonderKlantKolom(c0.error) ? await lees(KOLOMMEN_BASIS) : c0
+  stopBijLeesfout(c)
   const mappen = ((m.data ?? []) as Map[]).map((x) => ({ id: x.id, naam: x.naam, volgorde: x.volgorde, parent_id: x.parent_id ?? null }))
   const contracten = ((c.data ?? []) as AlgemeenContract[]).map((x) => ({ ...x, labels: x.labels ?? [], client_id: x.client_id ?? null }))
   const klanten = await klantNamen(admin, contracten.map((x) => x.client_id)).catch(() => [])
@@ -90,10 +92,14 @@ export async function laadContract(admin: Admin, id: string): Promise<Volledig> 
   const lees = (kol: string) => admin.from('algemene_contracten').select(`${kol}, bestand_pad, huidig_pad`).eq('id', id).maybeSingle()
   let r = await lees(KOLOMMEN)
   if (zonderKlantKolom(r.error)) r = await lees(KOLOMMEN_BASIS)
-  const data = r.data
+  const data = rijOfFout<Volledig | null>(r)
   if (!data) throw new AcFout('Contract niet gevonden.', 404)
   return { ...data, labels: data.labels ?? [], client_id: data.client_id ?? null }
 }
+
+/** Hetzelfde voor een pagina: null als het contract niet bestaat, een fout als het niet te lezen is. */
+export const vindContract = (admin: Admin, id: string): Promise<Volledig | null> =>
+  laadContract(admin, id).catch((e) => { if (e instanceof AcFout && e.status === 404) return null; throw e })
 
 /**
  * De algemene contracten van één klant, voor de klantfiche (enkel zaakvoerders roepen dit aan).
@@ -372,13 +378,10 @@ export async function maakLink(admin: Admin, contractId: string, email: string |
 /** Het contract achter een link, of null (onbekend, verlopen of gearchiveerd). */
 export async function vindLink(admin: Admin, token: string): Promise<{ linkId: string; email: string | null; contract: Volledig } | null> {
   if (!/^[A-Za-z0-9_-]{30,80}$/.test(token)) return null
-  const { data: l } = await admin.from('algemene_contract_links').select('id, contract_id, email, verloopt_op').eq('token_hash', tokenHash(token)).maybeSingle()
+  const l = rijOfFout<{ id: string; contract_id: string; email: string | null; verloopt_op: string } | null>(await admin.from('algemene_contract_links').select('id, contract_id, email, verloopt_op').eq('token_hash', tokenHash(token)).maybeSingle())
   if (!l || new Date(l.verloopt_op).getTime() < Date.now()) return null
-  try {
-    const contract = await laadContract(admin, l.contract_id)
-    if (contract.gearchiveerd_op) return null
-    return { linkId: l.id, email: l.email ?? null, contract }
-  } catch { return null }
+  const contract = await vindContract(admin, l.contract_id)
+  return contract && !contract.gearchiveerd_op ? { linkId: l.id, email: l.email ?? null, contract } : null
 }
 
 export async function markeerGeopend(admin: Admin, linkId: string, contractId: string): Promise<void> {

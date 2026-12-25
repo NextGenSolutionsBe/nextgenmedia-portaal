@@ -15,6 +15,7 @@ import {
   type AanvraagInvoer, type Interval,
 } from './mail'
 import type { BelBedrijf } from './model'
+import { rijOfFout } from '@/lib/leesfout'
 
 /**
  * Afspraak aanvragen (16 dec 2026). De prospect opent de persoonlijke link uit de mail
@@ -44,10 +45,9 @@ export const isTokenVorm = (t: unknown): t is string => typeof t === 'string' &&
 
 export async function linkVoorToken(admin: Admin, token: unknown): Promise<LinkRij | null> {
   if (!isTokenVorm(token)) return null
-  const { data } = await admin.from('bel_afspraak_links')
+  const l = rijOfFout(await admin.from('bel_afspraak_links')
     .select('id, lead_id, bedrijf, agenda_id, afzender_id, afzender_naam, afzender_email, ontvanger_email, ontvanger_naam, verstuurd_op, verloopt_op')
-    .eq('token_hash', createHash('sha256').update(token).digest('hex')).maybeSingle()
-  const l = data as LinkRij | null
+    .eq('token_hash', createHash('sha256').update(token).digest('hex')).maybeSingle()) as LinkRij | null
   // Een link uit een mail die nooit vertrok, werkt niet.
   return l && l.verstuurd_op ? l : null
 }

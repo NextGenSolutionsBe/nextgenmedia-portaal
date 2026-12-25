@@ -11,6 +11,7 @@ import { leesPersoon } from '@/lib/instellingen/laden'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
 import { klantBedrijven, klantBedrijfLabel, MEDIA, SOLUTIONS } from '@/lib/bedrijven/model'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 /** Bij welk van onze bedrijven is elke klant klant? Uit de bedrijven van zijn projecten, contracten en facturen, en wat hij bij NextGenSolutions afneemt. */
 async function klantBedrijvenMap(): Promise<Map<string, string[]>> {
@@ -37,14 +38,15 @@ async function klantBedrijvenMap(): Promise<Map<string, string[]>> {
 async function getClients() {
   const admin = createAdminSupabaseClient()
 
-  const [{ data: clientRows }, { data: serviceRows }] = await Promise.all([
+  const [klanten, diensten] = await Promise.all([
     admin.from('clients').select('*').order('created_at', { ascending: false }),
     admin.from('client_services').select('client_id, service_slug, active'),
   ])
+  stopBijLeesfout(klanten, diensten)
 
-  const services = serviceRows ?? []
+  const services = diensten.data ?? []
 
-  return (clientRows ?? []).map((c) => ({
+  return (klanten.data ?? []).map((c) => ({
     ...c,
     client_services: services.filter((s) => s.client_id === c.id),
   }))
