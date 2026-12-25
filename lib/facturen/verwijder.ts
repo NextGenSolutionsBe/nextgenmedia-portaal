@@ -8,6 +8,17 @@ import { alVertrokken } from './nummer-vertrokken'
 type Admin = { from: (t: string) => any }
 type Actor = { userId: string; email?: string | null }
 
+/** Het item staat er intussen anders voor dan op het scherm: eerst herladen. */
+export class VerwijderFout extends Error { constructor(m: string, public status = 409) { super(m) } }
+
+/**
+ * `gezien` = de status die het scherm toonde. Staat het item intussen op gefactureerd, dan gaat het enkel weg vanuit een
+ * scherm dat dat ook zei. Een tabblad van voor deze controle stuurt niets mee en laadt dan eerst opnieuw.
+ */
+export function moetGezien(gezien: unknown, status: string | null | undefined): void {
+  if (normalizeInvoiceStatus(status) === 'verstuurd' && normalizeInvoiceStatus(String(gezien)) !== 'verstuurd') throw new VerwijderFout('Dit item staat intussen op gefactureerd. Herlaad de pagina.')
+}
+
 /**
  * Eén facturatie-item (invoice) definitief verwijderen uit de INTERNE planner.
  * Klant, contract, opdracht en WAM-termijn blijven bestaan (enkel losgekoppeld);
@@ -16,15 +27,17 @@ type Actor = { userId: string; email?: string | null }
  * terugkerende reeks, dan wordt die maand als verwijderd gemarkeerd zodat ze
  * niet opnieuw opduikt.
  */
-export async function verwijderFactuur(admin: Admin, id: string, actor: Actor, meta: { ip?: string | null; userAgent?: string | null } = {}): Promise<{ losgemaakt: Record<string, number>; maand: { recurring_id: string; month: string } | null }> {
+export async function verwijderFactuur(admin: Admin, id: string, actor: Actor, meta: { ip?: string | null; userAgent?: string | null } = {}, gezien?: unknown): Promise<{ losgemaakt: Record<string, number>; maand: { recurring_id: string; month: string } | null }> {
   const { data: inv } = await admin.from('invoices').select('*').eq('id', id).maybeSingle()
   if (!inv) throw new Error('Factuur niet gevonden')
+  moetGezien(gezien, inv.status)
+  const gefactureerd = normalizeInvoiceStatus(inv.status) === 'verstuurd'
   // Zonder deze factuur blijven de samengevoegde facturen op geannuleerd staan, zonder spoor waarom.
   const { count: samengevoegd, error: sf } = await admin.from('invoices').select('id', { count: 'exact', head: true }).eq('gebundeld_in', id)
   if (sf) throw new Error('Nakijken of er andere facturen in deze factuur zitten, lukte niet. Er is niets verwijderd, probeer opnieuw.')
   if (samengevoegd) throw new Error('In deze factuur zitten andere facturen. Zet ze eerst terug apart (bij Te factureren).')
   // Een factuur die de klant al kreeg, verdwijnt niet omdat niemand ze markeerde.
-  const vertrokken = normalizeInvoiceStatus(inv.status) === 'verstuurd' ? null : (await alVertrokken(admin, [id]).catch(() => { throw new Error('Nakijken of deze factuur al vertrok, lukte niet. Er is niets verwijderd, probeer opnieuw.') })).get(id)
+  const vertrokken = gefactureerd ? null : (await alVertrokken(admin, [id]).catch(() => { throw new Error('Nakijken of deze factuur al vertrok, lukte niet. Er is niets verwijderd, probeer opnieuw.') })).get(id)
   if (vertrokken) throw new Error(`Deze factuur vertrok al als ${vertrokken}. Markeer ze eerst als gefactureerd.`)
   let klant: string | null = null
   if (inv.client_id) {
@@ -47,8 +60,11 @@ export async function verwijderFactuur(admin: Admin, id: string, actor: Actor, m
     } catch { /* tabel of kolom kan ontbreken */ }
   }
   for (const tabel of ['contract_facturatie_opdrachten', 'opdrachten', 'vesting_wam_termijnen']) await maakLos(tabel)
-  const { error } = await admin.from('invoices').delete().eq('id', id)
+  // Wat nog open stond, gaat enkel weg zolang het open staat: factureert een collega het net nu, dan blijft het.
+  const weg = admin.from('invoices').delete().eq('id', id)
+  const { data: verwijderd, error } = await (gefactureerd ? weg : weg.not('status', 'in', '(verstuurd,gefactureerd,betaald)')).select('id')
   if (error) throw new Error(error.message)
+  if (!(verwijderd ?? []).length) throw new VerwijderFout('Dit item is intussen aangepast. Herlaad de pagina.')
   // Pas nu: bleef de factuur staan, dan weet een nieuwe poging nog bij welke maand ze hoort.
   await maakLos('recurring_invoice_months')
   await logAudit({

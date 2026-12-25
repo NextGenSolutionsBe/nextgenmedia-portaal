@@ -81,7 +81,8 @@ export function controleerBewijsInvoer(v: unknown): { pad: string; naam: string 
   return { pad, naam: typeof naam === 'string' && naam.trim() ? naam.trim().slice(0, 200) : pad.split('/').pop()! }
 }
 
-export type KostLijn = { id: string; vesting_contract_id: string; soort: KostSoort; omschrijving: string | null; bedrag: number; verantwoording?: string | null; bewijs?: Bewijs | null }
+/** `updated_at` = laatst aangepast (leeg = nog nooit): enkel voor het scherm, het hoort niet bij wat getekend wordt. */
+export type KostLijn = { id: string; vesting_contract_id: string; soort: KostSoort; omschrijving: string | null; bedrag: number; verantwoording?: string | null; bewijs?: Bewijs | null; updated_at?: string | null }
 
 const rond = (x: number) => Math.round(x * 100) / 100
 
@@ -93,6 +94,7 @@ export function naarKostLijn(r: Record<string, unknown>): KostLijn {
     bedrag: Number.isFinite(Number(r.bedrag)) ? rond(Number(r.bedrag)) : 0,
     verantwoording: typeof r.verantwoording === 'string' && r.verantwoording.trim() ? r.verantwoording.trim() : null,
     bewijs: naarBewijs(r),
+    updated_at: typeof r.updated_at === 'string' ? r.updated_at : null,
   }
 }
 
@@ -124,6 +126,8 @@ export type Registratie = {
   id: string; soort: RegistratieSoort; datum: string; omschrijving: string; bedrag: number
   verantwoording: string; referentie: string | null; geschrapt: boolean
   bewijs?: Bewijs | null
+  /** Laatst aangepast: enkel voor het scherm, het hoort niet bij wat getekend wordt. */
+  updated_at?: string | null
 }
 
 export function naarRegistratie(r: Record<string, unknown>): Registratie {
@@ -136,6 +140,7 @@ export function naarRegistratie(r: Record<string, unknown>): Registratie {
     referentie: typeof r.referentie === 'string' && r.referentie.trim() ? r.referentie.trim() : null,
     geschrapt: !!r.geschrapt_op,
     bewijs: naarBewijs(r),
+    updated_at: typeof r.updated_at === 'string' ? r.updated_at : null,
   }
 }
 
