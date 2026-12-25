@@ -60,6 +60,10 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
   const [rekent, setRekent] = useState<Record<string, boolean>>({})
   const [ritFout, setRitFout] = useState<Record<string, string>>({})
   const aanmaak = useRef(sleutel())
+  /** De regels die dit venster laadde of al verstuurde: staat er intussen iets anders op de factuur, dan weigert de server. */
+  const geladen = useRef<FactuurRegel[]>([])
+  /** De laatste berekening per rit: een antwoord voor een adres dat intussen veranderde, telt niet meer. */
+  const berekening = useRef<Record<string, number>>({})
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onSluit() }
@@ -76,7 +80,7 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
           json<{ tarief: number; btw: number }>('/api/admin/invoices/kilometers').catch(() => ({ tarief: STANDAARD_KM_TARIEF, btw: 21 })),
         ])
         if (weg) return
-        setItem(d)
+        setItem(d); geladen.current = d.detail.regels
         const bewaard = leesVerplaatsing(d.km_ritten)
         if (bewaard && bewaard.ritten.length) { setV(bewaard); setHad(true) }
         else setV({ ritten: [nieuweRit({ van: KANTOOR_PLEK, naar: klantPlek(d.detail.klant) ?? { adres: '' } })], tarief: inst.tarief, btw: inst.btw, waarvoor: null })
@@ -90,16 +94,20 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
 
   const bereken = useCallback(async (r: Rit) => {
     if (!r.van.adres.trim() || !r.naar.adres.trim()) return
+    const nr = (berekening.current[r.id] ?? 0) + 1
+    berekening.current[r.id] = nr
     setRekent((s) => ({ ...s, [r.id]: true })); setRitFout((s) => { const n = { ...s }; delete n[r.id]; return n })
     try {
       const j = await json<{ km: number; van: Plek; naar: Plek }>('/api/admin/invoices/kilometers', { method: 'POST', body: JSON.stringify({ van: r.van, naar: r.naar }) })
+      if (berekening.current[r.id] !== nr) return
+      // Typte je intussen zelf een afstand, dan blijft die staan.
       setV((x) => (x ? { ...x, ritten: x.ritten.map((y) => (y.id !== r.id ? y : {
-        ...y, km: j.km, berekend: j.km,
+        ...y, km: y.km === r.km ? j.km : y.km, berekend: j.km,
         van: y.van.lat == null ? { ...y.van, lat: j.van.lat, lon: j.van.lon, kort: y.van.kort || j.van.kort || null } : y.van,
         naar: y.naar.lat == null ? { ...y.naar, lat: j.naar.lat, lon: j.naar.lon, kort: y.naar.kort || j.naar.kort || null } : y.naar,
       })) } : x))
-    } catch (e) { setRitFout((s) => ({ ...s, [r.id]: e instanceof Error ? e.message : 'Berekenen mislukt' })) }
-    finally { setRekent((s) => ({ ...s, [r.id]: false })) }
+    } catch (e) { if (berekening.current[r.id] === nr) setRitFout((s) => ({ ...s, [r.id]: e instanceof Error ? e.message : 'Berekenen mislukt' })) }
+    finally { if (berekening.current[r.id] === nr) setRekent((s) => ({ ...s, [r.id]: false })) }
   }, [])
 
   // Bij het openen: de eerste rit (Corda Campus → adres klant) meteen uitrekenen.
@@ -112,6 +120,8 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
   // Een plek gekozen (voorstel of snelle keuze): meteen rekenen als de andere kant er ook is.
   const kiesPlek = (r: Rit, kant: 'van' | 'naar', p: Plek, gekozen: boolean) => {
     const nieuw = { ...r, [kant]: p, km: null, berekend: null }
+    berekening.current[r.id] = (berekening.current[r.id] ?? 0) + 1
+    setRekent((s) => (s[r.id] ? { ...s, [r.id]: false } : s))
     zetRit(r.id, { [kant]: p, km: null, berekend: null })
     wisFout(r.id)
     if (gekozen && nieuw.van.adres.trim() && nieuw.naar.adres.trim()) void bereken(nieuw)
@@ -123,6 +133,13 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
   const nieuweRegels = useMemo(() => (item && regel ? zetKmRegel(item.detail.regels, regel, had ? 'vervang' : modus) : []), [item, regel, had, modus])
   const totaalNa = useMemo(() => berekenTotalen(nieuweRegels), [nieuweRegels])
 
+  /** Zet de regels en de ritten op de factuur zelf. */
+  const zetOpFactuur = (invoiceId: string, regels: FactuurRegel[], ritten: Verplaatsing | null) => {
+    const samengevoegd = samengevoegdeRegels(item?.detail.regels ?? [])
+    geladen.current = [...geladen.current, ...regels]
+    return json(`/api/admin/invoices/${invoiceId}`, { method: 'PATCH', body: JSON.stringify({ regels, samengevoegde_regels: samengevoegd, geladen_regels: geladen.current, km_ritten: ritten }) })
+  }
+
   const bewaar = async () => {
     if (!item || !v || !regel) return
     if (probleem) { toast.error(probleem); return }
@@ -130,7 +147,7 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
     let nieuwId: string | undefined
     try {
       if (item.bron === 'invoice' && item.invoice_id) {
-        await json(`/api/admin/invoices/${item.invoice_id}`, { method: 'PATCH', body: JSON.stringify({ regels: nieuweRegels, samengevoegde_regels: samengevoegdeRegels(item.detail.regels), km_ritten: v }) })
+        await zetOpFactuur(item.invoice_id, nieuweRegels, v)
       } else {
         // Een maand van een terugkerende reeks: eerst een eigen item voor die maand, met de kilometers erbij.
         const d = item.detail
@@ -157,7 +174,7 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
     if (!item?.invoice_id || !confirm('De kilometervergoeding van deze factuur halen?')) return
     setBezig(true)
     try {
-      await json(`/api/admin/invoices/${item.invoice_id}`, { method: 'PATCH', body: JSON.stringify({ regels: zonderKmRegel(item.detail.regels), samengevoegde_regels: samengevoegdeRegels(item.detail.regels), km_ritten: null }) })
+      await zetOpFactuur(item.invoice_id, zonderKmRegel(item.detail.regels), null)
       toast.success('Kilometervergoeding weggehaald.')
       onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Weghalen mislukt') } finally { setBezig(false) }

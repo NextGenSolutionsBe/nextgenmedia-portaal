@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { magItemZien } from '@/lib/facturatie/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { bereidFactuur, isVoorbereid } from '@/lib/facturen/factuur-server'
@@ -34,10 +35,11 @@ export const maxDuration = 60
  * van ons erbij gaf een dubbel). GET zegt naar welk adres die mail zou gaan.
  */
 type Admin = ReturnType<typeof createAdminSupabaseClient>
-/** De bijlagen van de factuur (Facturen → Bijlagen) en welke mee kunnen via Peppol. */
+/** De bijlagen van de factuur (Facturen → Bijlagen) en welke mee kunnen via Peppol. Lukt het lezen niet, dan een fout: nooit een factuur zonder haar bijlagen. */
 async function bijlagenVan(admin: Admin, invoiceId: string | null) {
   if (!invoiceId) return { rijen: [] as { id: string; naam: string; pad: string; grootte: number | null }[], keuze: kiesPeppolBijlagen([]) }
-  const { data } = await admin.from('invoice_bijlagen').select('id, naam, pad, grootte').eq('invoice_id', invoiceId).order('created_at')
+  const { data, error } = await admin.from('invoice_bijlagen').select('id, naam, pad, grootte').eq('invoice_id', invoiceId).order('created_at')
+  stopBijLeesfout({ error })
   const rijen = (data ?? []) as { id: string; naam: string; pad: string; grootte: number | null }[]
   return { rijen, keuze: kiesPeppolBijlagen(rijen) }
 }

@@ -139,6 +139,25 @@ test('bewaren zonder iets aan de regels te veranderen: het item blijft de uren v
   assert.deepEqual([db.tabellen.invoices.length, eerste(db).amount_excl, eerste(db).note], [1, 200, 'even nagekeken'])
 })
 
+test('kwamen er uren bij terwijl een venster open stond, dan bewaart het niets en blijven die uren op de factuur', async () => {
+  const db = await metItem()
+  const f = eerste(db)
+  const d = await laden(db, f.id)
+  db.tabellen.project_uren.push(uur(U2))
+  await sync(db)
+  const toen = structuredClone(db.tabellen)
+  assert.equal((await bewaar(db, f.id, { description: 'Ontwikkeling chatbot', regels: d.regels, samengevoegde_regels: [], geladen_regels: [...d.regels, ...d.regels] })).status, 409)
+  assert.deepEqual(db.tabellen, toen)
+  assert.deepEqual([eerste(db).amount_excl, op(db, U1), op(db, U2)], [200, f.id, f.id])
+  // Opnieuw geopend gaat het wel, en het item blijft de uren volgen.
+  const nu = await laden(db, f.id)
+  assert.equal((await bewaar(db, f.id, { description: nu.factuur.description, regels: nu.regels, samengevoegde_regels: [], geladen_regels: [...nu.regels, ...nu.regels] })).status, 200)
+  rust(db)
+  db.tabellen.project_uren.push({ ...uur(U2), id: 'bbbbbbbb-0000-4000-8000-000000000003' })
+  await sync(db)
+  assert.deepEqual([db.tabellen.invoices.length, eerste(db).amount_excl], [1, 300])
+})
+
 test('enkel de titel aangepast: de titel blijft, bedrag en regels volgen de uren', async () => {
   const db = await metItem()
   const f = eerste(db)

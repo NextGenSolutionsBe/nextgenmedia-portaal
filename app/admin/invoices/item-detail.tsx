@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, Pencil, CheckCircle2, RotateCcw, CalendarClock, Ban, Wallet, ChevronDown, ChevronRight, Paperclip, Trash2, Repeat, History, ExternalLink, Copy } from 'lucide-react'
@@ -59,10 +59,17 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
   const [aangeraakt, setAangeraakt] = useState(false)
   const { volgend, opnieuw: nummerOpnieuw } = useVolgendNummer()
 
+  /** Het bewaarde nummer bij het vorige laden. Enkel als dat verandert, komt het in het veld: wat je zelf typte, blijft staan tot het bewaard is. */
+  const bewaardNummer = useRef<string | null>(null)
+
   const laad = useCallback(async () => {
-    try { const d = await laadItem(moment.id); setData(d); setExtern(d.detail.extern_factuurnummer ?? ''); setAangeraakt(false) } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
+    try {
+      const d = await laadItem(moment.id), nr = d.detail.extern_factuurnummer ?? ''
+      setData(d)
+      if (nr !== bewaardNummer.current) { bewaardNummer.current = nr; setExtern(nr); setAangeraakt(false) }
+    } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [moment.id])
-  useEffect(() => { laad() }, [laad])
+  useEffect(() => { bewaardNummer.current = null; laad() }, [laad])
   // Nog geen nummer en nog te factureren: het volgende nummer staat al klaar.
   const teFactureren = tabVan({ status: data?.status ?? moment.status }) === 'te_factureren'
   const autoNummer = !!data && !data.detail.extern_factuurnummer && teFactureren && !aangeraakt && !!volgend
@@ -75,6 +82,7 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
       const r = await fetch('/api/admin/invoices/planner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: a, id: data.id, ...extra }) })
       const j = await r.json()
       if (!r.ok) { if (j.code === 'nummer_bezet') { setAangeraakt(false); void nummerOpnieuw() } throw new Error(j.error || 'Actie mislukt') }
+      if ('extern_nummer' in extra) bewaardNummer.current = null // bewaard: toon het nummer dat er nu op staat
       toast.success(j.melding ?? melding); onGewijzigd(); await laad(); return true
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Actie mislukt'); return false } finally { setBezig(false) }
   }

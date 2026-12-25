@@ -164,13 +164,13 @@ async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ i
     // De maanden, lijnen en kosten gaan in de databank mee weg met de reeks: alles of niets.
     const { error } = await admin.from('recurring_invoices').delete().eq('id', id)
     if (error) throw new Error(error.message)
-    // De prognose die er automatisch bij aangemaakt werd, enkel als niets anders ze gebruikt.
+    // De prognose die er automatisch bij aangemaakt werd, enkel als zeker is dat niets anders ze gebruikt.
     if (rec.revenue_id) {
-      const [{ count: a }, { count: c }] = await Promise.all([
+      const [facturen, reeksen] = await Promise.all([
         admin.from('invoices').select('id', { count: 'exact', head: true }).eq('revenue_id', rec.revenue_id),
         admin.from('recurring_invoices').select('id', { count: 'exact', head: true }).eq('revenue_id', rec.revenue_id),
       ])
-      if (!a && !c) await admin.from('revenue_entries').delete().eq('id', rec.revenue_id)
+      if (facturen.count === 0 && reeksen.count === 0) await admin.from('revenue_entries').delete().eq('id', rec.revenue_id)
     }
     await logAudit({
       actorUserId: actor.id, actorEmail: actor.email ?? null, actorRole: 'staff', action: 'recurring_verwijderd', entityType: 'recurring_invoice', entityId: id,

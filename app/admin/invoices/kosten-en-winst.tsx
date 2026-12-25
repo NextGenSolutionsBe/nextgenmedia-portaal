@@ -43,7 +43,8 @@ const pct = (v: number | null) => (v === null ? '—' : `${(v * 100).toLocaleStr
 
 // LET OP: de prop heet bewust NIET `ref` — React 18 geeft `ref` niet door aan
 // een functiecomponent, waardoor dit venster leeg bleef.
-export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, onChanged }: { factuur: FactuurRefProps; titel: string; clientId: string | null; onClose: () => void; onChanged?: () => void }) {
+// onChanged zegt of de factuurregels zelf veranderden (true) of enkel de kosten.
+export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, onChanged }: { factuur: FactuurRefProps; titel: string; clientId: string | null; onClose: () => void; onChanged?: (regels: boolean) => void }) {
   const [data, setData] = useState<Antwoord | null>(null)
   const [laden, setLaden] = useState(true)
   const [bezig, setBezig] = useState(false)
@@ -68,7 +69,7 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       const effect = typeof j.effectWinst === 'number' && j.effectWinst !== 0 ? ` Winst ${j.effectWinst > 0 ? '+' : ''}${formatEuro(j.effectWinst)}${j.raaktVesting ? ' (telt door in Vesting)' : ''}.` : ''
       toast.success(melding + effect)
-      await laad(); onChanged?.()
+      await laad(); onChanged?.(String(body.action).startsWith('lijn_'))
       return true
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(false) }
   }

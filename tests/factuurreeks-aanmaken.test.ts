@@ -53,6 +53,47 @@ test('dezelfde opslagactie geeft dezelfde reeks, ook als twee verzoeken tegelijk
   assert.deepEqual([c.status, c.body.id, tegelijk.tabellen.recurring_invoices.length], [200, 'eerste', 1])
 })
 
+test('een prijs met drie decimalen: de reeks komt er, met de prijs en het bedrag die op elke factuur staan', async () => {
+  const db = wereld()
+  // Het scherm toont 12 × 33,333 = 400,00; de factuur rekent met de bewaarde prijs van 33,33.
+  const r = await maak(db, { amount_excl: 400, vat_pct: 21, lines: reeksLijnen([nieuweRegel({ artikel: 'Beheer', omschrijving: 'Beheer', aantal: 12, prijs_excl: 33.333 }, 21)]) })
+  const [reeks] = db.tabellen.recurring_invoices, [l] = db.tabellen.invoice_lines
+  assert.deepEqual([r.status, reeks?.amount_excl, reeks?.amount_incl, l?.aantal, l?.prijs_excl], [200, 399.96, 483.95, 12, 33.33])
+  // Een echt verschil blijft geweigerd, met de juiste raad.
+  const fout = await maak(wereld(), { amount_excl: 410, lines: reeksLijnen([nieuweRegel({ artikel: 'Beheer', omschrijving: 'Beheer', aantal: 12, prijs_excl: 33.333 }, 21)]) })
+  assert.equal(fout.status, 400); assert.match(fout.body.error, /399\.96.*410\.00.*Kijk de aantallen, prijzen en kortingen na/)
+})
+
+test('een artikel zonder naam: de reeks komt er niet, en de server zegt wat er ontbreekt', async () => {
+  const db = wereld()
+  const r = await maak(db, { amount_excl: 1150, lines: [...reeksLijnen(regels), { artikel: '', omschrijving: ' ', aantal: 1, prijs_excl: 250 }] })
+  assert.deepEqual([r.status, r.body.error, db.tabellen.recurring_invoices], [400, 'Geef elk artikel een naam.', []])
+  // Een artikel zonder omschrijving telt mee in het bedrag en komt dus ook op de factuur; een lege regel niet.
+  assert.equal((await maak(db, { amount_excl: 1150, lines: [...reeksLijnen(regels), { artikel: 'Extra', omschrijving: ' ', aantal: 1, prijs_excl: 250 }, { artikel: '', omschrijving: '', aantal: 1, prijs_excl: 0 }] })).status, 200)
+  assert.deepEqual([db.tabellen.recurring_invoices[0].amount_excl, db.tabellen.invoice_lines.map((l) => [l.artikel, l.omschrijving])], [1150, [['Beheer', 'Beheer'], ['Extra', 'Extra']]])
+})
+
+test('twee keer tegelijk dezelfde factuur: ze krijgt haar regels maar één keer, en een mislukte opzoeking maakt geen tweede', async () => {
+  const db = nepDatabank({ invoices: [], invoice_lines: [], invoice_wijzigingen: [], revenue_entries: [], clients: [], contracts: [] })
+  const maakFactuur = () => roep(db, '', 'POST', { body: { action: 'aanmaken', aanmaak_sleutel: SLEUTEL, client_id: 'k1', invoice_date: '2027-01-31', description: 'Contentshoot', regels: [{ artikel: 'Shoot', aantal: 1, prijs_excl: 1200 }, { artikel: 'Montage', aantal: 1, prijs_excl: 600 }] } })
+  // Het andere verzoek is net voor: de factuur en haar regels staan er al als dit verzoek ze wil bewaren.
+  db.voor = (tabel, soort) => {
+    if (tabel !== 'invoices' || soort !== 'insert') return
+    db.voor = null
+    db.tabellen.invoices.push({ id: 'eerste', voorstel_sleutel: `aanmaak:${SLEUTEL}`, status: 'te_versturen', invoice_date: '2027-01-31', amount_excl: 1800 })
+    db.tabellen.invoice_lines.push({ id: 'l1', invoice_id: 'eerste', artikel: 'Shoot', prijs_excl: 1200 }, { id: 'l2', invoice_id: 'eerste', artikel: 'Montage', prijs_excl: 600 })
+  }
+  const r = await maakFactuur()
+  assert.deepEqual([r.status, r.body.id, r.body.al_opgeslagen], [200, 'eerste', true])
+  assert.deepEqual([db.tabellen.invoices.length, db.tabellen.invoice_lines.map((l) => l.artikel)], [1, ['Shoot', 'Montage']])
+  for (const [tabel, doe] of [['invoices', maakFactuur], ['recurring_invoices', () => maak(db)]] as const) {
+    db.fout = (t, soort) => (t === tabel && soort === 'select' ? 'geen verbinding vrij' : undefined)
+    db.schrijf = []
+    assert.equal((await doe()).status, 400, tabel)
+    assert.deepEqual(db.schrijf, [], tabel)
+  }
+})
+
 // ── Bijlagen ────────────────────────────────────────────────────────────────
 const FACTUUR = '11111111-1111-4111-8111-111111111111', ANDER = '22222222-2222-4222-8222-222222222222'
 function metOpslag() {

@@ -2,6 +2,7 @@ import 'server-only'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { alleRijen } from '@/lib/alle-rijen'
 import { ilikeExact } from '@/lib/ilike'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { anderMetNummer, breedteVan, leesFactuurnummer, maakFactuurnummer, reeksJaar, volgendFactuurnummer, zelfdeFactuurnummer, type Gebruik, type NummerItem } from './factuurnummer'
 import { ontleedSleutel } from './planner-model'
 
@@ -85,9 +86,11 @@ export async function nummerAlGebruikt(admin: Admin, nummer: string | null | und
  * Het nummer waarmee dit item al via Peppol of per mail vertrok, als het nog niet op het
  * item zelf staat (gemaild maar nog niet gemarkeerd). Zo krijgt het nooit een tweede nummer,
  * ook niet als Recommand geen duidelijk antwoord gaf (bezig): opnieuw versturen gaat met hetzelfde.
+ * Lukt het lezen niet, dan een fout: dan weten we niet of er al een nummer is.
  */
 export async function uitgegevenNummer(admin: Admin, itemIds: string[]): Promise<string | null> {
   const lees = (tabel: string, statussen: string[]) => admin.from(tabel).select('nummer').in('item_id', itemIds).in('status', statussen).order('created_at', { ascending: false }).limit(1)
   const [peppol, mail] = await Promise.all([lees('factuur_peppol', ['verstuurd', 'bezig']), lees('factuur_links', ['verstuurd'])])
+  stopBijLeesfout(peppol, mail)
   return (peppol.data?.[0]?.nummer as string | undefined) ?? (mail.data?.[0]?.nummer as string | undefined) ?? null
 }
