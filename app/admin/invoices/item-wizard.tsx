@@ -90,6 +90,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const eigenPeriode = useRef<string | null>(null)
   /** De regels die dit venster laadde of al verstuurde: staat er intussen iets anders op de factuur, dan weigert de server. */
   const geladen = useRef<FactuurRegel[]>([])
+  /** Kreeg de klant deze factuur al (of is ze gefactureerd)? Dan zegt het venster dat bovenaan. */
+  const [vertrokken, setVertrokken] = useState<{ nummer: string | null } | null>(null)
   const [kosten, setKosten] = useState<InterneKost[]>([])
   // Interne kost is een verplichte keuze bij een nieuw item: een kost met bedrag, of uitdrukkelijk geen.
   const [geenKost, setGeenKost] = useState(false)
@@ -116,6 +118,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
         if (invoiceId) {
           const r = await fetch(`/api/admin/invoices/${invoiceId}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
           const f = j.factuur
+          setVertrokken(j.vertrokken || f.verzendstatus === 'verstuurd' ? { nummer: j.vertrokken ?? f.extern_factuurnummer ?? null } : null)
           if (f.client_id) {
             const kr = await fetch(`/api/admin/invoices/klant?id=${f.client_id}`, { cache: 'no-store' }); const kj = await kr.json()
             if (kr.ok) setKlant(kj.klant)
@@ -239,7 +242,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
       vorigePoging.current ??= inhoud
       const pasAan = async (itemId: string) => {
         geladen.current = [...geladen.current, ...regels]
-        const r = await fetch(`/api/admin/invoices/${itemId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...kop, samengevoegde_regels: samengevoegd.current, ...(invoiceId ? { geladen_regels: geladen.current } : {}) }) })
+        const r = await fetch(`/api/admin/invoices/${itemId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...kop, samengevoegde_regels: samengevoegd.current, ...(invoiceId ? { geladen_regels: geladen.current, al_vertrokken: !!vertrokken } : {}) }) })
         const j = await r.json(); if (!r.ok) throw new Error(j.error)
       }
       const zonderKost = geenKost && !kosten.some((k) => k.omschrijving.trim())
@@ -329,6 +332,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
             </div>
           ) : (
             <div className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6 space-y-5">
+              {vertrokken && <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900">Deze factuur is al verstuurd{vertrokken.nummer && ` als ${vertrokken.nummer}`}. Vergeet niet dezelfde wijziging in de boekhouding door te voeren.</div>}
               {stap === 0 && <StapKlant klant={klant} klanten={klanten} onKies={kiesKlant} onKlant={(k) => { setKlant(k); setKlanten((l) => (l.some((x) => x.id === k.id) ? l.map((x) => (x.id === k.id ? { id: k.id, naam: k.naam, btw: k.btw } : x)) : [...l, { id: k.id, naam: k.naam, btw: k.btw }].sort((a, b) => a.naam.localeCompare(b.naam, 'nl')))) }} vastgezet={!!recurringMaand} />}
               {stap === 1 && <StapBasis basis={basis} setBasis={setBasis} contracten={contracten.filter((c) => !klant || !c.client_id || c.client_id === klant.id)} nieuw={!bewerken && !recurringMaand} />}
               {stap === 2 && <StapArtikelen regels={regels} setRegels={setRegels} btw={btw} inst={inst} artikelen={artikelen} setArtikelen={setArtikelen} kosten={kosten} setKosten={setKosten} datum={basis.datum}

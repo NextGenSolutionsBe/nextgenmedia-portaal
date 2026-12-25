@@ -82,6 +82,14 @@ export async function nummerAlGebruikt(admin: Admin, nummer: string | null | und
   return anderMetNummer(gebruikt, nummer, [zelf, ...(m ? [{ recurring_id: m.recurring_id, maand: m.month }] : [])])?.waar ?? null
 }
 
+/** Onder welke sleutels kan deze factuur vertrokken zijn? Een maand van een reeks werd soms pas daarna een eigen factuur. */
+export async function vertrekSleutels(admin: Admin, invoiceId: string): Promise<string[]> {
+  const { data, error } = await admin.from('recurring_invoice_months').select('recurring_id, month').eq('invoice_id', invoiceId).limit(1)
+  stopBijLeesfout({ error })
+  const m = ((data ?? []) as { recurring_id: string; month: string }[])[0]
+  return [`inv:${invoiceId}`, ...(m ? [`rec:${m.recurring_id}:${m.month}`] : [])]
+}
+
 /**
  * Wanneer vertrok dit item voor het eerst met dit nummer (per mail of via Peppol)? Die dag blijft de datum van de
  * factuur, ook als iemand ze pas later markeert of nog eens mailt. null = nog niet vertrokken.

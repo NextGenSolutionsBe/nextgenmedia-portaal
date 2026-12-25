@@ -208,6 +208,12 @@ export function regelsIntussenAnders(nu: FactuurRegel[], geladen: unknown, nieuw
   return normaliseerRegels(nu).some((r) => !kent.has(`${ids.has(r.id) ? r.id : null} ${inhoudVan(r)}`)) || nieuw.some((r) => !!r.id && !staat.has(r.id))
 }
 
+/** Leest de klant met deze regels iets anders op zijn factuur? Classificatie, dienst en opmerking zijn intern en tellen niet. */
+export function factuurAnders(nu: FactuurRegel[], nieuw: FactuurRegel[]): boolean {
+  const lees = (r: FactuurRegel) => JSON.stringify([r.artikel, r.omschrijving, r.aantal, r.eenheid, r.prijs_excl, r.btw_pct, Math.round(r.korting_pct * 100), r.korting_eur ?? 0])
+  return nu.length !== nieuw.length || normaliseerRegels(nu).some((r, i) => lees(r) !== lees(nieuw[i]))
+}
+
 /**
  * Kilometervergoeding als gewone factuurregel: kilometers × afgesproken tarief.
  * `km` is het TOTAAL aantal gereden kilometers — een retourrit wordt nooit

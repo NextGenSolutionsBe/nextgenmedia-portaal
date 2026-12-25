@@ -13,7 +13,7 @@ import { SlimInvullen } from './slim-invullen'
 import { formatEuro } from '@/lib/utils'
 import { DEFAULT_VAT } from '@/lib/invoices'
 import { factuurdagVan, reeksLijnen } from '@/lib/facturatie/reeks'
-import { vandaagBrussel } from '@/lib/facturatie/planner-model'
+import { dagBrussel, vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { nieuweSleutel } from '@/lib/deelstappen'
 import { heeftKilometers, berekenTotalen, berekenRegel, nieuweRegel, hernummer, samengevoegdeRegels, regelZonderNaam, verplaatsRegel, dupliceerRegel, verwijderRegel, getal, EENHEDEN, type FactuurRegel } from '@/lib/facturen/regels'
 import { VERZENDSTATUS, KIESBARE_STATUSSEN, redenVerplicht, normaliseerVerzendstatus, type Verzendstatus, type Betaalstatus } from '@/lib/facturen/status'
@@ -168,6 +168,8 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
   const [slim, setSlim] = useState(() => !invoiceId && !!standaard?.contract_id)
   // Enkel bij een nieuwe factuur: eenmalig of maandelijks doorlopend (terugkerende definitie).
   const [herhaling, setHerhaling] = useState<'eenmalig' | 'maandelijks'>('eenmalig')
+  /** Het nummer waarmee de klant deze factuur al kreeg (per mail of via Peppol). */
+  const [vertrokken, setVertrokken] = useState<string | null>(null)
   const [regels, setRegels] = useState<FactuurRegel[]>(() => (nieuw ? [nieuweRegel({ artikel: standaard?.description ?? '', omschrijving: standaard?.description ?? '' })] : []))
   const [origineel, setOrigineel] = useState<string>('')
 
@@ -181,10 +183,12 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
       setKlanten(k.klanten ?? []); setContracten(k.contracten ?? [])
       if (f) {
         if (f.error) throw new Error(f.error)
+        setVertrokken(f.vertrokken ?? null)
         const inv = f.factuur as Factuur
         setFactuur(inv); setWijzigingen(f.wijzigingen ?? [])
         const k2 = { invoice_date: dag(inv.invoice_date), due_date: dag(inv.due_date), payment_term_days: inv.payment_term_days === null || inv.payment_term_days === undefined ? '' : String(inv.payment_term_days), periode: inv.periode ?? '', client_id: inv.client_id ?? '', contract_id: inv.contract_id ?? '', description: inv.description ?? '', reference: inv.reference ?? '', currency: inv.currency ?? 'EUR', note: inv.note ?? '', vat_pct: String(inv.vat_pct ?? DEFAULT_VAT), verantwoordelijke: inv.verantwoordelijke ?? '', klant_referentie: inv.klant_referentie ?? '' }
-        setKop(k2); setRegels(f.regels ?? []); samengevoegd.current = samengevoegdeRegels(f.regels ?? []); geladen.current = f.regels ?? []; setOrigineel(JSON.stringify({ k: k2, r: f.regels ?? [], v: dag(inv.sent_at) })); setVerzendDatum(dag(inv.sent_at))
+        setKop(k2); setRegels(f.regels ?? []); samengevoegd.current = samengevoegdeRegels(f.regels ?? []); geladen.current = f.regels ?? []; const verzonden = dagBrussel(inv.sent_at) ?? ''
+        setOrigineel(JSON.stringify({ k: k2, r: f.regels ?? [], v: verzonden })); setVerzendDatum(verzonden)
       }
     } catch (e) { const m = e instanceof Error && e.name === 'Error' ? e.message : 'De verbinding viel weg.'; toast.error(m); setLaadFout(m) } finally { setLaden(false) }
   }, [id])
@@ -222,7 +226,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
         ? (herhaling === 'maandelijks'
           ? await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'recurring', client_id: body.client_id, contract_id: body.contract_id, start_month: kop.invoice_date.slice(0, 7), end_month: null, description: kop.description, amount_excl: totalen.excl, vat_pct: totalen.perBtw.length === 1 ? totalen.perBtw[0].pct : btw, invoice_day: factuurdagVan(kop.invoice_date), verantwoordelijke: kop.verantwoordelijke, payment_term_days: body.payment_term_days, klant_referentie: kop.klant_referentie || null, note: kop.note || null, aanmaak_sleutel: aanmaakSleutel.current, lines: reeksLijnen(regels) }) })
           : await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'aanmaken', aanmaak_sleutel: aanmaakSleutel.current, ...body }) }))
-        : await fetch(`/api/admin/invoices/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, samengevoegde_regels: samengevoegd.current, geladen_regels: geladen.current, ...(status === 'verstuurd' && verzendDatum ? { sent_at: verzendDatum } : {}) }) })
+        : await fetch(`/api/admin/invoices/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, samengevoegde_regels: samengevoegd.current, geladen_regels: geladen.current, al_vertrokken: !!vertrokken || status === 'verstuurd', ...(status === 'verstuurd' && verzendDatum ? { sent_at: verzendDatum } : {}) }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       if (nieuw && j.warning) toast.warning(`Niet gelukt: ${j.warning}.`)
       // Viel het antwoord van de vorige poging weg, dan stond ze er al zoals ze toen was.
@@ -284,7 +288,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
             {!nieuw && factuur && (
               <div className="flex items-center gap-2 mt-1 flex-wrap text-xs text-gray-500">
                 <StatusChip status={status} />
-                {factuur.sent_at && <span>verstuurd op {dag(factuur.sent_at).split('-').reverse().join('/')}{factuur.sent_by_email ? ` door ${factuur.sent_by_email.split('@')[0]}` : ''}</span>}
+                {factuur.sent_at && <span>verstuurd op {(dagBrussel(factuur.sent_at) ?? '').split('-').reverse().join('/')}{factuur.sent_by_email ? ` door ${factuur.sent_by_email.split('@')[0]}` : ''}</span>}
                 {factuur.status_reden && <span className="text-red-700">reden: {factuur.status_reden}</span>}
               </div>
             )}
@@ -310,7 +314,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
                   <div>Deze factuur is {VERZENDSTATUS[status].label.toLowerCase()}.</div>
                 </div>
               )}
-              {!nieuw && status === 'verstuurd' && <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900">Deze factuur is al verstuurd. Je kunt alles nog aanpassen; vergeet niet dezelfde wijziging in de boekhouding door te voeren. Elke wijziging komt in de historiek.</div>}
+              {!nieuw && (status === 'verstuurd' || vertrokken) && <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900">Deze factuur is al verstuurd{vertrokken && ` als ${vertrokken}`}. Je kunt alles nog aanpassen; vergeet niet dezelfde wijziging in de boekhouding door te voeren. Elke wijziging komt in de historiek.</div>}
               {ontbreekt.length > 0 && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">Nog in te vullen: {ontbreekt.join(', ')}.</div>}
 
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">

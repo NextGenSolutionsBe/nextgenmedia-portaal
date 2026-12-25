@@ -85,6 +85,38 @@ export async function maakAuditFactuur(admin: Admin, dealId: string, door: strin
   return { id, bedrag: totaalVan(regels) }
 }
 
+type Factuur = { amount_excl: number | null; status: string; cancelled_at: string | null; gebundeld_in: string | null }
+async function leesFactuur(admin: Admin, id: string): Promise<Factuur | null> {
+  const { data, error } = await admin.from('invoices').select('amount_excl, status, cancelled_at, gebundeld_in').eq('id', id).maybeSingle()
+  if (error) throw new Error(error.message)
+  return data as Factuur | null
+}
+/** Bestaat ze nog? Samengevoegd met een andere factuur: dan telt of die nog bestaat. */
+async function telt(admin: Admin, f: Factuur | null): Promise<boolean> {
+  const h = f?.gebundeld_in ? await leesFactuur(admin, f.gebundeld_in) : f
+  return !!h && factuurBestaat(h)
+}
+/** Welke andere workflow van deze deal verrekende de audit? Enkel zolang haar factuur er nog is: geannuleerd of weg = de klant kreeg niets terug. */
+async function verrekendDoor(admin: Admin, dealId: string, workflowId: string): Promise<{ naam: string } | null> {
+  const { data, error } = await admin.from('ngs_workflows').select('id, naam, factuur_id').eq('deal_id', dealId).gt('verrekend_bedrag', 0).neq('id', workflowId)
+  if (error) throw new Error(error.message)
+  const anderen = ((data ?? []) as { naam: string; factuur_id: string | null }[]).filter((w) => w.factuur_id)
+  const tellen = await Promise.all(anderen.map(async (w) => telt(admin, await leesFactuur(admin, w.factuur_id!))))
+  return anderen.find((_, i) => tellen[i]) ?? null
+}
+
+/**
+ * Een geannuleerde factuur van een workflow terugzetten: verrekende een andere workflow de audit intussen, dan zou de klant
+ * ze twee keer terugkrijgen. Geeft de uitleg terug, of null.
+ */
+export async function auditElders(admin: Admin, invoiceId: string): Promise<string | null> {
+  const { data, error } = await admin.from('ngs_workflows').select('id, deal_id').eq('factuur_id', invoiceId).gt('verrekend_bedrag', 0).limit(1)
+  if (error) throw new Error(error.message)
+  const w = (data as { id: string; deal_id: string | null }[] | null)?.[0]
+  const ander = w?.deal_id ? await verrekendDoor(admin, w.deal_id, w.id) : null
+  return ander ? `De audit is intussen verrekend op de factuur van ${ander.naam}.` : null
+}
+
 /**
  * De factuur van een workflow, zodra ze naar Oplevering gaat. De eerste workflow
  * van de deal met een factuur verrekent de audit (hoogstens haar eigen bedrag).
@@ -108,26 +140,14 @@ export async function maakWorkflowFactuur(admin: Admin, workflowId: string, door
   // Verrekening: enkel als de audit gefactureerd is (niet geannuleerd) en nog geen andere workflow ze verrekende.
   let auditBedrag = 0
   if (deal?.audit_factuur_id) {
-    type Factuur = { amount_excl: number | null; status: string; cancelled_at: string | null; gebundeld_in: string | null }
-    const lees = async (id: string) => {
-      const { data: rij, error: fout } = await admin.from('invoices').select('amount_excl, status, cancelled_at, gebundeld_in').eq('id', id).maybeSingle()
-      if (fout) throw new Error(fout.message)
-      return rij as Factuur | null
-    }
-    /** Bestaat ze nog? Samengevoegd met een andere factuur: dan telt of die nog bestaat. */
-    const bestaat = async (f: Factuur | null) => { const h = f?.gebundeld_in ? await lees(f.gebundeld_in) : f; return !!h && factuurBestaat(h) }
-    const [a, al, lijnen] = await Promise.all([
-      lees(deal.audit_factuur_id),
-      admin.from('ngs_workflows').select('id, factuur_id').eq('deal_id', deal.id).gt('verrekend_bedrag', 0).neq('id', w.id),
+    const [a, verrekend, lijnen] = await Promise.all([
+      leesFactuur(admin, deal.audit_factuur_id),
+      verrekendDoor(admin, deal.id, w.id),
       // Enkel haar eigen regels: een andere audit kan erin samengevoegd zijn.
       admin.from('invoice_lines').select('artikel, aantal, prijs_excl, korting_pct, korting_eur').eq('invoice_id', deal.audit_factuur_id).is('gebundeld_uit', null),
     ])
-    const fout = al.error ?? lijnen.error
-    if (fout) throw new Error(fout.message)
-    // Een andere workflow verrekende ze enkel zolang haar factuur er nog is: geannuleerd of weg = de klant kreeg niets terug.
-    const anderen = ((al.data ?? []) as { factuur_id: string | null }[]).map((x) => x.factuur_id).filter((x): x is string => !!x)
-    const verrekend = (await Promise.all(anderen.map(async (id) => bestaat(await lees(id))))).some(Boolean)
-    if (a && !verrekend && await bestaat(a)) {
+    if (lijnen.error) throw new Error(lijnen.error.message)
+    if (a && !verrekend && await telt(admin, a)) {
       const regels = ((lijnen.data ?? []) as Record<string, unknown>[]).map((r) => ({ artikel: r.artikel as string | null, excl: berekenRegel({ aantal: Number(r.aantal ?? 1), prijs_excl: Number(r.prijs_excl ?? 0), btw_pct: 0, korting_pct: Number(r.korting_pct ?? 0), korting_eur: Number(r.korting_eur ?? 0) }).excl }))
       auditBedrag = auditOpFactuur(Number(a.amount_excl ?? 0), regels, deal.audit_prijs)
     }

@@ -17,6 +17,7 @@ import { normaliseerRegels, berekenTotalen, regelUitBedrag, regelZonderNaam } fr
 import { kostenPerFactuur, logKost, type FactuurRef } from '@/lib/facturen/kosten-data'
 import { stelClassificatieVoor, type KostenStatus, type Classificatie } from '@/lib/facturen/kosten-winst'
 import { stopRecurring, zetMaandStatus } from '@/lib/facturatie/recurring'
+import { uitgegevenNummer } from '@/lib/facturatie/factuurnummer-server'
 import { requestMeta } from '@/lib/audit'
 import { magIk } from '@/lib/instellingen/laden'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
@@ -367,6 +368,8 @@ async function postHandler(req: NextRequest) {
         reeks = gelezen[1].data
         if (bestaand?.invoice_id) return NextResponse.json({ error: 'Voor deze maand bestaat al een eigen item. Open dat item om het aan te passen.' }, { status: 409 })
         if (normalizeInvoiceStatus(bestaand?.status) === 'verstuurd') return NextResponse.json({ error: 'Deze maand is al gefactureerd.' }, { status: 409 })
+        const vertrokken = await uitgegevenNummer(admin, [`rec:${recMaand.recurring_id}:${recMaand.maand}`])
+        if (vertrokken) return NextResponse.json({ error: `Deze maand vertrok al als ${vertrokken}. Markeer ze als gefactureerd.` }, { status: 409 })
       }
       let contractBedrijf: string | null = null
       if (b.contract_id) { const { data: c } = await admin.from('contracts').select('id, bedrijf').eq('id', String(b.contract_id)).maybeSingle(); if (!c) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 400 }); contractBedrijf = (c as { bedrijf?: string | null }).bedrijf ?? null }

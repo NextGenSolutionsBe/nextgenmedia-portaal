@@ -83,7 +83,7 @@ test('samenvoegen: een factuur die de klant al heeft, doet niet meer mee', async
   // De andere vertrok al: ze staat niet in de lijst en samenvoegen weigert, voor er iets verandert.
   const db = samen([mail(G)])
   assert.deepEqual((await bundelStand(db as any, F))!.kandidaten, [])
-  await assert.rejects(() => bundel(db as any, { hoofd: F, andere: [G], titel: null, door: null }), /Drukwerk vertrok al als 2027-0020\. Markeer ze eerst als gefactureerd\./)
+  await assert.rejects(() => bundel(db as any, { hoofd: F, andere: [G], titel: null, door: null }), /Drukwerk vertrok al als 2027-0020 en kan niet meer samengevoegd of apart gezet worden\./)
   assert.equal(db.tabellen.invoice_lines.length, 0)
   // De factuur zelf vertrok al: er kan niets meer bij.
   const zelf = samen([mail(F)])

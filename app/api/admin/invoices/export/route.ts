@@ -69,15 +69,15 @@ export async function GET(req: NextRequest) {
     for (const f of facturen) {
       const k = f.client_id ? klanten.get(f.client_id) : undefined
       const basis = { factuurnummer: f.extern_factuurnummer || f.reference || '', datum: f.invoice_date, klant: k?.naam ?? '', btw_nummer: k?.btw ?? '', referentie: f.klant_referentie ?? '' }
-      const eigen = perFactuur.get(f.id) ?? []
-      if (!eigen.length) {
+      const eigen = (perFactuur.get(f.id) ?? []).map((r) => ({ ...r, be: berekenRegel({ aantal: Number(r.aantal) || 0, prijs_excl: Number(r.prijs_excl) || 0, btw_pct: Number(r.btw_pct) || 0, korting_pct: Number(r.korting_pct) || 0, korting_eur: Number(r.korting_eur) || 0 }) }))
+      // Tellen de regels niet op tot de factuur (een interne lijn uit Kosten en winst), dan telt haar eigen bedrag.
+      if (!eigen.length || Math.abs(eigen.reduce((t, r) => t + r.be.excl, 0) - (Number(f.amount_excl) || 0)) > 0.02) {
         const excl = Number(f.amount_excl) || 0, pct = Number(f.vat_pct ?? 21)
         const b = bedrijf(f.bedrijf)
         uit.push({ ...basis, handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(f.dienst ?? f.service_slug), omschrijving: f.description ?? '', aantal: 1, eenheidsprijs: excl, btw_pct: pct, excl, btw: Math.round(excl * pct) / 100, incl: Math.round(excl * (100 + pct)) / 100 })
         continue
       }
-      for (const r of eigen) {
-        const be = berekenRegel({ aantal: Number(r.aantal) || 0, prijs_excl: Number(r.prijs_excl) || 0, btw_pct: Number(r.btw_pct) || 0, korting_pct: Number(r.korting_pct) || 0, korting_eur: Number(r.korting_eur) || 0 })
+      for (const { be, ...r } of eigen) {
         const b = bedrijf(r.bedrijf ?? f.bedrijf)
         uit.push({
           ...basis, handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(r.dienst ?? r.service_slug ?? f.dienst ?? f.service_slug),

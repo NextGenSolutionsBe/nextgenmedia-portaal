@@ -75,9 +75,9 @@ export async function opPeppol(adres: string): Promise<boolean | null> {
 
 export type PeppolVerzending = {
   id: string; item_id: string; nummer: string; merk: string | null; ontvanger: string; status: 'bezig' | 'verstuurd' | 'mislukt'
-  levering: LeverStatus | null; fout: string | null; recommand_id: string | null; verstuurd_door: string | null; verstuurd_op: string | null; created_at: string
+  levering: LeverStatus | null; fout: string | null; recommand_id: string | null; verstuurd_door: string | null; verstuurd_op: string | null; created_at: string; updated_at: string | null
 }
-const VELDEN = 'id, item_id, nummer, merk, ontvanger, status, levering, fout, recommand_id, verstuurd_door, verstuurd_op, created_at'
+const VELDEN = 'id, item_id, nummer, merk, ontvanger, status, levering, fout, recommand_id, verstuurd_door, verstuurd_op, created_at, updated_at'
 
 /** De laatste verzending van dit item; een verstuurde die nog onderweg is, krijgt de stand van Recommand. */
 export async function laatsteVerzending(admin: Admin, itemIds: string[]): Promise<PeppolVerzending | null> {
@@ -137,7 +137,8 @@ export async function verstuurViaPeppol(admin: Admin, o: {
     if (b.item_id !== o.itemId || nogBezig(b)) return { ok: false, status: 409, fout: 'Deze factuur wordt al verstuurd. Wacht even en kijk opnieuw.', verzending: b }
     // Een ander nummer is voor Recommand een andere factuur: dan zou de klant ze twee keer kunnen krijgen.
     if (b.nummer !== o.nummer) return { ok: false, status: 409, fout: `Factuur ${b.nummer} vertrok misschien al via Peppol. Verstuur ze opnieuw met dat nummer, of kijk in Recommand bij Documenten.`, verzending: b }
-    const over = await admin.from('factuur_peppol').update({ created_at: nu, updated_at: nu, verstuurd_door: o.door, fout: null }).eq('id', b.id).eq('status', 'bezig').select(VELDEN).maybeSingle()
+    // created_at blijft de dag van de eerste poging: die staat op de factuur.
+    const over = await admin.from('factuur_peppol').update({ updated_at: nu, verstuurd_door: o.door, fout: null }).eq('id', b.id).eq('status', 'bezig').select(VELDEN).maybeSingle()
     claim = over.data
     if (!claim) return { ok: false, status: 409, fout: 'Deze factuur wordt al verstuurd. Probeer zo opnieuw.' }
     opnieuw = true

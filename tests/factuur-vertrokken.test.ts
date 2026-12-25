@@ -94,7 +94,7 @@ test('een maand die de klant al heeft, volgt geen nieuwe prijs of dag van de ree
   for (const body of [{ amount_excl: 650 }, { vat_pct: 0 }, { invoice_day: 'mid' }]) {
     const r = await wijzig(body)
     assert.equal(r.status, 409, JSON.stringify(body))
-    assert.match(r.body.error, /2027-01 vertrok al als 2027-0020/)
+    assert.match(r.body.error, /januari 2027 vertrok al als 2027-0020/)
   }
   assert.equal(db.tabellen.recurring_invoices[0].amount_excl, 595)
   // Iets anders aanpassen, of hetzelfde bedrag mee opslaan, kan gewoon.

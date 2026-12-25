@@ -186,3 +186,25 @@ test('een factuur van 31 december over januari blijft over januari gaan, wat je 
   const maand = await bewaarde({ recurringMaand: { recurring_id: 'a', maand: '2027-02', momentId: 'rec:a:2027-02' } })
   assert.deepEqual([maand.action, maand.invoice_date, maand.periode, maand.klant_referentie], ['aanmaken', '2027-01-31', '2027-02', 'PO-77'])
 })
+
+test('een factuur die de klant al kreeg: beide vensters zeggen het, en enkel dan mag de inhoud nog veranderen', async () => {
+  for (const [vertrokken, status, tekst] of [['2027-0020', 'te_versturen', /al verstuurd als 2027-0020/], [null, 'verstuurd', /al verstuurd/], [null, 'te_versturen', null]] as const) {
+    bewaard = { factuur: { ...factuur, verzendstatus: status }, regels: [regel], wijzigingen: [], vertrokken }
+    for (const doe of ['editor', 'wizard'] as const) {
+      const s = doe === 'editor' ? await editor() : await wizard()
+      if (tekst) assert.match(s.tekst(), tekst, `${doe} ${status}`); else assert.doesNotMatch(s.tekst(), /al verstuurd/, doe)
+      if (doe === 'editor') { await s.typ('bv. 2026-09 of Q4 2026', '2027-02'); await s.klik('Opslaan') }
+      else { for (let i = 0; i < 3; i++) await s.klik('Volgende'); await s.klik('Opslaan') }
+      assert.equal(patch().al_vertrokken, !!tekst, `${doe} ${status}`)
+      vragen.length = 0
+    }
+  }
+})
+
+test('verstuurd vlak na middernacht: het venster toont en bewaart de Belgische dag', async () => {
+  bewaard = { factuur: { ...factuur, verzendstatus: 'verstuurd', sent_at: '2026-12-31T23:30:00+00:00' }, regels: [regel], wijzigingen: [], vertrokken: null }
+  const s = await editor()
+  assert.match(s.tekst(), /verstuurd op 01\/01\/2027/)
+  await s.typ('bv. 2026-09 of Q4 2026', '2027-02'); await s.klik('Opslaan')
+  assert.equal(patch().sent_at, '2027-01-01')
+})

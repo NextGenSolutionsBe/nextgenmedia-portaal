@@ -121,9 +121,9 @@ test('dit item en de toekomstige herhalingen: een latere factuur die nog te fact
 })
 
 test('kan de app de latere facturen niet lezen, dan blijven ze staan en zegt ze dat', async () => {
-  // Om de reeks te stoppen leest de app de maanden een eerste keer; de tweede keer zoekt ze de latere facturen.
+  // Om de reeks te stoppen leest de app de maanden twee keer (wat gefactureerd is en wat al vertrok); de derde keer zoekt ze de latere facturen.
   for (const [stoor, zin] of [
-    [{ tabel: 'recurring_invoice_months', lezing: 2 }, /^Nakijken of er latere facturen van deze reeks zijn, lukte niet\./],
+    [{ tabel: 'recurring_invoice_months', lezing: 3 }, /^Nakijken of er latere facturen van deze reeks zijn, lukte niet\./],
     [{ tabel: 'invoices', lezing: 1 }, /^De factuur van 2027-01 blijft staan: /],
   ] as const) {
     const r = await vanafDecember(stoor)

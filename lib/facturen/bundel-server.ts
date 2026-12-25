@@ -40,7 +40,7 @@ const datumVan = (r: Pick<Rij, 'invoice_date'>) => String(r.invoice_date ?? '').
 /** Heeft de klant een van deze facturen al (gemaild of via Peppol, nog niet gemarkeerd), dan verandert er niets meer aan. */
 async function eisNietVertrokken(admin: Admin, rijen: Rij[]) {
   const nummers = await alVertrokken(admin, rijen.map((r) => r.id))
-  for (const r of rijen) if (nummers.has(r.id)) throw new BundelFout(`${titelVan(r)} vertrok al als ${nummers.get(r.id)}. Markeer ze eerst als gefactureerd.`)
+  for (const r of rijen) if (nummers.has(r.id)) throw new BundelFout(`${titelVan(r)} vertrok al als ${nummers.get(r.id)} en kan niet meer samengevoegd of apart gezet worden.`)
 }
 
 async function teFactureren(admin: Admin, id: string): Promise<boolean> {

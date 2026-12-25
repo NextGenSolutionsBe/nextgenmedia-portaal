@@ -141,8 +141,8 @@ export function verzendSleutel(itemId: string, nummer: string): string {
 /** Zo lang wacht een verzending zonder uitkomst; daarna mag dezelfde factuur opnieuw, met dezelfde sleutel. */
 export const PEPPOL_WACHT_MS = 3 * 60_000
 /** Loopt deze verzending nog, of is het te vroeg voor een nieuwe poging? */
-export const nogBezig = (v: { status: string; created_at: string } | null | undefined, nu = Date.now()): boolean =>
-  v?.status === 'bezig' && nu - new Date(v.created_at).getTime() < PEPPOL_WACHT_MS
+export const nogBezig = (v: { status: string; created_at: string; updated_at?: string | null } | null | undefined, nu = Date.now()): boolean =>
+  v?.status === 'bezig' && nu - new Date(v.updated_at ?? v.created_at).getTime() < PEPPOL_WACHT_MS
 
 /** De foutmeldingen van Recommand als lijst (elke melding noemt zelf het veld). */
 export function recommandFouten(j: unknown): string[] {

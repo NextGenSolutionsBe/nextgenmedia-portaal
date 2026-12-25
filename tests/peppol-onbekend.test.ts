@@ -54,7 +54,7 @@ function stuur(db: Db, a: Antwoord, nummer = NR, factuur = 'f1') {
   return verstuurViaPeppol(db as never, { itemId, invoiceId: factuur, recurringId: null, maand: null, nummer, merk: 'nextgensolutions', ontvanger: '0208:0123456749', totaalIncl: 1210, door: 'Test', sleutel: verzendSleutel(itemId, nummer), body: {} })
 }
 /** Er gingen meer dan drie minuten voorbij. */
-const later = (db: Db) => { for (const r of db.tabellen.factuur_peppol) r.created_at = new Date(Date.now() - 4 * 60_000).toISOString() }
+const later = (db: Db) => { for (const r of db.tabellen.factuur_peppol) r.created_at = r.updated_at = new Date(Date.now() - 4 * 60_000).toISOString() }
 const stand = (db: Db) => db.tabellen.factuur_peppol.map((r) => [r.nummer, r.status])
 const GELUKT = { status: 200, body: { success: true, id: 'doc_1', deliveryStatus: 'delivered' } }
 
@@ -76,8 +76,10 @@ for (const [wat, a] of ONBEKEND) {
     const vroeg = await stuur(db, GELUKT)
     assert.deepEqual([vroeg.ok, sleutels.length], [false, 1])
     later(db)
+    const dag = db.tabellen.factuur_peppol[0].created_at
     assert.equal((await stuur(db, GELUKT)).ok, true)
     assert.deepEqual(stand(db), [[NR, 'verstuurd']])
+    assert.equal(db.tabellen.factuur_peppol[0].created_at, dag, 'de dag van de eerste poging staat op de factuur en blijft')
     assert.equal(db.tabellen.factuur_peppol[0].fout, null)
     assert.equal(sleutels.length, 2)
     assert.equal(sleutels[0], sleutels[1], 'dezelfde sleutel: Recommand stuurt ze nooit twee keer')

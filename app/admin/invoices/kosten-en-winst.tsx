@@ -261,7 +261,7 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
         {/* Lijnformulier */}
         {lijnForm && data && (
           <div className="border-t border-gray-100 p-5 bg-gray-50/70 space-y-2">
-            <div className="text-xs font-semibold">{lijnForm.id ? 'Lijn bewerken' : 'Lijn toevoegen'} <span className="font-normal text-gray-500">— staat op de factuur van de klant; het factuurbedrag blijft {formatEuro(data.kop.omzet_excl)} excl. btw</span></div>
+            <div className="text-xs font-semibold">{lijnForm.id ? 'Lijn bewerken' : 'Lijn toevoegen'} <span className="font-normal text-gray-500">· {ref.recurring_id ? 'geldt voor elke maand van de reeks' : `staat op de factuur van de klant; het factuurbedrag blijft ${formatEuro(data.kop.omzet_excl)} excl. btw`}</span></div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <label className="text-[11px] text-gray-600 col-span-2">Omschrijving *<input className={inp} value={lijnForm.omschrijving} onChange={(e) => setLijnForm({ ...lijnForm, omschrijving: e.target.value })} onBlur={(e) => { if (!lijnForm.id && e.target.value.trim()) stelVoor(e.target.value) }} /></label>
               <label className="text-[11px] text-gray-600">Aantal<input className={inp} inputMode="decimal" value={lijnForm.aantal} onChange={(e) => setLijnForm({ ...lijnForm, aantal: e.target.value })} /></label>

@@ -8,12 +8,14 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { btwOfStandaard, termijnOfStandaard } from '@/lib/invoices'
-import { normaliseerRegels, berekenTotalen, regelUitBedrag, regelsIntussenAnders, regelZonderNaam, samengevoegdeRegels, verschillen, type FactuurRegel } from '@/lib/facturen/regels'
+import { factuurAnders, normaliseerRegels, berekenTotalen, regelUitBedrag, regelsIntussenAnders, regelZonderNaam, samengevoegdeRegels, verschillen, type FactuurRegel } from '@/lib/facturen/regels'
 import { normaliseerVerzendstatus, afgeleideBetaalstatus, magInhoudBewerken, magNaar, redenVerplicht, type Verzendstatus, type Betaalstatus } from '@/lib/facturen/status'
 import { vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { isFactuurType } from '@/lib/facturatie/item-model'
 import { verwijderFactuur } from '@/lib/facturen/verwijder'
-import { nummerAlGebruikt } from '@/lib/facturatie/factuurnummer-server'
+import { eersteVertrek, nummerAlGebruikt, uitgegevenNummer, vertrekSleutels } from '@/lib/facturatie/factuurnummer-server'
+import { alVertrokken } from '@/lib/facturen/nummer-vertrokken'
+import { auditElders } from '@/lib/ngs/facturatie-server'
 import { isNummerBezet } from '@/lib/facturatie/factuurnummer'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
 import { urenItemZelfAangepast } from '@/lib/facturatie/uren-item-server'
@@ -51,10 +53,11 @@ const uitLijnen = (lijnen: Record<string, unknown>[] | null, btw: number): Factu
 
 /** De factuur zoals een venster ze toont. Lukt het lezen van de factuur of haar regels niet, dan een fout: opslaan zou anders haar echte regels vervangen. */
 async function laad(admin: Admin, id: string) {
-  const [factuur, lijnenVan, { data: wijzigingen }] = await Promise.all([
+  const [factuur, lijnenVan, { data: wijzigingen }, nummers] = await Promise.all([
     admin.from('invoices').select('*').eq('id', id).maybeSingle(),
     admin.from('invoice_lines').select('*').eq('invoice_id', id).order('volgnr'),
     admin.from('invoice_wijzigingen').select('*').eq('invoice_id', id).order('created_at', { ascending: false }).limit(100),
+    alVertrokken(admin, [id]),
   ])
   const inv = rijOfFout(factuur)
   if (!inv) return null
@@ -79,6 +82,8 @@ async function laad(admin: Admin, id: string) {
       magInhoud: magInhoudBewerken(verzendstatus),
     },
     regels, totalen, wijzigingen: wijzigingen ?? [], vandaag,
+    /** Het nummer waarmee de klant ze al kreeg (per mail of via Peppol), ook zolang niemand ze markeerde. */
+    vertrokken: nummers.get(id) ?? null,
   }
 }
 
@@ -193,6 +198,12 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
       }
       // Idem als er intussen uren, kilometers of een andere prijs op kwamen: opslaan zou dat werk wissen of terugzetten.
       if (Array.isArray(b.geladen_regels) && regelsIntussenAnders(bewaard, b.geladen_regels, regels)) return NextResponse.json({ error: 'Deze factuur is intussen aangepast. Open ze opnieuw.' }, { status: 409 })
+    }
+    // Wat de klant al kreeg, verandert enkel vanuit een venster dat dat zegt (Factuur bewerken): nooit door een venster dat nog openstond of een los knopje.
+    const wasRegels = bewaard.length ? bewaard : [regelUitBedrag(String(inv.description ?? 'Factuur'), Number(inv.amount_excl) || 0, btwOfStandaard(inv.vat_pct))]
+    if (b.al_vertrokken !== true && ((regels && factuurAnders(wasRegels, regels)) || ('client_id' in patch && patch.client_id !== inv.client_id) || ('vat_pct' in patch && patch.vat_pct !== btwOfStandaard(inv.vat_pct)))) {
+      const nr = (await alVertrokken(admin, [id])).get(id) ?? (status === 'verstuurd' ? inv.extern_factuurnummer : null)
+      if (nr || status === 'verstuurd') return NextResponse.json({ error: `Deze factuur ${nr ? `vertrok al als ${nr}` : 'is al gefactureerd'}. Wil je ze toch aanpassen, open ze dan opnieuw met Factuur bewerken.` }, { status: 409 })
     }
     const koppel = await koppelFout(actor.userId, { client_id: patch.client_id !== inv.client_id ? patch.client_id : null, contract_id: patch.contract_id !== inv.contract_id ? patch.contract_id : null })
     if (koppel) return koppel
@@ -333,14 +344,23 @@ async function postHandler(req: NextRequest, { params }: { params: Promise<{ id:
       const nu = new Date().toISOString()
       const patch: Record<string, unknown> = { status: naar, updated_at: nu }
       const gekozenVerzend = datum(b.sent_at)
-      if (naar === 'verstuurd') { patch.sent_at = gekozenVerzend ? `${gekozenVerzend}T12:00:00Z` : (inv.sent_at ?? nu); patch.sent_by_email = actor.email ?? null; if (!inv.due_date) { const d = new Date(String(inv.invoice_date).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + termijnOfStandaard(inv.payment_term_days)); patch.due_date = d.toISOString().slice(0, 10) } }
+      // Vertrok ze al per mail of via Peppol, dan houdt ze dat nummer en die dag.
+      let nummer: string | null = inv.extern_factuurnummer ?? null
+      if (naar === 'verstuurd') {
+        const sleutels = await vertrekSleutels(admin, id)
+        nummer ??= await uitgegevenNummer(admin, sleutels)
+        if (nummer && !inv.extern_factuurnummer) patch.extern_factuurnummer = nummer
+        patch.sent_at = gekozenVerzend ? `${gekozenVerzend}T12:00:00Z` : (inv.sent_at ?? await eersteVertrek(admin, sleutels, nummer) ?? nu)
+      }
+      if ((naar === 'te_versturen' || naar === 'verstuurd') && (van === 'geannuleerd' || van === 'gecrediteerd')) { const elders = await auditElders(admin, id); if (elders) return NextResponse.json({ error: elders }, { status: 409 }) }
+      if (naar === 'verstuurd') { patch.sent_by_email = actor.email ?? null; if (!inv.due_date) { const d = new Date(String(inv.invoice_date).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + termijnOfStandaard(inv.payment_term_days)); patch.due_date = d.toISOString().slice(0, 10) } }
       if (naar === 'te_versturen') { patch.sent_at = null; patch.sent_by_email = null; patch.cancelled_at = null; patch.cancelled_by_email = null; patch.status_reden = null }
       if (naar !== 'verstuurd' && van === 'verstuurd' && naar !== 'gecrediteerd') { patch.sent_at = null; patch.sent_by_email = null }
       if (naar === 'verstuurd') { patch.cancelled_at = null; patch.cancelled_by_email = null; patch.status_reden = null }
       if (naar === 'geannuleerd') { patch.cancelled_at = nu; patch.cancelled_by_email = actor.email ?? null; patch.status_reden = reden }
       if (naar === 'gecrediteerd') { patch.credited_at = nu; patch.status_reden = reden }
       const { error } = await admin.from('invoices').update(patch).eq('id', id)
-      if (isNummerBezet(error)) return NextResponse.json({ error: `Factuurnummer ${inv.extern_factuurnummer} staat intussen op een andere factuur.`, code: 'nummer_bezet' }, { status: 409 })
+      if (isNummerBezet(error)) return NextResponse.json({ error: `Factuurnummer ${nummer} staat intussen op een andere factuur.`, code: 'nummer_bezet' }, { status: 409 })
       if (error) throw new Error(error.message)
       await historiek(admin, id, [{ actie: naar === 'verstuurd' ? 'verstuurd' : naar === 'geannuleerd' ? 'geannuleerd' : naar === 'gecrediteerd' ? 'gecrediteerd' : 'aangepast', veld: 'status', oud: van, nieuw: naar, reden }], actor.email ?? null)
       await logAudit({ action: `invoice.${naar}`, entityType: 'invoice', entityId: id, summary: `Factuur ${van} → ${naar}${reden ? ` — ${reden}` : ''}`, actorUserId: actor.userId, actorEmail: actor.email ?? null, actorRole: 'staff', ip: meta.ip, userAgent: meta.userAgent, metadata: { reden } })
