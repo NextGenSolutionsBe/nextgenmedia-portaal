@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
 import { framerConfigured, framerApiKey, addFields, renameField, removeFields, listCollectionsWithSchema } from '@/lib/framer-cms'
+import { alleRijen } from '@/lib/alle-rijen'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -101,9 +102,10 @@ export async function PATCH(req: NextRequest) {
   }
 }
 
-// DELETE ?collectionId=…&fieldId=… — veld verwijderen (ook de inhoud ervan).
+// DELETE ?collectionId=…&fieldId=… — veld verwijderen (ook de inhoud ervan). De inhoud is
+// meteen weg bij elk item in Framer, dus dat vraagt het recht om te publiceren.
 export async function DELETE(req: NextRequest) {
-  const g = await requirePortalPermission('cms', 'edit')
+  const g = await requirePortalPermission('cms', 'publish')
   if (!g.ok) return g.response
   try {
     const collectionId = req.nextUrl.searchParams.get('collectionId') ?? ''
@@ -116,10 +118,12 @@ export async function DELETE(req: NextRequest) {
     await removeFields(ctx.projectUrl, ctx.apiKey, ctx.col.framer_collection_id, [fieldId])
     const fields = await refreshFields(ctx)
 
-    // Waarde van het verwijderde veld ook uit de werkkopie halen.
-    const { data: rows } = await ctx.admin.from('cms_items').select('id, field_data').eq('collection_id', ctx.col.id)
-    for (const r of rows ?? []) {
-      const fd = (r.field_data ?? {}) as Record<string, unknown>
+    // Waarde van het verwijderde veld ook uit de werkkopie halen. Lukt dat niet, dan is het veld
+    // toch al weg op de website; de oude waarde wordt nergens meer gebruikt.
+    const rows = await alleRijen<{ id: string; field_data: Record<string, unknown> | null }>((van, tot) =>
+      ctx.admin.from('cms_items').select('id, field_data').eq('collection_id', ctx.col.id).order('id').range(van, tot)).catch(() => [])
+    for (const r of rows) {
+      const fd = r.field_data ?? {}
       if (fieldId in fd) { delete fd[fieldId]; await ctx.admin.from('cms_items').update({ field_data: fd }).eq('id', r.id) }
     }
 

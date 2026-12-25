@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { FramerItem } from '@/lib/framer-cms'
+import { alleRijen } from '@/lib/alle-rijen'
 
 // Spiegelt de LIVE Framer-items naar cms_items voor één collectie.
 // Bewust GEEN .upsert({ onConflict }): de unieke index cms_items_framer_key is
@@ -15,11 +16,12 @@ export async function mirrorSyncedItems(
   collectionRowId: string,
   items: FramerItem[],
 ): Promise<number> {
-  const { data: current } = await admin
+  const rows = await alleRijen<{ id: string; framer_item_id: string | null; status: string }>((van, tot) => admin
     .from('cms_items')
     .select('id, framer_item_id, status')
     .eq('collection_id', collectionRowId)
-  const rows = current ?? []
+    .order('id')
+    .range(van, tot))
   const byFid = new Map(rows.filter((r) => r.framer_item_id).map((r) => [r.framer_item_id as string, r]))
   const liveIds = new Set(items.map((it) => it.framerItemId))
 

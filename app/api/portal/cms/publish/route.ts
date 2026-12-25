@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
 import { framerConfigured, framerApiKey, pushItems, removeItems, publishSite, type FramerField, type PushItem } from '@/lib/framer-cms'
+import { rondRijAf } from '@/lib/framer-publiceren'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
     for (const col of collections) {
       const { data: rows } = await admin
         .from('cms_items')
-        .select('id, framer_item_id, slug, field_data, status')
+        .select('id, framer_item_id, slug, field_data, status, updated_at')
         .eq('collection_id', col.id)
         .in('status', ['new', 'dirty', 'deleted'])
       const dirty = rows ?? []
@@ -62,14 +63,14 @@ export async function POST(req: NextRequest) {
           const items: PushItem[] = withSlug.map(({ row, slug }) => ({
             framerItemId: row.framer_item_id,
             slug,
-            values: (row.field_data && typeof row.field_data === 'object') ? (row.field_data as Record<string, string>) : {},
+            values: (row.field_data && typeof row.field_data === 'object') ? (row.field_data as PushItem['values']) : {},
           }))
-          const newIds = await pushItems(projectUrl, apiKey, col.framer_collection_id, fields, items)
+          const { newIds, nietLeeg } = await pushItems(projectUrl, apiKey, col.framer_collection_id, fields, items)
           for (const { row, slug } of withSlug) {
-            const patch: Record<string, unknown> = { status: 'synced' }
-            if (!row.framer_item_id && newIds[slug]) patch.framer_item_id = newIds[slug]
-            if (!row.slug) patch.slug = slug
-            await admin.from('cms_items').update(patch).eq('id', row.id)
+            // Een veld dat niet leeg wilde, is niet live: de rij blijft openstaan.
+            const velden = row.framer_item_id ? nietLeeg[row.framer_item_id] : undefined
+            if (velden) errors.push({ collection: col.framer_collection_id, error: `${velden.map((v) => `"${v}"`).join(', ')} van "${slug}" kan op je website niet leeg zijn. Kies een andere waarde.` })
+            else await rondRijAf(admin, row, slug, newIds[slug])
           }
           summary.pushed += toPush.length
         }
