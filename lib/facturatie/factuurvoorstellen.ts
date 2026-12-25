@@ -128,7 +128,7 @@ export function duurUitContract(durationType: string | null | undefined, start: 
   if (m) return Number(m[1])
   if (start && eind && ISO.test(start.slice(0, 10)) && ISO.test(eind.slice(0, 10))) {
     const [y1, m1, d1] = start.slice(0, 10).split('-').map(Number), [y2, m2, d2] = eind.slice(0, 10).split('-').map(Number)
-    let n = (y2 - y1) * 12 + (m2 - m1) + (d2 >= d1 - 1 ? 1 : 0)
+    let n = (y2 - y1) * 12 + (m2 - m1) + (d2 > d1 ? 1 : 0)
     if (n <= 0) n = 1
     return n
   }

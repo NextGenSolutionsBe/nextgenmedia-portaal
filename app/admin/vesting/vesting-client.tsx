@@ -11,6 +11,7 @@ import {
   Link2, Receipt, ExternalLink, Ban, Undo2, ChevronDown, ChevronRight, Scissors, Unlink,
 } from 'lucide-react'
 import { formatEuro, formatDate } from '@/lib/utils'
+import { dagBrussel } from '@/lib/facturatie/planner-model'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { vestingWerkmap } from '@/lib/excel/rapporten/vesting'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
@@ -128,7 +129,7 @@ function naarModuleContract(r: Record<string, unknown>): ModuleContract {
   return {
     id: String(r.id), titel: String(r.title ?? 'Contract'), status: String(r.status ?? 'draft'),
     client_id: (r.client_id as string | null) ?? null, klant: klant ?? null,
-    start_date: d(r.start_date), end_date: d(r.end_date), signed_at: d(r.signed_at), service_slug: (r.service_slug as string | null) ?? null,
+    start_date: d(r.start_date), end_date: d(r.end_date), signed_at: dagBrussel(r.signed_at), service_slug: (r.service_slug as string | null) ?? null,
     waarde: n(r.contract_waarde_excl),
   }
 }

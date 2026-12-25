@@ -234,8 +234,8 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
         <button type="button" onClick={() => setMailOpen(true)} disabled={!kanPdf || !controle?.nummer || (!kmOk && !gefactureerd)} className="btn-secondary text-sm">
           <Mail className="h-4 w-4" />{(peppol?.mails?.length ?? 0) > 0 ? 'Nog eens per mail sturen' : 'Per mail sturen'}
         </button>
-        {onVerstuurd && !gefactureerd && !alVerstuurd && (peppol?.mails?.length ?? 0) > 0 && controle?.nummer && (
-          <button type="button" onClick={() => onVerstuurd(controle.nummer)} className="btn-secondary text-xs">Markeren als gefactureerd met nummer {controle.nummer}</button>
+        {onVerstuurd && !gefactureerd && !alVerstuurd && peppol?.mails?.[0] && (
+          <button type="button" onClick={() => onVerstuurd(peppol.mails![0].nummer)} className="btn-secondary text-xs">Markeren als gefactureerd met nummer {peppol.mails[0].nummer}</button>
         )}
       </div>
       {mailOpen && merk && controle && (

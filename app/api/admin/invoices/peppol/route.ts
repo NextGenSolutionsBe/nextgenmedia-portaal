@@ -91,7 +91,8 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await magIk('invoices', 'aanpassen')
+    // Versturen is afwerken: hetzelfde recht als markeren als gefactureerd.
+    const actor = await magIk('invoices', 'goedkeuren')
     if (!actor) return NextResponse.json({ error: 'Je mag facturen niet versturen.' }, { status: 403 })
     if (!isGekoppeld()) return NextResponse.json({ error: 'Peppol is nog niet gekoppeld: de API-sleutel van Recommand staat nog niet in Vercel.' }, { status: 409 })
     const b = (await req.json().catch(() => ({}))) as { id?: unknown; nummer?: unknown; merk?: unknown }

@@ -1,7 +1,7 @@
 import 'server-only'
 import { revalidatePath } from 'next/cache'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { inclFromExcl } from '@/lib/invoices'
+import { factuurBestaat, inclFromExcl } from '@/lib/invoices'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { vervaldag } from '@/lib/ngs/facturatie'
@@ -392,12 +392,13 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
 
   const [urenR, itemsR, linksR] = await Promise.all([
     admin.from('project_uren').select('id, datum, minuten, factuur_id, factureerbaar, eind_op, start_op, bron, wie_naam').eq('kaart_id', k.id).is('verwijderd_op', null).limit(5000),
-    admin.from('invoices').select('id, voorstel_sleutel, status, cancelled_at, amount_excl, client_id, contract_id').like('voorstel_sleutel', `uren:${k.id}:%`).limit(200),
+    admin.from('invoices').select('id, voorstel_sleutel, status, cancelled_at, amount_excl, client_id, contract_id, gebundeld_in').like('voorstel_sleutel', `uren:${k.id}:%`).limit(200),
     admin.from('project_facturen').select('invoice_id, geschreven_bedrag').eq('kaart_id', k.id).eq('soort', 'uren'),
   ])
   const geschreven = new Map(((linksR.data ?? []) as { invoice_id: string; geschreven_bedrag: number | null }[]).map((l) => [l.invoice_id, l.geschreven_bedrag === null ? null : Number(l.geschreven_bedrag)]))
-  const bestaand = ((itemsR.data ?? []) as { id: string; voorstel_sleutel: string; status: string; cancelled_at: string | null; amount_excl: number | null; client_id: string | null; contract_id: string | null }[])
-    .filter((f) => !f.cancelled_at && f.status !== 'geannuleerd' && f.status !== 'gecrediteerd')
+  const bestaand = ((itemsR.data ?? []) as { id: string; voorstel_sleutel: string; status: string; cancelled_at: string | null; amount_excl: number | null; client_id: string | null; contract_id: string | null; gebundeld_in: string | null }[])
+    // Ook een samengevoegd item telt: zijn uren staan al op de factuur waar het in zit.
+    .filter(factuurBestaat)
   const facturen: UurFactuur[] = bestaand.map((f) => {
     const maand = f.voorstel_sleutel.split(':')[2] ?? ''
     const g = geschreven.get(f.id)

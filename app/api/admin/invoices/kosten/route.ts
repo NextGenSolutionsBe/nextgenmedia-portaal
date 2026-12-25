@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { magIk } from '@/lib/instellingen/laden'
 import { stelClassificatieVoor, type Classificatie } from '@/lib/facturen/kosten-winst'
 import { laadFactuurMetKosten, kostprijsSuggestie, logKost, raaktVesting, type FactuurRef } from '@/lib/facturen/kosten-data'
 
@@ -66,6 +67,9 @@ export async function POST(req: NextRequest) {
     const b = await req.json() as Record<string, unknown>
     const admin = createAdminSupabaseClient()
     const actie = String(b.action ?? '')
+    // De middleware vraagt voor elke POST enkel "toevoegen"; wijzigen en verwijderen hebben hun eigen recht.
+    const recht = ['lijn_verwijderen', 'kost_verwijderen'].includes(actie) ? 'verwijderen' : ['lijn_wijzigen', 'kost_wijzigen', 'kost_annuleren', 'kost_herstellen'].includes(actie) ? 'aanpassen' : null
+    if (recht && !(await magIk('invoices', recht))) return NextResponse.json({ error: `Je hebt geen recht om kosten en lijnen ${recht === 'verwijderen' ? 'te verwijderen' : 'aan te passen'}.` }, { status: 403 })
 
     // De referentie: rechtstreeks, of via de lijn/kost die gewijzigd wordt.
     let ref = refUit(b)

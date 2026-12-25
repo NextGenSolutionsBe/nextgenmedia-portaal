@@ -1,10 +1,14 @@
 import 'server-only'
 import { leesInstellingen } from '@/lib/instellingen/laden'
-import { breedteVan, leesFactuurnummer, maakFactuurnummer, reeksJaar, volgendFactuurnummer, zelfdeFactuurnummer } from './factuurnummer'
+import { alleRijen } from '@/lib/alle-rijen'
+import { ilikeExact } from '@/lib/ilike'
+import { anderMetNummer, breedteVan, leesFactuurnummer, maakFactuurnummer, reeksJaar, volgendFactuurnummer, zelfdeFactuurnummer, type Gebruik, type NummerItem } from './factuurnummer'
+import { ontleedSleutel } from './planner-model'
 
 /**
  * Externe factuurnummers: het volgende voorstellen en dubbels tegenhouden.
- * Bron = alle nummers op facturen én op maanden van terugkerende facturatie.
+ * Bron = alle nummers op facturen, op maanden van terugkerende facturatie én op wat al
+ * per mail of via Peppol vertrok (ook als het item daarna niet gemarkeerd of weggehaald werd).
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -12,25 +16,32 @@ type Admin = { from: (t: string) => any }
 
 export const jaarBrussel = (): number => Number(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }).slice(0, 4))
 
-type Gebruik = { nummer: string; waar: string; invoice_id?: string; recurring_id?: string; maand?: string }
-
-/** Alle nummers van dit jaar (en waar ze staan). */
-async function nummersVan(admin: Admin, jaar: number): Promise<Gebruik[]> {
-  const patroon = `${jaar}-%`
-  const [{ data: fact }, { data: maanden }] = await Promise.all([
-    admin.from('invoices').select('id, extern_factuurnummer, description, invoice_date, client_id, status').like('extern_factuurnummer', patroon).limit(5000),
-    admin.from('recurring_invoice_months').select('recurring_id, month, extern_factuurnummer').like('extern_factuurnummer', patroon).limit(5000),
+/** Alle gebruikte nummers die op dit patroon lijken (en waar ze staan). Lukt een lezing niet, dan een fout: nooit een nummer voorstellen op een halve lijst. */
+async function nummersMet(admin: Admin, patroon: string): Promise<Gebruik[]> {
+  const lees = <T,>(tabel: string, velden: string, kolom: string) => alleRijen<T>((a, b) => admin.from(tabel).select(velden).ilike(kolom, patroon).order('id').range(a, b))
+  type Verzonden = { item_id: string | null; invoice_id: string | null; nummer: string | null; status: string | null }
+  const [fact, maanden, mails, peppol] = await Promise.all([
+    lees<{ id: string; extern_factuurnummer: string; description: string | null; invoice_date: string | null; status: string | null }>('invoices', 'id, extern_factuurnummer, description, invoice_date, status', 'extern_factuurnummer'),
+    lees<{ recurring_id: string; month: string; extern_factuurnummer: string }>('recurring_invoice_months', 'id, recurring_id, month, extern_factuurnummer', 'extern_factuurnummer'),
+    lees<Verzonden>('factuur_links', 'id, item_id, invoice_id, nummer, status', 'nummer'),
+    lees<Verzonden>('factuur_peppol', 'id, item_id, invoice_id, nummer, status', 'nummer'),
   ])
   const uit: Gebruik[] = []
-  for (const f of (fact ?? []) as { id: string; extern_factuurnummer: string; description: string | null; invoice_date: string | null; status: string | null }[]) {
+  for (const f of fact) {
     if (f.status === 'geannuleerd') continue
     uit.push({ nummer: f.extern_factuurnummer, waar: `${f.description ?? 'factuur'}${f.invoice_date ? ` (${String(f.invoice_date).slice(0, 10).split('-').reverse().join('/')})` : ''}`, invoice_id: f.id })
   }
-  for (const m of (maanden ?? []) as { recurring_id: string; month: string; extern_factuurnummer: string }[]) {
-    uit.push({ nummer: m.extern_factuurnummer, waar: `maandfactuur ${m.month}`, recurring_id: m.recurring_id, maand: m.month })
+  for (const m of maanden) uit.push({ nummer: m.extern_factuurnummer, waar: `maandfactuur ${m.month}`, recurring_id: m.recurring_id, maand: m.month })
+  for (const [rijen, waar] of [[mails, 'een factuur die al per mail vertrok'], [peppol, 'een factuur die al via Peppol vertrok']] as const) {
+    for (const v of rijen) {
+      if (!v.nummer || (v.status !== 'verstuurd' && v.status !== 'bezig')) continue
+      const s = ontleedSleutel(v.item_id ?? '')
+      uit.push({ nummer: v.nummer, waar, ...(s?.bron === 'recurring' ? { recurring_id: s.bronId, maand: s.maand ?? undefined } : { invoice_id: s?.bronId ?? v.invoice_id ?? undefined }) })
+    }
   }
   return uit
 }
+const nummersVan = (admin: Admin, jaar: number) => nummersMet(admin, `${jaar}-%`)
 
 /**
  * Het volgende externe factuurnummer (dit jaar, Brusselse tijd; of de reeks
@@ -53,15 +64,28 @@ export async function volgendNummer(admin: Admin): Promise<{ nummer: string; laa
 
 /**
  * Staat dit nummer al op een ander item? Geeft een korte omschrijving terug
- * (voor de foutmelding), of null. Het item zelf telt niet.
+ * (voor de foutmelding), of null. Het item zelf telt niet. `bewaard` = het nummer dat al
+ * op het item staat: een eigen schrijfwijze van vroeger houden we dan niet opnieuw tegen.
  */
-export async function nummerAlGebruikt(admin: Admin, nummer: string | null | undefined, zelf: { invoice_id?: string; recurring_id?: string; maand?: string }): Promise<string | null> {
+export async function nummerAlGebruikt(admin: Admin, nummer: string | null | undefined, zelf: NummerItem & { bewaard?: string | null }): Promise<string | null> {
   if (!nummer) return null
   const n = leesFactuurnummer(nummer)
-  if (!n) return null
-  const gebruikt = await nummersVan(admin, n.jaar)
-  const ander = gebruikt.find((g) => zelfdeFactuurnummer(g.nummer, nummer)
-    && !(zelf.invoice_id && g.invoice_id === zelf.invoice_id)
-    && !(zelf.recurring_id && g.recurring_id === zelf.recurring_id && g.maand === zelf.maand))
-  return ander ? ander.waar : null
+  if (!n && zelfdeFactuurnummer(nummer, zelf.bewaard)) return null
+  const [gebruikt, maand] = await Promise.all([
+    n ? nummersVan(admin, n.jaar) : nummersMet(admin, ilikeExact(nummer)),
+    // Hoort deze factuur bij een maand van een reeks, dan is wat voor die maand vertrok ook van haar.
+    zelf.invoice_id ? admin.from('recurring_invoice_months').select('recurring_id, month').eq('invoice_id', zelf.invoice_id).limit(1) : Promise.resolve({ data: [] }),
+  ])
+  const m = ((maand.data ?? []) as { recurring_id: string; month: string }[])[0]
+  return anderMetNummer(gebruikt, nummer, [zelf, ...(m ? [{ recurring_id: m.recurring_id, maand: m.month }] : [])])?.waar ?? null
+}
+
+/**
+ * Het nummer waarmee dit item al via Peppol of per mail vertrok, als het nog niet op het
+ * item zelf staat (gemaild maar nog niet gemarkeerd). Zo krijgt het nooit een tweede nummer.
+ */
+export async function uitgegevenNummer(admin: Admin, itemIds: string[]): Promise<string | null> {
+  const lees = (tabel: string) => admin.from(tabel).select('nummer').in('item_id', itemIds).eq('status', 'verstuurd').order('created_at', { ascending: false }).limit(1)
+  const [peppol, mail] = await Promise.all([lees('factuur_peppol'), lees('factuur_links')])
+  return (peppol.data?.[0]?.nummer as string | undefined) ?? (mail.data?.[0]?.nummer as string | undefined) ?? null
 }

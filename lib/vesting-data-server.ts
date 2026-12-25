@@ -1,6 +1,7 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { directeKostenVoorContracten } from '@/lib/facturen/kosten-data'
+import { dagBrussel } from '@/lib/facturatie/planner-model'
 import { berekenVesting, berekenWam, factuurUitRij, leesInstellingen, leadSoortVan, type Contract, type ContractBerekend, type ContractTermijn, type GekoppeldeFactuur, type VestingOverzicht, type WamRij, type WamRijBerekend, type WamTermijn } from '@/lib/vesting'
 import { naarContract, naarKost, naarTermijn, naarWam } from '@/lib/vesting-rijen'
 import { NIET_MEETELLEN_SLEUTEL, teBeoordelen, type KandidaatContract } from '@/lib/vesting-snel'
@@ -78,7 +79,7 @@ function naarKandidaat(r: Record<string, unknown>): KandidaatContract {
   return {
     id: String(r.id), titel: String(r.title ?? 'Contract'), status: String(r.status ?? 'draft'),
     client_id: (r.client_id as string | null) ?? null, klant,
-    signed_at: d(r.signed_at), start_date: d(r.start_date),
+    signed_at: dagBrussel(r.signed_at), start_date: d(r.start_date),
     waarde: n(r.contract_waarde_excl) ?? n(r.contract_waarde_voorstel),
   }
 }
@@ -104,7 +105,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
   const nietMeetellen = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
   const vennoten = leesVennoten(setting(VENNOTEN_SLEUTEL))
   const module = ((moduleContracten.data ?? []) as Record<string, unknown>[])
-  const moduleTitel = new Map(module.map((m) => [String(m.id), { titel: String(m.title ?? 'Contract'), status: String(m.status ?? ''), signed_at: d(m.signed_at) }]))
+  const moduleTitel = new Map(module.map((m) => [String(m.id), { titel: String(m.title ?? 'Contract'), status: String(m.status ?? ''), signed_at: dagBrussel(m.signed_at) }]))
 
   // Geschrapte contracten tellen niet mee in de berekening, maar blijven zichtbaar (en te tekenen).
   const contractRijenAlleRuw = (contracten.data ?? []) as Record<string, unknown>[]

@@ -2,6 +2,7 @@ import 'server-only'
 import { dagenTot, maandenTekst, vandaagBrussel } from '@/lib/content/deadline-model'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { followUp } from '@/lib/contract-status'
+import { factuurBestaat } from '@/lib/invoices'
 import { KLANT_TEKENDE_IN_APP } from '@/lib/contracten/tegenhandtekening'
 import { FEATURES } from '@/lib/features'
 import { syncGezondheid, SYNC_VEROUDERD_MIN } from '@/lib/sales/clickup-agenda-sync'
@@ -722,11 +723,11 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
       if (!lopend.length) return null
       const ids = lopend.map((c) => c.id)
       const [{ data: inv }, { data: rec }] = await Promise.all([
-        admin.from('invoices').select('contract_id, status').in('contract_id', ids),
+        admin.from('invoices').select('contract_id, status, gebundeld_in').in('contract_id', ids),
         admin.from('recurring_invoices').select('contract_id, deleted_at').in('contract_id', ids),
       ])
       const met = new Set<string>()
-      for (const f of (inv ?? []) as { contract_id: string; status: string }[]) if (!['geannuleerd', 'gecrediteerd'].includes(f.status)) met.add(f.contract_id)
+      for (const f of (inv ?? []) as { contract_id: string; status: string; gebundeld_in: string | null }[]) if (factuurBestaat(f)) met.add(f.contract_id)
       for (const r of (rec ?? []) as { contract_id: string; deleted_at: string | null }[]) if (!r.deleted_at) met.add(r.contract_id)
       const zonder = lopend.filter((c) => !met.has(c.id))
       if (!zonder.length) return null

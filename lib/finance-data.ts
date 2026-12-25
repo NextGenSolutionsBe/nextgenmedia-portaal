@@ -133,8 +133,9 @@ export function computeCore(
         i.id ? { bron: 'invoice', id: i.id, client_id: i.client_id, omschrijving: i.description ?? '', nummer: i.extern_factuurnummer ?? null } : undefined)
     }
     for (const r of recurring) {
-      if (!recurringActiveInMonth(r, key)) continue
       const st = recurringStatus.get(`${r.id}|${key}`) ?? 'te_versturen'
+      // Wat al gefactureerd is, blijft omzet, ook als de reeks later korter of later begint.
+      if (!recurringActiveInMonth(r, key) && normalizeInvoiceStatus(st) !== 'verstuurd') continue
       if (st === 'eigen_item') continue   // telt al via de factuur van die maand
       add(Number(r.amount_excl ?? 0), st, btwVan(Number(r.amount_excl ?? 0), r.amount_incl, r.vat_pct),
         { bron: 'recurring', id: r.id, client_id: r.client_id, omschrijving: r.description ?? '', nummer: null })
