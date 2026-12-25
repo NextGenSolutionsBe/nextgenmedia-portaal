@@ -2,12 +2,10 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { controleerZone } from '@/lib/contracten/tegenhandtekening'
 import type { Zone } from './model'
 import { FIELD_FONT_PT, baselineFromTopPct } from '@/lib/contract-render'
+import { tekstWinAnsi } from '@/lib/pdf-tekst'
 
 /** Ingevulde velden die mee op dezelfde kopie komen (zelfde plek en grootte als bij de klantovereenkomsten). */
 export type Invulling = { velden: { label: string; page_number: number; x: number; y: number }[]; waarden: Record<string, string> }
-
-/** Onleesbare tekens (buiten WinAnsi) vervangen, anders weigert de standaardfont. */
-const veilig = (s: string) => s.replace(/[^\x20-\x7E -ÿ]/g, '?')
 
 /** Hoogte (punten) per regel onder de handtekening. */
 export const REGEL_HOOGTE = 10
@@ -41,7 +39,7 @@ export async function stempelBlok(bron: Uint8Array, png: Uint8Array, zoneIn: unk
 
   const font = await pdf.embedFont(StandardFonts.Helvetica)
   regels.forEach((r, i) => {
-    const t = veilig(r)
+    const t = tekstWinAnsi(r)
     let grootte = 8
     while (grootte > 5 && font.widthOfTextAtSize(t, grootte) > zone.w) grootte -= 0.5
     const tw = font.widthOfTextAtSize(t, grootte)
@@ -50,7 +48,7 @@ export async function stempelBlok(bron: Uint8Array, png: Uint8Array, zoneIn: unk
   })
   // De ingevulde velden: x vanaf links, de basislijn uit de bovenkant, zoals bij de klantovereenkomsten.
   for (const f of invulling?.velden ?? []) {
-    const waarde = veilig(String(invulling!.waarden[f.label] ?? '')).slice(0, 200)
+    const waarde = tekstWinAnsi(String(invulling!.waarden[f.label] ?? '')).slice(0, 200)
     if (!waarde) continue
     const p = paginas[Math.max(0, Math.min(paginas.length - 1, (Number(f.page_number) || 1) - 1))]
     const { width: pw, height: ph } = p.getSize()

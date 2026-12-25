@@ -2,7 +2,7 @@ import 'server-only'
 import { PDFDocument, type PDFFont, type PDFPage } from 'pdf-lib'
 import { ngsFonts, ngsLogo, monoLabel, NGS_PDF } from '@/lib/pdf-merk'
 import { wikkel } from '@/lib/shoot-document'
-import { veilig } from '@/lib/shoot-document-model'
+import { veilig, veiligeAlineas } from '@/lib/shoot-document-model'
 import { maatLabel } from '@/lib/werking/instellingen'
 import type { KlantWorkflow } from './audit'
 
@@ -40,7 +40,7 @@ export async function maakRapportPdf(o: { klant: string; datum: string; workflow
   const nieuwePagina = () => { page = pdf.addPage([A4.w, A4.h]); kop() }
   const ruimte = (h: number) => { if (y - h < 64) nieuwePagina() }
   const tekst = (t: string, font: PDFFont, size: number, kleur = NGS_PDF.inkt, x = M, breedte = A4.w - 2 * M, lijn = 1.35) => {
-    for (const r of wikkel(font, veilig(t), size, breedte)) { ruimte(size * lijn); page.drawText(r, { x, y, size, font, color: kleur }); y -= size * lijn }
+    for (const r of wikkel(font, veiligeAlineas(t), size, breedte)) { ruimte(size * lijn); page.drawText(r, { x, y, size, font, color: kleur }); y -= size * lijn }
   }
 
   kop()

@@ -1,7 +1,7 @@
 import 'server-only'
 import { PDFDocument, type PDFPage } from 'pdf-lib'
 import { wikkel } from '@/lib/shoot-document'
-import { veilig, asciiNaamdeel } from '@/lib/shoot-document-model'
+import { veilig, veiligeAlineas, asciiNaamdeel } from '@/lib/shoot-document-model'
 import { monoLabel, ngmFonts, ngmLogo, NGM_PDF } from '@/lib/pdf-merk'
 import { datumLang, datumKort, type SparBevinding, type SparStap } from './model'
 
@@ -41,7 +41,7 @@ export async function maakSparrapportPdf(r: {
     y = A4.h - MARGE - 6
   }
   const ruimte = (nodig: number) => { if (y - nodig < ONDER) nieuwePagina() }
-  const regels = (t: string, grootte: number, b: number, f = font) => wikkel(f, veilig(t), grootte, b)
+  const regels = (t: string, grootte: number, b: number, f = font) => wikkel(f, veiligeAlineas(t), grootte, b)
   const kop = (titel: string, eersteBlok = 0) => {
     ruimte(40 + eersteBlok)
     y -= 10

@@ -44,4 +44,11 @@ test('4. Pad, weergave en formaat', () => {
   assert.ok(ACCEPT.includes('.pdf') && ACCEPT.includes('.ai') && ACCEPT.includes('.png'))
 })
 
+test('5. De naam telt ook: een webpagina of programma dat zich als foto voordoet', () => {
+  for (const naam of ['logo.svg.html', 'foto.png.exe', 'pagina.HTM', 'x.xhtml', 'x.html.', 'x.html ', 'x.hta', 'factuur.pdf.js', 'snelkoppeling.lnk'])
+    assert.equal(typeVanBestand(naam, 'image/svg+xml'), null, naam)
+  // Een punt middenin of een onbekend einde blijft gewoon mogen als het type klopt.
+  for (const naam of ['logo.v2', 'foto.jfif', 'index.html.png', 'nextgen.com logo.png', 'zonder-extensie']) assert.equal(typeVanBestand(naam, 'image/png'), 'image/png', naam)
+})
+
 console.log(`\n${n} tests geslaagd\n`)

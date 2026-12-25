@@ -364,11 +364,18 @@ export async function zetMensen(admin: Admin, id: string, personeelIds: string[]
   const nieuw = personeelIds.filter((p) => !huidig.some((h) => h.personeel_id === p))
   const weg = huidig.filter((h) => !personeelIds.includes(h.personeel_id))
   if (weg.some((w) => w.status === 'geaccepteerd')) {
-    const { count } = await admin.from('werkopdracht_uren').select('id', { count: 'exact', head: true }).eq('werkopdracht_id', id).in('personeel_id', weg.map((w) => w.personeel_id)).is('verwijderd_op', null)
+    const { count, error } = await admin.from('werkopdracht_uren').select('id', { count: 'exact', head: true }).eq('werkopdracht_id', id).in('personeel_id', weg.map((w) => w.personeel_id)).is('verwijderd_op', null)
+    if (error) throw new Error('De uren konden niet nagekeken worden. Er is niets aangepast, probeer opnieuw.')
     if (count) throw new Error('Wie al uren noteerde, haal je niet van de opdracht. Hun uren blijven bewaard.')
   }
-  if (weg.length) await admin.from('werkopdracht_mensen').delete().in('id', weg.map((w) => w.id))
-  if (nieuw.length) await admin.from('werkopdracht_mensen').insert(nieuw.map((p) => ({ werkopdracht_id: id, personeel_id: p })))
+  if (nieuw.length) {
+    const { error } = await admin.from('werkopdracht_mensen').insert(nieuw.map((p) => ({ werkopdracht_id: id, personeel_id: p })))
+    if (error) throw new Error(error.message)
+  }
+  if (weg.length) {
+    const { error } = await admin.from('werkopdracht_mensen').delete().in('id', weg.map((w) => w.id))
+    if (error) throw new Error(error.message)
+  }
   const info = await mensenInfo(admin, [...nieuw, ...weg.map((w) => w.personeel_id)])
   if (nieuw.length) await event(admin, id, 'mensen', `Erbij: ${nieuw.map((p) => info[p]?.voornaam ?? 'iemand').join(', ')}.`, door)
   if (weg.length) await event(admin, id, 'mensen', `Eraf: ${weg.map((w) => info[w.personeel_id]?.voornaam ?? 'iemand').join(', ')}.`, door)

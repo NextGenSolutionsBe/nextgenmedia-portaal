@@ -8,6 +8,7 @@ import { leesKoppen, massamail } from '@/lib/mail-opvolging/projecten'
 import { leesIcs, reeksSleutel, vergaderLink, kuisBeschrijving, type IcsEvent } from '@/lib/agenda/ics'
 import { zoneNaarIso } from '@/lib/meetings/model'
 import { ilikeExact } from '@/lib/ilike'
+import { schoneJson } from '@/lib/schone-json'
 
 type Admin = SupabaseClient
 
@@ -61,7 +62,8 @@ Enkel als de mail duidelijk zegt wanneer de meeting is (reken "morgen", "donderd
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: process.env.BLOG_AI_MODEL || 'claude-sonnet-4-6', max_tokens: 200, messages: [{ role: 'user', content: prompt }] }),
+      // Een tekst die midden in een emoji afgekapt werd, weigert de AI helemaal en dan blijft de mailbox op die mail staan.
+      body: schoneJson(JSON.stringify({ model: process.env.BLOG_AI_MODEL || 'claude-sonnet-4-6', max_tokens: 200, messages: [{ role: 'user', content: prompt }] })),
     })
     if (!res.ok) throw new Error(`AI ${res.status}`)
     const json = await res.json().catch(() => null)

@@ -38,7 +38,7 @@ export function isBeeld(b: { naam: string; type?: string | null }): boolean {
 }
 
 /** Geen programma's, scripts of webpagina's als bestand. */
-export const VERBODEN_BESTAND = /\.(exe|msi|bat|cmd|com|scr|ps1|sh|js|mjs|vbs|jar|apk|dmg|app|html?|php|svgz)$/i
+export const VERBODEN_BESTAND = /\.(exe|msi|msix|bat|cmd|com|scr|pif|lnk|reg|ps1|psm1|sh|js|mjs|cjs|jse|vbs|vbe|wsf|wsh|hta|jar|apk|dmg|pkg|deb|rpm|app|[xs]?html?|mht|mhtml|php|svgz)[.\s]*$/i
 
 export const magBestand = (f: { name: string; size: number }): string | null => {
   if (VERBODEN_BESTAND.test(f.name)) return 'Dit soort bestand kan niet als bijlage (geen programma\'s of webpagina\'s).'

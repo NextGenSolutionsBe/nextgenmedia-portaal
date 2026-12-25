@@ -1,6 +1,7 @@
 import { naAgendaStatus } from '@/lib/fiscaal/server'
 import { waitUntil } from '@vercel/functions'
 import { NextRequest, NextResponse } from 'next/server'
+import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import type { Actie } from '@/lib/instellingen/model'
@@ -105,7 +106,7 @@ export async function GET(req: NextRequest) {
     }
     return fout('Onbekende vraag')
   } catch (e) {
-    return fout(e instanceof Error ? e.message : 'Er ging iets mis', 500)
+    return fout(safeMessage(e, 'agenda.GET'), 500)
   }
 }
 
@@ -438,7 +439,7 @@ export async function POST(req: NextRequest) {
     }
     return fout('Onbekende actie')
   } catch (e) {
-    const m = e instanceof Error ? e.message : 'Er ging iets mis'
+    const m = safeMessage(e, `agenda.${actie}`)
     return fout(m, m.startsWith('Conflict:') ? 409 : 400)
   }
 }

@@ -7,6 +7,8 @@
  * bestandsnaam opbouwen.
  */
 
+import { kaleLetter } from './pdf-tekst'
+
 export type ShootDocumentItem = {
   title: string | null
   script: string | null
@@ -55,20 +57,28 @@ export function splitsInRegels(tekst: string | null | undefined): string[] {
   return uit
 }
 
+const BUITEN_WINANSI = /[^\x20-\x7E\xA0-\xFF€–—‘’‚“”„…•™]/gu
+
 /**
  * Tekens buiten WinAnsi (emoji, symbolen) verwijderen — de standaardfont van
- * pdf-lib kan ze niet tekenen en zou anders de hele PDF laten mislukken.
+ * pdf-lib kan ze niet tekenen en zou anders de hele PDF laten mislukken. Een
+ * letter met een teken dat er niet in zit, wordt de gewone letter (Şahin → Sahin).
  * Slimme aanhalingstekens, gedachtestreepjes, €, … en • zijn wél WinAnsi.
  * Vinkvakjes worden naar leesbare tekst gebracht i.p.v. naar een glyph.
  */
 export function veilig(s: string | null | undefined): string {
-  return String(s ?? '')
+  return String(s ?? '').normalize('NFC')
     .replace(/[☐□◻▢]/g, '[ ]')
     .replace(/[☑☒■◼]/g, '[x]')
-    .replace(/[^\x20-\x7E -ÿ€–—‘’‚“”„…•™]/g, '')
-    .replace(/[ \t]{2,}/g, ' ')
+    // Een nieuwe regel of tab wordt een spatie, anders plakken twee woorden aan elkaar.
+    .replace(/[\r\n\t\u2028\u2029]+/g, ' ')
+    .replace(BUITEN_WINANSI, (c) => kaleLetter(c).replace(BUITEN_WINANSI, ''))
+    .replace(/ {2,}/g, ' ')
     .trim()
 }
+
+/** Zoals veilig, met de alinea's behouden (wikkel breekt daarop af). */
+export const veiligeAlineas = (s: string | null | undefined): string => String(s ?? '').split(/\r?\n/).map(veilig).join('\n')
 
 /** ASCII-veilig deel van een bestandsnaam: 'Bakkerij Éclair & Zo' → 'Bakkerij-Eclair-Zo'. */
 export function asciiNaamdeel(s: string | null | undefined, terugval: string): string {

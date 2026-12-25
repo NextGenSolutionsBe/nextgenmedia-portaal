@@ -41,9 +41,6 @@ export function tegentekenSleutel(contractId: string): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h.slice(16, 18), 16) & 0x3f) | 0x80).toString(16)}${h.slice(18, 20)}-${h.slice(20, 32)}`
 }
 
-/** Onleesbare tekens (buiten WinAnsi) vervangen, anders weigert de standaardfont. */
-const veilig = (s: string) => s.replace(/[^\x20-\x7E -ÿ]/g, '?')
-
 async function kaartVan(admin: Admin, contractId: string): Promise<{ id: string; merk: string | null; verantwoordelijke: string | null } | null> {
   const { data } = await admin.from('opdrachten').select('id, merk, verantwoordelijke').eq('contract_id', contractId).maybeSingle()
   return (data ?? null) as { id: string; merk: string | null; verantwoordelijke: string | null } | null

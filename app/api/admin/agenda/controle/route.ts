@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { kijkerVan } from '@/lib/agenda/server'
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
   try {
     return NextResponse.json({ persoon: w.c.van, naam: w.c.naam, dagen: await leesControles(w.admin, w.c.van, dagen) })
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : 'Er ging iets mis' }, { status: 500 })
+    return NextResponse.json({ error: safeMessage(e, 'agenda.controle') }, { status: 500 })
   }
 }
 
@@ -47,6 +48,6 @@ export async function POST(req: NextRequest) {
     await zetControle(w.admin, w.c.van, datum, b.veld, b.aan, w.k.naam)
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : 'Er ging iets mis' }, { status: 500 })
+    return NextResponse.json({ error: safeMessage(e, 'agenda.controle') }, { status: 500 })
   }
 }
