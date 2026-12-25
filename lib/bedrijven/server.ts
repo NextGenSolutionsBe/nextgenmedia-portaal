@@ -184,7 +184,11 @@ export async function zetBedrijfOfDienst(admin: Admin, tabel: string, id: string
     const mee = tabel === 'contracts' ? ['invoices', 'recurring_invoices', 'invoice_lines'] : tabel === 'invoices' ? ['invoice_lines', 'invoice_costs'] : []
     const kolom = tabel === 'contracts' ? 'contract_id' : 'invoice_id'
     for (const t of mee) {
-      const { error } = await admin.from(t).update({ bedrijf: nieuwBedrijf }).eq(kolom, id).is('bedrijf', null)
+      const leeg = (wat: Record<string, string>) => admin.from(t).update(wat).eq(kolom, id).is('bedrijf', null)
+      // Een gekozen dienst gaat mee naar wat er nog geen heeft (kosten kennen geen dienst): de databank neemt ze over
+      // van het contract of de factuur, en daar staat ze nu nog niet.
+      const metDienst = veld === 'dienst' && t !== 'invoice_costs' ? await leeg({ bedrijf: nieuwBedrijf, dienst: keuze }).is('dienst', null) : null
+      const { error } = metDienst?.error ? metDienst : await leeg({ bedrijf: nieuwBedrijf })
       if (error) { console.error('[bedrijf doorgeven]', t, error.message); return { ok: false, fout: 'Het bedrijf kon niet overal bewaard worden. Probeer het opnieuw.' } }
     }
   }

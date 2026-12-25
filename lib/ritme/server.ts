@@ -301,7 +301,13 @@ export async function zetVastMoment(admin: Admin, ik: Ik): Promise<{ reeks_id: s
   vergeetInstellingenCache()
   if (nieuw) {
     const { error } = await admin.from('ag_reeksen').insert({ id, ...c.reeks, eigenaar_id: eigen, gemaakt_door: ik.naam ?? ik.email })
-    if (error) throw new Error(error.message)
+    if (error) {
+      // Viel enkel het antwoord weg, dan staat het blok er gewoon. Staat het er zeker niet, dan gaan de instellingen terug
+      // zoals ze waren: anders zeggen Ritme en het Command Center dat het moment vastligt.
+      const { data: staat, error: leesFout } = await admin.from('ag_reeksen').select('id').eq('id', id).maybeSingle()
+      if (!staat && !leesFout) { await bewaarInstelling(admin, 'werking', inst.werking, ik.email); vergeetInstellingenCache() }
+      if (!staat) throw new Error(error.message)
+    }
   }
   await logAudit({ action: 'overleg.vast_moment', entityType: 'ag_reeks', entityId: id, summary: `Weekoverleg vast gezet: ${['ma', 'di', 'wo', 'do', 'vr'][w.dag - 1]} ${w.van}–${eindUur(w.van, w.duur_min)}`, actorUserId: ik.userId, actorEmail: ik.email })
   return { reeks_id: id, nieuw }

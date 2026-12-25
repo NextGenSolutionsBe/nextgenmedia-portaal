@@ -73,6 +73,35 @@ test('vast moment instellen: loopt het halverwege mis, dan maakt opnieuw klikken
   }
 })
 
+test('vast moment: komt het blok niet in de agenda, dan zeggen de instellingen ook niet dat het vastligt', async () => {
+  // Nog nooit ingesteld, of het vorige blok staat in de prullenbak: na de fout is alles zoals voor de klik.
+  for (const vorig of [null, BLOK]) {
+    t.ag_reeksen = vorig ? [{ id: BLOK, titel: 'Weekoverleg', verwijderd_op: '2026-12-01T10:00:00Z' }] : []
+    t.app_settings[1].value = { weekoverleg: { dag: 5, van: '16:00', duur_min: 30, reeks_id: vorig } }
+    stuk = 'ag_reeksen.insert'
+    await assert.rejects(vast(), /timeout/)
+    assert.deepEqual([t.ag_reeksen.map((r) => r.id), blokId()], [vorig ? [BLOK] : [], vorig])
+  }
+})
+
+test('vast moment: viel enkel het antwoord weg, dan is het gelukt; is dat niet na te kijken, dan geeft opnieuw klikken hetzelfde blok', async () => {
+  for (const naTeKijken of [true, false]) {
+    t.ag_reeksen = []
+    t.app_settings[1].value = { weekoverleg: { dag: 5, van: '16:00', duur_min: 30, reeks_id: null } }
+    let hapering = true
+    db = nepDatabank(t, {
+      ervoor: (tabel, soort, rij) => { if (hapering && tabel === 'ag_reeksen' && soort === 'insert') t.ag_reeksen.push({ ...rij, verwijderd_op: null }) },
+      fout: (tabel, soort) => hapering && tabel === 'ag_reeksen' && (soort === 'insert' || !naTeKijken) && STORING,
+    })
+    if (naTeKijken) assert.equal((await vast()).nieuw, true)
+    else await assert.rejects(vast(), /timeout/)
+    assert.deepEqual(t.ag_reeksen.map((r) => r.id), [blokId()])
+    hapering = false
+    assert.deepEqual(await vast(), { reeks_id: blokId(), nieuw: false })
+    assert.equal(t.ag_reeksen.length, 1)
+  }
+})
+
 test('de laatste stem: kan de beslissing niet vastgelegd worden, dan zegt de app dat en lukt het met nog eens stemmen', async () => {
   const stem = (n: number, s: string) => beslissingActie(db, { actie: 'beslissing.stem', id: BESLISSING, stem: s }, ik(n))
   await stem(1, 'voor'); await stem(2, 'voor')

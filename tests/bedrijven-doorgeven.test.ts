@@ -1,5 +1,5 @@
 // Bedrijf van een contract of factuur: eerst op alles wat ervan afhangt, dan pas op het record zelf (dat sluit de
-// vraag bij Te classificeren). De betaaltermijn: niet te lezen is geen "geen termijn ingesteld". En Instellingen →
+// vraag bij Te classificeren). Kies je een dienst, dan gaat die mee. De betaaltermijn: niet te lezen is geen "geen termijn ingesteld". En Instellingen →
 // Diensten toont nooit de standaard alsof het de echte gegevens zijn.
 // Uitvoeren: npx tsx --test tests/bedrijven-doorgeven.test.ts
 import { nepDatabank, type Rij } from './hulp-nepdatabank'
@@ -19,7 +19,7 @@ M._load = function (req: string, ...r: unknown[]) {
   return vorige.call(this, req, ...r)
 }
 let routeDb: ReturnType<typeof nepDatabank> | null = null
-const { klassificeer, vergeetCatalogus } = require('../lib/bedrijven/server') as typeof import('../lib/bedrijven/server')
+const { klassificeer, zetBedrijfOfDienst, vergeetCatalogus } = require('../lib/bedrijven/server') as typeof import('../lib/bedrijven/server')
 const route = require('../app/api/admin/bedrijven/route') as { GET: (r: unknown) => Promise<Response>; POST: (r: unknown) => Promise<Response> }
 const { betaaltermijnVan } = require('../lib/bedrijven/betaaltermijn-server') as typeof import('../lib/bedrijven/betaaltermijn-server')
 
@@ -55,6 +55,36 @@ test('een bedrijf kiezen: mislukt een van de stappen, dan blijft de vraag open e
     const bedrijf = (t: string) => db.tabellen[t].map((r) => r.bedrijf)
     assert.deepEqual([bedrijf('contracts'), bedrijf('invoices'), bedrijf('recurring_invoices'), bedrijf('invoice_lines')],
       [['nextgensolutions'], ['nextgensolutions', 'nextgenmedia', null], ['nextgensolutions'], ['nextgensolutions']], stuk)
+  }
+})
+
+test('een dienst kiezen voor een contract of factuur zonder bedrijf: wat ervan afhangt krijgt het bedrijf én de dienst', async () => {
+  const MEE = ['invoices', 'recurring_invoices', 'invoice_lines']
+  for (const stuk of [null, ...MEE, 'contracts']) {
+    const db = wereld()
+    db.tabellen.te_classificeren[0].veld = 'dienst'
+    db.tabellen.invoice_lines.push(leeg({ id: 'los', invoice_id: 'f3' }))
+    db.tabellen.invoice_costs = [leeg({ id: 'kost', invoice_id: 'f3' })]
+    // Zoals de triggers in de databank: wie een bedrijf krijgt en nog geen dienst heeft, neemt de dienst over die op dat moment op de factuur of het contract staat.
+    const alle = () => MEE.flatMap((t) => db.tabellen[t])
+    const dienstVan = (t: string, id: unknown) => db.tabellen[t].find((x) => x.id === id)?.dienst
+    const gehad = new Set(alle().filter((r) => r.bedrijf))
+    db.voor = () => { for (const r of alle()) if (r.bedrijf && !gehad.has(r)) { gehad.add(r); r.dienst ??= dienstVan('invoices', r.invoice_id) ?? dienstVan('contracts', r.contract_id) ?? null } }
+    const kies = () => klassificeer(db as never, 'v', 'ai_automatisatie', ik)
+    if (stuk) {
+      db.fout = (t, s) => (t === stuk && s === 'update' ? STORING : undefined)
+      assert.equal((await kies()).ok, false, stuk)
+      assert.deepEqual([db.tabellen.contracts[0].bedrijf, db.tabellen.te_classificeren[0].opgelost_op], [null, null], stuk)
+      db.fout = null
+    }
+    assert.deepEqual(await kies(), { ok: true })
+    const stand = (t: string) => db.tabellen[t].map((r) => `${r.id}: ${r.bedrijf ?? '-'}, ${r.dienst ?? '-'}`)
+    const beide = 'nextgensolutions, ai_automatisatie'
+    assert.deepEqual([stand('contracts'), stand('invoices'), stand('recurring_invoices'), stand('invoice_lines')],
+      [[`c: ${beide}`], [`f1: ${beide}`, 'f2: nextgenmedia, -', 'f3: -, -'], [`r: ${beide}`], [`l: ${beide}`, 'los: -, -']], String(stuk))
+    // Een factuur geeft ze door aan haar regels; een kost heeft geen dienst, enkel een bedrijf.
+    assert.deepEqual(await zetBedrijfOfDienst(db as never, 'invoices', 'f3', 'dienst', 'ai_automatisatie', ik), { ok: true })
+    assert.deepEqual([stand('invoices')[2], stand('invoice_lines')[1], db.tabellen.invoice_costs], [`f3: ${beide}`, `los: ${beide}`, [{ id: 'kost', invoice_id: 'f3', bedrijf: 'nextgensolutions' }]])
   }
 })
 
