@@ -68,6 +68,13 @@ async function pdfInGebruik(admin: Admin, pad: string): Promise<boolean> {
   return antwoorden.some(({ data }) => (data ?? []).length > 0)
 }
 
+/** Na het akkoord komt er een pagina bij deze pdf. Is ze beveiligd, dan kan dat niet: de melding voor bij het opladen, anders null. */
+async function waaromGeenAkkoord(admin: Admin, pad: string): Promise<string | null> {
+  const { PDF_BEVEILIGD, waaromNietTeTekenen } = await import('@/lib/contracten/pdf-opgeladen-server')
+  const pdf = await haalBestand(admin.storage.from(OFFERTE_BUCKET).download(pad))
+  return pdf && (await waaromNietTeTekenen(new Uint8Array(await pdf.arrayBuffer()))) === PDF_BEVEILIGD ? PDF_BEVEILIGD : null
+}
+
 // ── Sjablonen ────────────────────────────────────────────────────────────────
 
 export async function sjablonen(admin: Admin, alles = false): Promise<Sjabloon[]> {
@@ -91,8 +98,9 @@ export async function bewaarSjabloon(admin: Admin, b: Record<string, unknown>, d
   let oudPad: string | null = null
   if (b.pdf_pad !== undefined) {
     if (!geldigSjabloonPad(b.pdf_pad)) throw new OfferteFout('Laad de pdf opnieuw op.')
-    const f = await bestaat(admin, b.pdf_pad)
+    const [f, beveiligd] = await Promise.all([bestaat(admin, b.pdf_pad), waaromGeenAkkoord(admin, b.pdf_pad)])
     if (!f) throw new OfferteFout('De pdf staat (nog) niet in de opslag. Laad ze opnieuw op.')
+    if (beveiligd) throw new OfferteFout(beveiligd)
     velden.pdf_pad = b.pdf_pad; velden.pdf_naam = String(b.pdf_naam ?? '').slice(0, 160) || null; velden.bytes = f.bytes
   }
   const id = typeof b.id === 'string' ? b.id : null
@@ -170,9 +178,10 @@ export async function maakOfferte(admin: Admin, b: Record<string, unknown>, door
   } else {
     pdfPad = w.eigen_pad as string
     pdfNaam = w.eigen_naam
-    const [staatEr, bezet] = await Promise.all([bestaat(admin, pdfPad), pdfInGebruik(admin, pdfPad)])
+    const [staatEr, bezet, beveiligd] = await Promise.all([bestaat(admin, pdfPad), pdfInGebruik(admin, pdfPad), waaromGeenAkkoord(admin, pdfPad)])
     if (!staatEr) throw new OfferteFout('De pdf staat (nog) niet in de opslag. Laad ze opnieuw op.')
     if (bezet) throw new OfferteFout('Deze pdf hoort al bij een andere offerte. Laad ze opnieuw op.', 409)
+    if (beveiligd) throw new OfferteFout(beveiligd)
   }
   const { data, error } = await admin.from('offertes').insert({
     id, client_id: w.client_id, opdracht_id: w.opdracht_id, klant_naam: klantNaam, titel: w.titel, bedrag_excl: w.bedrag_excl,

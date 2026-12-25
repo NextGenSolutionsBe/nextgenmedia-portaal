@@ -196,7 +196,7 @@ test('beveiligde pdf: geweigerd bij het opladen, en tekenen zegt niet "probeer o
   assert.equal((await doe()).status, 400)
   assert.equal(stand.contracts[0].pdf_path, 'k/a.pdf')
   stand.contracts[0].enkel_ons = true
-  assert.equal((await doe()).status, 200, 'tekenen enkel wij, dan mag het')
+  assert.equal((await doe()).status, 400, 'ook als enkel wij tekenen: onze handtekening moet er nog op')
 })
 
 test('de klant tekent terwijl het team de pdf vervangt: het getekende contract blijft zoals het is', async () => {

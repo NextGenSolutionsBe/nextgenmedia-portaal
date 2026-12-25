@@ -12,6 +12,7 @@ import { leadTaakOpties, maakOpdrachtTaak, taakAfvinken } from '@/lib/sales/lead
 import { stempelTegenhandtekening } from './tegenhandtekening-pdf'
 import { controleerOnsWaarden, metOnsVelden, onsVelden, saneerVelden } from './ons-velden'
 import { documentVersie } from './tekenlink'
+import { isBeveiligdePdf, PDF_BEVEILIGD } from './pdf-opgeladen-server'
 import {
   datumRegel, namensVoor, controleerNaam, leesHandtekening, moetTegentekenen, redenNietTegentekenen,
   tegentekenTaak, zoneKolommen, type OnsZone,
@@ -92,6 +93,7 @@ export async function tegenteken(admin: Admin, contractId: string, inv: Tegentek
   try {
     gestempeld = await stempelTegenhandtekening(new Uint8Array(await bestand.arrayBuffer()), png, inv.zone, datumRegel(op), { velden: ons, waarden: invuld.waarden })
   } catch (e) {
+    if (isBeveiligdePdf(e)) throw new TegentekenFout(PDF_BEVEILIGD, 409)
     throw new TegentekenFout(`De handtekening kon niet op het PDF gezet worden (${e instanceof Error ? e.message : 'onbekende fout'}).`, 500)
   }
   const { bytes, zone } = gestempeld
@@ -104,7 +106,7 @@ export async function tegenteken(admin: Admin, contractId: string, inv: Tegentek
   // De tekening zelf apart bewaren (bewijs), naast het contract.
   await admin.storage.from(BUCKET).upload(`tegenhandtekening/${contractId}-${stempel}.png`, png, { contentType: 'image/png', upsert: false }).catch(() => null)
 
-  // Voorwaardelijk: twee mensen tegelijk = één handtekening, en enkel zolang het contract nog dezelfde pdf heeft.
+  // Voorwaardelijk: twee mensen tegelijk = één handtekening, en enkel zolang het contract nog dezelfde status en pdf heeft.
   const wijziging: Record<string, unknown> = {
     signed_pdf_path: pad,
     klant_getekend_pdf_path: (c.signed_pdf_path as string | null) ?? null,
@@ -115,7 +117,7 @@ export async function tegenteken(admin: Admin, contractId: string, inv: Tegentek
   }
   let gelukt: { id: string }[] | null = null
   for (let poging = 0; poging < 3; poging++) {
-    const q = admin.from('contracts').update(wijziging).eq('id', contractId).is('tegengetekend_op', null)
+    const q = admin.from('contracts').update(wijziging).eq('id', contractId).eq('status', c.status).is('tegengetekend_op', null)
     const r = await (c.signed_pdf_path ? q.eq('signed_pdf_path', basis) : q.is('signed_pdf_path', null).eq('pdf_path', basis)).select('id')
     // Veerkrachtig: vóór de migratie ontbreekt de kolom met onze waarden (ze staan dan wel in het event).
     const kolom = String(r.error?.message ?? '').match(/Could not find the '([^']+)' column/)?.[1]

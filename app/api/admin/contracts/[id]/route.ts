@@ -263,8 +263,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const ev = rijOfFout(await admin.from('contract_events').select('meta').eq('contract_id', id).eq('event_type', 'signed').order('created_at', { ascending: false }).limit(1).maybeSingle())
       const vorige = (ev?.meta as { wijze?: string; vorige_status?: string | null } | null)
       const status = statusNaOngedaan(vorige?.wijze === MANUEEL ? vorige.vorige_status : null, oud.sent_at)
-      const { error } = await admin.from('contracts').update({ status, signed_at: null, ondertekening_wijze: null, ondertekening_notitie: null, ondertekening_door: null, ondertekening_via: null }).eq('id', id)
+      // Enkel zolang er niets veranderde: tekende een collega net namens ons, dan blijft het contract getekend.
+      const { data: gezet, error } = await admin.from('contracts').update({ status, signed_at: null, ondertekening_wijze: null, ondertekening_notitie: null, ondertekening_door: null, ondertekening_via: null }).eq('id', id).eq('status', oud.status).is('tegengetekend_op', null).select('id')
       if (error) throw new Error(error.message)
+      if (!gezet?.length) return NextResponse.json({ error: STATUS_VERANDERD }, { status: 409 })
       await logContractEvent(admin, id, 'manueel_getekend_ongedaan', { actor: user.email ?? user.id, meta: { status, notitie: oud.ondertekening_notitie ?? null } })
       const m = requestMeta(req)
       await logAudit({
