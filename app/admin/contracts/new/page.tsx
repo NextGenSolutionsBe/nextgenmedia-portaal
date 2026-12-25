@@ -15,6 +15,7 @@ import { NgsSoortKiezer } from '@/components/admin/ngs-soort-kiezer'
 import type { NgsSoort } from '@/lib/uitvoering/model'
 import { SERVICE_SLUG_NAAR_DIENST, STANDAARD_DIENSTEN } from '@/lib/bedrijven/model'
 import type { ContractVerantwoordelijke } from '@/lib/contracten/verantwoordelijke'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 export default function NewContractPage() {
   const [loading, setLoading] = useState(false)
@@ -56,10 +57,7 @@ export default function NewContractPage() {
 
   useEffect(() => {
     // cache: 'no-store' guarantees the freshest clients list (newly created/deleted clients show immediately)
-    fetch('/api/admin/clients-list', { cache: 'no-store' })
-      .then((r) => r.json())
-      .then((j) => setClients(j.clients ?? []))
-      .catch(() => setClients([]))
+    void haalKlanten().then(setClients)
   }, [])
 
   // Deep-link vanuit een klantmap: /admin/contracts/new?client=<id> (of ?client_id=).

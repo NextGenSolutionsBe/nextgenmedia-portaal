@@ -14,7 +14,7 @@ export const maxDuration = 60
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
- * POST { handtekening (PNG data-URL), zone { page, x, y, w, h }, velden? { label: waarde }, veld_defs? [onze velden] }
+ * POST { handtekening (PNG data-URL), zone { page, x, y, w, h }, document_versie (de pdf op het scherm), velden? { label: waarde }, veld_defs? [onze velden] }
  * Een zaakvoerder (admin) tekent het contract namens NextGenMedia, na de klant.
  * Naam (uit het account) en datum en uur (het moment van tekenen) vult de server zelf in.
  */
@@ -29,7 +29,7 @@ async function postMetAkkoord(req: NextRequest, { params }: { params: { id: stri
     const profiel = await leesProfiel(ik).catch(() => null)
     const naam = (profiel ? `${profiel.voornaam} ${profiel.achternaam}`.trim() : '') || (ik.email ?? '').split('@')[0]
     const uit = await tegenteken(admin, params.id, {
-      handtekening: b.handtekening, zone: b.zone, naam, velden: b.velden, veldDefs: b.veld_defs,
+      handtekening: b.handtekening, zone: b.zone, documentVersie: b.document_versie, naam, velden: b.velden, veldDefs: b.veld_defs,
       door: { userId: ik.id, email: ik.email ?? null }, ip: meta.ip, ua: meta.userAgent,
     })
     // Archief, certificaat, Legal, notitie en ClickUp op de achtergrond: zo kan je meteen door naar het volgende contract.

@@ -51,7 +51,7 @@ export function RapportAkkoord({ token, contact, klant, workflows, voorwaarden: 
 
   if (klaar) {
     return (
-      <section className="bg-white rounded-2xl border border-[#DEDDD8] p-5 sm:p-6 space-y-2">
+      <section key="klaar" className="bg-white rounded-2xl border border-[#DEDDD8] p-5 sm:p-6 space-y-2">
         <p className="font-semibold flex items-center gap-2"><CheckCircle2 className="h-5 w-5" style={{ color: NGS.blauw }} />Bedankt, het rapport is getekend.</p>
         <p className="text-sm text-[#5E5E5E]">{klaar.aantal === 1 ? 'Eén workflow' : `${klaar.aantal} workflows`}, samen {euro(klaar.totaal)} excl. btw. We nemen snel contact op om de bouw te plannen.</p>
         <button type="button" onClick={() => window.location.reload()} className="text-sm underline">Rapport met je akkoord bekijken</button>
@@ -86,7 +86,8 @@ export function RapportAkkoord({ token, contact, klant, workflows, voorwaarden: 
           </li>
         ))}
       </ul>
-      <p className="text-sm font-semibold">Samen {euro(totaal)} excl. btw</p>
+      {/* Eén tekst per element: op een vertaalde pagina werkt React losse stukken tekst niet meer bij, en dan stond er een oud bedrag. */}
+      <p className="text-sm font-semibold">{`Samen ${euro(totaal)} excl. btw`}</p>
 
       <div>
         <label className="block text-xs font-medium text-[#5E5E5E] mb-1" htmlFor="rapport-naam">Voornaam en naam</label>
@@ -120,7 +121,7 @@ export function RapportAkkoord({ token, contact, klant, workflows, voorwaarden: 
       </div>
       {fout && <p className="text-sm text-red-700" role="alert">{fout}</p>}
       <button type="button" onClick={teken} disabled={bezig} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-base font-semibold text-white disabled:opacity-60" style={{ background: NGS.blauw }}>
-        {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}Ja, ik teken voor {kies.size === 1 ? 'deze workflow' : `deze ${kies.size} workflows`}
+        {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}<span>{`Ja, ik teken voor ${kies.size === 1 ? 'deze workflow' : `deze ${kies.size} workflows`}`}</span>
       </button>
     </section>
   )

@@ -2,6 +2,7 @@ import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { brandProfielen, mcVraag, metricoolConfigured } from '@/lib/metricool'
 import { BRONNEN, bronSleutel, isNetwerk, reeksUit, type Bron, type Netwerk, type Punt, type Rij, type StatPost } from '@/lib/metricool-stats'
+import { schrijfRijen } from '@/lib/rij-per-rij'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
@@ -185,11 +186,15 @@ export async function syncMerk(admin: Admin, blogId: string, opties: { volledig?
       const lijst = await haalPosts(blogId, isoBrussel(plusDagen(vandaag, -(volledig ? VOLLEDIG_DAGEN : 90)), '00:00:00'), to, fouten)
       const nu = new Date().toISOString()
       const rijen = lijst.map((p) => ({ blog_id: blogId, ...p, bijgewerkt_op: nu }))
+      let geweigerd = 0
       for (let i = 0; i < rijen.length; i += 200) {
-        const { error } = await admin.from('metricool_posts').upsert(rijen.slice(i, i + 200), { onConflict: 'blog_id,netwerk,post_id' })
-        if (error) throw new Error(error.message)
+        // Weigert de databank één post, dan ontbreekt enkel die: de klant houdt al zijn andere posts.
+        for (const g of await schrijfRijen(rijen.slice(i, i + 200), (deel) => admin.from('metricool_posts').upsert(deel, { onConflict: 'blog_id,netwerk,post_id' }))) {
+          geweigerd++
+          fouten.push({ netwerk: g.rij.netwerk, bron: 'posts', melding: `Post ${g.rij.post_id} overgeslagen: ${g.fout.message}`.slice(0, 160) })
+        }
       }
-      posts = rijen.length
+      posts = rijen.length - geweigerd
     } catch (e) { fouten.push({ bron: 'posts', melding: e instanceof Error ? e.message.slice(0, 160) : 'fout' }) }
   }
 
@@ -232,12 +237,12 @@ export async function syncVolgende(admin: Admin, opties: { budgetMs?: number } =
 
 export type StatistiekenData = { rijen: Rij[]; posts: StatPost[]; laatstOp: string | null; netwerken: string[] }
 
-/** De dagcijfers van één merk vanaf een dag, uit onze databank (per 1000 rijen). */
+/** De dagcijfers van één merk vanaf een dag, uit onze databank (per 1000 rijen, in een vaste volgorde: anders komt een rij op twee pagina's of op geen enkele). */
 export async function laadRijen(admin: Admin, blogId: string, vanaf: string): Promise<Rij[]> {
   const uit: Rij[] = []
   for (let i = 0; i < 20; i++) {
     const { data, error } = await admin.from('metricool_statistieken').select('netwerk, kpi, datum, waarde')
-      .eq('blog_id', blogId).gte('datum', vanaf).order('datum').range(i * 1000, i * 1000 + 999)
+      .eq('blog_id', blogId).gte('datum', vanaf).order('datum').order('netwerk').order('kpi').range(i * 1000, i * 1000 + 999)
     if (error) break
     const blok = (data ?? []) as { netwerk: string; kpi: string; datum: string; waarde: number | string }[]
     uit.push(...blok.map((r) => ({ netwerk: r.netwerk, kpi: r.kpi, datum: String(r.datum).slice(0, 10), waarde: Number(r.waarde) })))

@@ -9,12 +9,16 @@ import { vandaagBrussel, isDatum, ontleedSleutel, plusDagen, ymVan } from '@/lib
 import { zetMaandStatus, ANNULERING_OPMERKING, verwijderMaand, stopVanaf } from '@/lib/facturatie/recurring'
 import { verwijderFactuur } from '@/lib/facturen/verwijder'
 import { magIk } from '@/lib/instellingen/laden'
-import { billingDateFor, inclFromExcl, termijnOfStandaard } from '@/lib/invoices'
+import { billingDateFor, inclFromExcl, normalizeInvoiceStatus, termijnOfStandaard } from '@/lib/invoices'
 import { kostenPerFactuur, rijSleutel } from '@/lib/facturen/kosten-data'
 import { leesGetal } from '@/lib/getal'
 import { leesActorNamen } from '@/lib/actor-namen'
-import { nummerAlGebruikt } from '@/lib/facturatie/factuurnummer-server'
+import { eersteVertrek, nummerAlGebruikt, uitgegevenNummer, vertrekSleutels } from '@/lib/facturatie/factuurnummer-server'
+import { alVertrokken, reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
+import { auditElders } from '@/lib/ngs/facturatie-server'
+import { rijOfFout } from '@/lib/leesfout'
 import { isNummerBezet } from '@/lib/facturatie/factuurnummer'
+import { heeftEigenBedrag } from '@/lib/facturatie/reeks'
 import { magItemZien } from '@/lib/facturatie/afscherming-server'
 import { klantenVoor, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
@@ -85,6 +89,8 @@ const RECHT: Record<string, Actie> = {
   verplaats: 'aanpassen', bedrag: 'aanpassen', extern_nummer: 'aanpassen', betaald: 'aanpassen', onbetaald: 'aanpassen',
 }
 const NIET_TE_ANNULEREN = 'Een verstuurde of betaalde factuur kan niet geannuleerd worden. Crediteer ze via de factuur zelf.'
+const alWeg = (nr: string) => `Deze factuur vertrok al als ${nr}. Markeer ze eerst als gefactureerd.`
+const INTUSSEN = 'Deze factuur is intussen aangepast. Open ze opnieuw.'
 
 /**
  * POST { actie, id, datum? } — annuleer | verplaats | verstuurd | betaald |
@@ -130,6 +136,10 @@ async function postHandler(req: NextRequest) {
       const wieAct = { id: actor.id, email: actor.email ?? null }
       let reeks: { recurring_id: string; maand: string } | null = null
       if (sleutel.bron === 'invoice') {
+        // Stopt de reeks mee, dan eerst nakijken of er geen latere maand al vertrok (stopVanaf weigert dat): anders is deze factuur al weg.
+        const m = toekomst ? rijOfFout(await admin.from('recurring_invoice_months').select('recurring_id, month').eq('invoice_id', sleutel.bronId).maybeSingle()) : null
+        const vertrokken = m ? await reeksMaandVertrokken(admin, m.recurring_id, (x) => x > m.month) : null
+        if (vertrokken) return NextResponse.json({ error: vertrokken }, { status: 409 })
         const r = await verwijderFactuur(admin, sleutel.bronId, { userId: actor.id, email: actor.email ?? null }, meta)
         if (r.maand) reeks = { recurring_id: r.maand.recurring_id, maand: r.maand.month }
       } else if (sleutel.bron === 'recurring' && sleutel.maand) {
@@ -142,15 +152,18 @@ async function postHandler(req: NextRequest) {
       if (toekomst && reeks) {
         await stopVanaf(admin, reeks.recurring_id, reeks.maand, wieAct)
         // Latere maanden met een eigen, nog niet gefactureerd item: die items gaan mee.
-        const { data: later } = await admin.from('recurring_invoice_months').select('invoice_id, month').eq('recurring_id', reeks.recurring_id).gt('month', reeks.maand).not('invoice_id', 'is', null)
+        const { data: later, error: laterFout } = await admin.from('recurring_invoice_months').select('invoice_id, month').eq('recurring_id', reeks.recurring_id).gt('month', reeks.maand).not('invoice_id', 'is', null)
+        if (laterFout) waarschuwingen.push('Nakijken of er latere facturen van deze reeks zijn, lukte niet. Kijk in Te factureren of er nog een staat.')
         for (const l of (later ?? []) as { invoice_id: string; month: string }[]) {
-          const { data: inv } = await admin.from('invoices').select('status').eq('id', l.invoice_id).maybeSingle()
+          const { data: inv, error: invFout } = await admin.from('invoices').select('status').eq('id', l.invoice_id).maybeSingle()
+          if (invFout) { waarschuwingen.push(`De factuur van ${l.month} blijft staan: ze lezen lukte niet. Probeer opnieuw.`); continue }
           if (!inv || ['verstuurd', 'gefactureerd', 'betaald'].includes(String(inv.status))) continue
           // Een factuur waar andere in samengevoegd zijn, blijft staan tot ze terug apart staan.
           const { count: samen, error: samenFout } = await admin.from('invoices').select('id', { count: 'exact', head: true }).eq('gebundeld_in', l.invoice_id)
           if (samenFout) { waarschuwingen.push(`De factuur van ${l.month} blijft staan: nakijken of er andere facturen in zitten, lukte niet. Probeer opnieuw.`); continue }
           if (samen) { waarschuwingen.push(`De factuur van ${l.month} blijft staan: er zitten andere facturen in. Zet ze eerst terug apart.`); continue }
-          await verwijderFactuur(admin, l.invoice_id, { userId: actor.id, email: actor.email ?? null }, meta); verwijderdeItems++
+          try { await verwijderFactuur(admin, l.invoice_id, { userId: actor.id, email: actor.email ?? null }, meta); verwijderdeItems++ }
+          catch (e) { waarschuwingen.push(`De factuur van ${l.month} blijft staan. ${safeMessage(e)}`) }
         }
       }
       klaar(); return NextResponse.json({ ok: true, waarschuwingen, verwijderdeItems })
@@ -165,6 +178,8 @@ async function postHandler(req: NextRequest) {
       if ((b.actie === 'heropen' || b.actie === 'verstuurd') && inv.gebundeld_in) return NextResponse.json({ error: 'Deze factuur zit in een andere factuur. Zet ze daar eerst terug apart.' }, { status: 409 })
       if (b.actie === 'annuleer') {
         if (definitief) return NextResponse.json({ error: NIET_TE_ANNULEREN }, { status: 400 })
+        const vertrokken = (await alVertrokken(admin, [inv.id])).get(inv.id)
+        if (vertrokken) return NextResponse.json({ error: alWeg(vertrokken) }, { status: 409 })
         const patch: Record<string, unknown> = { status: 'geannuleerd', cancelled_at: new Date().toISOString(), cancelled_by_email: actor.email ?? null }
         let { error } = await admin.from('invoices').update(patch).eq('id', inv.id)
         if (error && /cancelled_/.test(error.message)) ({ error } = await admin.from('invoices').update({ status: 'geannuleerd' }).eq('id', inv.id))
@@ -189,6 +204,8 @@ async function postHandler(req: NextRequest) {
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
       if (b.actie === 'heropen') {
+        const elders = definitief ? null : await auditElders(admin, inv.id)
+        if (elders) return NextResponse.json({ error: elders }, { status: 409 })
         const { error } = await admin.from('invoices').update({ status: 'te_versturen', sent_at: null, sent_by_email: null, cancelled_at: null, cancelled_by_email: null, status_reden: null, updated_at: new Date().toISOString() }).eq('id', inv.id)
         if (isNummerBezet(error)) return NextResponse.json({ error: `Factuurnummer ${inv.extern_factuurnummer} staat intussen op een andere factuur.`, code: 'nummer_bezet' }, { status: 409 })
         if (error) throw new Error(error.message)
@@ -208,13 +225,18 @@ async function postHandler(req: NextRequest) {
         // Dubbele klik of twee mensen tegelijk: niets doen, niets dubbel loggen.
         if (definitief) return NextResponse.json({ ok: true, waarschuwingen, melding: 'Dit item staat al op gefactureerd.' })
         if (String(inv.status) === 'geannuleerd' || String(inv.status) === 'gecrediteerd') return NextResponse.json({ error: 'Een geannuleerd item zet je eerst terug naar te factureren.' }, { status: 400 })
-        const patch: Record<string, unknown> = { status: 'verstuurd', sent_at: new Date().toISOString(), sent_by_email: actor.email ?? null, updated_at: new Date().toISOString() }
+        // Vertrok ze al eerder met dit nummer (gemaild), dan blijft dat haar datum.
+        const vertrek = await eersteVertrek(admin, await vertrekSleutels(admin, inv.id), externNr ?? inv.extern_factuurnummer)
+        const patch: Record<string, unknown> = { status: 'verstuurd', sent_at: vertrek ?? new Date().toISOString(), sent_by_email: actor.email ?? null, updated_at: new Date().toISOString() }
         if (externNr !== undefined) patch.extern_factuurnummer = externNr
-        // Voorwaardelijk: enkel als het nog niet gefactureerd is (geen dubbele statusactie).
-        const { data: gezet, error } = await admin.from('invoices').update(patch).eq('id', inv.id).not('status', 'in', '(verstuurd,gefactureerd,betaald)').select('id')
+        // Voorwaardelijk: enkel als het nog niet gefactureerd is (geen dubbele statusactie), en niet als een collega ze net annuleerde of samenvoegde.
+        const { data: gezet, error } = await admin.from('invoices').update(patch).eq('id', inv.id).is('gebundeld_in', null).not('status', 'in', '(verstuurd,gefactureerd,betaald,geannuleerd,gecrediteerd)').select('id')
         if (isNummerBezet(error)) return bezetFout('een andere factuur')
         if (error) throw new Error(error.message)
-        if (!gezet?.length) return NextResponse.json({ ok: true, waarschuwingen, melding: 'Dit item staat al op gefactureerd.' })
+        if (!gezet?.length) {
+          const nu = rijOfFout(await admin.from('invoices').select('status').eq('id', inv.id).maybeSingle())
+          return normalizeInvoiceStatus(nu?.status) === 'verstuurd' ? NextResponse.json({ ok: true, waarschuwingen, melding: 'Dit item staat al op gefactureerd.' }) : NextResponse.json({ error: INTUSSEN }, { status: 409 })
+        }
         try { await admin.from('invoice_wijzigingen').insert({ invoice_id: inv.id, actie: 'verstuurd', veld: 'status', oud: String(inv.status), nieuw: 'verstuurd', reden: `Gemarkeerd als gefactureerd${externNr ? ` (extern nr. ${externNr})` : ''}`, actor_email: actor.email ?? null }) } catch { /* */ }
         await audit('Item gemarkeerd als gefactureerd', { extern_nummer: externNr ?? null })
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
@@ -241,16 +263,21 @@ async function postHandler(req: NextRequest) {
     // ── Maand van een terugkerende facturatie ──
     if (sleutel.bron === 'recurring' && sleutel.maand) {
       // Reeks en maand tegelijk lezen (de maand hangt enkel af van het id uit de sleutel).
-      const [{ data: rec }, { data: rij }] = await Promise.all([
+      const [{ data: rec }, { data: rij, error: maandFout }] = await Promise.all([
         admin.from('recurring_invoices').select('*').eq('id', sleutel.bronId).maybeSingle(),
         admin.from('recurring_invoice_months').select('*').eq('recurring_id', sleutel.bronId).eq('month', sleutel.maand).maybeSingle(),
       ])
       if (!rec) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden.' }, { status: 404 })
-      const definitief = rij && (rij.status === 'verstuurd' || rij.status === 'betaald' || rij.invoice_id)
+      // Zonder de maand zou een gefactureerde maand hier als te factureren tellen.
+      if (maandFout) throw new Error(maandFout.message)
+      const gefactureerd = normalizeInvoiceStatus(rij?.status) === 'verstuurd'
+      const definitief = gefactureerd || !!rij?.invoice_id
       const huidigeDatum: string = rij?.billing_date ?? billingDateFor(sleutel.maand, rec.invoice_day)
       if (b.actie === 'bedrag') {
         // Eigen bedrag voor één maand (bv. extra werk of korting); null = terug naar het reeksbedrag.
         if (definitief) return NextResponse.json({ error: 'Deze maand is al verstuurd of gefactureerd; pas het bedrag aan via de factuur zelf.' }, { status: 400 })
+        const vertrokken = await uitgegevenNummer(admin, [`rec:${rec.id}:${sleutel.maand}`])
+        if (vertrokken) return NextResponse.json({ error: alWeg(vertrokken) }, { status: 409 })
         const terug = b.bedrag_excl === null || b.bedrag_excl === ''
         const excl = terug ? null : leesGetal(b.bedrag_excl)
         const vat = terug ? null : (b.btw_pct === undefined || b.btw_pct === '' ? Number(rec.vat_pct ?? 21) : leesGetal(b.btw_pct))
@@ -268,6 +295,8 @@ async function postHandler(req: NextRequest) {
       }
       if (b.actie === 'annuleer') {
         if (definitief) return NextResponse.json({ error: NIET_TE_ANNULEREN }, { status: 400 })
+        const vertrokken = await uitgegevenNummer(admin, [`rec:${rec.id}:${sleutel.maand}`])
+        if (vertrokken) return NextResponse.json({ error: alWeg(vertrokken) }, { status: 409 })
         await zetMaandStatus(admin, rec.id, sleutel.maand, 'geannuleerd', { id: actor.id, email: actor.email ?? null })
         await admin.from('recurring_invoice_months').update({ cancelled_at: new Date().toISOString(), cancelled_by_email: actor.email ?? null, billing_date: huidigeDatum }).eq('recurring_id', rec.id).eq('month', sleutel.maand)
         await audit(`Maand ${sleutel.maand} van terugkerende facturatie geannuleerd`)
@@ -293,7 +322,13 @@ async function postHandler(req: NextRequest) {
       }
       if (b.actie === 'heropen') {
         await zetMaandStatus(admin, rec.id, sleutel.maand, 'te_versturen', { id: actor.id, email: actor.email ?? null })
-        try { await admin.from('recurring_invoice_months').update({ cancelled_at: null, cancelled_by_email: null, sent_at: null, sent_by_email: null }).eq('recurring_id', rec.id).eq('month', sleutel.maand) } catch { /* kolommen kunnen ontbreken */ }
+        // Bij het factureren werden bedrag en datum van dat moment bewaard. Is dat gewoon het bedrag en de dag van de
+        // reeks, dan volgt de maand die weer; een eigen bedrag of een verzette datum blijft staan.
+        const bewaard = {
+          ...(heeftEigenBedrag(rij, rec) ? {} : { amount_excl: null, vat_pct: null, amount_incl: null }),
+          ...(rij?.billing_date && String(rij.billing_date).slice(0, 10) === billingDateFor(sleutel.maand, rec.invoice_day) ? { billing_date: null } : {}),
+        }
+        try { await admin.from('recurring_invoice_months').update({ ...bewaard, cancelled_at: null, cancelled_by_email: null, sent_at: null, sent_by_email: null }).eq('recurring_id', rec.id).eq('month', sleutel.maand) } catch { /* kolommen kunnen ontbreken */ }
         await audit(`Maand ${sleutel.maand} teruggezet naar te factureren`)
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
@@ -302,7 +337,7 @@ async function postHandler(req: NextRequest) {
         if (rij?.invoice_id) return NextResponse.json({ error: 'Deze maand heeft een eigen factuur. Open die factuur.' }, { status: 409 })
         if (b.actie === 'verstuurd' && (rij?.verwijderd_op || rij?.status === 'geannuleerd')) return NextResponse.json({ error: 'Een geannuleerd item zet je eerst terug naar te factureren.' }, { status: 400 })
       }
-      { const bezet = await dubbel({ recurring_id: rec.id as string, maand: sleutel.maand, bewaard: rij?.extern_factuurnummer }); if (bezet && !(b.actie === 'verstuurd' && rij && (rij.status === 'verstuurd' || rij.status === 'betaald'))) return bezet }
+      { const bezet = await dubbel({ recurring_id: rec.id as string, maand: sleutel.maand, bewaard: rij?.extern_factuurnummer }); if (bezet && !(b.actie === 'verstuurd' && gefactureerd)) return bezet }
       if (b.actie === 'extern_nummer') {
         const { error } = await admin.from('recurring_invoice_months').upsert({ recurring_id: rec.id, month: sleutel.maand, status: rij?.status ?? 'te_versturen', billing_date: huidigeDatum, extern_factuurnummer: externNr ?? null }, { onConflict: 'recurring_id,month' })
         if (isNummerBezet(error)) return bezetFout('een andere maand')
@@ -310,23 +345,27 @@ async function postHandler(req: NextRequest) {
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
       if (b.actie === 'verstuurd') {
-        if (rij && (rij.status === 'verstuurd' || rij.status === 'betaald')) return NextResponse.json({ ok: true, waarschuwingen, melding: 'Deze maand staat al op gefactureerd.' })
-        // Eerst het nummer: is dat net door iemand anders gebruikt, dan blijft de maand te factureren.
-        if (externNr !== undefined && externNr !== (rij?.extern_factuurnummer ?? null)) {
-          const { error } = await admin.from('recurring_invoice_months').upsert({ recurring_id: rec.id, month: sleutel.maand, status: rij?.status ?? 'te_versturen', billing_date: huidigeDatum, extern_factuurnummer: externNr }, { onConflict: 'recurring_id,month' })
-          if (isNummerBezet(error)) return bezetFout('een andere maand')
-          if (error) throw new Error(error.message)
+        if (gefactureerd) return NextResponse.json({ ok: true, waarschuwingen, melding: 'Deze maand staat al op gefactureerd.' })
+        // Vertrok ze al eerder met dit nummer (gemaild), dan blijft dat haar datum.
+        const vertrek = await eersteVertrek(admin, [`rec:${rec.id}:${sleutel.maand}`], externNr ?? rij?.extern_factuurnummer)
+        // Alles in één keer: nummer, dag en het bedrag van nu (een latere prijs van de reeks raakt deze maand dan niet meer).
+        // Is het nummer net gebruikt, of maakte een collega er net een eigen factuur van, dan blijft de maand te factureren.
+        const excl = Number(rij?.amount_excl ?? rec.amount_excl) || 0, btw = Number(rij?.vat_pct ?? rec.vat_pct) || 0
+        const gemarkeerd = {
+          status: 'verstuurd', amount_excl: excl, vat_pct: btw, amount_incl: inclFromExcl(excl, btw), billing_date: huidigeDatum, cancelled_at: null, cancelled_by_email: null,
+          sent_at: vertrek ?? new Date().toISOString(), sent_by_email: actor.email ?? null, ...(externNr !== undefined ? { extern_factuurnummer: externNr } : {}),
         }
-        const r = await zetMaandStatus(admin, rec.id, sleutel.maand, 'verstuurd', { id: actor.id, email: actor.email ?? null })
-        if (r.warning) waarschuwingen.push(r.warning)
-        const { error: ve } = await admin.from('recurring_invoice_months').update({ sent_at: new Date().toISOString(), sent_by_email: actor.email ?? null }).eq('recurring_id', rec.id).eq('month', sleutel.maand)
-        if (ve) waarschuwingen.push('De verzenddatum kon niet bewaard worden.')
+        const { data: gezet, error } = await admin.from('recurring_invoice_months').update(gemarkeerd).eq('recurring_id', rec.id).eq('month', sleutel.maand)
+          .is('invoice_id', null).not('status', 'in', '(verstuurd,gefactureerd,betaald,geannuleerd)').select('id')
+        const { error: nieuwFout } = error || gezet?.length ? { error } : await admin.from('recurring_invoice_months').insert({ recurring_id: rec.id, month: sleutel.maand, ...gemarkeerd })
+        if (isNummerBezet(nieuwFout)) return bezetFout('een andere maand')
+        if (nieuwFout?.code === '23505') return NextResponse.json({ error: INTUSSEN }, { status: 409 })
+        if (nieuwFout) throw new Error(nieuwFout.message)
         await audit(`Maand ${sleutel.maand} gemarkeerd als gefactureerd`, { extern_nummer: externNr ?? null })
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
       if (b.actie === 'betaald') {
-        const verstuurd = rij && (rij.status === 'verstuurd' || rij.status === 'betaald' || rij.status === 'gefactureerd')
-        if (!verstuurd) return NextResponse.json({ error: 'Markeer deze maand eerst als verstuurd.' }, { status: 400 })
+        if (!gefactureerd) return NextResponse.json({ error: 'Markeer deze maand eerst als verstuurd.' }, { status: 400 })
         const vandaag = vandaagBrussel()
         const { error } = await admin.from('recurring_invoice_months').update({ betaald_op: vandaag, betaald_door: actor.email ?? null }).eq('recurring_id', rec.id).eq('month', sleutel.maand)
         if (error) {

@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { formatEuro, formatDate, SERVICE_LABELS } from '@/lib/utils'
 import { Briefcase, CheckCircle2, ChevronDown, Plus, X, Loader2, Send } from 'lucide-react'
+import { GEEN_BEDRAG, isGeenBedrag, leesGetal } from '@/lib/getal'
 
 type Assignment = {
   id: string
@@ -62,18 +63,22 @@ function SubmitWorkDialog({
     deadline: '',
   })
 
-  const computedBudget = form.budget_type === 'hourly' && form.proposed_hours && hourlyRate
-    ? Math.round(parseFloat(form.proposed_hours) * hourlyRate * 100) / 100
+  const uren = leesGetal(form.proposed_hours)
+  const computedBudget = form.budget_type === 'hourly' && uren && hourlyRate
+    ? Math.round(uren * hourlyRate * 100) / 100
     : null
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
     if (!form.title.trim()) { setError('Titel is verplicht'); return }
+    if (dealType === 'fixed' && isGeenBedrag(form.budget_type === 'fixed' ? form.proposed_budget : form.proposed_hours)) {
+      setError(form.budget_type === 'fixed' ? GEEN_BEDRAG : 'Geef een geldig aantal uren, bv. 7,5.'); return
+    }
 
     const budget = dealType === 'fixed'
       ? (form.budget_type === 'fixed'
-          ? (form.proposed_budget ? parseFloat(form.proposed_budget) : null)
+          ? leesGetal(form.proposed_budget)
           : computedBudget)
       : null
 
@@ -218,7 +223,7 @@ function SubmitWorkDialog({
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Bedrag (€)</label>
                     <input
-                      type="number" min="0" step="0.01" className={inp}
+                      type="text" inputMode="decimal" autoComplete="off" className={inp}
                       value={form.proposed_budget}
                       onChange={(e) => setForm((p) => ({ ...p, proposed_budget: e.target.value }))}
                       placeholder="500"
@@ -229,7 +234,7 @@ function SubmitWorkDialog({
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">Aantal uren</label>
                       <input
-                        type="number" min="0" step="0.5" className={inp}
+                        type="text" inputMode="decimal" autoComplete="off" className={inp}
                         value={form.proposed_hours}
                         onChange={(e) => setForm((p) => ({ ...p, proposed_hours: e.target.value }))}
                         placeholder="8"

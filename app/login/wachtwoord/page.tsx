@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Loader2, KeyRound, CheckCircle2 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
 import { Logo } from '@/components/logo'
 
 /**
@@ -26,7 +27,7 @@ export default function WachtwoordPage() {
     const supabase = createClient()
     supabase.auth.verifyOtp({ type: 'recovery', token_hash: tokenHash })
       .then(({ error }) => {
-        if (error) { setFout('Deze link is ongeldig of verlopen. Vraag een nieuwe uitnodiging aan een beheerder.'); setStap('fout') }
+        if (error) { setFout(isTijdelijkeAuthFout(error) ? 'De link kon niet gecontroleerd worden. Probeer het later opnieuw.' : 'Deze link is ongeldig of verlopen. Vraag een nieuwe uitnodiging aan een beheerder.'); setStap('fout') }
         else setStap('formulier')
       })
       .catch(() => { setFout('De link kon niet gecontroleerd worden. Probeer het later opnieuw.'); setStap('fout') })
@@ -66,7 +67,7 @@ export default function WachtwoordPage() {
             <input type="password" autoComplete="new-password" className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-lg" placeholder="Nieuw wachtwoord" value={w1} onChange={(e) => setW1(e.target.value)} />
             <input type="password" autoComplete="new-password" className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-lg" placeholder="Herhaal het wachtwoord" value={w2} onChange={(e) => setW2(e.target.value)} />
             {fout && <p className="text-sm text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{fout}</p>}
-            <button type="submit" disabled={bezig} className="btn-primary w-full justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Wachtwoord opslaan</button>
+            <button type="submit" disabled={bezig} className="btn-primary w-full justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}<span>Wachtwoord opslaan</span></button>
           </form>
         )}
         {stap === 'klaar' && (

@@ -12,7 +12,7 @@ let staat = { rol: null as string | null, staff: false, stap: false, fout: '' }
 const nepAdmin = () => ({
   from: (naam: string) => {
     const data = naam === 'kantoor_leden' ? [{ id: 'l1', bedrijf_id: partner.id, auth_user_id: 'u1', kantoor_bedrijven: partner }] : [eigen]
-    const q: any = { select: () => q, or: () => q, eq: () => q, order: () => q, maybeSingle: async () => naam === staat.fout ? { data: null, error: { message: 'timeout' } } : { data: naam === 'user_roles' ? (staat.rol ? { role: staat.rol } : null) : (staat.staff ? { active: true } : null), error: null }, then: (ok: any) => Promise.resolve({ data, error: null }).then(ok) }
+    const q: any = { select: () => q, or: () => q, eq: () => q, order: () => q, maybeSingle: async () => naam === staat.fout ? { data: null, error: { message: 'timeout' } } : { data: naam === 'user_roles' ? (staat.rol ? { role: staat.rol } : null) : (staat.staff ? { active: true } : null), error: null }, then: (ok: any) => Promise.resolve(naam === staat.fout ? { data: null, error: { message: 'timeout' } } : { data, error: null }).then(ok) }
     return q
   },
 })
@@ -47,4 +47,17 @@ test('rol of medewerker niet te lezen: geen toegang, ook niet als partner', asyn
   assert.equal(await resolveKantoorSessie(), null)
   staat = { rol: null, staff: true, stap: false, fout: 'staff_members' }
   assert.equal(await resolveKantoorSessie(), null)
+})
+
+test('de aanroeper weet of het zeker geen lid is, of dat een lezing mislukte', async () => {
+  for (const fout of ['user_roles', 'staff_members', 'kantoor_leden']) {
+    staat = { rol: null, staff: false, stap: false, fout }
+    const twijfel = { ja: false }
+    assert.equal(await resolveKantoorSessie(twijfel), null, fout)
+    assert.equal(twijfel.ja, true, fout)
+  }
+  staat = { rol: null, staff: true, stap: false, fout: '' }
+  const zeker = { ja: false }
+  assert.equal(await resolveKantoorSessie(zeker), null)
+  assert.equal(zeker.ja, false)
 })

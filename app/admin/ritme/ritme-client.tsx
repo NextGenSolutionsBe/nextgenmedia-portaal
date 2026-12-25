@@ -1,12 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { toast } from 'sonner'
 import { Check, ChevronLeft, ChevronRight, ListPlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { NieuweTaak } from '@/components/admin/clickup-taken'
 import { NaarBody } from '@/components/admin/naar-body'
+import { GetalInvoer } from '@/components/ui/getal-invoer'
 import {
-  OVERLEG_AGENDA, DOEL_STATUS, kleurVan, kwartaalVan, volgendKwartaal, beloftesPerPersoon, maandagVan, CIJFERS, EIGENAAR_DOMEIN, statusLabel, grootteVan, notitiesVerschil,
+  OVERLEG_AGENDA, DOEL_STATUS, kleurVan, kwartaalVan, volgendKwartaal, beloftesPerPersoon, maandagVan, CIJFERS, EIGENAAR_DOMEIN, statusLabel, grootteVan, notitiesVerschil, notitiesNaLaden, leesBeslisBedrag, BEDRAG_FOUT,
   type Actiepunt, type AgendaKey, type Belofte, type Stem, type ScorecardInstellingen, type Week,
 } from '@/lib/ritme/model'
 import { DOMEINEN, domeinLabel, isEigenaar, eindUur } from '@/lib/werking/instellingen'
@@ -44,11 +45,13 @@ async function api<T>(url: string, body?: unknown): Promise<T> {
  */
 export function RitmeClient({ start }: { start?: string }) {
   const [tab, setTab] = useState<Tab>(TABS.some(([k]) => k === start) ? (start as Tab) : 'scorecard')
+  // Hier en niet in het tabblad: notities die nog niet bewaard zijn, staan er zo nog na een ander tabblad of een andere week.
+  const perWeek = useRef<OverlegPerWeek>({})
   return (
     <div className="space-y-4">
       <div className="flex gap-1 flex-wrap">{TABS.map(([k, l]) => <button key={k} type="button" onClick={() => setTab(k)} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${tab === k ? 'bg-black text-white' : 'bg-white border border-gray-200 text-gray-700'}`}>{l}</button>)}</div>
       {tab === 'scorecard' && <Scorecard />}
-      {tab === 'overleg' && <Weekoverleg />}
+      {tab === 'overleg' && <Weekoverleg perWeek={perWeek} />}
       {tab === 'doelen' && <Kwartaaldoelen />}
       {tab === 'beslissingen' && <Beslissingen />}
       {tab === 'beloftes' && <Beloftes />}
@@ -117,7 +120,7 @@ function ScorecardInstellen({ inst, onSluit, onBewaard }: { inst: ScorecardInste
             {EIGENAAR_DOMEIN[c.key]
               ? <input className="input-base !py-1.5" disabled value="" placeholder={`Domein ${EIGENAAR_DOMEIN[c.key] === 'media' ? 'Media' : 'Solutions'}`} title="De verantwoordelijke van het domein (Instellingen → Werking)" aria-label={`Eigenaar ${c.label}`} />
               : <input className="input-base !py-1.5" list="ritme-mensen" value={v[c.key].eigenaar ?? ''} onChange={(e) => zet(c.key, { eigenaar: e.target.value || null })} placeholder="Eigenaar" aria-label={`Eigenaar ${c.label}`} />}
-            <input className="input-base !py-1.5" inputMode="decimal" value={v[c.key].doel ?? ''} onChange={(e) => zet(c.key, { doel: Number(e.target.value.replace(',', '.')) || null })} placeholder="Doel" aria-label={`Doel ${c.label}`} />
+            <GetalInvoer className="input-base !py-1.5" waarde={v[c.key].doel} leeg={NaN} onWaarde={(n) => zet(c.key, { doel: Number.isNaN(n) ? null : n })} placeholder="Doel" aria-label={`Doel ${c.label}`} />
             <input type="checkbox" checked={v[c.key].aan} onChange={(e) => zet(c.key, { aan: e.target.checked })} aria-label={`${c.label} tonen`} />
           </div>
         ))}
@@ -132,37 +135,61 @@ function ScorecardInstellen({ inst, onSluit, onBewaard }: { inst: ScorecardInste
 
 type Moment = { dag: number; van: string; duur_min: number; reeks_id: string | null }
 const DAG_LANG = ['maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag']
-type Overleg = { week: string; notities: Partial<Record<AgendaKey, string>>; acties: Actiepunt[]; aanwezig: string[]; afgesloten_op: string | null; bijgewerkt_door: string | null }
+type Notities = Partial<Record<AgendaKey, string>>
+type Overleg = { week: string; notities: Notities; acties: Actiepunt[]; aanwezig: string[]; afgesloten_op: string | null; bijgewerkt_door: string | null; updated_at?: string | null }
+/** Per week wat er bewaard staat en wat er in de tekstvakken staat. Enkel het verschil gaat naar de server, zodat notities van een collega blijven staan. */
+type OverlegPerWeek = Record<string, { overleg: Overleg; notities: Notities }>
 
-function Weekoverleg() {
+/** Een antwoord van de server bij zijn eigen week: wat er getypt en nog niet bewaard is, blijft staan. Een ouder antwoord dan wat we al hebben telt niet. */
+function verwerk(perWeek: OverlegPerWeek, na: Overleg) {
+  const was = perWeek[na.week]
+  if (was && (na.updated_at ?? '') < (was.overleg.updated_at ?? '')) return was
+  return (perWeek[na.week] = { overleg: na, notities: was ? notitiesNaLaden(was.notities, was.overleg, na) : na.notities })
+}
+
+function Weekoverleg({ perWeek }: { perWeek: MutableRefObject<OverlegPerWeek> }) {
   const MENSEN = useMensen()
   const [week, setWeek] = useState(maandagVan(vandaag()))
-  const [d, setD] = useState<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment } | null>(null)
+  const [d, setD] = useState<{ overleg: Overleg; notities: Notities; vorige: Overleg | null; metTaak: string[]; moment?: Moment } | null>(null)
   const [zetBezig, setZetBezig] = useState(false)
-  const [notities, setNotities] = useState<Partial<Record<AgendaKey, string>>>({})
-  // Wat er het laatst bewaard stond: enkel wat daarvan afwijkt gaat naar de server, zodat notities van een collega blijven staan.
-  const bewaard = useRef<Pick<Overleg, 'week' | 'notities'>>({ week: '', notities: {} })
   const [taakVoor, setTaakVoor] = useState<Actiepunt | null>(null)
-  const laad = useCallback(() => {
-    api<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment }>(`/api/admin/ritme?deel=overleg&week=${week}`).then((x) => { setD(x); bewaard.current = x.overleg; setNotities(x.overleg.notities) }).catch((e) => toast.error(e.message))
-  }, [week])
+  // De week die nu gekozen is en de week die op het scherm staat. Enkel het antwoord op de laatste vraag telt.
+  const gekozen = useRef(week)
+  const geladen = useRef(week)
+  const vraag = useRef(0)
+  const laad = useCallback((welke = gekozen.current) => {
+    const deze = ++vraag.current
+    const kies = (w: string) => { gekozen.current = w; setWeek(w) }
+    kies(welke)
+    api<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment }>(`/api/admin/ritme?deel=overleg&week=${welke}`).then((x) => {
+      if (deze !== vraag.current) return
+      geladen.current = welke
+      setD({ ...x, ...verwerk(perWeek.current, x.overleg) })
+    }).catch((e) => {
+      toast.error(e.message)
+      // Die week kwam er niet: dan blijft de week op het scherm de gekozen week.
+      if (deze === vraag.current) kies(geladen.current)
+    })
+  }, [perWeek])
   useEffect(() => { laad() }, [laad])
   const post = async (b: Record<string, unknown>, ok?: string) => {
     try {
-      const { overleg: na } = await api<{ overleg: Overleg }>('/api/admin/ritme', { week, ...b })
-      const was = bewaard.current
+      // De week die op het scherm staat: na een klik op een andere week is dat nog even de vorige.
+      const { overleg: na } = await api<{ overleg: Overleg }>('/api/admin/ritme', { week: d?.overleg.week ?? week, ...b })
+      const nu = verwerk(perWeek.current, na)
       // Intussen een andere week geopend? Dan blijft dat scherm staan.
-      if (was.week === na.week) {
-        bewaard.current = { week: na.week, notities: na.notities }
-        setNotities((n) => ({ ...na.notities, ...notitiesVerschil(n, was.notities) }))
-        setD((x) => (x ? { ...x, overleg: na } : x))
-      }
+      setD((x) => (x?.overleg.week === na.week ? { ...x, ...nu } : x))
       if (ok) toast.success(ok)
       return true
     } catch (e) { toast.error((e as Error).message); return false }
   }
   if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
-  const o = d.overleg
+  const { overleg: o, notities } = d
+  const typ = (key: AgendaKey, tekst: string) => {
+    const w = perWeek.current[o.week]
+    w.notities = { ...w.notities, [key]: tekst }
+    setD((x) => (x?.overleg.week === o.week ? { ...x, overleg: w.overleg, notities: w.notities } : x))
+  }
   const vorigeOpen = (d.vorige?.acties ?? []).filter((a) => !a.klaar)
   const m = d.moment
   const zetVast = async () => {
@@ -181,9 +208,11 @@ function Weekoverleg() {
         </div>
       )}
       <div className="card-base flex items-center gap-2 flex-wrap">
-        <button type="button" onClick={() => setWeek(plusDagen(week, -7))} className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="Vorige week"><ChevronLeft className="h-4 w-4" /></button>
-        <span className="font-semibold text-sm">Week van {dagKort(week)}</span>
-        <button type="button" onClick={() => setWeek(plusDagen(week, 7))} className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="Volgende week"><ChevronRight className="h-4 w-4" /></button>
+        <button type="button" onClick={() => laad(plusDagen(week, -7))} className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="Vorige week"><ChevronLeft className="h-4 w-4" /></button>
+        {/* Altijd de week waarvan de notities hieronder staan: daar wordt ook naartoe bewaard. */}
+        <span className="font-semibold text-sm">Week van {dagKort(o.week)}</span>
+        <button type="button" onClick={() => laad(plusDagen(week, 7))} className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="Volgende week"><ChevronRight className="h-4 w-4" /></button>
+        {week !== o.week && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}
         <div className="flex gap-1 ml-2">{MENSEN.map((m) => { const aan = o.aanwezig.includes(m); return <button key={m} type="button" aria-pressed={aan} onClick={() => post({ actie: 'overleg.bewaar', aanwezig_wijzig: { naam: m, aan: !aan } })} className={`rounded-full px-2.5 py-0.5 text-xs border ${aan ? 'bg-black text-white border-black' : 'border-gray-200 text-gray-600'}`}>{m}</button> })}</div>
         <span className="flex-1" />
         {o.afgesloten_op ? <span className="text-xs text-[#166534]">Afgesloten {dagKort(o.afgesloten_op)}</span> : null}
@@ -198,14 +227,14 @@ function Weekoverleg() {
       )}
 
       <div className="card-base space-y-3">
-        {OVERLEG_AGENDA.filter((a) => !a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => setNotities({ ...notities, [a.key]: t })} />)}
+        {OVERLEG_AGENDA.filter((a) => !a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => typ(a.key, t)} />)}
         <details>
           <summary className="cursor-pointer text-sm text-gray-600">Andere punten</summary>
           <div className="mt-2 space-y-3">
-            {OVERLEG_AGENDA.filter((a) => a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => setNotities({ ...notities, [a.key]: t })} />)}
+            {OVERLEG_AGENDA.filter((a) => a.optioneel).map((a) => <AgendaPunt key={a.key} a={a} notities={notities} zet={(t) => typ(a.key, t)} />)}
           </div>
         </details>
-        <div className="flex justify-end"><button type="button" disabled={!Object.keys(notitiesVerschil(notities, bewaard.current.notities)).length} onClick={() => post({ actie: 'overleg.bewaar', notities: notitiesVerschil(notities, bewaard.current.notities) }, 'Notities bewaard.')} className="btn-primary text-sm">Notities bewaren</button></div>
+        <div className="flex justify-end"><button type="button" disabled={!Object.keys(notitiesVerschil(notities, o.notities)).length} onClick={() => post({ actie: 'overleg.bewaar', notities: notitiesVerschil(notities, o.notities) }, 'Notities bewaard.')} className="btn-primary text-sm">Notities bewaren</button></div>
       </div>
 
       <div className="card-base space-y-2">
@@ -217,7 +246,7 @@ function Weekoverleg() {
               <li key={a.id} className="py-2 flex items-start gap-2 text-sm">
                 <input type="checkbox" className="mt-1" checked={!!a.klaar} onChange={(e) => post({ actie: 'overleg.actie_wijzig', id: a.id, klaar: e.target.checked })} aria-label={`${a.tekst} afvinken`} />
                 <span className={`flex-1 ${a.klaar ? 'line-through text-gray-400' : ''}`}>{a.tekst}<span className="block text-xs text-gray-500">{a.wie}{a.aan_wie ? ` belooft aan ${a.aan_wie}` : ''}{a.tegen ? ` · tegen ${dagKort(a.tegen)}` : ''}{taak ? ' · taak gemaakt' : ''}</span></span>
-                {!taak && !a.klaar && a.tegen && <DeadlineVerschuiven klein doel={{ soort: 'overleg', id: a.id, week }} deadline={zoneNaarIso(a.tegen, '23:59')} onKlaar={() => laad()} />}
+                {!taak && !a.klaar && a.tegen && <DeadlineVerschuiven klein doel={{ soort: 'overleg', id: a.id, week: o.week }} deadline={zoneNaarIso(a.tegen, '23:59')} onKlaar={() => laad()} />}
                 {!taak && !a.klaar && <button type="button" onClick={() => setTaakVoor(a)} className="text-xs inline-flex items-center gap-1 text-gray-600 hover:text-gray-900"><ListPlus className="h-3.5 w-3.5" />Taak</button>}
                 <button type="button" onClick={() => post({ actie: 'overleg.actie_wijzig', id: a.id, weg: true })} className="h-7 w-7 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-400" aria-label="Weghalen"><Trash2 className="h-3.5 w-3.5" /></button>
               </li>
@@ -253,13 +282,19 @@ function AgendaPunt({ a, notities, zet }: { a: (typeof OVERLEG_AGENDA)[number]; 
 function NieuwActiepunt({ onToevoegen }: { onToevoegen: (b: Record<string, unknown>) => Promise<boolean> }) {
   const MENSEN = useMensen()
   const [v, setV] = useState({ tekst: '', wie: '', aan_wie: '', tegen: '' })
+  const [bezig, setBezig] = useState(false)
+  const voegToe = async () => {
+    setBezig(true)
+    if (await onToevoegen(v)) setV({ tekst: '', wie: '', aan_wie: '', tegen: '' })
+    setBezig(false)
+  }
   return (
     <div className="grid gap-2 sm:grid-cols-[1fr_110px_120px_140px_auto] items-center">
       <input className="input-base" value={v.tekst} onChange={(e) => setV({ ...v, tekst: e.target.value })} placeholder="Wat?" aria-label="Wat" />
       <input className="input-base" list="ritme-mensen-2" value={v.wie} onChange={(e) => setV({ ...v, wie: e.target.value })} placeholder="Wie?" aria-label="Wie" />
       <input className="input-base" list="ritme-mensen-2" value={v.aan_wie} onChange={(e) => setV({ ...v, aan_wie: e.target.value })} placeholder="Aan wie?" aria-label="Aan wie" />
       <input type="date" className="input-base" value={v.tegen} onChange={(e) => setV({ ...v, tegen: e.target.value })} aria-label="Tegen wanneer" />
-      <button type="button" onClick={async () => { if (await onToevoegen(v)) setV({ tekst: '', wie: '', aan_wie: '', tegen: '' }) }} className="btn-secondary text-sm"><Plus className="h-4 w-4" />Toevoegen</button>
+      <button type="button" disabled={bezig} onClick={voegToe} className="btn-secondary text-sm"><Plus className="h-4 w-4" />Toevoegen</button>
       <datalist id="ritme-mensen-2">{MENSEN.map((m) => <option key={m} value={m} />)}</datalist>
     </div>
   )
@@ -273,9 +308,11 @@ const BEDRIJF: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgens
 
 function Kwartaaldoelen() {
   const [kw, setKw] = useState(kwartaalVan(vandaag()))
-  const [lijst, setLijst] = useState<Doel[] | null>(null)
+  // Elk antwoord bij zijn eigen kwartaal: onder de kop staan nooit de doelen van een ander.
+  const [perKw, setPerKw] = useState<Record<string, Doel[]>>({})
+  const lijst = perKw[kw]
   const [bewerk, setBewerk] = useState<Doel | 'nieuw' | null>(null)
-  const laad = useCallback(() => { api<{ doelen: Doel[] }>(`/api/admin/ritme?deel=doelen&kwartaal=${kw}`).then((j) => setLijst(j.doelen)).catch((e) => toast.error(e.message)) }, [kw])
+  const laad = useCallback(() => { api<{ doelen: Doel[] }>(`/api/admin/ritme?deel=doelen&kwartaal=${kw}`).then((j) => setPerKw((x) => ({ ...x, [kw]: j.doelen }))).catch((e) => toast.error(e.message)) }, [kw])
   useEffect(() => { laad() }, [laad])
   const vorigKw = (k: string) => { const [j, q] = [Number(k.slice(0, 4)), Number(k.slice(6))]; return q === 1 ? `${j - 1}-Q4` : `${j}-Q${q - 1}` }
   const perEigenaar = new Map<string, Doel[]>()
@@ -351,7 +388,8 @@ function Beslissingen() {
   const [nieuw, setNieuw] = useState(false)
   const laad = useCallback(() => { api<{ beslissingen: Beslissing[]; ik: string | null; domeinen: Domeinen; drempel: number }>('/api/admin/ritme?deel=beslissingen').then((j) => { setLijst(j.beslissingen); setIk(j.ik); setDomeinen(j.domeinen ?? {}); setDrempel(j.drempel ?? 0) }).catch((e) => toast.error(e.message)) }, [])
   useEffect(() => { laad() }, [laad])
-  const doe = async (body: Record<string, unknown>, ok?: string) => { try { await api('/api/admin/ritme', body); if (ok) toast.success(ok); laad() } catch (e) { toast.error((e as Error).message) } }
+  /** Geeft terug of het gelukt is, zodat getypte tekst blijft staan als de server weigert. */
+  const doe = async (body: Record<string, unknown>, ok?: string) => { try { await api('/api/admin/ritme', body); if (ok) toast.success(ok); laad(); return true } catch (e) { toast.error((e as Error).message); return false } }
   return (
     <div className="card-base space-y-3">
       <div className="flex items-center justify-between"><h2 className="font-semibold">Beslissingen</h2><button type="button" onClick={() => setNieuw(true)} className="btn-primary text-sm"><Plus className="h-4 w-4" />Beslissing</button></div>
@@ -366,8 +404,9 @@ function Beslissingen() {
   )
 }
 
-function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: (body: Record<string, unknown>, ok?: string) => Promise<void> }) {
+function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: (body: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
   const [reactie, setReactie] = useState('')
+  const [plaatst, setPlaatst] = useState(false)
   const klein = !!b.eigenaar
   const uitleg = b.uitleg ?? b.toelichting
   const beslis = (besluit: 'ja' | 'nee') => {
@@ -401,9 +440,9 @@ function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: 
           {b.reacties.map((r) => <li key={r.id} className="text-xs text-gray-700"><span className="font-semibold">{r.naam}</span> · {dagKort(r.created_at)}: {r.tekst}</li>)}
         </ul>
       )}
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (reactie.trim().length < 2) return; void doe({ actie: 'beslissing.reactie', id: b.id, tekst: reactie }).then(() => setReactie('')) }}>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (plaatst || reactie.trim().length < 2) return; setPlaatst(true); void doe({ actie: 'beslissing.reactie', id: b.id, tekst: reactie }).then((ok) => { setPlaatst(false); if (ok) setReactie('') }) }}>
         <input className="input-base !py-1 text-xs flex-1" value={reactie} onChange={(e) => setReactie(e.target.value)} placeholder="Reageren" aria-label="Reageren" />
-        {reactie.trim().length >= 2 && <button type="submit" className="btn-secondary !py-1 text-xs">Plaatsen</button>}
+        {reactie.trim().length >= 2 && <button type="submit" disabled={plaatst} className="btn-secondary !py-1 text-xs">Plaatsen</button>}
       </form>
     </li>
   )
@@ -412,12 +451,13 @@ function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: 
 function BeslissingVenster({ ik, domeinen, drempel, onSluit, onBewaard }: { ik: string | null; domeinen: Domeinen; drempel: number; onSluit: () => void; onBewaard: () => void }) {
   const [v, setV] = useState({ titel: '', uitleg: '', bedrijf: '', domein: 'meerdere', bedrag: '', groot: false })
   const [bezig, setBezig] = useState(false)
-  const bedrag = v.bedrag.trim() ? Number(v.bedrag.replace(',', '.')) : null
-  const grootte = grootteVan({ domein: v.domein, bedrag: Number.isFinite(bedrag as number) ? bedrag : null, groot: v.groot }, drempel)
+  const bedrag = leesBeslisBedrag(v.bedrag)
+  const grootte = grootteVan({ domein: v.domein, bedrag: bedrag === 'fout' ? null : bedrag, groot: v.groot }, drempel)
   const verantwoordelijke = grootte === 'klein' && v.domein !== 'meerdere' ? domeinen[v.domein] ?? null : null
   const zelf = !!verantwoordelijke && isEigenaar(verantwoordelijke, ik)
-  const knop = zelf ? 'Beslissen' : verantwoordelijke ? `Voorleggen aan ${verantwoordelijke}` : 'Voorleggen aan de drie'
-  const uitlegTekst = grootte === 'groot'
+  // Een bedrag dat we niet kunnen lezen zegt niets over klein of groot: eerst rechtzetten.
+  const knop = bedrag === 'fout' ? 'Voorleggen' : zelf ? 'Beslissen' : verantwoordelijke ? `Voorleggen aan ${verantwoordelijke}` : 'Voorleggen aan de drie'
+  const uitlegTekst = bedrag === 'fout' ? BEDRAG_FOUT : grootte === 'groot'
     ? 'Groot: jullie beslissen met drie. Drie keer voor is aangenomen, één keer tegen is niet aangenomen.'
     : zelf ? 'Klein en jouw domein: het is meteen beslist. De andere twee zien het en kunnen reageren.' : `${verantwoordelijke} beslist hierover.`
   return (
@@ -433,7 +473,7 @@ function BeslissingVenster({ ik, domeinen, drempel, onSluit, onBewaard }: { ik: 
         <select className="input-base" value={v.bedrijf} onChange={(e) => setV({ ...v, bedrijf: e.target.value })} aria-label="Bedrijf"><option value="">Beide bedrijven</option><option value="nextgenmedia">NextGenMedia</option><option value="nextgensolutions">NextGenSolutions</option></select>
       </div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.groot} onChange={(e) => setV({ ...v, groot: e.target.checked })} />Dit is een grote beslissing</label>
-      <p className="text-xs text-gray-500">{uitlegTekst}</p>
+      <p className={`text-xs ${bedrag === 'fout' ? 'text-red-700' : 'text-gray-500'}`}>{uitlegTekst}</p>
       <button type="button" disabled={bezig} onClick={async () => { setBezig(true); try { await api('/api/admin/ritme', { actie: 'beslissing.nieuw', ...v, bedrag: v.bedrag.trim() || null }); toast.success(zelf ? 'Beslist.' : 'Voorgelegd.'); onBewaard() } catch (e) { toast.error((e as Error).message) } finally { setBezig(false) } }} className="btn-primary w-full justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}{knop}</button>
     </Venster>
   )

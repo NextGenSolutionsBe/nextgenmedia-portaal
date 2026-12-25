@@ -9,6 +9,17 @@ export const dynamic = 'force-dynamic'
 
 const PER_PAGINA = 50
 
+/** Beschikbare actiegroepen (eerste segment vóór de punt) voor de filter, uit het hele logboek. */
+async function actiegroepen(admin: ReturnType<typeof createAdminSupabaseClient>, verborgen: readonly string[]): Promise<string[]> {
+  const { data, error } = await admin.rpc('logboek_groepen', { p_verborgen: [...verborgen] })
+  if (!error) return [...((data ?? []) as string[])].sort()
+  // Zolang die functie nog niet in de databank staat: enkel uit de recentste regels.
+  let groepQuery = admin.from('audit_log').select('action')
+  for (const p of verborgen) groepQuery = groepQuery.not('action', 'like', `${p}%`)
+  const { data: recent } = await groepQuery.order('created_at', { ascending: false }).limit(2000)
+  return [...new Set(((recent ?? []) as { action: string }[]).map((r) => r.action.split('.')[0]))].sort()
+}
+
 /**
  * GET — activiteitenlogboek (audit_log), doorzoekbaar en filterbaar.
  *   ?q=tekst&actie=prefix&actor=email&van=YYYY-MM-DD&tot=YYYY-MM-DD&pagina=1
@@ -39,14 +50,8 @@ export async function GET(req: NextRequest) {
     if (totIso) query = query.lt('created_at', totIso)
     for (const p of verborgen) query = query.not('action', 'like', `${p}%`)
     const vanaf = (pagina - 1) * PER_PAGINA
-    const { data, count, error } = await query.range(vanaf, vanaf + PER_PAGINA - 1)
+    const [{ data, count, error }, groepen] = await Promise.all([query.range(vanaf, vanaf + PER_PAGINA - 1), actiegroepen(admin, verborgen)])
     if (error) throw new Error(error.message)
-
-    // Beschikbare actiegroepen (eerste segment vóór de punt) voor de filter.
-    let groepQuery = admin.from('audit_log').select('action')
-    for (const p of verborgen) groepQuery = groepQuery.not('action', 'like', `${p}%`)
-    const { data: recent } = await groepQuery.order('created_at', { ascending: false }).limit(2000)
-    const groepen = [...new Set(((recent ?? []) as { action: string }[]).map((r) => r.action.split('.')[0]))].sort()
 
     const rijen = ((data ?? []) as Record<string, unknown>[]).map((r) => ({ ...r, metadata: schoonMetadata(r.metadata ?? {}) }))
     return NextResponse.json({ rijen, totaal: count ?? rijen.length, pagina, perPagina: PER_PAGINA, groepen })

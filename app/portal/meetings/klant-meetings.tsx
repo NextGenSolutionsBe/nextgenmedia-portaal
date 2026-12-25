@@ -45,7 +45,7 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 function Wanneer({ m }: { m: { startsAt: string; endsAt: string } }) {
-  return <span className="first-letter:uppercase inline-block">{datumLang(m.startsAt)}, {uur(m.startsAt)}–{uur(m.endsAt)}</span>
+  return <span className="first-letter:uppercase inline-block">{`${datumLang(m.startsAt)}, ${uur(m.startsAt)}–${uur(m.endsAt)}`}</span>
 }
 
 /** Vrije momenten ophalen en kiezen (ook voor verplaatsen). */
@@ -153,7 +153,7 @@ function MeetingKaart({ m, met, magBeheren, onVeranderd }: { m: Meeting; met: st
           <div className="flex gap-2 flex-wrap">
             <button type="button" onClick={() => { setModus('niets'); setNieuw(null); setFout(null) }} className={`btn-secondary !py-1.5 text-xs ${knop}`}><X className="h-3.5 w-3.5" />Toch niet</button>
             <button type="button" disabled={!nieuw || bezig} onClick={() => doe({ actie: 'verplaats', start: nieuw }, 'Verplaatst. Je krijgt een bevestiging en een bijgewerkte uitnodiging.')} className={`btn-primary !py-1.5 text-xs ${knop}`}>
-              {bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}{nieuw ? `Verplaatsen naar ${uur(nieuw)}` : 'Verplaatsen'}
+              {bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}<span>{nieuw ? `Verplaatsen naar ${uur(nieuw)}` : 'Verplaatsen'}</span>
             </button>
           </div>
         </div>
@@ -164,7 +164,7 @@ function MeetingKaart({ m, met, magBeheren, onVeranderd }: { m: Meeting; met: st
           <div className="flex gap-2 flex-wrap">
             <button type="button" onClick={() => { setModus('niets'); setFout(null) }} className={`btn-secondary !py-1.5 text-xs ${knop}`}>Nee, laten staan</button>
             <button type="button" disabled={bezig} onClick={() => doe({ actie: 'annuleer' }, 'Je meeting is geannuleerd.')} className={`btn-danger !py-1.5 text-xs ${knop}`}>
-              {bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CalendarX className="h-3.5 w-3.5" />}Ja, annuleren
+              {bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CalendarX className="h-3.5 w-3.5" />}<span>Ja, annuleren</span>
             </button>
           </div>
         </div>
@@ -240,7 +240,7 @@ function Boeken({ data, onGeboekt }: { data: Overzicht; onGeboekt: () => void })
               </div>
             ))}
           </div>
-          <button type="button" onClick={() => { setStart(null); setKiezerSleutel((x) => x + 1); setStap('tijd') }} className={`btn-primary w-full sm:w-auto justify-center ${knop}`}>Verder{gekozenLid ? `: met ${gekozenLid.voornaam}` : ''}</button>
+          <button type="button" onClick={() => { setStart(null); setKiezerSleutel((x) => x + 1); setStap('tijd') }} className={`btn-primary w-full sm:w-auto justify-center ${knop}`}>{gekozenLid ? `Verder: met ${gekozenLid.voornaam}` : 'Verder'}</button>
         </div>
       )}
 
@@ -250,7 +250,7 @@ function Boeken({ data, onGeboekt }: { data: Overzicht; onGeboekt: () => void })
           <MomentKiezer key={`${kiezerSleutel}-${teamlid}`} teamlid={teamlid || undefined} gekozen={start} onKies={(s) => { setStart(s); setFout(null) }} />
           <div className="flex gap-2 flex-wrap">
             {team.length > 0 && <button type="button" onClick={() => setStap('wie')} className={`btn-secondary ${knop}`}><ArrowLeft className="h-4 w-4" />Iemand anders</button>}
-            <button type="button" disabled={!start} onClick={() => setStap('gegevens')} className={`btn-primary w-full sm:w-auto justify-center ${knop}`}>Verder{start ? `: ${uur(start)}` : ''}</button>
+            <button type="button" disabled={!start} onClick={() => setStap('gegevens')} className={`btn-primary w-full sm:w-auto justify-center ${knop}`}>{start ? `Verder: ${uur(start)}` : 'Verder'}</button>
           </div>
         </>
       )}
@@ -300,7 +300,7 @@ function Boeken({ data, onGeboekt }: { data: Overzicht; onGeboekt: () => void })
           <p className="text-xs text-gray-500">Na bevestigen krijgt iedereen een uitnodiging van Google Agenda. De dag ervoor sturen we een korte herinnering.</p>
           <div className="flex gap-2 flex-wrap">
             <button type="button" onClick={() => setStap('gegevens')} className={`btn-secondary ${knop}`}><ArrowLeft className="h-4 w-4" />Terug</button>
-            <button type="button" disabled={bezig} onClick={boek} className={`btn-primary ${knop}`}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Bevestigen en boeken</button>
+            <button type="button" disabled={bezig} onClick={boek} className={`btn-primary ${knop}`}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}<span>Bevestigen en boeken</span></button>
           </div>
         </div>
       )}
@@ -308,7 +308,7 @@ function Boeken({ data, onGeboekt }: { data: Overzicht; onGeboekt: () => void })
       {stap === 'klaar' && klaar && (
         <div className="space-y-3">
           <p className="flex items-center gap-2 font-medium"><Check className="h-5 w-5" />Je meeting staat vast</p>
-          <p className="text-sm"><Wanneer m={klaar} /> (Belgische tijd){gekozenLid ? <> met <b>{gekozenLid.naam}</b></> : null}</p>
+          <p className="text-sm"><Wanneer m={klaar} /><span> (Belgische tijd)</span>{gekozenLid ? <> met <b>{gekozenLid.naam}</b></> : null}</p>
           {klaar.meetUrl && <a href={klaar.meetUrl} target="_blank" rel="noreferrer" className={`flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium hover:border-gray-400 ${knop}`}><Video className="h-4 w-4" />{klaar.meetUrl.replace(/^https?:\/\//, '')}</a>}
           <p className="text-sm text-gray-600">{klaar.bevestigingVerstuurd ? `De bevestiging is verstuurd naar ${email.trim()}.` : 'De meeting staat vast, maar de bevestigingsmail kon niet vertrekken. De uitnodiging van Google Agenda komt wel aan; wij sturen de bevestiging opnieuw.'}</p>
           <button type="button" onClick={opnieuw} className={`btn-secondary ${knop}`}>Nog een meeting boeken</button>

@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, CalendarDays, RotateCcw, X, Check, Pencil, L
 import { toast } from 'sonner'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { standaardFases } from '@/lib/contentplanning/model'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 async function fout(res: Response, standaard: string): Promise<never> {
   const j = await res.json().catch(() => ({}))
@@ -90,10 +91,13 @@ export function MaandplanningCalendar() {
     return map
   }, [y, m])
 
+  // Lukt het lezen niet, dan toont de kalender enkel de standaard: dat staat er dan bij.
+  const [mislukt, setMislukt] = useState(false)
   const loadOverrides = useCallback(async () => {
     try {
       const res = await fetch(`/api/admin/month-planning?from=${monthFrom}&to=${monthTo}`)
       const json = await res.json()
+      setMislukt(!res.ok)
       if (res.ok) {
         const map: Record<string, CatKey[]> = {}
         for (const o of (json.overrides ?? []) as Array<{ plan_date: string; categories: string[] }>) {
@@ -101,7 +105,7 @@ export function MaandplanningCalendar() {
         }
         setOverrides(map)
       }
-    } catch { /* stil — val terug op standaard */ }
+    } catch { setMislukt(true) }
   }, [monthFrom, monthTo])
 
   useEffect(() => { setOverrides({}); setEditing(null); loadOverrides() }, [loadOverrides])
@@ -199,6 +203,8 @@ export function MaandplanningCalendar() {
           Reset maand
         </button>
       </div>
+
+      {mislukt && <LaadFout klein tekst="Wat jullie zelf aanpasten kon niet geladen worden. Dit is enkel de standaardplanning." opnieuw={loadOverrides} />}
 
       {/* Samenvatting */}
       <div className="card-base">

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { isNietDoorgegaan } from '@/lib/contract-status'
+import { rijOfFout } from '@/lib/leesfout'
+import { BESTAND_HAPERT, haalBestand } from '@/lib/opslag-lezen'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,11 +13,12 @@ export const dynamic = 'force-dynamic'
 export async function GET(_req: NextRequest, { params }: { params: { token: string } }) {
   try {
     const admin = createAdminSupabaseClient()
-    const { data: contract } = await admin
+    // Lukt het lezen niet, dan een fout (probeer opnieuw) en geen "Niet gevonden": de link klopt dan gewoon.
+    const contract = rijOfFout(await admin
       .from('contracts')
       .select('id, status, pdf_path, signed_pdf_path, expires_at')
       .eq('access_token', params.token)
-      .maybeSingle()
+      .maybeSingle())
     if (!contract) return new NextResponse('Niet gevonden', { status: 404 })
 
     const signed = contract.status === 'signed' || contract.status === 'getekend'
@@ -25,8 +28,8 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
     const path = (signed && contract.signed_pdf_path) ? contract.signed_pdf_path : contract.pdf_path
     if (!path) return new NextResponse('Geen document', { status: 404 })
 
-    const { data, error } = await admin.storage.from('contracts').download(path)
-    if (error || !data) return new NextResponse('Document niet beschikbaar', { status: 404 })
+    const data = await haalBestand(admin.storage.from('contracts').download(path))
+    if (!data) return new NextResponse('Document niet beschikbaar', { status: 404 })
 
     const buf = Buffer.from(await data.arrayBuffer())
     return new NextResponse(buf, {
@@ -38,6 +41,6 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
       },
     })
   } catch {
-    return new NextResponse('Fout', { status: 500 })
+    return new NextResponse(BESTAND_HAPERT, { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
   }
 }

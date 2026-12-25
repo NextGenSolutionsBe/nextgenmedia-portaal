@@ -2,6 +2,7 @@ import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { logAudit } from '@/lib/audit'
 import { alleRijen } from '@/lib/alle-rijen'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { leesInstellingen, bewaarInstelling } from '@/lib/instellingen/laden'
 import { vergeetInstellingenCache } from '@/lib/instellingen/edge'
 import { leesVennoten, VENNOTEN_SLEUTEL } from '@/lib/vesting-akkoord'
@@ -10,8 +11,9 @@ import { nieuweCijfers, leesWerkingUit, type NieuweCijfers } from './doelen-serv
 import { isDomein, eigenaarVanDomein, isEigenaar, domeinLabel, eindUur } from '@/lib/werking/instellingen'
 import { klantcallScorecard } from '@/lib/klantcall-server'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { gefactureerdeMaanden, laadMaandreeksen, openMaanden } from './maandreeksen'
 import {
-  CIJFERS, EIGENAAR_DOMEIN, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, notitiesSamen, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel,
+  CIJFERS, EIGENAAR_DOMEIN, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, notitiesSamen, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel, leesBeslisBedrag, BEDRAG_FOUT,
   type CijferKey, type ScorecardInstellingen, type Week, type Actiepunt, type Belofte, type Stem,
 } from './model'
 
@@ -31,6 +33,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const veilig = async <T,>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> => {
   try { const r = await q; return r.error ? [] : (r.data ?? []) } catch { return [] }
 }
+/** Een lijst waarbij leeg "er is nog niets" betekent: lukt het lezen niet, dan een fout. */
+const lijstOfFout = async <T,>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> => {
+  const r = await q
+  stopBijLeesfout(r)
+  return r.data ?? []
+}
 
 // ── Scorecard ───────────────────────────────────────────────────────────────
 
@@ -45,7 +53,7 @@ export type ScorecardRij = {
 export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: ScorecardRij[]; instellingen: ScorecardInstellingen }> {
   const w = weken(vandaagBrussel(), 13)
   const van = w[0].van, vanTs = `${van}T00:00:00Z`
-  const [nieuw, werking, inst, inv, opd, ofv, ofa, con, ngs, mt, abm, opl, aan, calls] = await Promise.all([
+  const [nieuw, werking, inst, inv, opd, ofv, ofa, con, ngs, mt, abm, opl, aan, calls, mr] = await Promise.all([
     nieuweCijfers(admin, w).catch(() => ({} as NieuweCijfers)),
     leesWerkingUit(admin).catch(() => null),
     leesOmTeWijzigen(admin, SCORECARD),
@@ -60,10 +68,11 @@ export async function scorecard(admin: Admin): Promise<{ weken: Week[]; rijen: S
     veilig<{ gepubliceerd_op: string }>(admin.from('oplevering_versies').select('gepubliceerd_op').gte('gepubliceerd_op', vanTs).limit(5000)),
     veilig<{ created_at: string }>(admin.from('klant_aanvragen').select('created_at').gte('created_at', vanTs).limit(5000)),
     klantcallScorecard(admin, w).catch(() => [] as { naam: string; waarden: (number | null)[] }[]),
+    laadMaandreeksen(admin),
   ])
   const instellingen = leesScorecard(inst)
   const brussel = (ts: string | null) => (ts ? new Date(ts).toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }) : null)
-  const facturen = inv.filter((f) => { const k = String(f.kind ?? 'client'); return k !== 'wam' && !k.startsWith('setter') })
+  const facturen = [...inv, ...gefactureerdeMaanden(mr.reeksen, mr.maanden)].filter((f) => { const k = String(f.kind ?? 'client'); return k !== 'wam' && !k.startsWith('setter') })
   const waarden: Record<CijferKey, (number | null)[]> = {
     belletjes_solutions: nieuw.belletjes_solutions ?? w.map(() => 0),
     afspraken_solutions: nieuw.afspraken_solutions ?? w.map(() => 0),
@@ -121,11 +130,16 @@ export async function bewaarScorecard(admin: Admin, b: unknown, ik: Ik): Promise
 // ── 97. Werkvoorraad per bedrijf ────────────────────────────────────────────
 
 export async function werkvoorraadPerBedrijf(admin: Admin) {
-  const van = weken(vandaagBrussel(), 13)[0].van
-  const [open, gef] = await Promise.all([
-    veilig<{ amount_excl: number | null; bedrijf: string | null; kind: string | null }>(admin.from('invoices').select('amount_excl, bedrijf, kind').eq('status', 'te_versturen').limit(5000)),
-    veilig<{ amount_excl: number | null; bedrijf: string | null; kind: string | null }>(admin.from('invoices').select('amount_excl, bedrijf, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
+  const vandaag = vandaagBrussel(), van = weken(vandaag, 13)[0].van
+  type Rij = { amount_excl: number | null; bedrijf: string | null; kind: string | null }
+  const [teVersturen, verstuurd, { reeksen, maanden }] = await Promise.all([
+    veilig<Rij>(admin.from('invoices').select('amount_excl, bedrijf, kind').eq('status', 'te_versturen').limit(5000)),
+    veilig<Rij>(admin.from('invoices').select('amount_excl, bedrijf, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
+    laadMaandreeksen(admin),
   ])
+  // De maandreeksen aan beide kanten: enkel bij gefactureerd zou de voorraad te kort lijken.
+  const open: Rij[] = [...teVersturen, ...openMaanden(reeksen, maanden, vandaag.slice(0, 7))]
+  const gef: Rij[] = [...verstuurd, ...gefactureerdeMaanden(reeksen, maanden).filter((m) => m.invoice_date >= van)]
   const telt = (k: string | null) => { const x = String(k ?? 'client'); return x !== 'wam' && !x.startsWith('setter') }
   return (['nextgenmedia', 'nextgensolutions'] as const).map((b) => {
     const t = open.filter((r) => telt(r.kind) && r.bedrijf === b).reduce((s, r) => s + (Number(r.amount_excl) || 0), 0)
@@ -152,6 +166,8 @@ export async function overleg(admin: Admin, week: string): Promise<{ overleg: Ov
     veilig<{ week: string }>(admin.from('ritme_weekoverleg').select('week').order('week', { ascending: false }).limit(26)),
   ])
   if (huidig.error && /ritme_weekoverleg/.test(huidig.error.message ?? '')) throw new RitmeFout('Het weekoverleg is nog niet klaar in de databank (migratie).', 503)
+  // Een mislukte lezing is geen leeg overleg: anders typt iemand over de notities van die week.
+  stopBijLeesfout(huidig, vorige)
   const v = vorige.data as Record<string, unknown> | null
   const o = naarOverleg(huidig.data, w), vo = v ? naarOverleg(v, String(v.week)) : null
   // Welke actiepunten werden al een taak (Taken toewijzen met opvolg_ref "overleg:<id>")?
@@ -219,7 +235,7 @@ export async function overlegActie(admin: Admin, b: Record<string, unknown>, ik:
 // ── 92. Kwartaaldoelen ──────────────────────────────────────────────────────
 
 export async function doelen(admin: Admin, kwartaal: string) {
-  return veilig(admin.from('ritme_kwartaaldoelen').select('*').eq('kwartaal', kwartaal).is('gearchiveerd_op', null).order('created_at'))
+  return lijstOfFout(admin.from('ritme_kwartaaldoelen').select('*').eq('kwartaal', kwartaal).is('gearchiveerd_op', null).order('created_at'))
 }
 
 export async function doelActie(admin: Admin, b: Record<string, unknown>, ik: Ik) {
@@ -292,9 +308,9 @@ export async function zetVastMoment(admin: Admin, ik: Ik): Promise<{ reeks_id: s
 
 export async function beslissingen(admin: Admin) {
   const [b, s, r] = await Promise.all([
-    veilig<Record<string, unknown>>(admin.from('ritme_beslissingen').select('*').is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(100)),
-    veilig<{ beslissing_id: string; auth_user_id: string; naam: string | null; stem: Stem; updated_at: string }>(admin.from('ritme_stemmen').select('beslissing_id, auth_user_id, naam, stem, updated_at')),
-    veilig<{ id: string; beslissing_id: string; auth_user_id: string; naam: string | null; tekst: string; created_at: string }>(admin.from('ritme_beslissing_reacties').select('id, beslissing_id, auth_user_id, naam, tekst, created_at').order('created_at')),
+    lijstOfFout<Record<string, unknown>>(admin.from('ritme_beslissingen').select('*').is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(100)),
+    lijstOfFout<{ beslissing_id: string; auth_user_id: string; naam: string | null; stem: Stem; updated_at: string }>(admin.from('ritme_stemmen').select('beslissing_id, auth_user_id, naam, stem, updated_at')),
+    lijstOfFout<{ id: string; beslissing_id: string; auth_user_id: string; naam: string | null; tekst: string; created_at: string }>(admin.from('ritme_beslissing_reacties').select('id, beslissing_id, auth_user_id, naam, tekst, created_at').order('created_at')),
   ])
   return b.map((x) => ({ ...x, stemmen: s.filter((y) => y.beslissing_id === x.id), reacties: r.filter((y) => y.beslissing_id === x.id) }))
 }
@@ -321,8 +337,8 @@ export async function beslissingActie(admin: Admin, b: Record<string, unknown>, 
     if (titel.length < 3) throw new RitmeFout('Wat wordt er beslist?')
     const werking = (await leesInstellingen()).werking
     const domein = isDomein(b.domein) ? b.domein : 'meerdere'
-    const bedragRuw = b.bedrag === null || b.bedrag === undefined || b.bedrag === '' ? null : Number(String(b.bedrag).replace(',', '.'))
-    const bedrag = bedragRuw !== null && Number.isFinite(bedragRuw) && bedragRuw >= 0 ? Math.round(bedragRuw * 100) / 100 : null
+    const bedrag = leesBeslisBedrag(b.bedrag)
+    if (bedrag === 'fout') throw new RitmeFout(BEDRAG_FOUT)
     const grootte = grootteVan({ domein, bedrag, groot: b.groot === true }, werking.beslissen.groot_vanaf)
     const verantwoordelijke = eigenaarVanDomein(werking, domein)
     const wijze = beslisWijze(grootte, verantwoordelijke)
@@ -383,7 +399,7 @@ export async function beslissingActie(admin: Admin, b: Record<string, unknown>, 
     if (!isStem(b.stem)) throw new RitmeFout('Kies voor of tegen.')
     const { error } = await admin.from('ritme_stemmen').upsert({ beslissing_id: id, auth_user_id: ik.userId, naam: ik.naam ?? ik.email, stem: b.stem, updated_at: nu() }, { onConflict: 'beslissing_id,auth_user_id' })
     if (error) throw new Error(error.message)
-    const stemmen = await veilig<{ stem: Stem }>(admin.from('ritme_stemmen').select('stem').eq('beslissing_id', id))
+    const stemmen = await lijstOfFout<{ stem: Stem }>(admin.from('ritme_stemmen').select('stem').eq('beslissing_id', id))
     const u = uitslag(stemmen)
     if (u !== 'open') {
       const r = await bewaarVeerkrachtig((x) => admin.from('ritme_beslissingen').update(x).eq('id', id).eq('status', 'open'), { status: u, beslist_op: nu(), updated_at: nu() })
@@ -397,7 +413,7 @@ export async function beslissingActie(admin: Admin, b: Record<string, unknown>, 
     const tekst = String(b.tekst ?? '').trim().slice(0, 2000)
     if (tekst.length < 2) throw new RitmeFout('Wat wil je zeggen?')
     const { error } = await admin.from('ritme_beslissing_reacties').insert({ beslissing_id: id, auth_user_id: ik.userId, naam: ik.naam ?? ik.email, tekst })
-    if (error) throw new RitmeFout(/does not exist|schema cache/.test(error.message) ? 'Reageren werkt pas na de update van de databank.' : error.message, /does not exist|schema cache/.test(error.message) ? 503 : 500)
+    if (error) throw new RitmeFout(/does not exist|Could not find/.test(error.message) ? 'Reageren werkt pas na de update van de databank.' : error.message, /does not exist|Could not find/.test(error.message) ? 503 : 500)
     await logAudit({ action: 'beslissing.reactie', entityType: 'beslissing', entityId: id, summary: `Reactie op "${bes.titel}"`, actorUserId: ik.userId, actorEmail: ik.email })
     return
   }
@@ -415,9 +431,9 @@ export async function beslissingActie(admin: Admin, b: Record<string, unknown>, 
 export async function beloftes(admin: Admin): Promise<Belofte[]> {
   const van = maandagVan(new Date(Date.now() - 56 * 86_400_000).toISOString().slice(0, 10))
   const [taken, ov] = await Promise.all([
-    veilig<{ id: string; omschrijving: string; clickup_assignee_naam: string | null; beloofd_aan: string | null; deadline: string | null; afgerond_op: string | null; opvolg_ref: string | null }>(
+    lijstOfFout<{ id: string; omschrijving: string; clickup_assignee_naam: string | null; beloofd_aan: string | null; deadline: string | null; afgerond_op: string | null; opvolg_ref: string | null }>(
       admin.from('team_taken').select('id, omschrijving, clickup_assignee_naam, beloofd_aan, deadline, afgerond_op, opvolg_ref').not('beloofd_aan', 'is', null).order('deadline').limit(500)),
-    veilig<{ week: string; acties: unknown }>(admin.from('ritme_weekoverleg').select('week, acties').gte('week', van)),
+    lijstOfFout<{ week: string; acties: unknown }>(admin.from('ritme_weekoverleg').select('week, acties').gte('week', van)),
   ])
   const uitTaak = new Set(taken.map((t) => t.opvolg_ref).filter(Boolean))
   const lijst: Belofte[] = taken.map((t) => ({ id: t.id, wat: t.omschrijving, wie: t.clickup_assignee_naam, aan_wie: t.beloofd_aan ?? '', tegen: t.deadline, klaar: !!t.afgerond_op, bron: 'taak' as const }))

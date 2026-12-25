@@ -15,6 +15,7 @@ import { isNietDoorgegaan } from '@/lib/contract-status'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenVoorwaardenVoor } from '@/lib/voorwaarden'
 import { juridischIngevuld } from '@/lib/werking/instellingen'
+import { rijOfFout } from '@/lib/leesfout'
 
 /** Opnieuw geopend binnen deze tijd is hetzelfde bezoek: één regel in de tijdlijn. */
 const ZELFDE_BEZOEK_MS = 5 * 60_000
@@ -22,13 +23,11 @@ const ZELFDE_BEZOEK_MS = 5 * 60_000
 export default async function SignContractPage({ params }: { params: { token: string } }) {
   const admin = createAdminSupabaseClient()
 
-  const { data: contract, error } = await admin
+  const contract = rijOfFout(await admin
     .from('contracts')
     .select('*')
     .eq('access_token', params.token)
-    .maybeSingle()
-
-  if (error) console.error('[sign page] error:', error.message)
+    .maybeSingle())
   if (!contract) notFound()
   // Contracten van NextGenMedia (alles behalve NextGenSolutions) in de huisstijl van NextGenMedia.
   const ngm = (contract as { bedrijf?: string | null }).bedrijf !== 'nextgensolutions'
@@ -134,11 +133,12 @@ export default async function SignContractPage({ params }: { params: { token: st
   let contactEmail: string | null = null
 
   if (contract.client_id) {
-    const { data: clientRow } = await admin
+    // Lukt dit niet, dan zegt de pagina dat ze even niet laadt: anders vraagt ze "Wie tekent?" terwijl de naam op het contract al vastligt.
+    const clientRow = rijOfFout(await admin
       .from('clients')
       .select('company_name, contact_name, email')
       .eq('id', contract.client_id)
-      .maybeSingle()
+      .maybeSingle())
     companyName = clientRow?.company_name ?? null
     contactName = clientRow?.contact_name ?? null
     contactEmail = clientRow?.email ?? null

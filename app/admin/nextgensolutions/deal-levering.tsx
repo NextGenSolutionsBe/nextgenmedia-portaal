@@ -9,6 +9,7 @@ import { projectFaseLabel, type ProjectFase } from '@/lib/ngs/levering'
 import type { Deal } from '@/lib/ngs/model'
 import { lbl } from './ui'
 import { lever } from './levering/care'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 /**
  * Fase 5 in het dealvenster: de deal aan een klant in de app koppelen (bestaand
@@ -23,7 +24,7 @@ export function DealLevering({ deal, onVernieuw }: { deal: Deal; onVernieuw: () 
   const [bezig, setBezig] = useState<string | null>(null)
 
   useEffect(() => {
-    fetch('/api/admin/clients-list', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : { clients: [] })).then((j) => setKlanten(j.clients ?? [])).catch(() => setKlanten([]))
+    void haalKlanten().then(setKlanten)
   }, [])
   useEffect(() => {
     if (deal.fase !== 'won') return

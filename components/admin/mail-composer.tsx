@@ -436,6 +436,16 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
     if (laatste) onSent?.(laatste)
   }
 
+  /**
+   * De mail is weg, nu nog onthouden dat ze vertrok (op het rapport, de workflow of de kaart). Lukt dat niet, dan blijft
+   * het venster open: nog eens versturen gaat met dezelfde sleutel, dus er vertrekt geen tweede mail en enkel deze stap
+   * loopt opnieuw. Wie die plek niet mag aanpassen (403), is klaar.
+   */
+  const noteer = async (pad: string, method: 'POST' | 'PATCH', inhoud: Record<string, unknown>) => {
+    const r = await fetch(pad, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(inhoud) }).catch(() => null)
+    if (!r?.ok && r?.status !== 403) throw new Error('De mail is vertrokken, maar de app kon dat nog niet noteren. Klik nog eens op Mail versturen: er vertrekt geen tweede mail.')
+  }
+
   const send = async () => {
     if (meer) return sendOplevering()
     if (!toEmail.trim()) { setError('Geen e-mailadres'); return }
@@ -500,8 +510,8 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
         if (res.status === 409 && (await naControle(res.clone()))) return
         const j = await res.clone().json().catch(() => ({}))
         if (res.ok && j.id) {
-          // Op de workflow: video bij de klant. Lukt dat niet, dan is de mail toch vertrokken.
-          await fetch('/api/admin/nextgensolutions/levering', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'wf.video_gestuurd', workflow: context.workflowId, email_id: j.id }) }).catch(() => null)
+          // Op de workflow: video bij de klant.
+          await noteer('/api/admin/nextgensolutions/levering', 'POST', { actie: 'wf.video_gestuurd', workflow: context.workflowId, email_id: j.id })
         }
       } else if (context.type === 'sparrapport') {
         res = await fetch('/api/admin/email/send', {
@@ -510,8 +520,8 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
         })
         const j = await res.clone().json().catch(() => ({}))
         if (res.ok && j.id) {
-          // Op het rapport: verstuurd, dus zichtbaar in de klantapp. Lukt dat niet, dan is de mail toch vertrokken.
-          await fetch('/api/admin/meetings/sparrapport', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'verstuurd', rapport: context.rapportId, email_id: j.id }) }).catch(() => null)
+          // Op het rapport: verstuurd, dus zichtbaar in de klantapp.
+          await noteer('/api/admin/meetings/sparrapport', 'PATCH', { actie: 'verstuurd', rapport: context.rapportId, email_id: j.id })
         }
       } else if (context.type === 'project') {
         // Herinnering voor het contract via de contractroute (komt bij het contract onder Verzonden mails), de rest als gewone mail.
@@ -531,8 +541,8 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
         const j = await res.clone().json().catch(() => ({}))
         const emailId = viaContract ? j.log_id : j.id
         if (res.ok && emailId) {
-          // Op de kaart en in de opvolging; lukt dat niet, dan is de mail toch vertrokken.
-          await fetch(`/api/admin/opdrachten/${context.opdrachtId}/mail`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'verstuurd', email_id: emailId, soort: tpl?.kind ?? 'eigen' }) }).catch(() => null)
+          // Op de kaart en in de opvolging.
+          await noteer(`/api/admin/opdrachten/${context.opdrachtId}/mail`, 'POST', { actie: 'verstuurd', email_id: emailId, soort: tpl?.kind ?? 'eigen' })
         }
       } else {
         res = await fetch('/api/admin/email/send', {

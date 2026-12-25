@@ -5,22 +5,26 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** € 450 of € 94,50: ronde bedragen zonder centen, de andere altijd met twee cijfers. */
 export function formatEuro(amount: number | null | undefined): string {
   if (amount == null) return '—'
+  const centen = Math.round(amount * 100)
   return new Intl.NumberFormat('nl-BE', {
     style: 'currency',
     currency: 'EUR',
-    minimumFractionDigits: 0,
+    minimumFractionDigits: centen % 100 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
-  }).format(amount)
+  }).format(centen === 0 ? 0 : amount)
 }
 
+/** Altijd de Belgische dag, ook op de server (UTC): wat om half één 's nachts gebeurde, was die dag. */
 export function formatDate(dateStr: string | null | undefined): string {
   if (!dateStr) return '—'
   return new Date(dateStr).toLocaleDateString('nl-BE', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+    timeZone: 'Europe/Brussels',
   })
 }
 
@@ -29,6 +33,7 @@ export function formatDateShort(dateStr: string | null | undefined): string {
   return new Date(dateStr).toLocaleDateString('nl-BE', {
     day: 'numeric',
     month: 'short',
+    timeZone: 'Europe/Brussels',
   })
 }
 

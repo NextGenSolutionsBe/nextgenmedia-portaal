@@ -74,7 +74,7 @@ export function BeheerClient() {
           ) : (
             <>
               <p className="text-sm text-gray-600">{b.naam ? `Hallo ${b.naam}, ` : ''}dit is je geplande meeting:</p>
-              <p className="text-lg font-medium first-letter:uppercase">{datumLang(b.startsAt)} om {uur(b.startsAt)}</p>
+              <p className="text-lg font-medium first-letter:uppercase">{`${datumLang(b.startsAt)} om ${uur(b.startsAt)}`}</p>
               <p className="text-sm text-gray-600">Belgische tijd (Europe/Brussels) · 30 minuten</p>
               {b.meetUrl && <p className="text-sm flex items-center gap-2"><Video className="h-4 w-4" aria-hidden /><a className="underline break-all" href={b.meetUrl} target="_blank" rel="noreferrer">{b.meetUrl}</a></p>}
               {(b.magVerplaatsen || b.magAnnuleren) && (
@@ -90,10 +90,10 @@ export function BeheerClient() {
 
       {b && modus === 'annuleer' && (
         <section className="card-base space-y-3">
-          <p className="text-sm">Weet je zeker dat je de meeting van <strong className="first-letter:uppercase">{datumLang(b.startsAt)} om {uur(b.startsAt)}</strong> wil annuleren?</p>
+          <p className="text-sm">Weet je zeker dat je de meeting van <strong className="first-letter:uppercase">{`${datumLang(b.startsAt)} om ${uur(b.startsAt)}`}</strong> wil annuleren?</p>
           <div className="flex gap-2 justify-end">
             <button type="button" disabled={bezig} onClick={() => setModus('bekijk')} className="btn-secondary"><ArrowLeft className="h-4 w-4" />Terug</button>
-            <button type="button" disabled={bezig} onClick={() => doe('annuleer')} className="btn-danger">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarX className="h-4 w-4" />}Ja, annuleren</button>
+            <button type="button" disabled={bezig} onClick={() => doe('annuleer')} className="btn-danger">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarX className="h-4 w-4" />}<span>Ja, annuleren</span></button>
           </div>
         </section>
       )}
@@ -110,11 +110,11 @@ export function BeheerClient() {
 
       {b && modus === 'controle' && nieuw && (
         <section className="card-base space-y-3">
-          <p className="text-sm">Verplaatsen van <span className="first-letter:uppercase">{datumLang(b.startsAt)} om {uur(b.startsAt)}</span></p>
-          <p className="text-sm">naar <strong className="first-letter:uppercase">{datumLang(nieuw)} om {uur(nieuw)}</strong> (Belgische tijd, 30 minuten)?</p>
+          <p className="text-sm">Verplaatsen van <span className="first-letter:uppercase">{`${datumLang(b.startsAt)} om ${uur(b.startsAt)}`}</span></p>
+          <p className="text-sm">naar <strong className="first-letter:uppercase">{`${datumLang(nieuw)} om ${uur(nieuw)}`}</strong> (Belgische tijd, 30 minuten)?</p>
           <div className="flex gap-2 justify-end">
             <button type="button" disabled={bezig} onClick={() => setModus('tijd')} className="btn-secondary"><ArrowLeft className="h-4 w-4" />Ander moment</button>
-            <button type="button" disabled={bezig} onClick={() => doe('verplaats')} className="btn-primary">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Bevestig</button>
+            <button type="button" disabled={bezig} onClick={() => doe('verplaats')} className="btn-primary">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}<span>Bevestig</span></button>
           </div>
         </section>
       )}

@@ -17,7 +17,7 @@ export const maxDuration = 30
 export async function GET() {
   try {
     if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const pipelines = await listPipelines()
+    const [pipelines, beheerder] = await Promise.all([listPipelines(), requireAdmin()])
     // Enkel of er een eigen sleutel ingesteld is — nooit de sleutel zelf.
     const withKeyInfo = pipelines.map((p) => ({
       ...p,
@@ -25,7 +25,8 @@ export async function GET() {
       // Wat er vertrekt als het veld leeg blijft.
       fallbackFrom: defaultFromFor(p.key) ?? EMAIL_FROM,
     }))
-    return NextResponse.json({ pipelines: withKeyInfo, defaultFrom: EMAIL_FROM })
+    // `beheerder`: het scherm toont de velden die enkel een zaakvoerder aanpast (zie PATCH) aan een ander als alleen-lezen.
+    return NextResponse.json({ pipelines: withKeyInfo, defaultFrom: EMAIL_FROM, beheerder: !!beheerder })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
@@ -78,7 +79,7 @@ export async function PATCH(req: NextRequest) {
 
     let { error } = await admin.from('sales_pipelines').update(patch).eq('id', target.id)
     // Nieuwe kolommen nog niet gemigreerd → zonder die velden opnieuw.
-    if (error && /ag_lijst_id|notify_email|PGRST204|schema cache/i.test(error.message)) {
+    if (error && /ag_lijst_id|notify_email|PGRST204|could not find/i.test(error.message)) {
       delete patch.ag_lijst_id
       delete patch.notify_email
       ;({ error } = await admin.from('sales_pipelines').update(patch).eq('id', target.id))

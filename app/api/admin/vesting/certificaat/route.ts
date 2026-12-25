@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { laadVestingData } from '@/lib/vesting-data-server'
 import { certificaatBytes, mailCertificaat, zorgVoorCertificaat, type CertificaatRij } from '@/lib/vesting-certificaat-server'
@@ -26,9 +27,9 @@ export async function POST(req: NextRequest) {
     if (b.actie === 'mail') {
       const id = typeof b.certificaat_id === 'string' && UUID.test(b.certificaat_id) ? b.certificaat_id : null
       if (!id) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
-      const { data: rij } = await admin.from('vesting_certificaten').select('*').eq('id', id).maybeSingle()
+      const rij = rijOfFout(await admin.from('vesting_certificaten').select('*').eq('id', id).maybeSingle())
       if (!rij) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
-      const data = await laadVestingData(admin)
+      const data = await laadVestingData(admin, { streng: true })
       const na = await mailCertificaat(admin, rij as CertificaatRij, data.vennoten)
       const meta = requestMeta(req)
       await logAudit({ action: 'vesting.certificaat_gemaild', entityType: 'vesting_certificaat', entityId: id, summary: `Vesting: certificaat ${na.nummer} opnieuw gemaild (${na.mail_status})`, actorUserId: actor.id, actorEmail: actor.email ?? null, actorRole: 'admin', ip: meta.ip, userAgent: meta.userAgent })
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
     const onderwerp = isOnderwerp(b.onderwerp) ? b.onderwerp : null
     const id = typeof b.id === 'string' && UUID.test(b.id) ? b.id : null
     if (!onderwerp || !id) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
-    const data = await laadVestingData(admin)
+    const data = await laadVestingData(admin, { streng: true })
     const rij = await zorgVoorCertificaat(admin, data, onderwerp, id, { mail: true })
     if (!rij) return NextResponse.json({ error: 'Nog niet door alle drie getekend.' }, { status: 409 })
     return NextResponse.json({ ok: true, certificaat: kort(rij) })
@@ -55,7 +56,7 @@ export async function GET(req: NextRequest) {
     const id = req.nextUrl.searchParams.get('id') ?? ''
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: rij } = await admin.from('vesting_certificaten').select('nummer, pdf_pad').eq('id', id).maybeSingle()
+    const rij = rijOfFout(await admin.from('vesting_certificaten').select('nummer, pdf_pad').eq('id', id).maybeSingle())
     if (!rij) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
     const bytes = await certificaatBytes(admin, rij as CertificaatRij)
     if (!bytes) return NextResponse.json({ error: 'Het certificaat is nog niet klaar.' }, { status: 404 })

@@ -64,8 +64,8 @@ export function DocumentTekenen({ token, titel, moetTekenen, velden = [], zone, 
       <div>
         <h1 className="text-xl sm:text-2xl font-semibold break-words">{titel}</h1>
         <p className="text-sm text-gray-500 mt-1">
-          {onsGetekend ? `Ondertekend door ${onsGetekend.door ?? 'NextGenMedia'} namens NextGenMedia op ${dag(onsGetekend.op)}.` : 'Van NextGenMedia.'}
-          {getekend ? ` Door jou ondertekend${getekend.naam ? ` als ${getekend.naam}` : ''} op ${dag(getekend.op)}.` : ''}
+          {(onsGetekend ? `Ondertekend door ${onsGetekend.door ?? 'NextGenMedia'} namens NextGenMedia op ${dag(onsGetekend.op)}.` : 'Van NextGenMedia.')
+            + (getekend ? ` Door jou ondertekend${getekend.naam ? ` als ${getekend.naam}` : ''} op ${dag(getekend.op)}.` : '')}
         </p>
       </div>
 
@@ -114,7 +114,7 @@ export function DocumentTekenen({ token, titel, moetTekenen, velden = [], zone, 
               <span>Ik heb het document gelezen en onderteken het.</span>
             </label>
             {fout && <p className="text-sm text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2" role="alert">{fout}</p>}
-            <button type="button" onClick={teken} disabled={bezig} className="btn-primary w-full">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <PenLine className="h-4 w-4" />}Ondertekenen</button>
+            <button type="button" onClick={teken} disabled={bezig} className="btn-primary w-full">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <PenLine className="h-4 w-4" />}<span>Ondertekenen</span></button>
             <a href={`${pdf}?download=1`} className="block text-center text-xs text-gray-500 underline underline-offset-2 hover:text-black">Eerst downloaden en rustig nalezen</a>
           </aside>
         ) : !getekend && (

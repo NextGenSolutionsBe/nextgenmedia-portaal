@@ -6,6 +6,7 @@ import { leesHandtekening } from '@/lib/contracten/tegenhandtekening'
 import { kanBonLezen, leesBonnetje } from '@/lib/vennoot-bon-ai'
 import { isGewoonPad } from '@/lib/veilig-pad'
 import { alleRijen } from '@/lib/alle-rijen'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import {
   VENNOTEN, controleerExtra, controleerReden, controleerRegels, controleerTerugkerend, controleerUitgave, extraTekst, isFrequentie, openAkkoorden, openAkkoordenTekst,
   regelsTekst, tekenStand, terugkerendTekst, uitgaveTekst, type BonVoorstel,
@@ -29,7 +30,7 @@ export class UitgaveFout extends Error {
   constructor(message: string, public status = 400) { super(message) }
 }
 
-const MIST = /vennoot_|does not exist|schema cache/i
+const MIST = /vennoot_|does not exist|could not find/i
 const veiligeNaam = (naam: string) => naam.normalize('NFKD').replace(/[^\w.\-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 120) || 'bon'
 const vandaagBrussel = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 
@@ -87,9 +88,9 @@ function naarTerugkerend(r: Record<string, unknown>): Terugkerend {
 }
 
 /** Alles lezen (per 1000), zonder te breken: een tabel die nog niet bestaat (vóór de migratie) = leeg. */
-async function leesLijst<T>(maak: Parameters<typeof alleRijen>[0], naar: (r: Record<string, unknown>) => T): Promise<T[]> {
+async function leesLijst<T>(maak: Parameters<typeof alleRijen>[0], naar: (r: Record<string, unknown>) => T, streng = false): Promise<T[]> {
   try { return (await alleRijen<Record<string, unknown>>(maak)).map(naar) }
-  catch (e) { if (MIST.test(e instanceof Error ? e.message : '')) return []; throw e }
+  catch (e) { if (streng) stopBijLeesfout({ error: e as Error }); if (MIST.test(e instanceof Error ? e.message : '')) return []; throw e }
 }
 
 export type VennotenData = {
@@ -108,30 +109,33 @@ export type VennotenData = {
   ik: Vennoot | null
 }
 
-export async function laadVennotenData(admin: Admin, userId: string | null): Promise<VennotenData> {
+/** `streng`: een fout zodra iets niet gelezen kon worden (de taken in de agenda). Zonder: het scherm toont wat wel lukte. */
+export async function laadVennotenData(admin: Admin, userId: string | null, { streng = false }: { streng?: boolean } = {}): Promise<VennotenData> {
   const inst = await vennotenInstelling(admin)
   const namen = Object.fromEntries(VENNOTEN.map((k) => [k, inst[k].naam])) as Record<Vennoot, string>
   const ik = vennootVan(userId, inst)
   const [uitgaven, r] = await Promise.all([
     // null = de tabel bestaat nog niet (vóór de migratie).
     alleRijen<Record<string, unknown>>((a, b) => admin.from('vennoot_uitgaven').select('*').order('datum', { ascending: false }).order('id').range(a, b))
-      .catch((e: Error) => { if (MIST.test(e.message)) return null; throw e }),
+      .catch((e: Error) => { if (streng) stopBijLeesfout({ error: e }); if (MIST.test(e.message)) return null; throw e }),
     admin.from('vennoot_regels').select('*').order('versie', { ascending: false }).limit(1).maybeSingle(),
   ])
+  if (streng) stopBijLeesfout(r)
   if (!uitgaven) return { uitgaven: [], akkoorden: [], extras: [], extraAkkoorden: [], terugkerend: [], terugkerendAkkoorden: [], regels: null, handtekeningen: [], namen, ik }
   const regels = r.data ? naarRegels(r.data as Record<string, unknown>) : null
   let handtekeningen: RegelHandtekening[] = []
   if (regels) {
-    const { data } = await admin.from('vennoot_regels_handtekeningen').select('vennoot, naam, getekend_op, inhoud_tekst, handtekening').eq('regels_id', regels.id)
-    handtekeningen = (data ?? []) as RegelHandtekening[]
+    const h = await admin.from('vennoot_regels_handtekeningen').select('vennoot, naam, getekend_op, inhoud_tekst, handtekening').eq('regels_id', regels.id)
+    if (streng) stopBijLeesfout(h)
+    handtekeningen = (h.data ?? []) as RegelHandtekening[]
   }
   const akkoord = (r: Record<string, unknown>) => ({ vennoot: r.vennoot as Vennoot, naam: tekstOfNull(r.naam), akkoord_op: String(r.akkoord_op), inhoud_tekst: String(r.inhoud_tekst) })
   const [akkoorden, extras, extraAkkoorden, terugkerend, terugkerendAkkoorden] = await Promise.all([
-    leesLijst((a, b) => admin.from('vennoot_uitgave_akkoorden').select('uitgave_id, vennoot, naam, akkoord_op, inhoud_tekst').order('akkoord_op').order('id').range(a, b), (r) => ({ ...akkoord(r), uitgave_id: String(r.uitgave_id) })),
-    leesLijst((a, b) => admin.from('vennoot_budget_extra').select('*').order('maand', { ascending: false }).order('id').range(a, b), naarExtra),
-    leesLijst((a, b) => admin.from('vennoot_budget_extra_akkoorden').select('extra_id, vennoot, naam, akkoord_op, inhoud_tekst').order('akkoord_op').order('id').range(a, b), (r) => ({ ...akkoord(r), extra_id: String(r.extra_id) })),
-    leesLijst((a, b) => admin.from('vennoot_terugkerend').select('*').order('start_datum', { ascending: false }).order('id').range(a, b), naarTerugkerend),
-    leesLijst((a, b) => admin.from('vennoot_terugkerend_akkoorden').select('terugkerend_id, vennoot, naam, akkoord_op, inhoud_tekst').order('akkoord_op').order('id').range(a, b), (r) => ({ ...akkoord(r), terugkerend_id: String(r.terugkerend_id) })),
+    leesLijst((a, b) => admin.from('vennoot_uitgave_akkoorden').select('uitgave_id, vennoot, naam, akkoord_op, inhoud_tekst').order('akkoord_op').order('id').range(a, b), (r) => ({ ...akkoord(r), uitgave_id: String(r.uitgave_id) }), streng),
+    leesLijst((a, b) => admin.from('vennoot_budget_extra').select('*').order('maand', { ascending: false }).order('id').range(a, b), naarExtra, streng),
+    leesLijst((a, b) => admin.from('vennoot_budget_extra_akkoorden').select('extra_id, vennoot, naam, akkoord_op, inhoud_tekst').order('akkoord_op').order('id').range(a, b), (r) => ({ ...akkoord(r), extra_id: String(r.extra_id) }), streng),
+    leesLijst((a, b) => admin.from('vennoot_terugkerend').select('*').order('start_datum', { ascending: false }).order('id').range(a, b), naarTerugkerend, streng),
+    leesLijst((a, b) => admin.from('vennoot_terugkerend_akkoorden').select('terugkerend_id, vennoot, naam, akkoord_op, inhoud_tekst').order('akkoord_op').order('id').range(a, b), (r) => ({ ...akkoord(r), terugkerend_id: String(r.terugkerend_id) }), streng),
   ])
   return { uitgaven: uitgaven.map(naarUitgave), akkoorden, extras, extraAkkoorden, terugkerend, terugkerendAkkoorden, regels, handtekeningen, namen, ik }
 }
@@ -245,14 +249,24 @@ export async function zetTerug(admin: Admin, id: string): Promise<void> {
   if (error) throw new Error(error.message)
 }
 
-/** Akkoord van de ingelogde vennoot op de uitgave zoals ze nu is. */
-export async function keurUitgaveGoed(admin: Admin, id: string, inv: { userId: string; naam: string | null; ip: string | null; ua: string | null }): Promise<void> {
+/**
+ * Een akkoord geldt voor wat de vennoot op zijn scherm zag: het scherm stuurt die tekst mee. Paste iemand het
+ * intussen aan, of stuurt een scherm dat al langer open staat niets mee, dan kijkt hij het eerst opnieuw na.
+ */
+function moetGezien(gezien: unknown, tekst: string): void {
+  if (gezien !== tekst) throw new UitgaveFout('Dit werd intussen aangepast. Herlaad de pagina en kijk het opnieuw na.', 409)
+}
+
+/** Akkoord van de ingelogde vennoot op de uitgave zoals hij ze zag (`gezien`). */
+export async function keurUitgaveGoed(admin: Admin, id: string, inv: { userId: string; naam: string | null; ip: string | null; ua: string | null }, gezien: unknown): Promise<void> {
   const wie = vennootVan(inv.userId, await vennotenInstelling(admin))
   if (!wie) throw new UitgaveFout('Enkel Marco, Bram en Chiara geven akkoord, elk met hun eigen account.', 403)
-  const { data } = await admin.from('vennoot_uitgaven').select('*').eq('id', id).maybeSingle()
+  const { data, error: leesfout } = await admin.from('vennoot_uitgaven').select('*').eq('id', id).maybeSingle()
+  if (leesfout) throw new Error(leesfout.message)
   if (!data) throw new UitgaveFout('Uitgave niet gevonden.', 404)
   const u = naarUitgave(data as Record<string, unknown>)
   if (u.gearchiveerd_op) throw new UitgaveFout('Een gearchiveerde uitgave telt niet mee; daar is geen akkoord voor nodig.', 409)
+  moetGezien(gezien, uitgaveTekst(u))
   const { error } = await admin.from('vennoot_uitgave_akkoorden').insert({ uitgave_id: id, vennoot: wie, user_id: inv.userId, naam: inv.naam, inhoud_tekst: uitgaveTekst(u), ip: inv.ip, user_agent: inv.ua?.slice(0, 400) ?? null })
   if (error && !/duplicate|23505/i.test(`${error.code} ${error.message}`)) throw new Error(error.message)
 }
@@ -308,6 +322,8 @@ export async function wijzigExtra(admin: Admin, id: string, b: Record<string, un
   if (!v.ok) throw new UitgaveFout(v.fout)
   const oud = await leesExtra(admin, id)
   if (oud.gearchiveerd_op) throw new UitgaveFout('Dit extra budget is geschrapt. Zet het eerst terug.', 409)
+  // Wie aanpast gaat zelf akkoord, ook met het document dat er al bij stond: enkel als hij dat zag.
+  moetGezien(b.gezien, extraTekst(oud))
   // Een nieuw document vervangt het oude; bon_weg haalt het eraf (het bestand blijft bewaard).
   const bon = b.bon ? await leesBon(admin, b.bon) : b.bon_weg === true ? { bewijs_pad: null, bewijs_naam: null } : null
   const { data, error } = await admin.from('vennoot_budget_extra').update({ ...v.waarde, ...(bon ?? {}), updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
@@ -329,9 +345,10 @@ export async function zetExtraTerug(admin: Admin, id: string): Promise<void> {
   if (error) throw new Error(error.message)
 }
 
-export async function keurExtraGoed(admin: Admin, id: string, inv: AkkoordInvoer): Promise<void> {
+export async function keurExtraGoed(admin: Admin, id: string, inv: AkkoordInvoer, gezien: unknown): Promise<void> {
   const e = await leesExtra(admin, id)
   if (e.gearchiveerd_op) throw new UitgaveFout('Dit extra budget is geschrapt; daar is geen akkoord voor nodig.', 409)
+  moetGezien(gezien, extraTekst(e))
   await voegAkkoordToe(admin, 'vennoot_budget_extra_akkoorden', 'extra_id', id, extraTekst(e), inv)
 }
 
@@ -360,6 +377,7 @@ export async function wijzigTerugkerend(admin: Admin, id: string, b: Record<stri
   if (!v.ok) throw new UitgaveFout(v.fout)
   const oud = await leesTerugkerend(admin, id)
   if (oud.gearchiveerd_op) throw new UitgaveFout('Deze terugkerende uitgave is geschrapt. Zet ze eerst terug.', 409)
+  moetGezien(b.gezien, terugkerendTekst(oud))
   const bon = b.bon ? await leesBon(admin, b.bon) : b.bon_weg === true ? { bewijs_pad: null, bewijs_naam: null } : null
   const { data, error } = await admin.from('vennoot_terugkerend').update({ ...v.waarde, ...(bon ?? {}), updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
   if (error) throw new Error(error.message)
@@ -367,10 +385,11 @@ export async function wijzigTerugkerend(admin: Admin, id: string, b: Record<stri
   await voegAkkoordToe(admin, 'vennoot_terugkerend_akkoorden', 'terugkerend_id', t.id, terugkerendTekst(t), inv, true)
 }
 
-/** Stoppen: de laatste betaling die nog telt is die tot en met `datum` (standaard vandaag). */
-export async function stopTerugkerend(admin: Admin, id: string, datumIn: unknown, inv: AkkoordInvoer): Promise<void> {
+/** Stoppen: de laatste betaling die nog telt is die tot en met `datum` (standaard vandaag). Wie stopt gaat zelf akkoord, dus ook hier telt wat hij zag. */
+export async function stopTerugkerend(admin: Admin, id: string, datumIn: unknown, inv: AkkoordInvoer, gezien: unknown): Promise<void> {
   const oud = await leesTerugkerend(admin, id)
   if (oud.gearchiveerd_op) throw new UitgaveFout('Deze terugkerende uitgave is geschrapt.', 409)
+  moetGezien(gezien, terugkerendTekst(oud))
   const datum = typeof datumIn === 'string' && datumIn ? datumIn : vandaagBrussel()
   const v = controleerTerugkerend({ ...oud, eind_datum: datum })
   if (!v.ok) throw new UitgaveFout(datum < oud.start_datum ? 'Er werd nog niets betaald. Schrap de uitgave in de plaats van te stoppen.' : v.fout)
@@ -393,9 +412,10 @@ export async function zetTerugkerendTerug(admin: Admin, id: string): Promise<voi
   if (error) throw new Error(error.message)
 }
 
-export async function keurTerugkerendGoed(admin: Admin, id: string, inv: AkkoordInvoer): Promise<void> {
+export async function keurTerugkerendGoed(admin: Admin, id: string, inv: AkkoordInvoer, gezien: unknown): Promise<void> {
   const t = await leesTerugkerend(admin, id)
   if (t.gearchiveerd_op) throw new UitgaveFout('Deze terugkerende uitgave is geschrapt; daar is geen akkoord voor nodig.', 409)
+  moetGezien(gezien, terugkerendTekst(t))
   await voegAkkoordToe(admin, 'vennoot_terugkerend_akkoorden', 'terugkerend_id', id, terugkerendTekst(t), inv)
 }
 

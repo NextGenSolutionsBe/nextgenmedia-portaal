@@ -7,7 +7,7 @@ import 'server-only'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = any
-export const GEEN_TABEL = /does not exist|Could not find|schema cache/i
+export const GEEN_TABEL = /does not exist|Could not find/i
 
 /** De agendataken van een kaart: hun beschrijving linkt naar die kaart. Lezen vóór de taken verhuizen. */
 export async function agendaTakenVan(admin: Admin, kaartId: string): Promise<string[]> {

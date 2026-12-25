@@ -47,9 +47,10 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
   }, [id])
   useEffect(() => { void laad() }, [laad])
 
+  /** Geeft terug of het gelukt is: weigert de server, dan blijft de getypte reden staan en ga je nergens heen. */
   const doe = async (actie: string, extra: Record<string, unknown> = {}, melding?: string) => {
     setBezig(actie)
-    try { await API.post({ actie, id, ...extra }); if (melding) toast.success(melding); await laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
+    try { await API.post({ actie, id, ...extra }); if (melding) toast.success(melding); await laad(); return true } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
   }
   const wijzig = (velden: Record<string, unknown>) => doe('wijzig', velden)
 
@@ -81,7 +82,7 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
             {wo.status === 'concept' && <button type="button" className="btn-primary text-sm" disabled={!!bezig || !d.mensen.length} title={!d.mensen.length ? 'Kies eerst wie de opdracht krijgt' : undefined} onClick={() => void doe('aanbieden', {}, 'Aangeboden aan de medewerker.')}>{bezig === 'aanbieden' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Aanbieden</button>}
             {wo.status === 'opgeleverd' && <button type="button" className="btn-primary text-sm" disabled={!!bezig} onClick={() => void doe('goedkeuren', {}, 'Goedgekeurd en afgerond.')}><Check className="h-4 w-4" />Goedkeuren</button>}
             {wo.status !== 'afgerond' && wo.status !== 'geannuleerd' && <button type="button" className="btn-secondary text-sm" disabled={!!bezig} onClick={() => { if (confirm('Deze werkopdracht annuleren? De medewerker krijgt een melding.')) void doe('annuleren', {}, 'Geannuleerd.') }}><Ban className="h-4 w-4" />Annuleren</button>}
-            <button type="button" className="btn-secondary text-sm" disabled={!!bezig} onClick={() => void doe('archiveer', { terug: !!wo.verwijderd_op }, wo.verwijderd_op ? 'Teruggezet.' : 'Naar het archief.').then(() => { if (!wo.verwijderd_op) router.push('/admin/werkopdrachten') })}>{wo.verwijderd_op ? <RotateCcw className="h-4 w-4" /> : <Archive className="h-4 w-4" />}{wo.verwijderd_op ? 'Terugzetten' : 'Archiveren'}</button>
+            <button type="button" className="btn-secondary text-sm" disabled={!!bezig} onClick={() => void doe('archiveer', { terug: !!wo.verwijderd_op }, wo.verwijderd_op ? 'Teruggezet.' : 'Naar het archief.').then((ok) => { if (ok && !wo.verwijderd_op) router.push('/admin/werkopdrachten') })}>{wo.verwijderd_op ? <RotateCcw className="h-4 w-4" /> : <Archive className="h-4 w-4" />}{wo.verwijderd_op ? 'Terugzetten' : 'Archiveren'}</button>
           </div>
         )}
       </div>
@@ -92,7 +93,7 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
           {wo.oplever_notitie && <p className="text-sm whitespace-pre-wrap">{wo.oplever_notitie}</p>}
           <div className="flex flex-col sm:flex-row gap-2">
             <input className="input-base text-sm flex-1" placeholder="Nog niet goed? Zeg wat er nog moet gebeuren…" value={reden} onChange={(e) => setReden(e.target.value)} />
-            <button type="button" className="btn-secondary text-sm" disabled={!!bezig || reden.trim().length < 5} onClick={() => void doe('terugsturen', { reden }, 'Teruggestuurd naar de medewerker.').then(() => setReden(''))}><RotateCcw className="h-4 w-4" />Terugsturen</button>
+            <button type="button" className="btn-secondary text-sm" disabled={!!bezig || reden.trim().length < 5} onClick={() => void doe('terugsturen', { reden }, 'Teruggestuurd naar de medewerker.').then((ok) => { if (ok) setReden('') })}><RotateCcw className="h-4 w-4" />Terugsturen</button>
           </div>
         </div>
       )}
@@ -111,7 +112,7 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
               <div className="space-y-2">
                 <div className="label-mono text-[11px] text-gray-500">Links</div>
                 <LinkLijst links={wo.links ?? []} onWeg={mag ? (url) => void doe('links', { links: (wo.links ?? []).filter((l) => l.url !== url) }) : undefined} />
-                {mag && <LinkInvoer bezig={bezig === 'links'} onToevoegen={(l) => void doe('links', { links: [...(wo.links ?? []), l] }, 'Link toegevoegd.')} />}
+                {mag && <LinkInvoer bezig={bezig === 'links'} onToevoegen={(l) => doe('links', { links: [...(wo.links ?? []), l] }, 'Link toegevoegd.')} />}
               </div>
             )}
           </section>

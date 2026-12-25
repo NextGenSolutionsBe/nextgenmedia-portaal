@@ -10,6 +10,9 @@ import { afTeSluiten, naarDag, volgendeWerkdag, laatsteDag, hoeLangOpen, notitie
 import { actie, api, Popover, MapKiezer, MapLabel, focusRing, type BoomData } from './gedeeld'
 import { DeadlineLabel } from './kalender'
 import { UrenVanVandaag } from './uren-van-vandaag'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Uitkomst = { soort: 'gedaan' } | { soort: 'verplaatst'; naar: string }
 
@@ -25,17 +28,20 @@ export function DagAfsluiten({ boom, onSluit, onVernieuw }: { boom: BoomData; on
   const d = vandaag()
   const morgen = volgendeWerkdag(d)
   const [items, setItems] = useState<Item[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [uitkomst, setUitkomst] = useState<Record<string, Uitkomst>>({})
   const [bezig, setBezig] = useState<Set<string>>(new Set())
   const [allesBezig, setAllesBezig] = useState(false)
   const [gewijzigd, setGewijzigd] = useState(false)
 
-  useEffect(() => {
+  const laad = useCallback(() => {
     const van = zoneNaarIso(plusDagen(d, -DAGEN_TERUG), '00:00'), tot = zoneNaarIso(plusDagen(d, 1), '00:00')
+    setMislukt(false)
     api<{ items: Item[] }>(`/api/admin/agenda?van=${encodeURIComponent(van)}&tot=${encodeURIComponent(tot)}`)
       .then((j) => setItems(j.items))
-      .catch((e) => { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setItems([]) })
+      .catch(() => setMislukt(true))
   }, [d])
+  useEffect(() => { laad() }, [laad])
 
   const { taken, meetings } = useMemo(() => afTeSluiten(items ?? [], { ik: boom.ik, dag: d }), [items, boom.ik, d])
   const nogTeDoen = taken.filter((t) => !uitkomst[t.id])
@@ -94,8 +100,8 @@ export function DagAfsluiten({ boom, onSluit, onVernieuw }: { boom: BoomData; on
   return (
     <Modal titel="Dag afsluiten" breed onSluit={sluit}
       sub={items ? `${kortDag(d)} · ${nogTeDoen.length ? `nog ${nogTeDoen.length} open` : 'niets meer open'}${meetings.length ? ` · ${meetings.length} meeting${meetings.length > 1 ? 's' : ''}` : ''}` : kortDag(d)}
-      voet={<button type="button" onClick={sluit} className="btn-primary">{nogTeDoen.length ? 'Sluiten' : 'Dag afgesloten'}</button>}>
-      {!items && <div className="py-12 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
+      voet={<button type="button" onClick={sluit} className="btn-primary">{!items || nogTeDoen.length ? 'Sluiten' : 'Dag afgesloten'}</button>}>
+      {!items && (mislukt ? <LaadFout klein tekst="Je dag kon even niet geladen worden." opnieuw={laad} /> : <div className="py-12 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>)}
       {items && (
         <>
           <UrenVanVandaag onGewijzigd={() => setGewijzigd(true)} />
@@ -158,7 +164,7 @@ function TaakRij({ t, boom, d, morgen, mag, uitkomst, bezig, onGedaan, onNaar, o
   const [notitieKlaar, setNotitieKlaar] = useState(false)
   const laatste = laatsteDag(t)
   const ouder = laatste && laatste < d
-  const bewaarNotitie = async () => {
+  const bewaarNotitie = useEenTegelijk(async () => {
     if (!notitie.trim()) return
     setBewaart(true)
     try {
@@ -168,7 +174,7 @@ function TaakRij({ t, boom, d, morgen, mag, uitkomst, bezig, onGedaan, onNaar, o
       setNotitie(''); setNotitieOpen(false); setNotitieKlaar(true); onNotitie()
       toast.success('Notitie bij de taak gezet.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBewaart(false) }
-  }
+  })
   return (
     <li className={`rounded-xl border px-3 py-2.5 ${uitkomst ? 'border-gray-100 bg-gray-50/60' : 'border-gray-200 bg-white'}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -196,8 +202,8 @@ function TaakRij({ t, boom, d, morgen, mag, uitkomst, bezig, onGedaan, onNaar, o
               <Knop onClick={() => setAndere(!andere)} disabled={bezig}><CalendarDays className="h-3 w-3" />Andere dag</Knop>
               {andere && (
                 <div className="absolute right-0 top-full mt-1 z-20 rounded-xl border border-gray-200 bg-white p-2 shadow-lg">
-                  <input type="date" min={vandaag()} autoFocus aria-label="Naar welke dag" className="input-base !py-1 !px-2 text-sm !w-[10rem]"
-                    onChange={(e) => { if (e.target.value) { setAndere(false); onNaar(e.target.value) } }} />
+                  <DatumInvoer waarde="" min={vandaag()} autoFocus aria-label="Naar welke dag" className="input-base !py-1 !px-2 text-sm !w-[10rem]"
+                    onKies={(v) => { setAndere(false); onNaar(v) }} />
                 </div>
               )}
             </div>

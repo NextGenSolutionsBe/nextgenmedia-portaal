@@ -74,7 +74,8 @@ function datumTekst(iso: string): string {
 export async function maakMailPdf(m: MailVoorPdf): Promise<Uint8Array> {
   const pdf = await PDFDocument.create()
   const f = await merkFonts(pdf)
-  const t = (s: string) => toonbaar(s, f.eigen)
+  // Een tab wordt een spatie, anders plakt "Totaal" aan het bedrag.
+  const t = (s: string) => toonbaar(s.replace(/[\r\n\t\u2028\u2029]+/g, ' '), f.eigen)
   const datum = new Date(m.datum)
   const wanneer = isNaN(datum.getTime()) ? new Date(0) : datum
   pdf.setTitle(t(m.onderwerp ?? 'Factuur uit e-mail'))

@@ -83,7 +83,7 @@ export function PurchaseForm({ purchase, onClose, regels }: { purchase?: Bewerkb
   // ── Aanpassen: eerst het overzicht, dan pas opslaan ──
   const wijzigingen = purchase ? (Object.keys(LABEL) as (keyof typeof form)[]).map((k) => {
     const was = k === 'amount_excl' || k === 'vat_pct' ? String(Number(start[k])) : (start[k] ?? '')
-    const wordt = k === 'amount_excl' || k === 'vat_pct' ? String(Number(form[k]) || 0) : (form[k] ?? '')
+    const wordt = k === 'amount_excl' || k === 'vat_pct' ? String(leesGetal(form[k]) ?? 0) : (form[k] ?? '')
     return was !== wordt ? { veld: k, was, wordt } : null
   }).filter((x): x is { veld: keyof typeof form; was: string; wordt: string } => x !== null) : []
 

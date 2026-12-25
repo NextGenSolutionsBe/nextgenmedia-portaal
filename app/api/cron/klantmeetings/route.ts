@@ -67,6 +67,10 @@ export async function POST(req: NextRequest) {
     const versleuteld = new Date().getUTCMinutes() < 5
       ? await import('@/lib/versleutel-rest-server').then((m) => m.versleutelRest(admin)).catch(() => { console.error('[cron:klantmeetings:versleutelen] mislukt'); return { fout: 1 } })
       : null
+    // Branding: een goedgekeurde oplevering geeft haar wachtende factuur vrij (vangnet naast de goedkeuring zelf), één keer per uur.
+    const branding = new Date().getUTCMinutes() < 5
+      ? await import('@/lib/branding/server').then((m) => m.brandingVangnet(admin)).catch((e) => { console.error('[cron:klantmeetings:branding]', e); return { fout: 1 } })
+      : null
     // Facturen → Agenda: per factuurdatum een taak "Factuur sturen" (vangnet naast de ronde na elke wijziging), om het kwartier.
     const factuurTaken = new Date().getUTCMinutes() % 15 < 5
       ? await import('@/lib/facturatie/factuur-taken-server').then((m) => m.syncFactuurTaken(admin)).catch((e) => { console.error('[cron:klantmeetings:factuur-taken]', e); return { fout: 1 } })
@@ -96,7 +100,7 @@ export async function POST(req: NextRequest) {
       if (r.some((x) => x.ok)) revalidatePath('/portal/founders')
       return { opgehaald: r.filter((x) => x.ok).length, mislukt: r.filter((x) => !x.ok).length }
     })().catch((e) => { console.error('[cron:klantmeetings:founders]', e); return { fout: 1 } })
-    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, versleuteld, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
+    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, versleuteld, branding, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
   } catch (e) {
     console.error('[cron:klantmeetings]', e)
     return NextResponse.json({ ok: false, error: 'Herinneringen niet verwerkt' }, { status: 500 })

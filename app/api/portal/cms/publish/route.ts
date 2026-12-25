@@ -23,22 +23,24 @@ export async function POST(req: NextRequest) {
     const projectUrl = client.framer_project_url as string
     const apiKey = framerApiKey(client)
 
-    const { data: cols } = await admin
+    const { data: cols, error: colsFout } = await admin
       .from('cms_collections')
       .select('id, framer_collection_id, fields')
       .eq('client_id', g.session.clientId)
       .eq('client_editable', true)
+    if (colsFout) throw new Error(colsFout.message) // niet gelezen is niet "niets te publiceren"
     const collections = cols ?? []
 
     const summary = { pushed: 0, deleted: 0, collections: 0 }
     const errors: Array<{ collection: string; error: string }> = []
 
     for (const col of collections) {
-      const { data: rows } = await admin
+      const { data: rows, error: rijenFout } = await admin
         .from('cms_items')
         .select('id, framer_item_id, slug, field_data, status, updated_at')
         .eq('collection_id', col.id)
         .in('status', ['new', 'dirty', 'deleted'])
+      if (rijenFout) { errors.push({ collection: col.framer_collection_id, error: safeMessage(rijenFout, 'portal.cms.publish') }); continue }
       const dirty = rows ?? []
       if (dirty.length === 0) continue
 
@@ -85,7 +87,7 @@ export async function POST(req: NextRequest) {
         }
         summary.collections++
       } catch (e) {
-        errors.push({ collection: col.framer_collection_id, error: e instanceof Error ? e.message : 'Fout' })
+        errors.push({ collection: col.framer_collection_id, error: safeMessage(e, 'portal.cms.publish') })
       }
     }
 
@@ -103,7 +105,7 @@ export async function POST(req: NextRequest) {
       // i.p.v. een harde fout, zodat de klant niet denkt dat er iets misging.
       publishWarning = /tim(e|ed)[\s-]?out/i.test(msg)
         ? 'Je wijzigingen staan in Framer. Het live zetten van de website duurt iets langer en gebeurt op de achtergrond — bekijk je site over enkele minuten.'
-        : `De website-publicatie is mogelijk niet voltooid: ${msg}`
+        : `De website-publicatie is mogelijk niet voltooid: ${safeMessage(e, 'portal.cms.publish')}`
     }
 
     await logPortalAction(g.session, 'cms.publish', { type: 'client', id: g.session.clientId }, { req, meta: { ...summary, itemErrors: errors.length, published } })

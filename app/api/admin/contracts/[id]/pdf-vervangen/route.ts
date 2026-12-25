@@ -76,10 +76,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     // Veerkrachtig: ontbrekende kolommen vallen weg (vóór een migratie).
-    // Voorwaardelijk: tekende de klant intussen de vorige pdf, dan verandert er niets meer aan het contract.
+    // Voorwaardelijk: tekende de klant (of wij) intussen de vorige pdf, dan verandert er niets meer aan het contract.
     const p: Record<string, unknown> = { ...patch }
     for (let i = 0; i < 14; i++) {
-      const { data: gelukt, error } = await admin.from('contracts').update(p).eq('id', id).not('status', 'in', '(signed,getekend)').select('id')
+      const { data: gelukt, error } = await admin.from('contracts').update(p).eq('id', id).not('status', 'in', '(signed,getekend)').is('tegengetekend_op', null).select('id')
       if (!error && !(gelukt ?? []).length) {
         await admin.storage.from('contracts').remove([nieuwPad]).catch(() => null)
         return NextResponse.json({ error: 'Dit contract werd net getekend. Een getekend contract vervang je niet; maak een nieuw contract.' }, { status: 409 })

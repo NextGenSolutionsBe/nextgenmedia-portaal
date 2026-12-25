@@ -6,8 +6,8 @@ import { sectieInWeergave, itemInWeergave, zonderDubbeleLinks } from '@/lib/bedr
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
-import { createClient } from '@/lib/supabase/client'
+import { usePathname } from 'next/navigation'
+import { uitloggen } from '@/lib/uitloggen'
 import { cn } from '@/lib/utils'
 import {
   LayoutDashboard, Users, FileText, UserSquare2, ArrowLeftRight, TrendingUp,
@@ -284,7 +284,6 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
   /** Fase 4: enkel toegang tot één bedrijf, dan staat de weergave vast. */
   bedrijfVast?: boolean
 } = {}) {
-  const router = useRouter()
   const { refresh, spinning } = useRefresh()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [fotoKapot, setFotoKapot] = useState(false)
@@ -352,14 +351,6 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
   const linksPerWeergave = Object.fromEntries(
     (['alles', 'nextgenmedia', 'nextgensolutions'] as BedrijfFilter[]).map((f) => [f, sectiesVoor(f).flatMap((s) => s.items.flatMap((it) => [it.href, ...(it.children ?? []).map((c) => c.href)]))]),
   ) as Record<BedrijfFilter, string[]>
-
-  const handleLogout = async () => {
-    const supabase = createClient()
-    // Ook de verificatie-cookie wissen, zodat opnieuw inloggen weer een code vraagt.
-    try { await fetch('/api/auth/2fa/logout', { method: 'POST' }) } catch { }
-    await supabase.auth.signOut()
-    router.replace('/login')
-  }
 
   const closeMobile = () => setMobileOpen(false)
 
@@ -509,7 +500,7 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
             </Link>
           )}
           <button
-            onClick={handleLogout}
+            onClick={() => { void uitloggen() }}
             className="sidebar-item w-full text-red-600 hover:text-red-700 hover:bg-red-50"
           >
             <LogOut className="h-4 w-4 shrink-0" />

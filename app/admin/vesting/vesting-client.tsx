@@ -2,7 +2,7 @@
 
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
-import { useEffect, useMemo, useState, useTransition } from 'react'
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import Link from 'next/link'
@@ -19,9 +19,10 @@ import { leesGetal, getalAlsInvoer } from '@/lib/getal'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { zoekVeld } from '@/lib/zoekveld'
 import { teBeoordelen, type KandidaatContract } from '@/lib/vesting-snel'
+import { naarContract } from '@/lib/vesting-rijen'
 import { PrijsToevoegen, TeBeoordelen } from './prijs-toevoegen'
 import {
-  berekenVesting, leesInstellingen, leesVerdeling, pct, totaalwaarde, duurUitData, toerekeningsfactor, wamSchema,
+  berekenVesting, leadInfo, leesInstellingen, pct, totaalwaarde, duurUitData, toerekeningsfactor, vastBedragVan, wamSchema,
   STATUS_LABEL, ERKENNING_LABEL, JAAR_LABEL, DIENSTEN, FREQUENTIES, TERMIJN_LABEL,
   type Contract, type WamRij, type WamKost, type WamTermijn, type WamRijBerekend, type TermijnStatus, type Frequentie,
   type ContractBerekend, type ContractStatus, type Erkenning, type VestingInstellingen,
@@ -67,31 +68,7 @@ type Tab = 'overzicht' | 'contracten' | 'wam' | 'jaren' | 'instellingen'
 const n = (v: unknown): number | null => { if (v === null || v === undefined || v === '') return null; const x = Number(v); return Number.isFinite(x) ? x : null }
 const d = (v: unknown): string | null => (v ? String(v).slice(0, 10) : null)
 
-/** Databankrijen (tekstgetallen, nulls) naar het type van de rekenkern. */
-function naarContract(r: Record<string, unknown>): Contract {
-  return {
-    id: String(r.id), nr: String(r.nr ?? ''), klant: String(r.klant ?? ''),
-    ondertekend_op: d(r.ondertekend_op) ?? '', start_dienst: d(r.start_dienst), einde_dienst: d(r.einde_dienst),
-    dienst: (r.dienst as string | null) ?? null,
-    facturatiemodel: r.facturatiemodel === 'eenmalig' ? 'eenmalig' : 'maandcontract',
-    maandbedrag: n(r.maandbedrag), duur_maanden: n(r.duur_maanden), handmatige_totaalwaarde: n(r.handmatige_totaalwaarde),
-    uitgesloten_kosten: n(r.uitgesloten_kosten) ?? 0,
-    status: (['actief', 'voltooid', 'stopgezet', 'niet_betaler'].includes(String(r.status)) ? r.status : 'actief') as ContractStatus,
-    betalingen_op_schema: r.betalingen_op_schema !== false,
-    appointment_door_marco: r.appointment_door_marco === true,
-    closed_door_marco: r.closed_door_marco === true,
-    laatste_betaalde_maand: d(r.laatste_betaalde_maand), reden_stop: (r.reden_stop as string | null) ?? null,
-    betaald_bij_stop: n(r.betaald_bij_stop),
-    notitie: (r.notitie as string | null) ?? null,
-    contract_id: (r.contract_id as string | null) ?? null,
-    toerekening_pct: n(r.toerekening_pct),
-    verdeling: leesVerdeling(r.verdeling),
-    client_id: (r.client_id as string | null) ?? null,
-    directe_kosten_facturen: n(r.directe_kosten_facturen),
-    kostenstatus_facturen: (r.kostenstatus_facturen as Contract['kostenstatus_facturen']) ?? null,
-    facturen_gekoppeld: n(r.facturen_gekoppeld),
-  }
-}
+/** Databankrijen (tekstgetallen, nulls) naar de types van de rekenkern. Contracten: naarContract, gedeeld met het overzicht. */
 function naarWam(r: Record<string, unknown>): WamRij {
   const freq = FREQUENTIES.find((f) => f.key === r.frequentie)?.key ?? null
   return {
@@ -490,7 +467,7 @@ export function VestingClient({ instellingenRij, contractRijen, wamRijen, kostRi
                           <span className={`status-badge ${ERKENNING_STIJL[c.erkenning]}`}>{ERKENNING_LABEL[c.erkenning]}</span>
                           <div className="text-[11px] text-gray-500 mt-0.5">{STATUS_LABEL[c.status]}{!c.betalingen_op_schema && ' · betalingen achter'}</div>
                           {c.status !== 'actief' && c.status !== 'voltooid' && c.uitgevallen > 0 && (
-                            <div className="text-[11px] text-red-600">{formatEuro(c.uitgevallen)} uitgevallen{c.opBetaaldBedrag ? ` · ${formatEuro(c.betaald_bij_stop ?? 0)} betaald` : c.status === 'stopgezet' ? ' · betaald bedrag ontbreekt' : c.betaaldeMaanden !== null ? ` · ${c.betaaldeMaanden} mnd betaald` : ' · stopinfo ontbreekt'}</div>
+                            <div className="text-[11px] text-red-600">{formatEuro(c.uitgevallen)} uitgevallen{c.opBetaaldBedrag ? ` · ${formatEuro(c.betaald_bij_stop ?? 0)} betaald` : c.opVastBedrag ? '' : c.status === 'stopgezet' ? ' · betaald bedrag ontbreekt' : c.betaaldeMaanden !== null ? ` · ${c.betaaldeMaanden} mnd betaald` : ' · stopinfo ontbreekt'}</div>
                           )}
                         </td>
                         <td className="table-td" onClick={(e) => e.stopPropagation()}>
@@ -510,7 +487,7 @@ export function VestingClient({ instellingenRij, contractRijen, wamRijen, kostRi
             const c = v.contracten.find((x) => x.id === openContract)
             return c ? (
               <div className="card-base space-y-4">
-                <SnelBewerken c={c} module={modulePerId.get(c.contract_id ?? '') ?? null} onAlles={() => setContractDialoog(c)}
+                <SnelBewerken key={c.id} c={c} module={modulePerId.get(c.contract_id ?? '') ?? null} onAlles={() => setContractDialoog(c)}
                   onKoppel={() => setKoppelVoor({ resource: 'contract', id: c.id, titel: `${c.nr} — ${c.klant}`, huidig: c.contract_id, client_id: c.client_id ?? null })} />
                 <ContractTermijnen c={c} facturen={facturen.filter((f) => !!c.contract_id && f.contract_id === c.contract_id)} />
               </div>
@@ -740,16 +717,19 @@ function ContractDialoog({ contract, inst, module, klanten, onClose }: { contrac
   // Meelezen: wat wordt dit contract waard, en hoeveel telt er mee?
   const totaal = totaalwaarde({
     facturatiemodel: f.facturatiemodel as 'maandcontract' | 'eenmalig',
-    maandbedrag: n(f.maandbedrag), duur_maanden: n(f.duur_maanden), handmatige_totaalwaarde: n(f.handmatige_totaalwaarde),
+    maandbedrag: leesGetal(f.maandbedrag), duur_maanden: leesGetal(f.duur_maanden), handmatige_totaalwaarde: leesGetal(f.handmatige_totaalwaarde),
     start_dienst: f.start_dienst || null, einde_dienst: f.einde_dienst || null,
   })
-  const factor = toerekeningsfactor({ appointment_door_marco: f.appointment_door_marco, closed_door_marco: f.closed_door_marco, toerekening_pct: f.toerekening_pct.trim() === '' ? null : n(f.toerekening_pct.replace(',', '.')) })
-  const netto = totaal === null ? null : Math.max(0, totaal - Math.max(n(f.uitgesloten_kosten) ?? 0, contract?.directe_kosten_facturen ?? 0))
+  // Ook wat enkel in het overzicht aangeduid wordt telt: de soort lead, de opsplitsing per dienst en een vastgelegd bedrag.
+  const factor = toerekeningsfactor({ appointment_door_marco: f.appointment_door_marco, closed_door_marco: f.closed_door_marco, toerekening_pct: f.toerekening_pct.trim() === '' ? null : n(f.toerekening_pct.replace(',', '.')), lead_soort: contract?.lead_soort, verdeling: contract?.verdeling })
+  const perDienst = !!contract?.verdeling?.length, lead = leadInfo(contract?.lead_soort)
+  const vast = vastBedragVan({ status: f.status, meetellend_vast: contract?.meetellend_vast })
+  const netto = totaal === null ? null : Math.max(0, totaal - Math.max(leesGetal(f.uitgesloten_kosten) ?? 0, contract?.directe_kosten_facturen ?? 0))
   const afgeleideDuur = duurUitData(f.start_dienst || null, f.einde_dienst || null)
   const gestopt = f.status === 'stopgezet' || f.status === 'niet_betaler'
   // Vroegtijdig stopgezet: Marco's deel = werkelijk betaald × toerekening.
   const betaaldBijStop = f.status === 'stopgezet' ? leesGetal(f.betaald_bij_stop) : null
-  const meetellendLive = netto === null && betaaldBijStop === null ? null
+  const meetellendLive = vast !== null ? vast : netto === null && betaaldBijStop === null ? null
     : f.status === 'stopgezet' ? (betaaldBijStop === null ? 0 : Math.max(0, betaaldBijStop) * factor)
     : gestopt || !f.betalingen_op_schema ? 0 : (netto ?? 0) * factor
   const betaaldVolgensFacturen = contract && 'betaald' in contract ? (contract as ContractBerekend).betaald : 0
@@ -854,8 +834,9 @@ function ContractDialoog({ contract, inst, module, klanten, onClose }: { contrac
           <JaNee label="Closed door Marco?" value={f.closed_door_marco} onChange={(v) => set('closed_door_marco', v)} />
         </div>
         <div className="grid grid-cols-2 gap-3 items-end">
-          <Veld label="Eigen percentage (%)" value={f.toerekening_pct} onChange={(v) => set('toerekening_pct', v)} inputMode="decimal" placeholder="automatisch" hint="Leeg = 50% afspraak + 50% closen." />
-          <p className="text-[11px] text-gray-500 pb-2">Toerekening: <b>{Math.round(factor * 100)}%</b>{f.toerekening_pct.trim() !== '' ? ' (eigen percentage)' : ''}</p>
+          <Veld label="Eigen percentage (%)" value={f.toerekening_pct} onChange={(v) => set('toerekening_pct', v)} inputMode="decimal" placeholder="automatisch"
+            hint={perDienst ? 'Opgesplitst per dienst: dat gaat voor.' : lead ? `Leeg = ${lead.kort}: ${lead.pct}%.` : 'Leeg = 50% afspraak + 50% closen.'} />
+          <p className="text-[11px] text-gray-500 pb-2">Toerekening: <b>{Math.round(factor * 100)}%</b>{f.toerekening_pct.trim() !== '' && !perDienst ? ' (eigen percentage)' : ''}</p>
         </div>
       </div>
 
@@ -872,7 +853,7 @@ function ContractDialoog({ contract, inst, module, klanten, onClose }: { contrac
               hint={betaaldVolgensFacturen > 0 ? `Volgens de gekoppelde facturen: ${formatEuro(betaaldVolgensFacturen)} betaald.` : 'Leeg = telt voor €0 tot het ingevuld is.'} />
             <Veld label="Reden stop" value={f.reden_stop} onChange={(v) => set('reden_stop', v)} />
           </div>
-          <StopBerekening totaal={totaal} betaald={betaaldBijStop} factor={factor} />
+          <StopBerekening totaal={totaal} betaald={betaaldBijStop} factor={factor} vast={vast} />
         </div>
       )}
       {f.status === 'niet_betaler' && (
@@ -924,11 +905,11 @@ function WamDialoog({ rij, klanten, module, onClose }: { rij: WamRij | null; kla
 
   // Meelezen: hoeveel termijnen levert dit schema op, en wat is de prognose?
   const schema = wamSchema({
-    start_datum: f.start_datum || null, contract_maanden: n(f.contract_maanden), bedrag_per_factuur: n(f.bedrag_per_factuur),
-    frequentie: f.frequentie, btw_pct: n(f.btw_pct) ?? 21,
+    start_datum: f.start_datum || null, contract_maanden: leesGetal(f.contract_maanden), bedrag_per_factuur: leesGetal(f.bedrag_per_factuur),
+    frequentie: f.frequentie, btw_pct: leesGetal(f.btw_pct) ?? 21,
   })
   const prognoseSchema = schema.reduce((t, x) => t + x.bedrag_excl, 0)
-  const historiek = n(f.netto_ontvangen) ?? 0
+  const historiek = leesGetal(f.netto_ontvangen) ?? 0
   const gefactureerdeTermijnen = rij ? null : 0 // enkel informatief bij nieuw
 
   const bewaar = async () => {
@@ -1456,30 +1437,41 @@ function useBewaar() {
   const router = useRouter()
   const [, start] = useTransition()
   const [bezig, setBezig] = useState<string | null>(null)
-  const bewaar = async (sleutel: string, body: Record<string, unknown>, melding: string) => {
-    if (bezig) return false
+  const rij = useRef<Promise<unknown>>(Promise.resolve())
+  /** Eén bewaring tegelijk: wat je intussen invult, gaat meteen daarna. */
+  const bewaar = (sleutel: string, body: Record<string, unknown>, melding: string) => {
     setBezig(sleutel)
-    try {
-      const r = await fetch('/api/admin/vesting', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      const j = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error(j.error || 'Opslaan mislukt')
-      toast.success(melding)
-      start(() => router.refresh())
-      return true
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt'); return false } finally { setBezig(null) }
+    const deze: Promise<boolean> = rij.current.then(async () => {
+      try {
+        const r = await fetch('/api/admin/vesting', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+        const j = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(j.error || 'Opslaan mislukt')
+        toast.success(melding)
+        start(() => router.refresh())
+        return true
+      } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt'); return false } finally { if (rij.current === deze) setBezig(null) }
+    })
+    rij.current = deze
+    return deze
   }
   return { bezig, bewaar }
+}
+
+/** Een invoerveld: [tekst, typen, veld verlaten]. Het volgt enkel zijn eigen bewaarde waarde, en niet terwijl je erin typt. */
+function useVeld(bewaard: string) {
+  const [tekst, setTekst] = useState(bewaard)
+  const typt = useRef(false)
+  useEffect(() => { if (!typt.current) setTekst(bewaard) }, [bewaard])
+  return [tekst, (t: string) => { typt.current = true; setTekst(t) }, () => { typt.current = false }] as const
 }
 
 function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; module: ModuleContract | null; onAlles: () => void; onKoppel: () => void }) {
   const { bezig, bewaar } = useBewaar()
   const eigen = c.toerekening_pct !== null && c.toerekening_pct !== undefined
-  const [pctInvoer, setPctInvoer] = useState(eigen ? String(c.toerekening_pct).replace('.', ',') : '')
-  const [kosten, setKosten] = useState(String(c.uitgesloten_kosten ?? 0).replace('.', ','))
-  const [notitie, setNotitie] = useState(c.notitie ?? '')
-  const [betaaldInvoer, setBetaaldInvoer] = useState(getalAlsInvoer(c.betaald_bij_stop, 2))
-  useEffect(() => { setPctInvoer(eigen ? String(c.toerekening_pct).replace('.', ',') : ''); setKosten(String(c.uitgesloten_kosten ?? 0).replace('.', ',')); setNotitie(c.notitie ?? '') }, [c.toerekening_pct, c.uitgesloten_kosten, c.notitie, eigen])
-  useEffect(() => { setBetaaldInvoer(getalAlsInvoer(c.betaald_bij_stop, 2)) }, [c.betaald_bij_stop])
+  const [pctInvoer, setPctInvoer, uitPct] = useVeld(eigen ? String(c.toerekening_pct).replace('.', ',') : '')
+  const [kosten, setKosten, uitKosten] = useVeld(String(c.uitgesloten_kosten ?? 0).replace('.', ','))
+  const [notitie, setNotitie, uitNotitie] = useVeld(c.notitie ?? '')
+  const [betaaldInvoer, setBetaaldInvoer, uitBetaald] = useVeld(getalAlsInvoer(c.betaald_bij_stop, 2))
   const bewaarBetaald = (tekst: string) => {
     const t = tekst.trim()
     const v = t === '' ? null : leesGetal(t)
@@ -1488,7 +1480,8 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
     zet('betaald', { betaald_bij_stop: v }, v === null ? 'Betaald bedrag gewist: telt voor €0.' : `Betaald bij stop: ${formatEuro(v)}.`)
   }
   const zet = (sleutel: string, velden: Record<string, unknown>, melding = 'Bewaard.') => bewaar(sleutel, { resource: 'contract', id: c.id, ...velden }, melding)
-  const standaard = Math.round(Math.min(1, (c.appointment_door_marco ? 0.5 : 0) + (c.closed_door_marco ? 0.5 : 0)) * 100)
+  const standaard = Math.round(toerekeningsfactor({ ...c, toerekening_pct: null }) * 100)
+  const lead = leadInfo(c.lead_soort)
   const kn = (aan: boolean) => `px-2.5 py-1.5 text-xs font-medium border-l first:border-l-0 border-gray-200 transition-colors ${aan ? 'bg-black text-white' : 'bg-white hover:bg-gray-50'}`
   const bewaarPct = () => {
     const t = pctInvoer.trim()
@@ -1512,7 +1505,7 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
           <div className="flex items-end gap-2 flex-wrap">
             <label className="text-[11px] text-gray-600">Werkelijk betaald (€ excl. btw)
               <input className="mt-0.5 block w-36 rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-sm" inputMode="decimal" placeholder="bv. 3.000" value={betaaldInvoer}
-                onChange={(e) => setBetaaldInvoer(e.target.value)} onBlur={() => bewaarBetaald(betaaldInvoer)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} aria-label="Werkelijk betaald bedrag" />
+                onChange={(e) => setBetaaldInvoer(e.target.value)} onBlur={() => { uitBetaald(); bewaarBetaald(betaaldInvoer) }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} aria-label="Werkelijk betaald bedrag" />
             </label>
             {c.betaald > 0 && Math.abs(c.betaald - (c.betaald_bij_stop ?? -1)) >= 0.01 && (
               <button type="button" disabled={!!bezig} onClick={() => bewaarBetaald(String(c.betaald))} className="btn-secondary text-xs" title="Het bedrag dat volgens de gekoppelde facturen betaald is">
@@ -1520,7 +1513,7 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
               </button>
             )}
           </div>
-          <StopBerekening totaal={c.totaal} betaald={c.opBetaaldBedrag ? c.betaald_bij_stop ?? 0 : null} factor={c.factor} />
+          <StopBerekening totaal={c.totaal} betaald={c.opBetaaldBedrag ? c.betaald_bij_stop ?? 0 : null} factor={c.factor} vast={c.opVastBedrag ? c.meetellend : null} />
         </div>
       )}
       <div className="grid gap-3 md:grid-cols-2">
@@ -1539,6 +1532,7 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
         <div className="rounded-lg border border-gray-200 bg-white p-2.5 space-y-1.5">
           <div className="text-[11px] font-medium text-gray-500 flex items-center justify-between">Toerekening Marco <b className="text-gray-900 text-sm">{Math.round(c.factor * 100)}%</b></div>
           {!!c.verdeling?.length && <div className="text-[11px] text-amber-800">Opgesplitst per dienst ({c.verdeling.map((d) => d.dienst).join(', ')}). Dat gaat voor; aanpassen doe je in het contract op Vesting.</div>}
+          {lead && !c.verdeling?.length && <div className="text-[11px] text-gray-600">{lead.label}: {lead.pct}%, zolang er geen eigen percentage is.</div>}
           <div className="flex items-center gap-1.5 flex-wrap">
             <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden">
               {[0, 25, 50, 75, 100].map((v) => (
@@ -1546,11 +1540,13 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
               ))}
             </div>
             <input className="w-20 rounded-lg border border-gray-200 px-2 py-1.5 text-xs" inputMode="decimal" placeholder="eigen %" value={pctInvoer}
-              onChange={(e) => setPctInvoer(e.target.value)} onBlur={bewaarPct} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} aria-label="Eigen percentage" />
+              onChange={(e) => setPctInvoer(e.target.value)} onBlur={() => { uitPct(); bewaarPct() }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} aria-label="Eigen percentage" />
             <button type="button" disabled={!!bezig || !eigen} onClick={() => zet('pct', { toerekening_pct: null }, `Toerekening terug automatisch (${standaard}%).`)} className={`text-xs underline ${eigen ? 'text-gray-700' : 'text-gray-300'}`}>automatisch ({standaard}%)</button>
           </div>
           {c.opBetaaldBedrag ? (
             <div className="text-[11px] text-gray-600">{Math.round(c.factor * 100)}% van {formatEuro(c.betaald_bij_stop ?? 0)} betaald = <b>{formatEuro(c.meetellend)}</b></div>
+          ) : c.opVastBedrag ? (
+            <div className="text-[11px] text-gray-600">vastgelegd bedrag = <b>{formatEuro(c.meetellend)}</b></div>
           ) : c.totaal !== null && (
             <div className="text-[11px] text-gray-600">
               {Math.round(c.factor * 100)}% van {formatEuro(c.totaal)} omzet{c.kostenAftrek > 0 ? <> − {Math.round(c.factor * 100)}% van {formatEuro(c.kostenAftrek)} kosten</> : null} = <b>{formatEuro(c.netto === null ? 0 : c.netto * c.factor)}</b>
@@ -1576,12 +1572,12 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
         <div className="rounded-lg border border-gray-200 bg-white p-2.5 space-y-1.5">
           <div className="text-[11px] font-medium text-gray-500">Uitgesloten kosten (€){(c.directe_kosten_facturen ?? 0) > 0 && <span className="font-normal"> · uit facturen {formatEuro(c.directe_kosten_facturen ?? 0)}</span>}</div>
           <input className="w-32 rounded-lg border border-gray-200 px-2 py-1.5 text-xs" inputMode="decimal" value={kosten} onChange={(e) => setKosten(e.target.value)} aria-label="Uitgesloten kosten"
-            onBlur={() => { const v = Number(kosten.replace(/\s/g, '').replace(',', '.')); if (!Number.isFinite(v) || v < 0) { toast.error('Geef een geldig bedrag.'); return } if (v !== Number(c.uitgesloten_kosten ?? 0)) zet('kosten', { uitgesloten_kosten: v }) }}
+            onBlur={() => { uitKosten(); const v = kosten.trim() ? leesGetal(kosten) : 0; if (v === null || v < 0) { toast.error('Geef een geldig bedrag.'); return } if (v !== Number(c.uitgesloten_kosten ?? 0)) zet('kosten', { uitgesloten_kosten: v }) }}
             onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
         </div>
       </div>
       <textarea className="w-full rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs bg-white" rows={2} placeholder="Notitie" value={notitie} onChange={(e) => setNotitie(e.target.value)}
-        onBlur={() => { if ((notitie.trim() || null) !== (c.notitie ?? null)) zet('notitie', { notitie: notitie.trim() || null }, 'Notitie bewaard.') }} aria-label="Notitie" />
+        onBlur={() => { uitNotitie(); if ((notitie.trim() || null) !== (c.notitie ?? null)) zet('notitie', { notitie: notitie.trim() || null }, 'Notitie bewaard.') }} aria-label="Notitie" />
     </div>
   )
 }
@@ -1759,15 +1755,15 @@ function Kpi({ label, value, sub, color }: { label: string; value: string; sub?:
   )
 }
 /** De vier cijfers bij een vroegtijdige stop: contractwaarde, betaald, percentage en wat in de vesting komt. */
-function StopBerekening({ totaal, betaald, factor }: { totaal: number | null; betaald: number | null; factor: number }) {
+function StopBerekening({ totaal, betaald, factor, vast }: { totaal: number | null; betaald: number | null; factor: number; vast: number | null }) {
   const pctTekst = `${Math.round(factor * 100)}%`
   return (
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
       <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2"><div className="text-[11px] text-gray-500">Volledige contractwaarde</div><div className="font-semibold tabular">{totaal === null ? '—' : formatEuro(totaal)}</div></div>
-      <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2"><div className="text-[11px] text-gray-500">Werkelijk betaald</div><div className="font-semibold tabular">{betaald === null ? <span className="text-amber-700 font-normal text-xs">nog in te vullen</span> : formatEuro(betaald)}</div></div>
+      <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2"><div className="text-[11px] text-gray-500">Werkelijk betaald</div><div className="font-semibold tabular">{betaald !== null ? formatEuro(betaald) : vast !== null ? '—' : <span className="text-amber-700 font-normal text-xs">nog in te vullen</span>}</div></div>
       <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2"><div className="text-[11px] text-gray-500">Vestingpercentage Marco</div><div className="font-semibold tabular">{pctTekst}</div></div>
-      <div className="rounded-lg bg-gray-900 text-white border border-gray-900 px-2.5 py-2"><div className="text-[11px] text-gray-300">In Marco's vesting</div><div className="font-semibold tabular">{formatEuro(betaald === null ? 0 : Math.max(0, betaald) * factor)}</div>
-        <div className="text-[10px] text-gray-400">{betaald === null ? 'telt voor €0 tot ingevuld' : `${formatEuro(betaald)} × ${pctTekst}`}</div></div>
+      <div className="rounded-lg bg-gray-900 text-white border border-gray-900 px-2.5 py-2"><div className="text-[11px] text-gray-300">In Marco's vesting</div><div className="font-semibold tabular">{formatEuro(vast ?? (betaald === null ? 0 : Math.max(0, betaald) * factor))}</div>
+        <div className="text-[10px] text-gray-400">{vast !== null ? 'vastgelegd bedrag' : betaald === null ? 'telt voor €0 tot ingevuld' : `${formatEuro(betaald)} × ${pctTekst}`}</div></div>
     </div>
   )
 }

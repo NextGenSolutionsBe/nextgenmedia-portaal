@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Loader2, Link2, X, Check, AlertTriangle, RefreshCw, MessageSquare } from 'lucide-react'
+import { toast } from 'sonner'
 import { MetricoolCalendarView, colorFor, type MetricoolCalPost } from '@/components/metricool/calendar-view'
 
 type Brand = { blogId: string; name: string; picture?: string | null }
@@ -31,7 +32,7 @@ function bestBrand(clientName: string, brands: Brand[], used: Set<string>): Bran
   return score >= 0.8 ? best : null   // enkel zekere matches automatisch koppelen
 }
 
-export function MetricoolClient() {
+export function MetricoolClient({ magKoppelen }: { magKoppelen: boolean }) {
   const [configured, setConfigured] = useState<boolean | null>(null)
   const [migrated, setMigrated] = useState(true)
   const [clients, setClients] = useState<ClientRow[]>([])
@@ -40,36 +41,45 @@ export function MetricoolClient() {
   const [posts, setPosts] = useState<MetricoolCalPost[]>([])
   const [loadingPosts, setLoadingPosts] = useState(false)
   const [postErrors, setPostErrors] = useState<Array<{ clientName: string; error: string }>>([])
+  const [fout, setFout] = useState<string | null>(null)
+  const [merkenFout, setMerkenFout] = useState<string | null>(null)
   const [linkOpen, setLinkOpen] = useState(false)
 
   const range = useRef<{ start: string; end: string } | null>(null)
+  const vraag = useRef(0)
   const linkedClients = clients.filter((c) => c.metricool_blog_id)
 
   const loadBrands = useCallback(async () => {
-    try {
-      const res = await fetch('/api/admin/metricool/brands')
-      const j = await res.json()
-      setConfigured(!!j.configured)
-      setMigrated(j.migrated !== false)
-      setClients(j.clients ?? [])
-      setBrands(j.brands ?? [])
-    } catch { setConfigured(false) }
+    const res = await fetch('/api/admin/metricool/brands').catch(() => null)
+    const j = await res?.json().catch(() => null)
+    // Enkel de server weet of Metricool ingesteld is: een lezing die niet lukt, zegt daar niets over.
+    if (!res?.ok || !j) { setMerkenFout(j?.error || 'De klanten en merken zijn even niet beschikbaar.'); return }
+    setMerkenFout(null)
+    setConfigured(!!j.configured)
+    setMigrated(j.migrated !== false)
+    setClients(j.clients ?? [])
+    setBrands(j.brands ?? [])
   }, [])
 
   useEffect(() => { loadBrands() }, [loadBrands])
 
   const fetchPosts = useCallback(async () => {
     if (!range.current) return
+    const nr = ++vraag.current
     setLoadingPosts(true)
-    try {
-      const ids = Array.from(selectedClients)
-      const qs = new URLSearchParams({ start: range.current.start, end: range.current.end })
-      if (ids.length > 0) qs.set('clientIds', ids.join(','))
-      const res = await fetch(`/api/admin/metricool/posts?${qs.toString()}`)
-      const j = await res.json()
-      setPosts(j.posts ?? [])
-      setPostErrors(j.errors ?? [])
-    } catch { setPosts([]) } finally { setLoadingPosts(false) }
+    const ids = Array.from(selectedClients)
+    const qs = new URLSearchParams({ start: range.current.start, end: range.current.end })
+    if (ids.length > 0) qs.set('clientIds', ids.join(','))
+    const res = await fetch(`/api/admin/metricool/posts?${qs.toString()}`).catch(() => null)
+    const j = await res?.json().catch(() => null)
+    // Intussen een andere klant of maand gekozen: enkel dat antwoord telt nog.
+    if (vraag.current !== nr) return
+    setLoadingPosts(false)
+    // Een storing is geen lege maand: zeggen dat we de planning even niet kunnen lezen, en laten staan wat er al was.
+    if (!res?.ok || !j) { setFout(j?.error || 'De planning is even niet beschikbaar.'); return }
+    setFout(null)
+    setPosts(j.posts ?? [])
+    setPostErrors(j.errors ?? [])
   }, [selectedClients])
 
   // Herlaad wanneer de klantfilter wijzigt (met het huidige maandbereik).
@@ -84,7 +94,10 @@ export function MetricoolClient() {
     const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n
   })
 
+  const merkenOpnieuw = () => { setMerkenFout(null); void loadBrands() }
+
   if (configured === null) {
+    if (merkenFout) return <Storing tekst={merkenFout} opnieuw={merkenOpnieuw} />
     return <div className="flex items-center justify-center py-16 text-gray-400"><Loader2 className="h-5 w-5 animate-spin mr-2" />Laden…</div>
   }
 
@@ -125,17 +138,21 @@ export function MetricoolClient() {
           <button onClick={fetchPosts} disabled={loadingPosts} className="btn-secondary text-sm">
             {loadingPosts ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}Verversen
           </button>
-          <button onClick={() => setLinkOpen(true)} className="btn-secondary text-sm"><Link2 className="h-4 w-4" />Klanten koppelen</button>
+          {magKoppelen && <button onClick={() => setLinkOpen(true)} className="btn-secondary text-sm"><Link2 className="h-4 w-4" />Klanten koppelen</button>}
         </div>
       </div>
 
       {linkedClients.length === 0 && (
         <div className="card-base text-sm text-gray-500">
-          Nog geen klanten gekoppeld aan een Metricool-merk. Klik op <b>Klanten koppelen</b> om te starten.
+          Nog geen klanten gekoppeld aan een Metricool-merk.{magKoppelen ? <> Klik op <b>Klanten koppelen</b> om te starten.</> : ' Een zaakvoerder kan ze koppelen.'}
         </div>
       )}
 
-      <MetricoolCalendarView posts={posts} loading={loadingPosts} onRangeChange={onRangeChange} showClientName />
+      {merkenFout && <Storing tekst={merkenFout} opnieuw={merkenOpnieuw} />}
+      {fout && <Storing tekst={fout} opnieuw={fetchPosts} bezig={loadingPosts} />}
+
+      {/* Enkel posts van de gekozen klanten, ook terwijl de nieuwe nog laden. */}
+      <MetricoolCalendarView posts={selectedClients.size ? posts.filter((p) => selectedClients.has(p.clientId)) : posts} loading={loadingPosts} onRangeChange={onRangeChange} showClientName />
 
       {postErrors.length > 0 && (
         <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
@@ -150,6 +167,24 @@ export function MetricoolClient() {
   )
 }
 
+/** Iets is even niet te lezen: zeggen wat, met een knop om het opnieuw te proberen. */
+function Storing({ tekst, opnieuw, bezig = false }: { tekst: string; opnieuw: () => void; bezig?: boolean }) {
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2" role="alert">
+      <p className="flex gap-2"><AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />{tekst}</p>
+      <button type="button" onClick={opnieuw} disabled={bezig} className="btn-secondary !py-1 text-xs">Opnieuw proberen</button>
+    </div>
+  )
+}
+
+/** Eén koppeling bewaren; weigert de server, dan zegt de app dat. */
+async function koppel(clientId: string, blogId: string | null, brandName: string | null) {
+  const r = await fetch('/api/admin/metricool/link', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId, blogId, brandName }),
+  })
+  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'Koppelen mislukt')
+}
+
 function LinkDialog({
   clients, brands, migrated, onClose, onChanged,
 }: {
@@ -162,34 +197,30 @@ function LinkDialog({
     setSaving(client.id)
     try {
       const brand = brands.find((b) => b.blogId === blogId)
-      await fetch('/api/admin/metricool/link', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId: client.id, blogId: blogId || null, brandName: brand?.name ?? null }),
-      })
+      await koppel(client.id, blogId || null, brand?.name ?? null)
       onChanged()
-    } finally { setSaving(null) }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Koppelen mislukt') } finally { setSaving(null) }
   }
 
   // Koppelt automatisch enkel zekere naam-matches (nog niet-gekoppelde klanten).
   const autoMatch = async () => {
     setAutoRunning(true); setAutoDone(null)
+    let count = 0
     try {
       const used = new Set(clients.map((c) => c.metricool_blog_id).filter((v): v is string => !!v))
-      let count = 0
       for (const c of clients) {
         if (c.metricool_blog_id) continue
         const b = bestBrand(c.company_name, brands, used)
         if (!b) continue
         used.add(b.blogId)
-        await fetch('/api/admin/metricool/link', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ clientId: c.id, blogId: b.blogId, brandName: b.name }),
-        })
+        await koppel(c.id, b.blogId, b.name)
         count++
       }
       setAutoDone(count)
-      onChanged()
-    } finally { setAutoRunning(false) }
+    } catch (e) {
+      if (count) setAutoDone(count)
+      toast.error(e instanceof Error ? e.message : 'Koppelen mislukt')
+    } finally { setAutoRunning(false); if (count) onChanged() }
   }
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30">
@@ -232,6 +263,8 @@ function LinkDialog({
                   className="w-52 px-2 py-1.5 text-xs border border-gray-200 rounded-lg"
                 >
                   <option value="">— niet gekoppeld —</option>
+                  {/* Gekoppeld aan een merk dat er niet meer is: anders toont de lijst "niet gekoppeld" en kan je het niet loskoppelen. */}
+                  {c.metricool_blog_id && brands.length > 0 && !brands.some((b) => b.blogId === c.metricool_blog_id) && <option value={c.metricool_blog_id}>Niet meer in Metricool</option>}
                   {brands.map((b) => <option key={b.blogId} value={b.blogId}>{b.name}</option>)}
                 </select>
                 {c.metricool_blog_id && <Check className="h-4 w-4 text-green-600 shrink-0" />}

@@ -31,7 +31,8 @@ type Post = { id: string; client_id: string; planned_date: string | null; status
 async function openTermijnen(admin: SupabaseClient, klantIds: string[]): Promise<Map<string, Termijn[]>> {
   const uit = new Map<string, Termijn[]>()
   if (!klantIds.length) return uit
-  const { data } = await admin.from('content_goedkeuring_deadlines').select('id, client_id, maanden, deadline').eq('status', 'open').in('client_id', klantIds)
+  const { data, error } = await admin.from('content_goedkeuring_deadlines').select('id, client_id, maanden, deadline').eq('status', 'open').in('client_id', klantIds)
+  if (error) throw new Error(error.message) // zonder de termijn uit de mail keuren we niets stil goed
   for (const t of (data ?? []) as Termijn[]) uit.set(t.client_id, [...(uit.get(t.client_id) ?? []), t])
   return uit
 }
@@ -50,7 +51,8 @@ export async function deadlinesVoorKlant(admin: SupabaseClient, clientId: string
  * klant intussen goedkeurde of afkeurde, blijft staan.
  */
 export async function stilAkkoordRonde(admin: SupabaseClient): Promise<{ klanten: number; goedgekeurd: number; termijnen: number }> {
-  const { data: kl } = await admin.from('clients').select('id, company_name, stil_akkoord_sinds').eq('stil_akkoord', true).limit(1000)
+  const { data: kl, error: klFout } = await admin.from('clients').select('id, company_name, stil_akkoord_sinds').eq('stil_akkoord', true).limit(1000)
+  if (klFout) throw new Error(klFout.message)
   const klanten = (kl ?? []) as { id: string; company_name: string | null; stil_akkoord_sinds: string | null }[]
   if (!klanten.length) return { klanten: 0, goedgekeurd: 0, termijnen: 0 }
   const vandaag = vandaagBrussel()

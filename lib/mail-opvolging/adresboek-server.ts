@@ -18,7 +18,12 @@ export type ActiefProject = { id: string; client_id: string | null; lead_id: str
  * adresboek worden bewaard.
  */
 export async function laadAdresboek(admin: Admin): Promise<Adresboek & { projecten: ActiefProject[]; namen: Map<string, string> }> {
-  const veilig = async <T,>(p: PromiseLike<{ data: T[] | null; error?: unknown }>): Promise<T[]> => { try { return (await p).data ?? [] } catch { return [] } }
+  // Mislukt één lezing, dan stopt de ronde hier. Met een half adresboek herkent ze mails van klanten niet, en de bladwijzer schuift toch op.
+  const veilig = async <T,>(p: PromiseLike<{ data: T[] | null; error?: { message: string } | null }>): Promise<T[]> => {
+    const { data, error } = await p
+    if (error) throw new Error(error.message)
+    return data ?? []
+  }
   const [klanten, gebruikers, contracten, offertes, meetings, opdrachten, afspraken, abm, uitMail] = await Promise.all([
     veilig(admin.from('clients').select('id, company_name, email, facturatie_email, website_url, archived_at').limit(5000)),
     veilig(admin.from('client_users').select('client_id, email').limit(10000)),
@@ -27,7 +32,8 @@ export async function laadAdresboek(admin: Admin): Promise<Adresboek & { project
     veilig(admin.from('klant_meetings').select('client_id, project_id, lead_id, klant_ontvangers').limit(5000)),
     veilig(admin.from('opdrachten').select('id, client_id, lead_id, status, updated_at, titel, klant_vrij').limit(5000)),
     veilig(admin.from('sales_appointments').select('lead_id, attendee_email').not('attendee_email', 'is', null).limit(10000)),
-    veilig(admin.from('abm_bedrijven').select('email, website, client_id, opdracht_id').limit(5000)),
+    // Enkel leads met een klant of een kaart (de rest telt hieronder niet mee): de databank geeft hoogstens 1000 rijen, en de bellijsten zijn veel langer.
+    veilig(admin.from('abm_bedrijven').select('email, website, client_id, opdracht_id').or('client_id.not.is.null,opdracht_id.not.is.null').order('id').limit(1000)),
     veilig(admin.from('mail_projecten').select('email, client_id, opdracht_id').eq('status', 'ja').not('email', 'is', null).limit(5000)),
   ]) as [
     { id: string; company_name: string; email: string | null; facturatie_email: string | null; website_url: string | null; archived_at: string | null }[],

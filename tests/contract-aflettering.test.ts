@@ -97,6 +97,13 @@ test('Maandelijkse reeks: maanden tot eind; eigen maandfactuur telt niet dubbel;
   assert.equal(itemsUitReeks({ ...r, end_month: null }, [], [], '2026-12', '2027-06').items.length, 2) // contracteinde begrenst
 })
 
+test('Datum van een maand: dezelfde als in Facturen (factuurdag van de reeks), een eigen datum gaat voor', () => {
+  const r = { id: 'r1', contract_id: C, description: 'Social', start_month: '2027-01', end_month: '2027-03', amount_excl: 595, invoice_day: 'prev_last' }
+  const m = [{ recurring_id: 'r1', month: '2027-03', status: 'te_versturen', billing_date: '2027-03-10' }]
+  assert.deepEqual(itemsUitReeks(r, m, [], null, '2027-06').items.map((i) => i.datum), ['2026-12-31', '2027-01-31', '2027-03-10'])
+  assert.deepEqual(itemsUitReeks({ ...r, invoice_day: 'first' }, [], [], null, '2027-06').items.map((i) => i.datum), ['2027-01-01', '2027-02-01', '2027-03-01'])
+})
+
 console.log('\nVerminderingen, creditnota’s, kosten en winst\n')
 
 test('V1. Onderdeel gaat niet door: oorspronkelijke waarde blijft, effectief daalt, nog te factureren volgt', () => {

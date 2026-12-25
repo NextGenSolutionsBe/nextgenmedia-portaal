@@ -2,6 +2,7 @@ import 'server-only'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { alleRijen } from '@/lib/alle-rijen'
 import { ilikeExact } from '@/lib/ilike'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { anderMetNummer, breedteVan, leesFactuurnummer, maakFactuurnummer, reeksJaar, volgendFactuurnummer, zelfdeFactuurnummer, type Gebruik, type NummerItem } from './factuurnummer'
 import { ontleedSleutel } from './planner-model'
 
@@ -81,12 +82,35 @@ export async function nummerAlGebruikt(admin: Admin, nummer: string | null | und
   return anderMetNummer(gebruikt, nummer, [zelf, ...(m ? [{ recurring_id: m.recurring_id, maand: m.month }] : [])])?.waar ?? null
 }
 
+/** Onder welke sleutels kan deze factuur vertrokken zijn? Een maand van een reeks werd soms pas daarna een eigen factuur. */
+export async function vertrekSleutels(admin: Admin, invoiceId: string): Promise<string[]> {
+  const { data, error } = await admin.from('recurring_invoice_months').select('recurring_id, month').eq('invoice_id', invoiceId).limit(1)
+  stopBijLeesfout({ error })
+  const m = ((data ?? []) as { recurring_id: string; month: string }[])[0]
+  return [`inv:${invoiceId}`, ...(m ? [`rec:${m.recurring_id}:${m.month}`] : [])]
+}
+
+/**
+ * Wanneer vertrok dit item voor het eerst met dit nummer (per mail of via Peppol)? Die dag blijft de datum van de
+ * factuur, ook als iemand ze pas later markeert of nog eens mailt. null = nog niet vertrokken.
+ */
+export async function eersteVertrek(admin: Admin, itemIds: string[], nummer: string | null | undefined): Promise<string | null> {
+  if (!nummer) return null
+  const lees = (tabel: string, statussen: string[]) => admin.from(tabel).select('created_at').in('item_id', itemIds).eq('nummer', nummer).in('status', statussen).order('created_at').limit(1)
+  const uit = await Promise.all([lees('factuur_peppol', ['verstuurd', 'bezig']), lees('factuur_links', ['verstuurd', 'bezig', 'onzeker'])])
+  stopBijLeesfout(...uit)
+  return uit.flatMap((r) => ((r.data ?? []) as { created_at: string }[]).map((x) => x.created_at)).sort()[0] ?? null
+}
+
 /**
  * Het nummer waarmee dit item al via Peppol of per mail vertrok, als het nog niet op het
- * item zelf staat (gemaild maar nog niet gemarkeerd). Zo krijgt het nooit een tweede nummer.
+ * item zelf staat (gemaild maar nog niet gemarkeerd). Zo krijgt het nooit een tweede nummer, ook niet als
+ * Recommand of de maildienst geen duidelijk antwoord gaf (bezig, onzeker): opnieuw versturen gaat met hetzelfde.
+ * Lukt het lezen niet, dan een fout: dan weten we niet of er al een nummer is.
  */
 export async function uitgegevenNummer(admin: Admin, itemIds: string[]): Promise<string | null> {
-  const lees = (tabel: string) => admin.from(tabel).select('nummer').in('item_id', itemIds).eq('status', 'verstuurd').order('created_at', { ascending: false }).limit(1)
-  const [peppol, mail] = await Promise.all([lees('factuur_peppol'), lees('factuur_links')])
+  const lees = (tabel: string, statussen: string[]) => admin.from(tabel).select('nummer').in('item_id', itemIds).in('status', statussen).order('created_at', { ascending: false }).limit(1)
+  const [peppol, mail] = await Promise.all([lees('factuur_peppol', ['verstuurd', 'bezig']), lees('factuur_links', ['verstuurd', 'bezig', 'onzeker'])])
+  stopBijLeesfout(peppol, mail)
   return (peppol.data?.[0]?.nummer as string | undefined) ?? (mail.data?.[0]?.nummer as string | undefined) ?? null
 }

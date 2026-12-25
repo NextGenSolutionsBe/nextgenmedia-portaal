@@ -10,11 +10,14 @@ import { api, Avatar, Chip, datumNl, euro, INP, LBL } from '@/components/persone
 import { MEDEWERKER_TYPES, DOCUMENT_MAPPEN, ACCOUNT_LABEL, typeLabel, typeKleur, mapLabel, type AccountStatus } from '@/lib/personeel/model'
 import { KOST_SOORTEN, LIJN_SUGGESTIES, type KostLijn, type KostSoort, type Tarief } from '@/lib/personeel/kost'
 import { Bevestig, Dialoog } from '@/app/admin/instellingen/ui'
+import { GetalInvoer } from '@/components/ui/getal-invoer'
+import { GEEN_PCT, isGeenBedrag, leesGetal } from '@/lib/getal'
 import { PlanningTab } from '../planning-tab'
 import { FunctieprofielTab, StudentUrenKaart } from './functieprofiel'
 import { EenOpEenTab } from './een-op-een'
 import { WerkingTab } from './werking'
 import { EXPERTISES } from '@/lib/aanvragen/model'
+import { laadOpViaLink } from '@/lib/opladen-via-link'
 
 type Medewerker = Record<string, unknown> & {
   id: string; voornaam: string; achternaam: string | null; email: string | null; telefoon: string | null; type: string; functie: string | null; afdeling: string | null
@@ -300,8 +303,8 @@ function Documenten({ id, d, onKlaar }: { id: string; d: Dossier; onKlaar: () =>
     if (!f) return
     setBezig(vervang ?? 'nieuw')
     try {
-      const fd = new FormData(); fd.append('file', f); fd.append('map', mp ?? map); if (vervalt) fd.append('vervalt_op', vervalt); if (vervang) fd.append('vervang', vervang)
-      await api(`/api/admin/personeel/${id}/documenten`, { form: fd }); toast.success(vervang ? 'Document vervangen.' : 'Document toegevoegd.'); onKlaar()
+      await laadOpViaLink(`/api/admin/personeel/${id}/documenten`, f, { maxMb: 20, velden: { map: mp ?? map, ...(vervalt ? { vervalt_op: vervalt } : {}), ...(vervang ? { vervang } : {}) } })
+      toast.success(vervang ? 'Document vervangen.' : 'Document toegevoegd.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Uploaden mislukt') } finally { setBezig(null) }
   }
   const [bewerk, setBewerk] = useState<Doc | null>(null)
@@ -513,11 +516,12 @@ function TariefTab({ id, tarieven, onKlaar }: { id: string; tarieven: TariefMet[
   const [v, setV] = useState({ geldig_vanaf: vandaag, basis_label: 'Brutouurloon', basis_uur: '', btw_pct: '0', opmerking: '' })
   const [lijnen, setLijnen] = useState<KostLijn[]>([])
   const [bezig, setBezig] = useState(false)
-  const getal = (x: string) => { const n = Number(String(x).replace(',', '.')); return Number.isFinite(n) ? n : 0 }
+  const getal = (x: string) => leesGetal(x) ?? 0
   const basis = getal(v.basis_uur)
   const extraUur = lijnen.reduce((t, l) => t + (l.soort === 'pct' ? (basis * l.waarde) / 100 : l.soort === 'per_uur' ? l.waarde : 0), 0)
   const bewaar = async () => {
     if (!(basis > 0)) { toast.error('Vul het uurloon of de uurvergoeding in.'); return }
+    if (isGeenBedrag(v.btw_pct)) { toast.error(GEEN_PCT); return }
     setBezig(true)
     try {
       await api(`/api/admin/personeel/${id}/tarieven`, { body: { ...v, basis_uur: basis, btw_pct: getal(v.btw_pct), lijnen } })
@@ -567,7 +571,7 @@ function TariefTab({ id, tarieven, onKlaar }: { id: string; tarieven: TariefMet[
               <div key={l.id} className="grid grid-cols-[1fr_90px_auto] sm:grid-cols-[1fr_150px_90px_auto] gap-1.5 items-center">
                 <input className={`${INP} col-span-3 sm:col-span-1`} value={l.label} onChange={(e) => setLijnen(lijnen.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} aria-label="Omschrijving" />
                 <select className={INP} value={l.soort} onChange={(e) => setLijnen(lijnen.map((x, j) => (j === i ? { ...x, soort: e.target.value as KostSoort } : x)))} aria-label="Soort">{KOST_SOORTEN.filter((k) => k.key !== 'eenmalig').map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select>
-                <input className={INP} inputMode="decimal" value={String(l.waarde)} onChange={(e) => setLijnen(lijnen.map((x, j) => (j === i ? { ...x, waarde: getal(e.target.value) } : x)))} aria-label="Waarde" />
+                <GetalInvoer className={INP} waarde={l.waarde} onWaarde={(n) => setLijnen(lijnen.map((x, j) => (j === i ? { ...x, waarde: n } : x)))} aria-label="Waarde" />
                 <button type="button" onClick={() => setLijnen(lijnen.filter((_, j) => j !== i))} className="text-gray-400 hover:text-red-600" aria-label="Verwijderen"><X className="h-4 w-4" /></button>
               </div>
             ))}

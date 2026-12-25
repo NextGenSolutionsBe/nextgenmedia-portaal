@@ -19,6 +19,8 @@ export async function api(url: string, init?: RequestInit): Promise<Record<strin
   const r = await fetch(url, { cache: 'no-store', ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) } })
   const j = (await r.json().catch(() => ({}))) as Record<string, unknown>
   if (!r.ok) throw new Error(String(j.error ?? 'Er ging iets mis.'))
+  // Bewaard, maar niet helemaal: nooit stil.
+  if (typeof j.waarschuwing === 'string' && j.waarschuwing) toast.warning(j.waarschuwing)
   return j
 }
 

@@ -6,10 +6,11 @@ import { maakAppTaak, sluitAppTaak, lijstVoor, appPersonen, kiesPersoon, type Li
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { bedrijfVanKaart, kolomInfo, kolomVan, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { inBlokken } from '@/lib/alle-rijen'
-import { klantenVanBedrijf, magKaartZien, magMeetingZien } from '@/lib/bedrijven/afscherming-server'
+import { klantenVanBedrijf, magKaartZien, magKlantKoppelen, magMeetingZien } from '@/lib/bedrijven/afscherming-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenaarVanDomein } from '@/lib/werking/instellingen'
 import { zoneNaarIso } from '@/lib/meetings/model'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import {
   SleutelIndex, sleutelsVan, sleutelKolommen, dubbelTekst, standTekst, alGebeld, sorteerDubbels, telefoonNummers, mailSleutel, telSleutel, webSleutel, naamSleutel,
   isBelBedrijf, brusselDag, UITKOMST_LABEL, zonderNagekeken, statVenster, statJaren, statMaanden, periodeNaam, klokSeconden, STAT_START,
@@ -343,7 +344,8 @@ export async function laadLeadVoorFocus(admin: Admin, id: string, vast: string |
 }
 
 export async function notitiesVan(admin: Admin, leadId: string) {
-  const { data } = await admin.from('abm_notities').select('id, soort, uitkomst, tekst, door, created_at').eq('abm_id', leadId).order('created_at', { ascending: false }).limit(200)
+  const { data, error } = await admin.from('abm_notities').select('id, soort, uitkomst, tekst, door, created_at').eq('abm_id', leadId).order('created_at', { ascending: false }).limit(200)
+  stopBijLeesfout({ error }) // anders staat er "nog niet gebeld" en belt iemand opnieuw
   return (data ?? []) as { id: string; soort: string; uitkomst: string | null; tekst: string | null; door: string | null; created_at: string }[]
 }
 
@@ -630,7 +632,7 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
   await update(admin, lead.id, {
     ...gebeldVelden(lead, ik), afspraak_op: nu(), afspraak_door: ik.naam, afspraak_door_id: ik.userId, meeting_id: meeting.id, opdracht_id: opdrachtId ?? lead.opdracht_id,
     ...(bedrijf ? { bedrijf } : {}),
-    client_id: klantId, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
+    client_id: klantId ?? lead.client_id, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
   })
   await bevestigAanvragen(admin, lead.id, meeting.id, ik)
   return { opdrachtId, nieuweKaart, al: false }
@@ -649,7 +651,9 @@ async function kaartVoorAfspraak(
   const s = sleutelsVan(lead)
   const [klanten, kaarten] = await Promise.all([klantRefs(admin), kaartRefs(admin)])
   const kIdx = new SleutelIndex<Ref>(); for (const k of klanten) kIdx.voeg(k, k.s)
-  const klantId = lead.client_id ?? v.klantId ?? kIdx.zoek(s).find((x) => x.reden === 'btw' || x.reden === 'web' || x.reden === 'mail')?.item.id ?? null
+  const gevonden = lead.client_id ?? v.klantId ?? kIdx.zoek(s).find((x) => x.reden === 'btw' || x.reden === 'web' || x.reden === 'mail')?.item.id ?? null
+  // Een klant die wie belt niet mag koppelen (enkel van het andere bedrijf), komt niet op de kaart: dan de naam van de lead.
+  const klantId = gevonden && (await magKlantKoppelen(ik.userId, gevonden)) ? gevonden : null
   let opdrachtId: string | null = v.metKaart ? v.kaartId ?? null : null
   if (!opdrachtId && v.metKaart) {
     const oIdx = new SleutelIndex<Ref>()
@@ -695,18 +699,29 @@ export async function afspraakAndereWeg(admin: Admin, leadId: string, ik: Ik, va
   if (lead.afspraak_op || lead.meeting_id) return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true }
   if (lead.geen_interesse_op) throw new BelFout('Deze lead staat in de prullenmand. Zet hem eerst terug in de lijst.', 409)
   if (lead.gearchiveerd_op) throw new BelFout('Deze lead is gearchiveerd. Zet hem eerst terug in de lijst.', 409)
-  const tekst = `Ingepland via een andere weg${uitleg ? `: ${uitleg}` : ''}`
-  const { opdrachtId, nieuweKaart, klantId } = await kaartVoorAfspraak(admin, lead, gekozen, ik, {
-    metKaart, kaartId: null, klantId: null,
-    regel: `Afspraak gezet door ${ik.naam} via een andere weg (bellijst${lead.lijst ? ` "${lead.lijst.naam}"` : ''}).${uitleg ? `\n${uitleg}` : ''}`,
-  })
-  await noteer(admin, lead.id, ik, { uitkomst: 'afspraak', tekst })
-  await sluitTerugbelTaak(admin, lead, ik)
-  await update(admin, lead.id, {
-    ...gebeldVelden(lead, ik), afspraak_op: nu(), afspraak_door: ik.naam, afspraak_door_id: ik.userId, opdracht_id: opdrachtId ?? lead.opdracht_id,
-    bedrijf: gekozen, client_id: klantId, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
-  })
-  return { opdrachtId, nieuweKaart, al: false }
+  // Eerst de lead claimen: twee klikken tegelijk geven zo één kaart en één belletje.
+  const op = nu()
+  const { data: mijn, error } = await admin.from('abm_bedrijven').update({ afspraak_op: op, updated_at: op }).eq('id', lead.id).is('afspraak_op', null).is('meeting_id', null).select('id')
+  if (error) throw new Error(error.message)
+  if (!mijn?.length) return { opdrachtId: (await laadLead(admin, leadId, vast)).opdracht_id, nieuweKaart: false, al: true }
+  try {
+    const tekst = `Ingepland via een andere weg${uitleg ? `: ${uitleg}` : ''}`
+    const { opdrachtId, nieuweKaart, klantId } = await kaartVoorAfspraak(admin, lead, gekozen, ik, {
+      metKaart, kaartId: null, klantId: null,
+      regel: `Afspraak gezet door ${ik.naam} via een andere weg (bellijst${lead.lijst ? ` "${lead.lijst.naam}"` : ''}).${uitleg ? `\n${uitleg}` : ''}`,
+    })
+    await noteer(admin, lead.id, ik, { uitkomst: 'afspraak', tekst })
+    await sluitTerugbelTaak(admin, lead, ik)
+    await update(admin, lead.id, {
+      ...gebeldVelden(lead, ik), afspraak_op: op, afspraak_door: ik.naam, afspraak_door_id: ik.userId, opdracht_id: opdrachtId ?? lead.opdracht_id,
+      bedrijf: gekozen, client_id: klantId ?? lead.client_id, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
+    })
+    return { opdrachtId, nieuweKaart, al: false }
+  } catch (e) {
+    // Niet gelukt: de lead staat weer zoals ervoor, zodat je het opnieuw kan proberen.
+    await admin.from('abm_bedrijven').update({ afspraak_op: null }).eq('id', lead.id).eq('afspraak_op', op)
+    throw e
+  }
 }
 
 /**

@@ -1,5 +1,5 @@
 import 'server-only'
-import { metricoolConfigured, mcSchrijf, ruweGeplandePosts } from '@/lib/metricool'
+import { listBrands, metricoolConfigured, mcSchrijf, ruweGeplandePosts } from '@/lib/metricool'
 import { leesWerking } from '@/lib/werking/instellingen'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import {
@@ -109,9 +109,14 @@ function teDoen(r: Rij, minuten: number, nuMs: number, dag: string, opVraag: boo
 
 export type RondeUitkomst = { bekeken: number; ingepland: number; bijgewerkt: number; teruggezet: number; problemen: number; overgeslagen?: string }
 
-export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxKlanten?: number } = {}): Promise<RondeUitkomst> {
+/**
+ * Zonder `itemIds`: de vaste ronde. Met: één post, na een goedkeuring of andere status (`vanzelf`) of met de knop.
+ * Staat vanzelf inplannen uit, dan plant enkel de knop nog in; terug naar concept of verschuiven gebeurt altijd.
+ */
+export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxKlanten?: number; vanzelf?: boolean } = {}): Promise<RondeUitkomst> {
   const uit: RondeUitkomst = { bekeken: 0, ingepland: 0, bijgewerkt: 0, teruggezet: 0, problemen: 0 }
-  const { data: ws } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
+  const { data: ws, error: wsFout } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
+  if (wsFout) throw new Error(wsFout.message) // niet te lezen is geen "inplannen staat aan"
   const inst = leesWerking(ws?.value).metricool
   if (!inst.inplannen && !opties.itemIds) return { ...uit, overgeslagen: 'Inplannen in Metricool staat uit (Instellingen → Werking).' }
   if (!metricoolConfigured()) return { ...uit, overgeslagen: 'Geen Metricool-sleutel op de server.' }
@@ -131,7 +136,7 @@ export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxK
   const wanneer = (r: Rij) => (dagVoorbij(r, dag) ? oudeDag(r, dag) : datumVan(r))
   const rijen = gelezen.filter((r) => !!wanneer(r) && (!dagVoorbij(r, dag) || vanOns(r))).sort((a, b) => wanneer(a)!.localeCompare(wanneer(b)!))
   const werk = rijen.map((r) => ({ r, wat: teDoen(r, 30, nuMs, dag, !!opties.itemIds) }))
-    .filter((x): x is { r: Rij; wat: 'plannen' | 'bijwerken' | 'terug' } => !!x.wat)
+    .filter((x): x is { r: Rij; wat: 'plannen' | 'bijwerken' | 'terug' } => !!x.wat && (inst.inplannen || !opties.vanzelf || x.wat !== 'plannen'))
   uit.bekeken = werk.length
   if (!werk.length) return uit
 
@@ -164,7 +169,8 @@ export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxK
     let ruim: McPost[] | null = null
     const zoekRuim = async () => (ruim ??= (await ruweGeplandePosts(blog, dag, plusDagen(data[data.length - 1], 90))) as McPost[])
     // Een concept dat al aan een andere post van de app hangt, kiest de app nooit opnieuw.
-    const { data: gekoppeld } = await admin.from('social_content_items').select('id, metricool_uuid').eq('client_id', klant).not('metricool_uuid', 'is', null)
+    const { data: gekoppeld, error: gkFout } = await admin.from('social_content_items').select('id, metricool_uuid').eq('client_id', klant).not('metricool_uuid', 'is', null)
+    if (gkFout) { uit.problemen++; continue } // deze klant volgt de volgende ronde
     const eigenIds = new Set(lijst.map((x) => x.r.id))
     const gebruikt = new Set<string>(((gekoppeld ?? []) as { id: string; metricool_uuid: string }[]).filter((g) => !eigenIds.has(g.id)).flatMap((g) => uuidsVan(g.metricool_uuid)))
     for (const { r, wat } of lijst) {
@@ -248,6 +254,17 @@ export async function planRonde(admin: Admin, opties: { itemIds?: string[]; maxK
 }
 
 /**
+ * Bestaat dit merk niet meer in Metricool? Enkel ja als Metricool de vraag duidelijk afwees en het merk ook niet
+ * meer in de lijst van merken staat. Een storing of een verlopen token geeft geen lijst en telt dus nooit als weg:
+ * dan staan de posts nog gewoon ingepland.
+ */
+async function merkIsWeg(e: unknown, blog: string): Promise<boolean> {
+  if (!/→ 4(?!29)\d\d:|geen lijst van posts/.test(e instanceof Error ? e.message : '')) return false
+  const merken = await listBrands().catch(() => [])
+  return merken.length > 0 && !merken.some((m) => m.blogId === blog)
+}
+
+/**
  * Voor het verwijderen: wat de app zelf inplande en nog moet verschijnen, gaat eerst terug naar concept in
  * Metricool. Zonder rij in de app zou niemand die post nog tegenhouden. Geeft de posts terug waarvoor dat
  * niet lukte (of waar geen tijd meer voor was): die verwijder je niet, de rest wel.
@@ -281,7 +298,7 @@ export async function haalTerugVoorVerwijderen(admin: Admin, ids: string[], beha
       posts = (await ruweGeplandePosts(blog, plusDagen(dagen[0], -1), plusDagen(dagen[dagen.length - 1], 1))) as McPost[]
       // Verzette het team een post in Metricool zelf, dan staat hij niet meer rond die dagen: één keer ruimer zoeken.
       if (lijst.some((r) => !vanUuids(posts, r).length)) posts = (await ruweGeplandePosts(blog, vandaag(), plusDagen(dagen[dagen.length - 1], 90))) as McPost[]
-    } catch (e) { console.error('[metricool:verwijderen]', e); mislukt.push(...lijst.map((r) => r.id)); continue }
+    } catch (e) { console.error('[metricool:verwijderen]', e); if (!(await merkIsWeg(e, blog))) mislukt.push(...lijst.map((r) => r.id)); continue }
     for (const r of lijst) {
       let ok = true, terug = 0
       for (const p of vanUuids(posts, r)) {

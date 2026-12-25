@@ -19,7 +19,7 @@ export type Notitie = {
 
 export type Auteur = { id: string | null; email: string | null; naam: string | null }
 
-const MIST = /opdracht_notities|does not exist|schema cache/i
+const MIST = /opdracht_notities|does not exist|could not find/i
 
 /** Notitie toevoegen. Lukt het niet (bv. vóór de migratie), dan geeft dit null en gaat de rest gewoon door. */
 export async function voegNotitieToe(admin: Admin, opdrachtId: string, tekst: string, soort: Notitie['soort'], auteur: Auteur | null): Promise<Notitie | null> {

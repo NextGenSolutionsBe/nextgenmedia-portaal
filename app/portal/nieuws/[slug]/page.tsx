@@ -6,13 +6,14 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import type { Nieuwsbrief } from '@/lib/nieuwsbrieven'
 import { metExtra } from '@/lib/nieuwsbrieven-server'
 import { ArtikelPagina } from '@/components/nieuws/artikel-pagina'
+import { rijOfFout } from '@/lib/leesfout'
 
 /** Klantapp — één nieuwsbrief, met daarna het volgende verhaal en "Lees ook". */
 export default async function PortalNieuwsArtikel({ params }: { params: Promise<{ slug: string }> }) {
   await requirePortalView('nieuws')
   const { slug } = await params
   const admin = createAdminSupabaseClient()
-  const { data } = await admin.from('nieuwsbrieven').select('*').eq('slug', slug).eq('status', 'gepubliceerd').maybeSingle()
+  const data = rijOfFout(await admin.from('nieuwsbrieven').select('*').eq('slug', slug).eq('status', 'gepubliceerd').maybeSingle())
   if (!data) notFound()
   const n = metExtra(data as Nieuwsbrief)
   // Verder lezen: eerst dezelfde categorie, dan het nieuwste.

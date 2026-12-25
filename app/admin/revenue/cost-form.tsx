@@ -1,6 +1,6 @@
 'use client'
 
-import { leesGetal } from '@/lib/getal'
+import { GEEN_PCT, isGeenBedrag, leesGetal } from '@/lib/getal'
 import { useState } from 'react'
 import { KlantProjectKiezer } from '@/components/admin/klant-project-kiezer'
 import { useRouter } from 'next/navigation'
@@ -73,6 +73,7 @@ export function CostDialog({ cost, onClose, voorstel, zonderVideo }: { cost?: Co
     e.preventDefault()
     if (!form.name.trim()) { setError('Geef een naam op'); return }
     if (!form.amount_excl || excl <= 0) { setError('Geef een bedrag op'); return }
+    if (isGeenBedrag(form.vat_pct)) { setError(GEEN_PCT); return }
     setLoading(true); setError(null)
     try {
       const res = await fetch('/api/admin/costs', {

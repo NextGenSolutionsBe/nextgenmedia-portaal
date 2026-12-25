@@ -16,11 +16,16 @@ export async function GET(req: NextRequest) {
     if (!metricoolConfigured()) return NextResponse.json({ configured: false, posts: [] })
 
     const admin = createAdminSupabaseClient()
-    const { data: client } = await admin
+    const { data: client, error } = await admin
       .from('clients')
       .select('id, company_name, metricool_blog_id')
       .eq('id', g.session.clientId)
       .maybeSingle()
+    // Klant even niet te lezen is niet hetzelfde als niet gekoppeld.
+    if (error) {
+      console.error('[portal:metricool]', error)
+      return NextResponse.json({ error: 'De planning is even niet beschikbaar.' }, { status: 502 })
+    }
 
     if (!client?.metricool_blog_id) {
       return NextResponse.json({ configured: true, linked: false, posts: [] })

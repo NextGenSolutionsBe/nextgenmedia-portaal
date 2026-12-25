@@ -1,4 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { isOnsVeld } from '@/lib/contracten/ons-velden'
 import { randomUUID } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
@@ -52,12 +53,13 @@ async function postMetAkkoord(req: NextRequest) {
 
     // Verify token and contract status
     // Use select('*') so sign works even before field-detection migration has run
-    const { data: contract } = await admin
+    // Lukt het lezen niet, dan "probeer het opnieuw" en geen "niet gevonden": de link klopt dan gewoon.
+    const contract = rijOfFout(await admin
       .from('contracts')
       .select('*')
       .eq('id', contract_id)
       .eq('access_token', token)
-      .maybeSingle()
+      .maybeSingle())
 
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (contract.status === 'signed' || contract.status === 'getekend') return NextResponse.json({ error: 'Contract is al ondertekend' }, { status: 400 })
@@ -174,8 +176,9 @@ async function postMetAkkoord(req: NextRequest) {
         page.drawImage(sigImage, { x: pdfX, y: pdfY, width: sigW, height: sigH })
 
         // 6. Add text annotation below signature
+        // De Belgische dag, zoals op het certificaat: wie om half één 's nachts tekent, tekent die dag en niet de dag ervoor.
         const signedDate = new Date(signedAt).toLocaleDateString('nl-BE', {
-          day: 'numeric', month: 'long', year: 'numeric',
+          day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels',
         })
         const annotText = `Ondertekend door ${signer_name} · ${signedDate}${ip ? ` · IP: ${ip}` : ''}`
         page.drawText(tekstVoorFont(helvetica, annotText), {
@@ -218,7 +221,7 @@ async function postMetAkkoord(req: NextRequest) {
     }
     let { data: gelukt, error: updateErr } = await zetGetekend({ ...getekend, ...(signedPdfPath ? { signed_pdf_path: signedPdfPath } : {}) })
     // Fallback: if signed_pdf_path column is missing, retry the critical fields only
-    if (updateErr && signedPdfPath && /signed_pdf_path|schema cache|column/i.test(updateErr.message)) {
+    if (updateErr && signedPdfPath && /signed_pdf_path|could not find|column/i.test(updateErr.message)) {
       ({ data: gelukt, error: updateErr } = await zetGetekend(getekend))
     }
     if (updateErr) {
@@ -247,11 +250,17 @@ async function postMetAkkoord(req: NextRequest) {
         ip_address: ip,
         user_agent: userAgent,
       }
-      let { error: sigErr } = await admin.from('contract_signatures').insert({
-        ...sigRij, voorwaarden_akkoord_op: signedAt, privacy_akkoord_op: signedAt, akkoord_details: akkoordDetails(signedAt, baseUrl(), eigenVoorwaarden),
-      })
-      if (sigErr && /voorwaarden_akkoord_op|privacy_akkoord_op|akkoord_details|schema cache|column/i.test(sigErr.message)) {
+      const akkoord = { voorwaarden_akkoord_op: signedAt, privacy_akkoord_op: signedAt, akkoord_details: akkoordDetails(signedAt, baseUrl(), eigenVoorwaarden) }
+      let { error: sigErr } = await admin.from('contract_signatures').insert({ ...sigRij, ...akkoord })
+      if (sigErr && /voorwaarden_akkoord_op|privacy_akkoord_op|akkoord_details|could not find|column/i.test(sigErr.message)) {
         ({ error: sigErr } = await admin.from('contract_signatures').insert(sigRij))
+      }
+      // Het contract staat al op getekend: het bewijs hoort er altijd bij, desnoods zonder de contactgegevens uit
+      // het formulier. Enkel als er zeker nog geen rij staat (een weggevallen antwoord kan toch bewaard zijn).
+      if (sigErr) {
+        const { data: staatEr } = await admin.from('contract_signatures').select('id').eq('contract_id', contract_id).eq('signed_at', signedAt)
+        if (staatEr?.length) sigErr = null
+        else if (staatEr) ({ error: sigErr } = await admin.from('contract_signatures').insert({ ...sigRij, signer_phone: null, signer_address: null, signer_vat: null, ...akkoord }))
       }
       if (sigErr) console.error('[sign] handtekeningrij niet bewaard:', sigErr.message)
     } catch { }

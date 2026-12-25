@@ -12,6 +12,8 @@ import { isIngepland, planningkleur, nuInBrussel, PLANNING_STIJL, type Planningk
 import { TypeKeuze } from './kalender-keuzes'
 import { KANAAL_SLUGS, KANALEN, kanaalLabel, normaliseerKanalen, publicatieKanalen } from '@/lib/social-platforms'
 import { KanaalLabels } from './kanaal-labels'
+import { maandVerder } from '@/lib/maand-verder'
+import { itemVerschil } from '@/lib/content/item-verschil'
 import {
   magBewerken, magVerwijderen, statusOvergangen, magBeoordelen, overgangLabel, magIngeplandMarkeren, type KalenderRechten,
 } from '@/lib/content/kalender-rol'
@@ -20,6 +22,7 @@ import {
   tekstOp, tinten, typeKleur, typeNaam,
   type BlokKleur, type ContentLabel, type FaseKey, type FaseKleuren, type KalenderStijl, type TypeKey,
 } from '@/lib/content/kalender-stijl'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 export type SocialContentStatus =
   | 'draft' | 'ready_for_review' | 'approved'
@@ -82,16 +85,19 @@ const STATUS_STYLE: Record<SocialContentStatus, { dot: string; badge: string; la
   published: { dot: 'bg-purple-500', badge: 'bg-purple-50 text-purple-700 border-purple-200', label: 'Gepubliceerd' },
 }
 
+/** De stijl van een status; een status die we niet kennen toont als concept, zodat één post nooit de hele kalender breekt. */
+const statusStijl = (s: SocialContentStatus) => STATUS_STYLE[s] ?? STATUS_STYLE.draft
+
 /** Eigen fasekleur van de klant, anders de vaste stijl. */
 function faseBadge(s: SocialContentStatus, kleuren: FaseKleuren): { className: string; style?: React.CSSProperties } {
   const k = kleuren[s as FaseKey]
-  if (!k) return { className: STATUS_STYLE[s].badge }
+  if (!k) return { className: statusStijl(s).badge }
   const t = tinten(k)
   return { className: '', style: { backgroundColor: t.achtergrond, borderColor: t.rand, color: t.tekst } }
 }
 function faseStip(s: SocialContentStatus, kleuren: FaseKleuren): { className: string; style?: React.CSSProperties } {
   const k = kleuren[s as FaseKey]
-  return k ? { className: '', style: { backgroundColor: k } } : { className: STATUS_STYLE[s].dot }
+  return k ? { className: '', style: { backgroundColor: k } } : { className: statusStijl(s).dot }
 }
 /** Een vakje in een eigen kleur (type, kanaal, label of één kleur): duidelijk gekleurd, volle kleur links, donkere tekst. */
 function kleurBlok(k: string): React.CSSProperties {
@@ -149,7 +155,8 @@ function startOfMonthGrid(d: Date): Date {
 }
 
 export type CalendarActions = {
-  onUpdate?: (id: string, patch: Partial<SocialContentItem>) => Promise<void>
+  /** `gezien`: wat er in die velden stond toen je begon (zie lib/content/item-verschil.ts). */
+  onUpdate?: (id: string, patch: Partial<SocialContentItem>, gezien?: Record<string, unknown>) => Promise<void>
   onMove?: (id: string, planned_date: string) => Promise<void>
   onSetStatus?: (id: string, status: SocialContentStatus, extra?: Record<string, unknown>) => Promise<void>
   /** Activiteit van een item (wie, wanneer, wat) voor het detailpaneel. */
@@ -290,10 +297,8 @@ export function ContentCalendar({
   const title = cursor.toLocaleDateString('nl-BE', { month: 'long', year: 'numeric' })
 
   const navigate = (delta: number) => {
-    const d = new Date(cursor)
-    if (view === 'month') d.setMonth(d.getMonth() + delta)
-    else d.setDate(d.getDate() + delta * 7)
-    setCursor(d)
+    if (view === 'month') setCursor(maandVerder(cursor, delta))
+    else { const d = new Date(cursor); d.setDate(d.getDate() + delta * 7); setCursor(d) }
     setDag(null)
   }
 
@@ -309,7 +314,7 @@ export function ContentCalendar({
 
   const itemKnop = (it: SocialContentItem, lijst = false) => {
     const Icon = TYPE_ICONS[it.content_type] ?? FileText
-    const style = STATUS_STYLE[it.status]
+    const style = statusStijl(it.status)
     const plan: Planningkleur = planningkleur(it, nu)
     const fase = faseBadge(it.status, stijl.faseKleuren)
     // Status: de fasekleur · Planning: de planningkleur · anders de eigen kleur (type, kanaal, label, één kleur); geen kleur = wit.
@@ -367,7 +372,7 @@ export function ContentCalendar({
         )}
         <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${stip.className}`} style={stip.style} />
         <Icon className={`${lijst ? 'h-3.5 w-3.5' : 'h-2.5 w-2.5'} shrink-0 opacity-70`} />
-        <span className="truncate">{it.planned_time ? <span className="tabular-nums opacity-70">{it.planned_time.slice(0, 5)} </span> : null}{it.title}</span>
+        <span className="truncate">{it.planned_time ? <span className="tabular-nums opacity-70">{it.planned_time.slice(0, 5)} </span> : null}<span>{it.title}</span></span>
         </span>
         {lbls.length > 0 && (
           <span className="flex flex-wrap gap-0.5 min-w-0">
@@ -656,6 +661,8 @@ function ScriptPanel({
 }) {
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState<SocialContentItem | null>(null)
+  // Het item zoals het was toen je begon te bewerken: enkel wat daarvan verschilt, wordt bewaard.
+  const [basis, setBasis] = useState<SocialContentItem | null>(null)
   const [feedback, setFeedback] = useState('')
   const [opmerking, setOpmerking] = useState('')
   const [busy, setBusy] = useState(false)
@@ -674,12 +681,14 @@ function ScriptPanel({
 
   if (item && form?.id !== item.id) {
     setForm(item)
+    setBasis(item)
     setEditing(false)
     setFeedback(item.client_feedback ?? '')
     setOpmerking('')
   } else if (item && form && !editing && form !== item) {
     // Buiten de bewerkmodus volgt het paneel het item (verslepen, type, Ingepland), zodat Opslaan nooit iets terugzet.
     setForm(item)
+    setBasis(item)
   }
 
   if (!item) {
@@ -695,7 +704,7 @@ function ScriptPanel({
 
   const f = form ?? item
   const isAdmin = mode === 'admin'
-  const style = STATUS_STYLE[item.status]
+  const style = statusStijl(item.status)
   // "Goedgekeurd (geen reactie)": stil akkoord, door niemand aangeklikt.
   const statusLabel = item.status === 'approved' && item.stil_goedgekeurd_op ? STIL_LABEL : style.label
   const deadline = item.status === 'ready_for_review' ? effectieveDeadline(item, goedkeuring?.termijnen ?? []) : null
@@ -710,15 +719,16 @@ function ScriptPanel({
       const resolvedPlatforms = normaliseerKanalen(
         form.platforms?.length > 0 ? form.platforms : [form.platform],
       )
-      await actions.onUpdate(item.id, {
+      const { patch, gezien } = itemVerschil((basis ?? item) as unknown as Record<string, unknown>, {
         title: form.title,
         platforms: resolvedPlatforms,
-        platform: resolvedPlatforms[0],
         content_type: form.content_type, planned_date: form.planned_date, planned_time: form.planned_time ? form.planned_time.slice(0, 5) : null,
         caption: form.caption, script: form.script, media_notes: form.media_notes,
         // De interne notitie bestaat enkel in de admin; de klant ziet of verstuurt ze nooit.
         ...(isAdmin ? { interne_notitie: form.interne_notitie ?? null } : {}),
       })
+      if (patch.platforms) patch.platform = resolvedPlatforms[0]
+      await actions.onUpdate(item.id, patch as Partial<SocialContentItem>, gezien)
       setEditing(false)
     } catch {
       /* melding komt van de handler; bewerkmodus blijft open */
@@ -855,7 +865,7 @@ function ScriptPanel({
                         style={aan ? { backgroundColor: l.kleur, borderColor: l.kleur, color: tekstOp(l.kleur) } : undefined}
                         className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border transition-colors ${aan ? 'font-medium' : 'border-gray-200 text-gray-600 hover:border-gray-400'}`}>
                         {aan ? <Check className="h-3 w-3" /> : <span className="h-2 w-2 rounded-full" style={{ backgroundColor: l.kleur }} />}
-                        {l.naam}
+                        <span>{l.naam}</span>
                       </button>
                     )
                   })}
@@ -1053,7 +1063,7 @@ function ScriptPanel({
                 <>
                   <button disabled={busy} onClick={save} className="btn-primary flex-1">
                     {busy ? <span className="h-4 w-4 border-2 border-black/20 border-t-black rounded-full animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                    Opslaan
+                    <span>Opslaan</span>
                   </button>
                   <button onClick={() => { setForm(item); setEditing(false) }} className="btn-secondary">
                     Annuleer
@@ -1129,7 +1139,7 @@ function ScriptPanel({
                 <div className="flex gap-2">
                   <button disabled={busy} onClick={save} className="btn-primary flex-1">
                     {busy ? <span className="h-4 w-4 border-2 border-black/20 border-t-black rounded-full animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                    Opslaan
+                    <span>Opslaan</span>
                   </button>
                   <button onClick={() => { setForm(item); setEditing(false) }} className="btn-secondary">Annuleer</button>
                 </div>
@@ -1194,7 +1204,7 @@ function ScriptPanel({
                       }}
                       className={naar === 'published' || naar === 'ready_for_review' ? 'btn-primary text-xs flex-1' : 'btn-secondary text-xs flex-1'}>
                       {naar === 'ready_for_review' && <Send className="h-3 w-3" />}
-                      {overgangLabel(item.status, naar)}
+                      <span>{overgangLabel(item.status, naar)}</span>
                     </button>
                   ))}
                 </div>
@@ -1270,10 +1280,10 @@ function Personaliseren({
     onStijl({ ...stijl, ...deel })
     if (!(await doe({ actie: 'weergave', ...b }))) onStijl(vorige)
   }
-  const voegToe = async () => {
+  const voegToe = useEenTegelijk(async () => {
     if (!naam.trim()) return
     if (await doe({ actie: 'label_maak', naam, kleur })) setNaam('')
-  }
+  })
   const faseKleur = async (fase: FaseKey, k: string | null) => {
     const vorige = stijl
     const kleuren: FaseKleuren = { ...stijl.faseKleuren }

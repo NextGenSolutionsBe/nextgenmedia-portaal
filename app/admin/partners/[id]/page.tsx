@@ -15,6 +15,7 @@ import { SettlementHistory } from './settlement-history'
 import { PartnerPayments, type Payment } from './partner-payments'
 import { PartnerEdit } from './partner-edit'
 import { LedgerRowActions } from './ledger-row-actions'
+import { rijOfFout } from '@/lib/leesfout'
 
 
 const STATUS_STYLE: Record<string, string> = {
@@ -52,11 +53,11 @@ export default async function PartnerDetailPage({ params }: { params: Promise<{ 
 
   // Fetch the partner first — this determines whether the page is a 404.
   // Use select('*') so a missing column never turns into a silent null result.
-  const { data: partner } = await admin
+  const partner = rijOfFout(await admin
     .from('freelancers')
     .select('*')
     .eq('id', id)
-    .maybeSingle()
+    .maybeSingle())
 
   if (!partner) notFound()
 

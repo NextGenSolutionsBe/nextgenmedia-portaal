@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
     const [core, vesting, stats, payouts, statistieken] = await Promise.all([
       loadCore(year),
       // Vesting: dezelfde data en berekening als het scherm (inkomsten en kosten via registraties).
-      laadVestingData(admin),
+      laadVestingData(admin, { streng: true }),
       statsFor(monthPeriod(nu)).catch(() => []),
       payoutsFor(nu).catch(() => []),
       laadStatistieken({ periode: { van: new Date(year, 0, 1), tot: new Date(year, 11, 31, 23, 59, 59) } }).catch(() => null),
@@ -61,7 +61,8 @@ export async function GET(req: NextRequest) {
 
     // Eén werkmap: bladen krijgen een voorvoegsel per dashboard zodat de namen uniek en herkenbaar blijven.
     const voorvoegsel = ['Fin', 'Vest', 'Res', 'Stat']
-    const bladen: Blad[] = delen.flatMap((d, i) => d.bladen.map((b) => ({ ...b, naam: `${voorvoegsel[i]} · ${b.naam}`, titel: `${d.titel} — ${b.titel}` })))
+    // Elk blad houdt de filters van zijn eigen dashboard: daar rekenen de formules de rijen mee uit.
+    const bladen: Blad[] = delen.flatMap((d, i) => d.bladen.map((b) => ({ ...b, filters: d.filters ?? [], naam: `${voorvoegsel[i]} · ${b.naam}`, titel: `${d.titel} — ${b.titel}` })))
     const inhoud: Blad = {
       naam: 'Inhoud', titel: `NextGenMedia — algemene export ${year}`,
       toelichting: ['Elk dashboard staat in zijn eigen werkbladen. Formules verwijzen binnen hun eigen dashboard.'],

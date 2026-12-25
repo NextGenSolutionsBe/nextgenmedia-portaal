@@ -1,6 +1,8 @@
 import 'server-only'
 import { revalidatePath } from 'next/cache'
 import { logAudit } from '@/lib/audit'
+import { normalizeInvoiceStatus } from '@/lib/invoices'
+import { alVertrokken } from './nummer-vertrokken'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -21,12 +23,17 @@ export async function verwijderFactuur(admin: Admin, id: string, actor: Actor, m
   const { count: samengevoegd, error: sf } = await admin.from('invoices').select('id', { count: 'exact', head: true }).eq('gebundeld_in', id)
   if (sf) throw new Error('Nakijken of er andere facturen in deze factuur zitten, lukte niet. Er is niets verwijderd, probeer opnieuw.')
   if (samengevoegd) throw new Error('In deze factuur zitten andere facturen. Zet ze eerst terug apart (bij Te factureren).')
+  // Een factuur die de klant al kreeg, verdwijnt niet omdat niemand ze markeerde.
+  const vertrokken = normalizeInvoiceStatus(inv.status) === 'verstuurd' ? null : (await alVertrokken(admin, [id]).catch(() => { throw new Error('Nakijken of deze factuur al vertrok, lukte niet. Er is niets verwijderd, probeer opnieuw.') })).get(id)
+  if (vertrokken) throw new Error(`Deze factuur vertrok al als ${vertrokken}. Markeer ze eerst als gefactureerd.`)
   let klant: string | null = null
   if (inv.client_id) {
     const { data: c } = await admin.from('clients').select('company_name').eq('id', inv.client_id).maybeSingle()
     klant = (c?.company_name as string | null) ?? null
   }
-  const { data: maand } = await admin.from('recurring_invoice_months').select('recurring_id, month').eq('invoice_id', id).maybeSingle()
+  const { data: maand, error: mf } = await admin.from('recurring_invoice_months').select('recurring_id, month').eq('invoice_id', id).maybeSingle()
+  // Zonder dit antwoord zou de maand van de reeks daarna opnieuw opduiken.
+  if (mf) throw new Error('Nakijken of deze factuur bij een maand van een reeks hoort, lukte niet. Er is niets verwijderd, probeer opnieuw.')
   const losgemaakt: Record<string, number> = {}
   for (const [tabel, kolom] of [['contract_facturatie_opdrachten', 'invoice_id'], ['opdrachten', 'invoice_id'], ['vesting_wam_termijnen', 'invoice_id'], ['recurring_invoice_months', 'invoice_id']] as const) {
     try {

@@ -3,7 +3,7 @@ import { bedrijfVan, kolomVan, projectVerantwoordelijke, raadDiensten, statusVoo
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { magAutomatischNaar, vandaagISO, type OpdrachtStatus } from '@/lib/opdrachten'
 import { contractTaak, moetNaarOfferte, taakVoorWie, werkdagenLater } from '@/lib/opdrachten-offerte-model'
-import { zoekKaartVoorDocument } from '@/lib/opdrachten-dubbel-server'
+import { VERWIJZINGEN, zoekKaartVoorDocument } from '@/lib/opdrachten-dubbel-server'
 import { leadTaakOpties, maakOpdrachtTaak, taakAfvinken } from '@/lib/sales/lead-taken-server'
 
 /**
@@ -109,7 +109,7 @@ export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: 
   }
   let { data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single()
   // Vóór een migratie: zonder de nieuwere kolommen.
-  if (error && /aangemaakt_door_offerte|merk|datum|schema cache|column/i.test(error.message)) {
+  if (error && /aangemaakt_door_offerte|merk|datum|could not find|column/i.test(error.message)) {
     delete rij.aangemaakt_door_offerte; delete rij.merk; delete rij.datum
     ;({ data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single())
   }
@@ -213,26 +213,33 @@ export async function sluitContractTaak(admin: Admin, opdrachtId: string): Promi
   }
 }
 
+/** Wijst er in deze tabel nog iets naar de kaart, buiten wat bij de offerte zelf hoort? Niet te lezen telt als ja. */
+async function hangtEraan(admin: Admin, { tabel, kolom }: { tabel: string; kolom: string }, offerteId: string, opdrachtId: string): Promise<boolean> {
+  let q = admin.from(tabel).select(tabel === 'opdracht_taken' ? 'id, aanvraag_sleutel' : kolom).eq(kolom, opdrachtId)
+  if (tabel === 'offertes') q = q.neq('id', offerteId)
+  if (tabel === 'opdracht_notities') q = q.neq('soort', 'systeem')
+  const { data, error } = await q.limit(20)
+  if (error) return true
+  // Enkel de taak die bij deze offerte hoort (contract opmaken) mag er staan; die is dan al afgevinkt.
+  return ((data ?? []) as { aanvraag_sleutel?: string | null }[]).some((r) => tabel !== 'opdracht_taken' || r.aanvraag_sleutel !== offerteId)
+}
+
 /**
  * Een verwijderde offerte (of weggegooid concept): de kaart die de app er
  * speciaal voor maakte, gaat mee als er verder niets aan hangt. Geen contract,
- * factuur, andere offerte, eigen taak of notitie van het team, en nog niet in
- * uitvoering. Geeft true als de kaart weg is.
+ * factuur, deal, andere offerte, eigen taak of notitie van het team, geen
+ * omschrijving of voorbereid voorstel, geen bestanden, meetings, mails of kosten,
+ * en nog niet in uitvoering. Bij twijfel (iets niet te lezen) blijft de kaart.
+ * Geeft true als de kaart weg is.
  */
 export async function ruimKaartVanConceptOp(admin: Admin, offerteId: string, opdrachtId: string | null): Promise<boolean> {
   if (!opdrachtId) return false
-  const { data: k } = await admin.from('opdrachten').select('id, status, aangemaakt_door_offerte, contract_id, invoice_id').eq('id', opdrachtId).maybeSingle()
-  const kaart = k as { status: string; aangemaakt_door_offerte?: string | null; contract_id: string | null; invoice_id: string | null } | null
-  if (!kaart || kaart.aangemaakt_door_offerte !== offerteId || kaart.contract_id || kaart.invoice_id) return false
+  const { data: k } = await admin.from('opdrachten').select('id, status, aangemaakt_door_offerte, contract_id, invoice_id, ngs_deal_id, omschrijving, voorstel_door, voorstel_briefing, voorstel_taak_id').eq('id', opdrachtId).maybeSingle()
+  const kaart = k as { status: string; aangemaakt_door_offerte?: string | null; [eigen: string]: string | null | undefined } | null
+  if (!kaart || kaart.aangemaakt_door_offerte !== offerteId) return false
+  if (['contract_id', 'invoice_id', 'ngs_deal_id', 'omschrijving', 'voorstel_door', 'voorstel_briefing', 'voorstel_taak_id'].some((v) => kaart[v])) return false
   if (!['potentieel', 'offerte', 'geaccepteerd'].includes(kolomVan(kaart.status))) return false
-  const [{ data: andere }, { data: taken }, { data: notities }] = await Promise.all([
-    admin.from('offertes').select('id').eq('opdracht_id', opdrachtId).neq('id', offerteId).limit(1),
-    admin.from('opdracht_taken').select('id, aanvraag_sleutel').eq('opdracht_id', opdrachtId).limit(20),
-    admin.from('opdracht_notities').select('id').eq('opdracht_id', opdrachtId).neq('soort', 'systeem').limit(1),
-  ])
-  // Enkel de taak die bij deze offerte hoort (contract opmaken) mag er staan; die is dan al afgevinkt.
-  const eigenTaken = ((taken ?? []) as { id: string; aanvraag_sleutel: string | null }[]).filter((t) => t.aanvraag_sleutel !== offerteId)
-  if ((andere ?? []).length || eigenTaken.length || (notities ?? []).length) return false
+  if ((await Promise.all(VERWIJZINGEN.map((v) => hangtEraan(admin, v, offerteId, opdrachtId)))).some(Boolean)) return false
   await admin.from('opdracht_taken').delete().eq('opdracht_id', opdrachtId).eq('aanvraag_sleutel', offerteId)
   await admin.from('opdracht_notities').delete().eq('opdracht_id', opdrachtId)
   const { data: weg } = await admin.from('opdrachten').delete().eq('id', opdrachtId).eq('aangemaakt_door_offerte', offerteId).select('id')

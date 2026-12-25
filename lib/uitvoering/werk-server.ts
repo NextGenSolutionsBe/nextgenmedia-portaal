@@ -1,8 +1,10 @@
 import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { schoonDocJson, markdownVanDoc } from '@/lib/agenda/doc-opmaak'
+import { schoonDocJson, markdownVanDoc, type DocNode } from '@/lib/agenda/doc-opmaak'
 import { leesLink, linkTitel, VERBODEN_BESTAND, MAX_BIJLAGE_MB } from '@/lib/agenda/bijlagen'
-import { appPersonen, kiesPersoon, maakAppTaak, sluitAppTaak, heropenAppTaak, zetAppToegewezen, deadlineVan } from '@/lib/agenda/app-taken-server'
+import { appPersonen, kiesPersoon, maakAppTaak, sluitAppTaak, heropenAppTaak, heropenKoppeling, zetAppToegewezen, deadlineVan } from '@/lib/agenda/app-taken-server'
+import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { BEDRIJF_NAAM, beginFase, isUitvoeringBedrijf, leesDeadline, leesWie, soortInfo, KIEZEN, type UitvoeringBedrijf } from './model'
 import { UitvoeringFout, leesFaseInstellingen } from './server'
@@ -202,9 +204,11 @@ export async function nieuwProject(admin: Admin, b: Record<string, unknown>, doo
 
 export type VoorstelStand = { briefing: string | null; door: string | null; deadline: string | null; klaar_op: string | null; taak_id: string | null }
 
+/** Het voorstel op deze kaart, of null als er nog geen is. Kon het niet gelezen worden, dan een fout: anders lijkt het leeg en schrijf je eroverheen. */
 export async function leesVoorstel(admin: Admin, opdrachtId: string): Promise<VoorstelStand | null> {
   const { data, error } = await admin.from('opdrachten').select('voorstel_briefing, voorstel_door, voorstel_deadline, voorstel_klaar_op, voorstel_taak_id').eq('id', opdrachtId).maybeSingle()
-  if (error || !data) return null
+  stopBijLeesfout({ error })
+  if (!data) return null
   const r = data as Record<string, string | null>
   if (!r.voorstel_door && !r.voorstel_briefing) return null
   return { briefing: r.voorstel_briefing, door: r.voorstel_door, deadline: r.voorstel_deadline, klaar_op: r.voorstel_klaar_op, taak_id: r.voorstel_taak_id }
@@ -223,22 +227,36 @@ export async function zetVoorstel(admin: Admin, opdrachtId: string, b: Record<st
   const briefing = typeof b.briefing === 'string' ? b.briefing.trim().slice(0, 8000) || null : null
   const oud = await leesVoorstel(admin, opdrachtId)
   const personen = await appPersonen(admin)
+  // Niemand gelezen is niet hetzelfde als "heeft geen account": anders ging wie het voorstel maakt van zijn taak.
+  if (!personen.length) throw new UitvoeringFout('De personen konden niet gelezen worden. Probeer het opnieuw.', 500)
   const persoon = kiesPersoon(personen, { naam: wie })
-  const beschrijving = [briefing, `Pipelinekaart: /admin/opdrachten?opdracht=${opdrachtId}`].filter(Boolean).join('\n\n')
+  // De link is de vaste laatste regel: alles daaronder typte iemand zelf (metEigenTekst).
+  const link = `Pipelinekaart: /admin/opdrachten?opdracht=${opdrachtId}`
+  const tekstVoor = (tekst: string | null) => [tekst, link].filter(Boolean).join('\n\n')
   let taakId = oud?.taak_id ?? null
+  let inTaak: string | null = null, wasAf = false
   if (taakId) {
-    const { data: t } = await admin.from('ag_items').select('id, status').eq('id', taakId).is('verwijderd_op', null).maybeSingle()
-    if (!t) taakId = null
+    const { data, error } = await admin.from('ag_items').select('id, status, beschrijving, beschrijving_json').eq('id', taakId).is('verwijderd_op', null).maybeSingle()
+    stopBijLeesfout({ error })
+    const t = data as { status: string; beschrijving: string | null; beschrijving_json: DocNode | null } | null
+    // De opmaak gaat voor: die toont het taakvenster, en een notitie kan enkel daar staan.
+    if (t) { inTaak = t.beschrijving_json ? markdownVanDoc(t.beschrijving_json) : t.beschrijving; wasAf = t.status === 'klaar' } else taakId = null
   }
   if (!taakId) {
     taakId = await maakAppTaak(admin, {
-      titel: `Voorstel maken voor ${ctx.klant}`, beschrijving, lijst: ctx.bedrijf, client_id: ctx.client_id,
+      titel: `Voorstel maken voor ${ctx.klant}`, beschrijving: tekstVoor(briefing), lijst: ctx.bedrijf, client_id: ctx.client_id,
       deadline: deadline ?? null, toegewezen: persoon ? [persoon] : [], gemaakt_door: ctx.door ?? 'De app', bron_ref: `${taakRef({ soort: 'opdracht', id: opdrachtId })}taak`,
     } as Parameters<typeof maakAppTaak>[1])
   } else {
-    await admin.from('ag_items').update({
-      beschrijving, deadline_op: deadline ? deadlineVan(deadline) : null, in_app_gewijzigd_op: nu(), updated_at: nu(),
+    const { error } = await admin.from('ag_items').update({
+      ...nieuweBeschrijving(tekstVoor(briefing), inTaak, link, tekstVoor(oud?.briefing ?? null)),
+      // Het voorstel staat hierna weer open op de kaart, dus de taak ook.
+      ...(wasAf ? { status: 'open', afgerond_op: null, afgerond_door: null } : {}),
+      deadline_op: deadline ? deadlineVan(deadline) : null, in_app_gewijzigd_op: nu(), updated_at: nu(),
     }).eq('id', taakId)
+    // Dan ook de kaart niet: anders lijkt de briefing al in de taak te staan en komt ze er nooit meer in.
+    if (error) throw new Error(error.message)
+    if (wasAf) await heropenKoppeling(admin, taakId)
     await zetAppToegewezen(admin, taakId, persoon ? [persoon] : [])
   }
   const stand = { voorstel_door: wie, voorstel_briefing: briefing, voorstel_deadline: deadline ?? null, voorstel_taak_id: taakId, voorstel_klaar_op: null }

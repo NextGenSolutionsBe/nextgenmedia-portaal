@@ -19,6 +19,7 @@ import { zoekVeld } from '@/lib/zoekveld'
 import type { OpleveringVolledig } from '@/lib/opleveringen-server'
 import { BrandingKoppelen, BrandingTraject, ExtraRondeKnop } from '@/components/admin/branding-traject'
 import { naControle } from '@/components/admin/ter-controle'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Klant = { id: string; company_name: string; contact_name?: string | null; email?: string | null }
 type Opdracht = { id: string; titel: string; client_id: string | null; status: string }
@@ -60,12 +61,16 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, 
   const [archief, setArchief] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const [nieuw, setNieuw] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
 
+  const beurt = useRef(0)
   const laad = useCallback(async () => {
+    const nr = ++beurt.current
     try {
       const j = await api<{ opleveringen: OpleveringVolledig[]; klanten: Klant[]; opdrachten: Opdracht[]; hint?: string }>(`/api/admin/opleveringen${archief ? '?archief=1' : ''}`)
-      setLijst(j.opleveringen); setKlanten(j.klanten); setOpdrachten(j.opdrachten); setHint(j.hint ?? null)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setLijst([]) }
+      if (nr !== beurt.current) return
+      setLijst(j.opleveringen); setKlanten(j.klanten); setOpdrachten(j.opdrachten); setHint(j.hint ?? null); setMislukt(false)
+    } catch (e) { if (nr !== beurt.current) return; toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [archief])
   useEffect(() => { void laad() }, [laad])
   useEffect(() => {
@@ -108,7 +113,7 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, 
           <Search className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input {...zoekVeld('opleveringen')} value={zoek} onChange={(e) => setZoek(e.target.value)} placeholder="Zoek klant of titel" className="h-8 w-48 pl-8 pr-2 text-xs border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/15" />
         </div>
-        <label className="text-xs text-gray-600 flex items-center gap-1.5 cursor-pointer"><input type="checkbox" className="h-4 w-4 accent-gray-900" checked={archief} onChange={(e) => setArchief(e.target.checked)} />Toon archief</label>
+        <label className="text-xs text-gray-600 flex items-center gap-1.5 cursor-pointer"><input type="checkbox" className="h-4 w-4 accent-gray-900" checked={archief} onChange={(e) => { setArchief(e.target.checked); setLijst(null); setMislukt(false) }} />Toon archief</label>
       </div>
       <div className="flex items-center gap-1.5 overflow-x-auto -mt-1" role="group" aria-label="Soort oplevering">
         <button type="button" onClick={() => setSoortFilter('alle')} className={chip(soortFilter === 'alle')}>Alle soorten</button>
@@ -138,7 +143,7 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, 
         )
       })()}
 
-      {lijst === null ? <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+      {lijst === null ? (mislukt ? <LaadFout opnieuw={laad} /> : <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>)
         : zichtbaar.length === 0 ? (
           <div className="card-base text-center py-12 text-sm text-gray-500">
             <PackageCheck className="h-8 w-8 mx-auto text-gray-300 mb-2" />

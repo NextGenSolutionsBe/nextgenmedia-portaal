@@ -109,7 +109,7 @@ export function BestandenVenster({ plek, naam, boom, onSluit, onVernieuw }: { pl
         onDragOver={(e) => { if (mag.toevoegen && e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!erboven) setErboven(true) } }}
         onDragLeave={() => setErboven(false)} onDrop={opVal}>
         {linkOpen && <LinkInvoer bezig={bezig} onSluit={() => setLinkOpen(false)} onToevoegen={async (url, n) => {
-          try { await actie({ actie: 'bestand.link', soort: plek.soort, id: plek.id, url, naam: n }); setLinkOpen(false); onVernieuw(); toast.success('Link toegevoegd.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Toevoegen mislukt') }
+          try { await actie({ actie: 'bestand.link', soort: plek.soort, id: plek.id, url, naam: n }); setLinkOpen(false); onVernieuw(); toast.success('Link toegevoegd.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Toevoegen mislukt'); return false }
         }} />}
         {!lijst.length ? (
           <button type="button" disabled={!mag.toevoegen} onClick={() => invoer.current?.click()}

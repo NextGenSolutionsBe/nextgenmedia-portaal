@@ -11,6 +11,7 @@ import { workflowControle } from '@/lib/team/nakijken-server'
 import { geldigeOntvanger, geldigeKnopLink, mailSleutel } from '@/lib/email-verzoek'
 import { magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { rateLimit } from '@/lib/rate-limit'
+import { looptNog, magNogEens, MAIL_BEZIG } from '@/lib/email-poging'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -100,12 +101,19 @@ export async function POST(req: NextRequest) {
 
     // 0. Werd deze verzendpoging al verwerkt?
     let herprobeerId: string | null = null
+    let bezig: { id: string; created_at: string; to_email: string | null; subject: string | null; body: string | null; html: string | null } | null = null
     if (sleutel) {
-      const { data: al, error: alFout } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
+      const { data: al, error: alFout } = await admin.from('email_messages').select('id, status, created_at, to_email, subject, body, html').eq('verzend_sleutel', sleutel).maybeSingle()
       if (!alFout && al) {
-        if (al.status === 'sent') return NextResponse.json({ ok: true, id: al.id, al_verstuurd: true, verstuurd_op: al.created_at })
-        if (al.status === 'bezig') return NextResponse.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
-        herprobeerId = String(al.id)   // vorige poging mislukte: dezelfde rij opnieuw gebruiken
+        if (al.status === 'sent') {
+          // Intussen een ander adres of een andere tekst in hetzelfde venster: niet doen alsof die versie vertrok. Een mail
+          // over een oplevering ('generic') heeft een sleutel per adres en gaat na een fout opnieuw naar iedereen: daar telt enkel het adres.
+          const anders = String(al.to_email ?? '').trim().toLowerCase() !== toEmail.toLowerCase() || (kind !== 'generic' && (al.subject !== subject || (al.body ?? '') !== zonderWachtwoord(body)))
+          if (anders) return NextResponse.json({ error: `Deze mail vertrok al naar ${al.to_email}, zonder je laatste aanpassing. Sluit het venster en open het opnieuw om nog een mail te sturen.` }, { status: 409 })
+          return NextResponse.json({ ok: true, id: al.id, al_verstuurd: true, verstuurd_op: al.created_at })
+        }
+        if (al.status === 'bezig') bezig = al
+        else herprobeerId = String(al.id)   // vorige poging mislukte: dezelfde rij opnieuw gebruiken
       }
     }
 
@@ -125,6 +133,8 @@ export async function POST(req: NextRequest) {
     // De ontvanger krijgt de volledige mail; een wachtwoord komt nooit leesbaar in het logboek.
     const bodyLog = zonderWachtwoord(body)
     const htmlLog = bodyLog === body ? html : buildEmailHtml({ ...htmlOpts, bodyText: bodyLog })
+    // Bleef de regel op bezig staan, dan mag exact dezelfde mail nog eens (zie magNogEens): de knop die dat vraagt, loopt anders vast.
+    if (bezig && !(magNogEens(bezig) && bezig.to_email === toEmail && bezig.subject === subject && bodyLog === body && bezig.body === body && bezig.html === html)) return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
     const nu = () => new Date().toISOString()
     const rij = {
       to_email: toEmail, to_client_id: clientId, subject, body: bodyLog, html: htmlLog, from_email: van,
@@ -134,20 +144,22 @@ export async function POST(req: NextRequest) {
     }
 
     // 1. Eerst loggen.
-    let logId: string | null = herprobeerId
+    let logId: string | null = bezig?.id ?? herprobeerId
     if (herprobeerId) {
       // Enkel wie de mislukte poging als eerste vastneemt, verstuurt ze opnieuw.
       const { data: mijn, error: claimFout } = await admin.from('email_messages').update({ status: 'bezig', error: null }).eq('id', herprobeerId).eq('status', 'error').select('id')
-      if (!claimFout && !mijn?.length) return NextResponse.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
+      if (!claimFout && !mijn?.length) return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
       await veerkrachtig(admin, 'email_messages', 'update', { ...rij, verzend_sleutel: undefined, status: 'bezig', error: null }, herprobeerId)
-    } else {
+    } else if (!bezig) {
       const r = await veerkrachtig(admin, 'email_messages', 'insert', { ...rij, status: 'bezig' })
-      if (r.fout && /duplicate key|unique/i.test(r.fout)) return NextResponse.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
+      if (r.fout && /duplicate key|unique/i.test(r.fout)) return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
       logId = r.id
     }
 
     // 2. Versturen.
     const result = await sendEmailMetAfzenderTerugval({ to: toEmail, subject, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk), idempotencyKey: mailSleutel(sleutel, [toEmail, subject, text, html, merk]) })
+
+    if (bezig && looptNog(result)) return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
 
     // 3. Resultaat vastleggen. Lukte het vooraf loggen niet, dan alsnog achteraf (zoals voorheen).
     const resultaat = { status: result.ok ? 'sent' : 'error', error: result.ok ? null : result.error ?? 'Onbekende fout', provider_id: result.id || null, updated_at: nu() }

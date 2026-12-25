@@ -150,7 +150,7 @@ function AanvraagVenster({ onSluit, onVerstuurd }: { onSluit: () => void; onVers
             </div>
             <div><label className={LBL} htmlFor="f-opm">Nog iets dat we moeten weten? <span className="font-normal text-gray-500">(optioneel)</span></label><textarea id="f-opm" rows={2} className={INP} value={opmerking} maxLength={3000} onChange={(e) => setOpmerking(e.target.value)} /></div>
             {fout && <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">{fout}</p>}
-            <button type="button" onClick={verstuur} disabled={bezig} className="btn-primary w-full justify-center !py-3">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}Aanvraag versturen</button>
+            <button type="button" onClick={verstuur} disabled={bezig} className="btn-primary w-full justify-center !py-3">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}<span>Aanvraag versturen</span></button>
           </div>
         )}
       </div>

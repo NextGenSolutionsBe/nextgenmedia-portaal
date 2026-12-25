@@ -14,6 +14,7 @@ import {
 } from '@/lib/algemene-contracten/model'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
 import { KlantKiezer, type KlantOptie, type KlantUitDocument } from '@/components/admin/klant-kiezer'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 const dag = (iso: string) => new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
 const vandaag = () => new Date().toISOString().slice(0, 10)
@@ -51,7 +52,7 @@ export function useKlantenLijst(): [KlantOptie[] | null, (k: KlantOptie) => void
   const [lijst, setLijst] = useState<KlantOptie[] | null>(null)
   useEffect(() => {
     let weg = false
-    fetch('/api/admin/clients-list', { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (!weg) setLijst((j.clients ?? []) as KlantOptie[]) }).catch(() => { if (!weg) setLijst([]) })
+    void haalKlanten().then((k) => { if (!weg) setLijst(k) })
     return () => { weg = true }
   }, [])
   return [lijst, (k) => setLijst((l) => [...(l ?? []), k])]

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor, baseUrl } from '@/lib/email'
+import { logPoging, MAIL_BEZIG } from '@/lib/email-poging'
+import { mailSleutel } from '@/lib/email-verzoek'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
@@ -36,9 +38,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (aan.toLowerCase() !== acc.email.toLowerCase()) return NextResponse.json({ error: `De welkomstmail gaat enkel naar het e-mailadres van het account: ${acc.email}.` }, { status: 400 })
     if (!onderwerp) return NextResponse.json({ error: 'Het onderwerp is verplicht.' }, { status: 400 })
     const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
+    let mislukt: string | null = null
     if (sleutel) {
-      const { data: al } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
-      if (al && (al as { status: string }).status === 'sent') return NextResponse.json({ ok: true, id: (al as { id: string }).id, al_verstuurd: true, verstuurd_op: (al as { created_at: string }).created_at })
+      const { data } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
+      const al = data as { id: string; status: string; created_at: string } | null
+      if (al?.status === 'sent') return NextResponse.json({ ok: true, id: al.id, al_verstuurd: true, verstuurd_op: al.created_at })
+      if (al?.status === 'bezig') return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
+      if (al?.status === 'error') mislukt = al.id
     }
 
     const merk = mailMerkVan(b.merk)
@@ -54,16 +60,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: verborgen, merk, handtekening })
     const t = () => new Date().toISOString()
 
-    let logId: string | null = null
-    try {
-      const { data: rij } = await admin.from('email_messages').insert({
-        to_email: aan, to_client_id: id, subject: onderwerp, body: tekst, html: htmlLog, from_email: van, kind: 'klantaccount', audience: 'client',
-        verzend_sleutel: sleutel, status: 'bezig', sent_by: user.id, sent_by_email: user.email ?? null, updated_at: t(),
-      }).select('id').single()
-      logId = (rij as { id: string } | null)?.id ?? null
-    } catch { /* logboek mag het versturen niet tegenhouden */ }
+    const log = await logPoging(admin, mislukt, {
+      to_email: aan, to_client_id: id, subject: onderwerp, body: tekst, html: htmlLog, from_email: van, kind: 'klantaccount', audience: 'client',
+      verzend_sleutel: sleutel, sent_by: user.id, sent_by_email: user.email ?? null, updated_at: t(),
+    })
+    if (log.fout) return NextResponse.json({ error: log.fout }, { status: log.status })
+    const logId = log.id
 
-    const res = await sendEmailMetAfzenderTerugval({ to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk), idempotencyKey: sleutel ? `klantaccount-${id}-${sleutel}` : null })
+    // De persoonlijke link is elke keer anders: de sleutel gaat over wat er getypt is, niet over de link.
+    const res = await sendEmailMetAfzenderTerugval({ to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk), idempotencyKey: mailSleutel(sleutel, [aan, onderwerp, tekst, knop, merk]) })
     if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
     if (!res.ok) return NextResponse.json({ error: res.error || 'Verzenden mislukt' }, { status: 400 })
     const m = requestMeta(req)

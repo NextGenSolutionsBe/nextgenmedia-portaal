@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { CheckCircle2, Circle, Loader2, Palette, X } from 'lucide-react'
-import { WACHT_LABEL, type WachtOp } from '@/lib/branding/model'
+import { toast } from 'sonner'
+import { voorschotTeOntvangen, WACHT_LABEL, type WachtOp } from '@/lib/branding/model'
 import { eur } from '@/lib/werking/presets'
 import { STATUS_INFO, type OpleveringStatus } from '@/lib/opleveringen'
 import type { BrandingTraject as Traject, TrajectKort } from '@/lib/branding/server'
@@ -12,22 +13,53 @@ import type { BrandingTraject as Traject, TrajectKort } from '@/lib/branding/ser
  * Branding als traject (werking versie 3, fase 6a): de starttoestand als
  * checklist, de verwachte opleverdatum (feedback later dan de termijn schuift
  * de planning op), de facturen van het betaalschema en de opleveringen die
- * erbij horen. Enkel tonen: niets wordt vanzelf verstuurd of ingepland.
+ * erbij horen. Enkel tonen: niets wordt vanzelf verstuurd of ingepland. Het enige
+ * wat je hier invult, is de dag waarop het voorschot binnenkwam (zelfde actie als
+ * een betaling op de factuur, dus enkel voor wie facturen mag aanpassen): zonder
+ * die datum heeft het traject geen startdag.
  */
 
+const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 const datum = (d: string | null | undefined) => (d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' }) : '')
 
 export function BrandingTraject({ offerteId, api = 'opleveringen' }: { offerteId: string; api?: 'opleveringen' | 'offertes' }) {
   const [t, setT] = useState<Traject | null | undefined>(undefined)
+  const [fout, setFout] = useState(false)
+  const [ronde, setRonde] = useState(0)
+  const [bezig, setBezig] = useState(false)
+  const [mag, setMag] = useState(false)
+  const [dag, setDag] = useState(vandaag)
+  const [aanpassen, setAanpassen] = useState(false)
   useEffect(() => {
     let weg = false
-    fetch(`/api/admin/${api}/branding?offerte=${offerteId}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (!weg) setT(j.traject ?? null) }).catch(() => { if (!weg) setT(null) })
+    fetch(`/api/admin/${api}/branding?offerte=${offerteId}`, { cache: 'no-store' }).then(async (r) => {
+      const j = await r.json()
+      // 404: deze offerte heeft er echt geen. Lukt het laden niet, dan blijft staan wat er al stond.
+      if (!r.ok && r.status !== 404) throw new Error(j.error)
+      if (!weg) { setT(j.traject ?? null); setMag(!!j.mag_betaling); setFout(false) }
+    }).catch(() => { if (!weg) setFout(true) })
     return () => { weg = true }
-  }, [offerteId, api])
-  if (t === undefined) return <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  }, [offerteId, api, ronde])
+  const zetVoorschot = async (factuurId: string, betaalstatus: 'betaald' | 'niet_betaald') => {
+    setBezig(true)
+    try {
+      const r = await fetch(`/api/admin/invoices/${factuurId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'betaling', betaalstatus, betaald_op: dag }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error ?? 'Dat lukte niet. Probeer het zo opnieuw.')
+      setRonde((n) => n + 1); setAanpassen(false)
+      if (aanpassen) toast.success('Bewaard.')
+      else if (betaalstatus === 'betaald') toast.success('Voorschot ontvangen.', { action: { label: 'Ongedaan maken', onClick: () => void zetVoorschot(factuurId, 'niet_betaald') } })
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Dat lukte niet. Probeer het zo opnieuw.') } finally { setBezig(false) }
+  }
+  const nietGeladen = fout && <p className="text-sm text-red-700">{t ? 'Het traject kon niet opnieuw geladen worden: hieronder staat nog hoe het was.' : 'Het traject kon niet geladen worden.'} <button type="button" onClick={() => { setFout(false); setRonde((n) => n + 1) }} className="underline">Opnieuw proberen</button></p>
+  if (t === undefined) return nietGeladen || <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   if (t === null) return <p className="text-sm text-gray-500">Geen aanvaard brandingpakket gevonden bij deze offerte.</p>
+  const voorschot = voorschotTeOntvangen(t.facturen)
+  const start = t.facturen.find((f) => f.moment === 'start')
+  const ontvangen = start?.betaald && start.status === 'verstuurd' ? start : null
   return (
     <div className="space-y-4 text-sm">
+      {nietGeladen}
       <div>
         <p className="font-semibold">Branding {t.pakket.naam} · {eur(t.bedrag)}</p>
         <p className="text-xs text-gray-500">{t.offerte.klant ?? ''}{t.offerte.nummer ? ` · ${t.offerte.nummer}` : ''} · {t.pakket.doorlooptijd} · {t.pakket.revisies} revisierondes logo · {t.schema}{t.bevestigd ? '' : ' (voorstel)'}</p>
@@ -41,7 +73,16 @@ export function BrandingTraject({ offerteId, api = 'opleveringen' }: { offerteId
               {s.klaar ? <CheckCircle2 className="h-4 w-4 text-green-700 mt-0.5 shrink-0" /> : <Circle className="h-4 w-4 text-gray-300 mt-0.5 shrink-0" />}
               <span>
                 {s.label}{s.op ? <span className="text-gray-500"> · {datum(s.op)}</span> : null}
-                {s.uitleg && <span className="block text-xs text-gray-500">{s.uitleg}{s.key === 'vragenlijst' && t.intake.sjabloon && <> <Link href={t.intake.formulieren} className="underline">Naar Formulieren</Link></>}</span>}
+                {s.key === 'voorschot' && mag && ontvangen && <> <button type="button" aria-expanded={aanpassen} onClick={() => { setDag(ontvangen.betaald_op ?? vandaag()); setAanpassen(!aanpassen) }} className="text-xs text-gray-500 underline">Aanpassen</button></>}
+                {s.uitleg && <span className="block text-xs text-gray-500">{s.key === 'voorschot' && start && !mag ? 'Het voorschot is nog niet ontvangen.' : s.uitleg}{s.key === 'vragenlijst' && t.intake.sjabloon && <> <Link href={t.intake.formulieren} className="underline">Naar Formulieren</Link></>}</span>}
+                {s.key === 'voorschot' && mag && (voorschot || (ontvangen && aanpassen)) && (
+                  <span className="mt-1 flex flex-wrap items-center gap-2">
+                    <input type="date" value={dag} max={vandaag()} onChange={(e) => setDag(e.target.value)} aria-label="Voorschot ontvangen op" className="input-base text-xs !w-auto !py-1 !px-2" />
+                    {voorschot && <button type="button" disabled={bezig || !dag || dag > vandaag()} onClick={() => void zetVoorschot(voorschot.factuur_id, 'betaald')} className="btn-secondary !py-1 !text-xs">{bezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Voorschot ontvangen</button>}
+                    {ontvangen && <button type="button" disabled={bezig || !dag || dag > vandaag()} onClick={() => void zetVoorschot(ontvangen.factuur_id, 'betaald')} className="btn-secondary !py-1 !text-xs">{bezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Bewaren</button>}
+                    {ontvangen && <button type="button" disabled={bezig} onClick={() => void zetVoorschot(ontvangen.factuur_id, 'niet_betaald')} className="text-xs text-gray-500 underline">Nog niet ontvangen</button>}
+                  </span>
+                )}
               </span>
             </li>
           ))}
@@ -103,11 +144,21 @@ export function BrandingKoppelen({ clientId, offerteId, fase, onChange, disabled
   onChange: (v: { offerteId: string | null; fase: 'concept' | 'oplevering' | null; traject: TrajectKort | null }) => void; disabled?: boolean
 }) {
   const [trajecten, setTrajecten] = useState<TrajectKort[] | null>(null)
+  const [fout, setFout] = useState(false)
+  const [ronde, setRonde] = useState(0)
   useEffect(() => {
-    setTrajecten(null)
+    setTrajecten(null); setFout(false)
     if (!clientId) return
-    fetch(`/api/admin/opleveringen/branding?client=${clientId}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => setTrajecten(j.trajecten ?? [])).catch(() => setTrajecten([]))
-  }, [clientId])
+    let weg = false
+    fetch(`/api/admin/opleveringen/branding?client=${clientId}`, { cache: 'no-store' }).then(async (r) => {
+      const j = await r.json()
+      if (weg) return
+      if (r.status >= 500) setFout(true)
+      else setTrajecten(j.trajecten ?? [])
+    }).catch(() => { if (!weg) setFout(true) })
+    return () => { weg = true }
+  }, [clientId, ronde])
+  if (fout) return <p className="text-sm text-red-700">De brandingtrajecten van deze klant konden niet geladen worden. <button type="button" onClick={() => setRonde((n) => n + 1)} className="underline">Opnieuw proberen</button></p>
   if (!trajecten?.length) return null
   const gekozen = trajecten.find((t) => t.offerteId === offerteId) ?? null
   return (

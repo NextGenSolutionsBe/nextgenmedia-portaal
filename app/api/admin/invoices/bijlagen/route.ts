@@ -6,13 +6,14 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { veiligeBestandsnaam } from '@/lib/personeel/invoer'
 import { peppolMime } from '@/lib/facturen/peppol'
+import { padOnder } from '@/lib/veilig-pad'
 
 export const dynamic = 'force-dynamic'
 
 /**
  * Bijlagen bij een facturatie-item (bestelbon, bewijs van een extra kost …).
  * Privé opslag; openen gaat via een kortlevende ondertekende link.
- *  GET ?invoice_id=  → lijst · GET ?id= → openen (redirect) · POST (formData: file, invoice_id) · DELETE ?id=
+ *  GET ?invoice_id=  → lijst · GET ?id= → openen (redirect) · POST (in twee stappen, zie daar) · DELETE ?id=
  */
 
 const BUCKET = 'documenten'
@@ -43,27 +44,53 @@ export async function GET(req: NextRequest) {
   }
 }
 
+/** Enkel wat stap 1 zelf uitdeelt: verkoopfacturen/bijlagen/<item>/<uuid>-<naam>. Die map van de (gedeelde) bucket is enkel van deze app. */
+const mapVan = (inv: string) => `verkoopfacturen/bijlagen/${inv}/`
+const eigenPad = (pad: unknown, inv: string): pad is string => padOnder(pad, mapVan(inv)) && /^[0-9a-f-]{36}-[A-Za-z0-9._-]{1,160}$/i.test(pad.slice(mapVan(inv).length))
+const TE_GROOT = 'Maximaal 15 MB per bijlage.'
+const RIJ = 'id, naam, grootte, mime, created_by, created_at'
+
+/**
+ * Een bijlage toevoegen, in twee stappen: het bestand gaat rechtstreeks naar de opslag, want Vercel weigert alles boven 4,5 MB.
+ *  1. { link: true, invoice_id, naam, grootte } → uploadlink (en het type, want de browser kent dat van een csv of ods niet altijd)
+ *  2. { invoice_id, pad, naam, mime } → bewaren. Nog eens met hetzelfde pad geeft dezelfde bijlage, nooit een tweede.
+ */
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const fd = await req.formData()
-    const file = fd.get('file')
-    const inv = String(fd.get('invoice_id') ?? '')
+    const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
+    const inv = String(b.invoice_id ?? '')
     if (!UUID.test(inv)) return NextResponse.json({ error: 'Ongeldig item' }, { status: 400 })
-    if (!(file instanceof File) || file.size === 0) return NextResponse.json({ error: 'Kies een bestand.' }, { status: 400 })
-    if (file.size > MAX_BYTES) return NextResponse.json({ error: 'Maximaal 15 MB per bijlage.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const { data: factuur } = await admin.from('invoices').select('id').eq('id', inv).maybeSingle()
     if (!factuur || !(await magRijZien(actor.id, 'invoices', inv))) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
-    const naam = veiligeBestandsnaam(file.name || 'bijlage')
-    // Onder verkoopfacturen/: die map van de (gedeelde) bucket is enkel van deze app.
-    const pad = `verkoopfacturen/bijlagen/${inv}/${randomUUID()}-${naam}`
+    const naam = String(b.naam ?? '').trim().slice(0, 200) || 'bijlage'
+
+    if (b.link === true) {
+      const grootte = Number(b.grootte)
+      if (!Number.isFinite(grootte) || grootte <= 0) return NextResponse.json({ error: 'Kies een bestand.' }, { status: 400 })
+      if (grootte > MAX_BYTES) return NextResponse.json({ error: TE_GROOT }, { status: 413 })
+      const nieuw = `${mapVan(inv)}${randomUUID()}-${veiligeBestandsnaam(naam)}`
+      const { data: l, error } = await admin.storage.from(BUCKET).createSignedUploadUrl(nieuw)
+      if (error || !l?.token) throw new Error(error?.message ?? 'Uploadlink maken mislukt')
+      return NextResponse.json({ pad: nieuw, token: l.token, bucket: BUCKET, mime: peppolMime(naam) })
+    }
+
+    const pad = b.pad
+    if (!eigenPad(pad, inv)) return NextResponse.json({ error: 'Ongeldig bestand' }, { status: 400 })
+    const { data: al, error: alFout } = await admin.from('invoice_bijlagen').select(RIJ).eq('pad', pad).limit(1)
+    if (alFout) throw new Error(alFout.message)
+    if (al?.length) return NextResponse.json({ bijlage: al[0] })
+    const { data: blob, error: dl } = await admin.storage.from(BUCKET).download(pad)
+    if (dl || !blob) return NextResponse.json({ error: 'Het bestand is niet opgeladen. Probeer opnieuw.' }, { status: 400 })
+    if (blob.size === 0 || blob.size > MAX_BYTES) {
+      await admin.storage.from(BUCKET).remove([pad])
+      return NextResponse.json({ error: blob.size ? TE_GROOT : 'Dit bestand is leeg.' }, { status: 400 })
+    }
     // De browser geeft voor een csv of ods soms niets of een ander type mee: het type volgt de extensie.
-    const mime = peppolMime(file.name) ?? (file.type || null)
-    const { error: up } = await admin.storage.from(BUCKET).upload(pad, Buffer.from(await file.arrayBuffer()), { contentType: mime ?? 'application/octet-stream', upsert: false })
-    if (up) throw new Error(up.message)
-    const { data, error } = await admin.from('invoice_bijlagen').insert({ invoice_id: inv, naam: file.name.slice(0, 200) || naam, pad, grootte: file.size, mime, created_by: actor.email ?? null }).select('id, naam, grootte, mime, created_by, created_at').single()
+    const mime = peppolMime(naam) ?? (typeof b.mime === 'string' && b.mime ? b.mime.slice(0, 120) : null)
+    const { data, error } = await admin.from('invoice_bijlagen').insert({ invoice_id: inv, naam, pad, grootte: blob.size, mime, created_by: actor.email ?? null }).select(RIJ).single()
     if (error) { await admin.storage.from(BUCKET).remove([pad]); throw new Error(error.message) }
     try { await admin.from('invoice_wijzigingen').insert({ invoice_id: inv, actie: 'aangepast', veld: 'bijlage', oud: null, nieuw: data.naam, actor_email: actor.email ?? null }) } catch { /* */ }
     return NextResponse.json({ bijlage: data })

@@ -21,6 +21,8 @@ import { WerkBijlagen, WerkTaken, type Bijlage, type Taak } from './werk-blok'
 import { TijdBlok, RendabiliteitOverzicht } from './tijd-blok'
 import { duurTekst, isFacturatieSoort, type FacturatieSoort } from '@/lib/uitvoering/tijd'
 import { UrenExcel } from '@/components/admin/uren-excel'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 /**
  * Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf. Bovenaan "Alles"
@@ -196,7 +198,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
       {rendabel && <Venster breed titel="Uren en winst per project" sub="Wat elk project kost, opbrengt en of het rendabel is. Enkel voor de zaakvoerders." onSluit={() => setRendabel(false)}>
         <RendabiliteitOverzicht bedrijf={pad === 'solutions' ? 'solutions' : 'media'} onOpen={(id) => { setRendabel(false); setOpen(id) }} />
       </Venster>}
-      {open && <KaartVenster id={open} fasesPer={fasesPer} team={data.team} onSluit={() => setOpen(null)} onGewijzigd={laad} />}
+      {open && <KaartVenster key={open} id={open} fasesPer={fasesPer} team={data.team} onSluit={() => setOpen(null)} onGewijzigd={laad} />}
       {nieuw && <NieuwProjectVenster bedrijf={bedrijf} team={data.team} ik={data.ik ?? null} standaardSoort={soortTab?.key ?? null} zaakvoerder={!!data.zaakvoerder}
         soorten={bedrijf === 'nextgensolutions' ? [{ key: KIEZEN, label: WACHTRIJ_LABEL }, ...data.soorten] : data.soorten}
         onSluit={() => setNieuw(false)} onKlaar={(id) => { setNieuw(false); void laad(); setOpen(id) }} />}
@@ -323,13 +325,24 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
   // onSluit verandert bij elke weergave van het bord; via een ref haalt het venster enkel opnieuw op als de kaart verandert.
   const sluit = useRef(onSluit)
   sluit.current = onSluit
+  /** Titel en omschrijving zoals de server ze laatst had. Na elke bewaring laadt de kaart opnieuw: wat je intussen typte, blijft staan. */
+  const vorige = useRef<{ titel: string; omschrijving: string } | null>(null)
   const laad = useCallback(async () => {
     try {
       const r = await fetch(`/api/admin/projecten?kaart=${id}`, { cache: 'no-store' })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Laden mislukt')
-      setD(j); setOmschrijving(j.kaart.omschrijving ?? ''); setTitel(j.kaart.titel ?? '')
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); sluit.current() }
+      const oud = vorige.current, nu = { titel: String(j.kaart.titel ?? ''), omschrijving: String(j.kaart.omschrijving ?? '') }
+      vorige.current = nu
+      // De server maakt van dubbele spaties in een titel één spatie; in de omschrijving telt elke nieuwe regel.
+      const net = (k: 'titel' | 'omschrijving', x: string) => (k === 'titel' ? x.replace(/\s+/g, ' ') : x).trim()
+      const neem = (k: 'titel' | 'omschrijving') => (x: string) => (!oud || net(k, x) === net(k, oud[k]) || net(k, x) === net(k, nu[k]) ? nu[k] : x)
+      setD(j); setOmschrijving(neem('omschrijving')); setTitel(neem('titel'))
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Laden mislukt')
+      // Stond de kaart er al, dan blijft ze open: een notitie die je typte is anders weg.
+      if (!vorige.current) sluit.current()
+    }
   }, [id])
   useEffect(() => { void laad() }, [laad])
 
@@ -418,7 +431,7 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
         <div>
           <span className="block text-xs font-medium text-gray-600 mb-1">Deadline</span>
           <div className="flex items-center gap-2">
-            <input type="date" className="input-base text-sm" value={k.deadline ?? ''} disabled={bezig} onChange={(e) => wijzig({ deadline: e.target.value || null })} />
+            <DatumInvoer className="input-base text-sm" waarde={k.deadline ?? ''} leegMag onKies={(v) => wijzig({ deadline: v || null })} />
             {k.deadline && <button type="button" onClick={() => wijzig({ deadline: null })} className="h-9 w-9 shrink-0 rounded-lg flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900" aria-label="Deadline weghalen"><X className="h-4 w-4" /></button>}
           </div>
           {k.deadline && <p className="mt-1"><DeadlineChip deadline={k.deadline} /></p>}
@@ -586,7 +599,7 @@ function NieuwProjectVenster({ bedrijf, soorten, team, ik, standaardSoort, zaakv
   const [deadline, setDeadline] = useState('')
   const [omschrijving, setOmschrijving] = useState('')
   const [bezig, setBezig] = useState(false)
-  useEffect(() => { fetch('/api/admin/clients-list').then((r) => r.json()).then((j) => setKlanten(j.clients ?? [])).catch(() => setKlanten([])) }, [])
+  useEffect(() => { void haalKlanten().then(setKlanten) }, [])
   // ik = de voornaam, het team = volledige namen: niet twee keer dezelfde persoon in de keuze (3 dec 2026).
   const kandidaten = [...new Set([...team, ...(ik && !team.some((t) => t === ik || t.split(' ')[0] === ik) ? [ik] : [])])]
 

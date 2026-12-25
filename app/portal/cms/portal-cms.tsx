@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Loader2, Plus, Save, X, Trash2, Rocket, Pencil, Database, RefreshCw, Upload, ImageIcon, Settings2, Check } from 'lucide-react'
 import { toast } from 'sonner'
+import { MAX_UPLOAD_MB, fileTooBig, readJson } from '@/lib/upload'
 
 type Field = { id: string; name: string; type: string; editable?: boolean; options?: { id: string; name: string }[] }
 type Collection = { id: string; framer_collection_id: string; name: string; slug: string | null; fields: Field[]; item_count: number }
@@ -20,6 +21,7 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
   const [items, setItems] = useState<Item[]>([])
   const [active, setActive] = useState<string>('')
   const [loading, setLoading] = useState(true)
+  const [fout, setFout] = useState<string | null>(null)
   const [publishing, setPublishing] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [editItem, setEditItem] = useState<Item | 'new' | null>(null)
@@ -29,13 +31,14 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await fetch('/api/portal/cms')
-      const j = await res.json()
-      if (!res.ok) throw new Error(j.error)
+      const res = await fetch('/api/portal/cms').catch(() => null)
+      const j = await res?.json().catch(() => null)
+      if (!res?.ok || !j) throw new Error(j?.error || 'De inhoud van je website kon niet geladen worden.')
       setCollections(j.collections ?? [])
       setItems(j.items ?? [])
       setActive((prev) => prev || (j.collections?.[0]?.id ?? ''))
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Fout') } finally { setLoading(false) }
+      setFout(null)
+    } catch (e) { const melding = e instanceof Error ? e.message : 'Fout'; setFout(melding); toast.error(melding) } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
 
@@ -81,6 +84,8 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
   }
 
   if (loading) return <div className="flex items-center justify-center py-16 text-gray-400"><Loader2 className="h-5 w-5 animate-spin mr-2" />Laden…</div>
+  // Niet kunnen laden is iets anders dan nog geen collecties hebben.
+  if (collections.length === 0 && fout) return <div className="card-base text-sm text-red-700">{fout} <button type="button" onClick={load} className="underline">Opnieuw proberen</button></div>
   if (collections.length === 0) return <div className="card-base text-sm text-gray-500">Er zijn nog geen bewerkbare collecties. Neem contact op met NextGenMedia.</div>
 
   const previewFields = (activeCol?.fields ?? []).slice(0, 3)
@@ -108,7 +113,7 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
             className="btn-primary text-sm disabled:opacity-40 disabled:cursor-not-allowed"
             title={pendingCount === 0 ? 'Geen wijzigingen om te publiceren' : 'Wijzigingen live zetten'}>
             {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Rocket className="h-4 w-4" />}
-            Opslaan &amp; publiceren{pendingCount > 0 ? ` (${pendingCount})` : ''}
+            <span>Opslaan &amp; publiceren{pendingCount > 0 ? ` (${pendingCount})` : ''}</span>
           </button>
         </div>
       </div>
@@ -125,7 +130,7 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
       <div className="card-base p-0 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-gray-100">
           <span className="text-sm font-medium">
-            {colItems.length} item(s)
+            <span>{colItems.length} item(s)</span>
             {pendingDeletes > 0 && <span className="ml-2 text-xs font-normal text-red-500">· {pendingDeletes} verwijderd (wacht op publiceren)</span>}
           </span>
           <button onClick={() => setEditItem('new')} className="btn-secondary text-sm"><Plus className="h-4 w-4" />Nieuw item</button>
@@ -309,7 +314,7 @@ function FieldManager({ collection, magVerwijderen, onClose, onChanged }: {
               )}
               <div className="flex gap-2">
                 <button onClick={addField} disabled={busy} className="btn-primary text-sm flex-1">
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}Veld toevoegen
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}<span>Veld toevoegen</span>
                 </button>
                 <button onClick={() => setAdding(false)} className="btn-secondary text-sm">Annuleer</button>
               </div>
@@ -336,6 +341,8 @@ function ItemEditor({ collection, item, onClose, onSaved }: {
   const [slug, setSlug] = useState(item?.slug ?? '')
   const [values, setValues] = useState<Record<string, string | null>>(item?.field_data ?? {})
   const [saving, setSaving] = useState(false)
+  // Hoeveel bestanden er nog opladen: pas daarna kan je opslaan, anders bewaar je het item zonder.
+  const [uploads, setUploads] = useState(0)
 
   const set = (id: string, v: string) => setValues((p) => ({ ...p, [id]: v }))
   const inp = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-900/15'
@@ -369,7 +376,7 @@ function ItemEditor({ collection, item, onClose, onSaved }: {
           {editable.map((f) => (
             <div key={f.id}>
               <label className="block text-xs font-medium text-gray-600 mb-1">{f.name} <span className="text-gray-400">· {f.type}</span></label>
-              <FieldInput field={f} value={values[f.id] ?? ''} onChange={(v) => set(f.id, v)} inpClass={inp} />
+              <FieldInput field={f} value={values[f.id] ?? ''} onChange={(v) => set(f.id, v)} inpClass={inp} onUpload={(n) => setUploads((x) => x + n)} />
               {/* Framer kent geen leeg getal of lege keuze: de website houdt dan de vorige waarde. */}
               {item?.framer_item_id && (f.type === 'number' || f.type === 'enum') && item.field_data[f.id] && !values[f.id] && (
                 <p className="text-[11px] text-amber-700 mt-1">Dit veld kan niet leeg zijn op je website: daar blijft de vorige waarde staan.</p>
@@ -379,8 +386,8 @@ function ItemEditor({ collection, item, onClose, onSaved }: {
           {editable.length === 0 && <p className="text-sm text-gray-400">Deze collectie heeft geen bewerkbare velden.</p>}
         </div>
         <div className="p-4 border-t border-gray-100 flex gap-2">
-          <button onClick={save} disabled={saving} className="btn-primary flex-1">
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Opslaan
+          <button onClick={save} disabled={saving || uploads > 0} className="btn-primary flex-1">
+            {saving || uploads > 0 ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}<span>Opslaan</span>
           </button>
           <button onClick={onClose} className="btn-secondary">Annuleer</button>
         </div>
@@ -389,7 +396,10 @@ function ItemEditor({ collection, item, onClose, onSaved }: {
   )
 }
 
-function FieldInput({ field, value, onChange, inpClass }: { field: Field; value: string; onChange: (v: string) => void; inpClass: string }) {
+/** `onUpload`: +1 als een bestand begint op te laden, -1 als het klaar is. */
+type FieldInputProps = { field: Field; value: string; onChange: (v: string) => void; inpClass: string; onUpload: (n: 1 | -1) => void }
+
+function FieldInput({ field, value, onChange, inpClass, onUpload }: FieldInputProps) {
   switch (field.type) {
     case 'formattedText':
       return <textarea rows={5} className={inpClass} value={value} onChange={(e) => onChange(e.target.value)} placeholder="Tekst (HTML mag)" />
@@ -417,7 +427,7 @@ function FieldInput({ field, value, onChange, inpClass }: { field: Field; value:
       return <input type="color" className="h-9 w-16 rounded border border-gray-200" value={value || '#000000'} onChange={(e) => onChange(e.target.value)} />
     case 'image':
     case 'file':
-      return <MediaField field={field} value={value} onChange={onChange} inpClass={inpClass} />
+      return <MediaField field={field} value={value} onChange={onChange} inpClass={inpClass} onUpload={onUpload} />
     case 'link':
       return <input type="url" className={inpClass} value={value} onChange={(e) => onChange(e.target.value)} placeholder="https://…" />
     default:
@@ -425,20 +435,20 @@ function FieldInput({ field, value, onChange, inpClass }: { field: Field; value:
   }
 }
 
-function MediaField({ field, value, onChange, inpClass }: { field: Field; value: string; onChange: (v: string) => void; inpClass: string }) {
+function MediaField({ field, value, onChange, inpClass, onUpload }: FieldInputProps) {
   const [uploading, setUploading] = useState(false)
   const isImage = field.type === 'image'
 
   const upload = async (file: File) => {
-    setUploading(true)
+    if (fileTooBig(file)) { toast.error(`Dit bestand is te groot (max ${MAX_UPLOAD_MB} MB). Verklein het even of plak een URL.`); return }
+    setUploading(true); onUpload(1)
     try {
       const fd = new FormData()
       fd.append('file', file)
-      const res = await fetch('/api/portal/cms/upload', { method: 'POST', body: fd })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
-      onChange(j.url)
+      const j = await readJson(await fetch('/api/portal/cms/upload', { method: 'POST', body: fd }))
+      onChange(String(j.url))
       toast.success('Bestand geüpload.')
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Upload mislukt') } finally { setUploading(false) }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Upload mislukt') } finally { setUploading(false); onUpload(-1) }
   }
 
   return (
@@ -450,7 +460,7 @@ function MediaField({ field, value, onChange, inpClass }: { field: Field; value:
       <div className="flex items-center gap-2 flex-wrap">
         <label className="btn-secondary text-sm cursor-pointer">
           {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-          {value ? 'Vervangen' : (isImage ? 'Afbeelding uploaden' : 'Bestand uploaden')}
+          <span>{value ? 'Vervangen' : (isImage ? 'Afbeelding uploaden' : 'Bestand uploaden')}</span>
           <input type="file" accept={isImage ? 'image/*' : undefined} className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f) }} />
         </label>

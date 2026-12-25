@@ -10,6 +10,7 @@ import { Gezicht, grootteTekst, laadBestandOp, maakApi, procent, type Link, type
 import { LinkInvoer, LinkLijst } from '@/components/werkopdrachten/links'
 import type { InspraakVoorstel } from '@/lib/werkopdrachten/inspreken'
 import type { Voortgang } from '@/lib/grote-upload'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 const API = maakApi('/api/admin/werkopdrachten')
 
@@ -55,7 +56,7 @@ export function NieuwVenster({ onDicht, begin }: { onDicht: () => void; begin?: 
   const [uitkomst, setUitkomst] = useState<{ vorig: Formulier; v: InspraakVoorstel } | null>(null)
 
   useEffect(() => {
-    fetch('/api/admin/clients-list').then((r) => r.json()).then((j) => setKlanten(j.clients ?? [])).catch(() => setKlanten([]))
+    void haalKlanten().then(setKlanten)
     API.get<{ medewerkers: Mens[] }>('?medewerkers=1').then((j) => setMedewerkers(j.medewerkers)).catch(() => setMedewerkers([]))
   }, [])
   useEffect(() => {

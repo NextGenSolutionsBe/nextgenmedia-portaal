@@ -195,8 +195,13 @@ export function OnboardingVenster({ m, onSluit, onVeranderd }: { m: Medewerker; 
   useEffect(() => { fetch(`${API}/${m.id}/onboarding`, { cache: 'no-store' }).then((r) => json<{ stappen: OnboardingStap[] }>(r)).then((j) => setStappen(j.stappen)).catch(() => setStappen([])) }, [m.id])
   const doe = async (body: Record<string, unknown>, sleutel: string) => {
     setBezig(sleutel)
-    try { const j = await json<{ stappen: OnboardingStap[] }>(await fetch(`${API}/${m.id}/onboarding`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })); setStappen(j.stappen); onVeranderd() }
-    catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
+    try { const j = await json<{ stappen: OnboardingStap[] }>(await fetch(`${API}/${m.id}/onboarding`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })); setStappen(j.stappen); onVeranderd(); return true }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
+  }
+  /** Het veld is meteen vrij voor de volgende stap. Weigert de server, dan staat er weer wat er getypt was. */
+  const erbij = async () => {
+    setNieuw('')
+    if (!(await doe({ actie: 'erbij', titel: nieuw }, 'erbij'))) setNieuw((x) => x || nieuw)
   }
   const v = voortgang(stappen ?? [])
   return (
@@ -223,7 +228,7 @@ export function OnboardingVenster({ m, onSluit, onVeranderd }: { m: Medewerker; 
               </li>
             ))}
           </ul>
-          <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (nieuw.trim()) { void doe({ actie: 'erbij', titel: nieuw }, 'erbij'); setNieuw('') } }}>
+          <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (nieuw.trim()) void erbij() }}>
             <input className={INP} value={nieuw} onChange={(e) => setNieuw(e.target.value)} placeholder="Stap toevoegen" />
             <button type="submit" className="btn-secondary" disabled={!nieuw.trim() || !!bezig}><Plus className="h-4 w-4" /></button>
           </form>

@@ -11,6 +11,7 @@ import { SERVICE_LABELS } from '@/lib/utils'
 import { laadAflettering } from '@/lib/contracten/aflettering-server'
 import { isActiefItem } from '@/lib/contracten/aflettering'
 import { duurUitContract, frequentieUitContract, maandPlus, type Afspraken } from '@/lib/facturatie/factuurvoorstellen'
+import { brandingFacturenVan } from '@/lib/branding/server'
 import { leesVoorwaarden } from '@/lib/contract-voorwaarden-ai'
 
 export const dynamic = 'force-dynamic'
@@ -43,12 +44,19 @@ async function bestaandePeriodes(admin: Admin, id: string): Promise<Record<strin
     if (!uit.eenmalig) uit.eenmalig = i.omschrijving ?? 'Bestaand factuuritem'
   }
   // Ook de prestatieperiode van bestaande facturen (factuur in december voor november).
-  const { data, error } = await admin.from('invoices').select('periode, prestatie_van, description, status, gebundeld_in, cancelled_at').eq('contract_id', id)
+  const [{ data, error }, branding] = await Promise.all([
+    admin.from('invoices').select('periode, prestatie_van, description, status, gebundeld_in, cancelled_at').eq('contract_id', id),
+    brandingFacturenVan(admin, [id]),
+  ])
   if (error) throw new Error(error.message)
   for (const f of (data ?? []) as { periode: string | null; prestatie_van: string | null; description: string | null; status: string; gebundeld_in: string | null; cancelled_at: string | null }[]) {
     if (!factuurBestaat(f)) continue
     for (const m of [f.periode, f.prestatie_van].map((x) => (x && /^\d{4}-\d{2}/.test(x) ? x.slice(0, 7) : null))) if (m && !uit[m]) uit[m] = f.description ?? 'Bestaand factuuritem'
   }
+  // Ook de aanvaarde brandingofferte van dit project zette facturen klaar. Die horen bij geen maand van het contract: ze
+  // tellen enkel als het contract één eenmalige factuur is.
+  const schema = branding.get(id)?.facturen[0]
+  if (schema && !uit.eenmalig) uit.eenmalig = schema.description ?? 'Bestaand factuuritem'
   return uit
 }
 

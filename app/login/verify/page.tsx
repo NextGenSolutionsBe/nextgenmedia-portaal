@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { createClient } from '@/lib/supabase/client'
 import { Loader2, Smartphone, KeyRound, Copy, Download, Check } from 'lucide-react'
 import { Logo } from '@/components/logo'
 import { CodeInvoer } from '@/components/ui/code-invoer'
 import { binnenDeApp } from '@/lib/doorsturen'
+import { uitloggen } from '@/lib/uitloggen'
 
 /** Alleen doorsturen binnen deze app: een meegegeven ?redirect= mag nooit naar
  *  een externe site wijzen (open-redirect). */
@@ -16,10 +16,14 @@ function safeRedirect(target: string): string {
 
 type Stap = 'laden' | 'code' | 'koppelen' | 'fout'
 
+/** Geen verbinding of een storing zegt niets over de code. */
+const STORING = 'Dat lukt nu even niet. Probeer het zo opnieuw.'
+
 async function post<T>(url: string, body?: unknown): Promise<T> {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    .catch(() => { throw new Error(STORING) })
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(j.error ?? 'De code is ongeldig of verlopen.')
+  if (!r.ok) throw new Error(j.error ?? (r.status >= 500 ? STORING : 'De code is ongeldig of verlopen.'))
   return j as T
 }
 
@@ -33,7 +37,6 @@ function VerifyForm() {
   const router = useRouter()
   const params = useSearchParams()
   const redirect = params.get('redirect') || '/admin'
-  const supabase = createClient()
 
   const [stap, setStap] = useState<Stap>('laden')
   const [email, setEmail] = useState<string | null>(null)
@@ -122,14 +125,8 @@ function VerifyForm() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code])
 
-  const cancel = async () => {
-    try { await fetch('/api/auth/2fa/logout', { method: 'POST' }) } catch { }
-    await supabase.auth.signOut()
-    router.replace('/login')
-  }
-
   const foutBlok = error && <div role="alert" className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</div>
-  const annuleren = <button type="button" onClick={cancel} className="text-xs text-gray-400 hover:text-gray-700">Annuleren</button>
+  const annuleren = <button type="button" onClick={() => { void uitloggen() }} className="text-xs text-gray-400 hover:text-gray-700">Annuleren</button>
 
   if (stap === 'laden') return <div className="py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
   if (stap === 'fout') return <div className="space-y-4">{foutBlok}<div className="text-right">{annuleren}</div></div>
@@ -158,7 +155,7 @@ function VerifyForm() {
           {codes.map((c) => <li key={c} className="font-mono text-xs sm:text-sm tracking-wider bg-gray-50 border border-gray-200 rounded-lg px-2 py-1.5 text-center">{c}</li>)}
         </ul>
         <div className="flex gap-2">
-          <button type="button" className="btn-secondary flex-1 justify-center" onClick={() => navigator.clipboard.writeText(tekst).then(() => setGekopieerd(true))}>{gekopieerd ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}{gekopieerd ? 'Gekopieerd' : 'Kopiëren'}</button>
+          <button type="button" className="btn-secondary flex-1 justify-center" onClick={() => navigator.clipboard.writeText(tekst).then(() => setGekopieerd(true))}>{gekopieerd ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}<span>{gekopieerd ? 'Gekopieerd' : 'Kopiëren'}</span></button>
           <button type="button" className="btn-secondary flex-1 justify-center" onClick={() => {
             const url = URL.createObjectURL(new Blob([tekst], { type: 'text/plain' }))
             const a = document.createElement('a'); a.href = url; a.download = 'nextgen-herstelcodes.txt'; a.click(); URL.revokeObjectURL(url)
@@ -197,7 +194,7 @@ function VerifyForm() {
         {foutBlok}
         <button type="submit" disabled={bezig || code.length !== 6 || !qr}
           className="w-full flex items-center justify-center gap-2 py-2.5 bg-gray-900 text-white font-medium rounded-md hover:bg-gray-800 transition-colors disabled:opacity-60 text-sm">
-          {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Bevestigen
+          {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : null}<span>Bevestigen</span>
         </button>
         <div className="flex items-center justify-between text-xs">
           <button type="button" onClick={() => { setCode(''); startKoppelen() }} disabled={bezig} className="text-gray-500 hover:text-black">Nieuwe QR-code</button>
@@ -230,12 +227,12 @@ function VerifyForm() {
       {foutBlok}
       <button type="submit" disabled={bezig || (herstel ? herstelcode.replace(/[\s-]/g, '').length < 12 : code.length !== 6)}
         className="w-full flex items-center justify-center gap-2 py-2.5 bg-gray-900 text-white font-medium rounded-md hover:bg-gray-800 transition-colors disabled:opacity-60 text-sm">
-        {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Bevestigen
+        {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : null}<span>Bevestigen</span>
       </button>
       <div className="flex items-center justify-between gap-2 text-xs">
         <button type="button" onClick={() => { setHerstel((h) => !h); setError(null); setCode(''); setHerstelcode('') }} className="text-gray-500 hover:text-black flex items-center gap-1">
           {herstel ? <Smartphone className="h-3 w-3" /> : <KeyRound className="h-3 w-3" />}
-          {herstel ? 'Code uit de app gebruiken' : 'Telefoon niet bij de hand? Herstelcode'}
+          <span>{herstel ? 'Code uit de app gebruiken' : 'Telefoon niet bij de hand? Herstelcode'}</span>
         </button>
         {annuleren}
       </div>

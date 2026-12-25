@@ -37,66 +37,64 @@ import { RecordBedrijfKaart } from '@/components/admin/record-bedrijf-kaart'
 import { isTegentekenaar } from '@/lib/contracten/verantwoordelijke'
 import { isEnkelOns } from '@/lib/contracten/tegenhandtekening'
 import { VeldenZoeken } from '@/components/admin/velden-zoeken'
+import { rijOfFout } from '@/lib/leesfout'
 
 async function getContract(id: string) {
-  try {
-    const admin = createAdminSupabaseClient()
+  const admin = createAdminSupabaseClient()
 
-    // All independent reads in one round-trip. Client lookup chains off the
-    // contract result below; everything else parallelizes.
-    const [{ data: contract }, { data: signatures }, { data: events }, { data: bijlagen }] = await Promise.all([
-      admin.from('contracts').select('*').eq('id', id).maybeSingle(),
-      admin.from('contract_signatures').select('*').eq('contract_id', id).order('signed_at', { ascending: false }),
-      admin.from('contract_events').select('*').eq('contract_id', id).order('created_at', { ascending: false }),
-      // Bijlagen (bv. mailverkeer bij "op getekend zetten"); tabel ontbreekt vóór migratie → leeg.
-      admin.from('contract_bijlagen').select('id, naam, grootte, created_by, created_at').eq('contract_id', id).order('created_at'),
-    ])
+  // All independent reads in one round-trip. Client lookup chains off the
+  // contract result below; everything else parallelizes.
+  const [rij, { data: signatures }, { data: events }, { data: bijlagen }] = await Promise.all([
+    admin.from('contracts').select('*').eq('id', id).maybeSingle(),
+    admin.from('contract_signatures').select('*').eq('contract_id', id).order('signed_at', { ascending: false }),
+    admin.from('contract_events').select('*').eq('contract_id', id).order('created_at', { ascending: false }),
+    // Bijlagen (bv. mailverkeer bij "op getekend zetten"); tabel ontbreekt vóór migratie → leeg.
+    admin.from('contract_bijlagen').select('id, naam, grootte, created_by, created_at').eq('contract_id', id).order('created_at'),
+  ])
 
-    if (!contract) return null
+  const contract = rijOfFout(rij)
+  if (!contract) return null
 
-    // Parallelize the remaining I/O: client lookup + both signed URLs.
-    // For signed PDFs we speculatively request both the stored path AND the
-    // conventional `signed/{id}.pdf` fallback — whichever resolves wins.
-    const isSigned = canonicalStatus(contract.status) === 'getekend'
-    const [clientRowResult, pdfUrl, signedPdfStored, signedPdfFallback, archief] = await Promise.all([
-      contract.client_id
-        ? admin.from('clients').select('id, company_name, btw_nummer').eq('id', contract.client_id).maybeSingle()
-        : Promise.resolve({ data: null }),
-      trySignedUrl(admin, 'contracts', contract.pdf_path),
-      // Enkel wij tekenen en we deden het al: onze getekende versie bestaat ook vóór de andere partij tekent.
-      isSigned || (contract.enkel_ons === true && !!contract.tegengetekend_op) ? trySignedUrl(admin, 'contracts', contract.signed_pdf_path) : Promise.resolve(null),
-      isSigned ? trySignedUrl(admin, 'contracts', `signed/${contract.id}.pdf`) : Promise.resolve(null),
-      // Nieuwste archiefversie (certificaatnummer, datum) — enkel relevant als getekend.
-      isSigned ? laatsteArchief(admin, contract.id).catch(() => null) : Promise.resolve(null),
-    ])
-    const [{ data: klantenLijst }, { data: kaart }] = await Promise.all([
-      admin.from('clients').select('id, company_name, contact_name, email, archived_at').order('company_name').limit(2000),
-      // De verantwoordelijke van het contract = die van zijn projectkaart.
-      admin.from('opdrachten').select('verantwoordelijke').eq('contract_id', id).maybeSingle(),
-    ])
-    const aangemaaktDoor = contract.created_by ? (await leesActorNamen(admin, [contract.created_by]))[contract.created_by]?.naam ?? null : null
+  // Parallelize the remaining I/O: client lookup + both signed URLs.
+  // For signed PDFs we speculatively request both the stored path AND the
+  // conventional `signed/{id}.pdf` fallback — whichever resolves wins.
+  const isSigned = canonicalStatus(contract.status) === 'getekend'
+  const [clientRowResult, pdfUrl, signedPdfStored, signedPdfFallback, archief] = await Promise.all([
+    contract.client_id
+      ? admin.from('clients').select('id, company_name, btw_nummer').eq('id', contract.client_id).maybeSingle()
+      : Promise.resolve({ data: null }),
+    trySignedUrl(admin, 'contracts', contract.pdf_path),
+    // Enkel wij tekenen en we deden het al: onze getekende versie bestaat ook vóór de andere partij tekent.
+    isSigned || (contract.enkel_ons === true && !!contract.tegengetekend_op) ? trySignedUrl(admin, 'contracts', contract.signed_pdf_path) : Promise.resolve(null),
+    isSigned ? trySignedUrl(admin, 'contracts', `signed/${contract.id}.pdf`) : Promise.resolve(null),
+    // Nieuwste archiefversie (certificaatnummer, datum) — enkel relevant als getekend.
+    isSigned ? laatsteArchief(admin, contract.id).catch(() => null) : Promise.resolve(null),
+  ])
+  const [{ data: klantenLijst }, { data: kaart }] = await Promise.all([
+    admin.from('clients').select('id, company_name, contact_name, email, archived_at').order('company_name').limit(2000),
+    // De verantwoordelijke van het contract = die van zijn projectkaart.
+    admin.from('opdrachten').select('verantwoordelijke').eq('contract_id', id).maybeSingle(),
+  ])
+  const aangemaaktDoor = contract.created_by ? (await leesActorNamen(admin, [contract.created_by]))[contract.created_by]?.naam ?? null : null
 
-    return {
-      contract,
-      aangemaaktDoor,
-      klantenLijst: (klantenLijst ?? []) as { id: string; company_name: string; contact_name: string | null; email: string | null; archived_at: string | null }[],
-      clientName: clientRowResult.data?.company_name ?? null,
-      clientId: clientRowResult.data?.id ?? null,
-      clientBtw: (clientRowResult.data as { btw_nummer?: string | null } | null)?.btw_nummer ?? null,
-      signatures: signatures ?? [],
-      events: events ?? [],
-      bijlagen: (bijlagen ?? []) as ContractBijlage[],
-      // Nooit de tijdelijke Supabase-link zelf doorgeven: die verloopt na een uur
-      // en dan toont het voorbeeld "InvalidJWT / exp claim". Onze eigen route
-      // streamt het bestand met de sessie van de gebruiker en verloopt niet.
-      // De tijdelijke links dienen enkel om te weten óf het bestand bestaat.
-      pdfUrl: pdfUrl ? `/api/admin/contracts/${contract.id}/download?type=original&weergave=inline&voorbeeld=1` : null,
-      signedPdfUrl: (signedPdfStored ?? signedPdfFallback) ? `/api/admin/contracts/${contract.id}/download?type=signed&weergave=inline&voorbeeld=1` : null,
-      archief,
-      verantwoordelijke: contractVerantwoordelijke((kaart as { verantwoordelijke?: string | null } | null)?.verantwoordelijke),
-    }
-  } catch {
-    return null
+  return {
+    contract,
+    aangemaaktDoor,
+    klantenLijst: (klantenLijst ?? []) as { id: string; company_name: string; contact_name: string | null; email: string | null; archived_at: string | null }[],
+    clientName: clientRowResult.data?.company_name ?? null,
+    clientId: clientRowResult.data?.id ?? null,
+    clientBtw: (clientRowResult.data as { btw_nummer?: string | null } | null)?.btw_nummer ?? null,
+    signatures: signatures ?? [],
+    events: events ?? [],
+    bijlagen: (bijlagen ?? []) as ContractBijlage[],
+    // Nooit de tijdelijke Supabase-link zelf doorgeven: die verloopt na een uur
+    // en dan toont het voorbeeld "InvalidJWT / exp claim". Onze eigen route
+    // streamt het bestand met de sessie van de gebruiker en verloopt niet.
+    // De tijdelijke links dienen enkel om te weten óf het bestand bestaat.
+    pdfUrl: pdfUrl ? `/api/admin/contracts/${contract.id}/download?type=original&weergave=inline&voorbeeld=1` : null,
+    signedPdfUrl: (signedPdfStored ?? signedPdfFallback) ? `/api/admin/contracts/${contract.id}/download?type=signed&weergave=inline&voorbeeld=1` : null,
+    archief,
+    verantwoordelijke: contractVerantwoordelijke((kaart as { verantwoordelijke?: string | null } | null)?.verantwoordelijke),
   }
 }
 

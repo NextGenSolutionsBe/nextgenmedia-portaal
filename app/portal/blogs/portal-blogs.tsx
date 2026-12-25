@@ -100,7 +100,7 @@ export function PortalBlogs({ initialBlogs, canEdit = true }: { initialBlogs: Po
                   </div>
                 </div>
                 <div className="flex gap-2">
-                  <button onClick={() => save(b.id)} disabled={saving} className="btn-primary text-sm">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Opslaan</button>
+                  <button onClick={() => save(b.id)} disabled={saving} className="btn-primary text-sm">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}<span>Opslaan</span></button>
                   <button onClick={() => setEditing(null)} disabled={saving} className="btn-secondary text-sm"><X className="h-4 w-4" />Annuleren</button>
                 </div>
                 {b.status === 'gepubliceerd' && <p className="text-[11px] text-gray-400">Deze blog staat live — opslaan werkt je website automatisch bij.</p>}

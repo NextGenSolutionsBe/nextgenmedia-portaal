@@ -7,7 +7,8 @@ import type { Editor } from '@tiptap/react'
 import { Loader2, Printer, Trash2, Lock, Check, ChevronRight, Users, ChevronDown } from 'lucide-react'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import type { DocNode } from '@/lib/agenda/doc-opmaak'
-import { actie, api, padVan, focusRing, Schakel, ApiFout, Popover, PersonenLijst, type BoomData } from './gedeeld'
+import { actie, api, padVan, focusRing, Schakel, ApiFout, Popover, PersonenLijst, meldNietBewaard, type BoomData } from './gedeeld'
+import { bewaarRij } from '@/lib/bewaar-rij'
 
 // De editor laadt pas als je een document opent (hij is groot).
 const RijkeEditor = dynamic(() => import('./rijke-editor').then((m) => m.RijkeEditor), {
@@ -15,6 +16,8 @@ const RijkeEditor = dynamic(() => import('./rijke-editor').then((m) => m.RijkeEd
 })
 
 type Doc = { id: string; titel: string; inhoud: string | null; inhoud_json?: DocNode | null; space_id: string | null; map_id: string | null; lijst_id: string | null; prive: boolean; eigenaar_id: string | null; kijkers: string[] | null; item_id?: string | null; bijgewerkt_door: string | null; updated_at: string; created_at: string }
+
+type Wacht = { titel: string; json?: DocNode; tekst?: string }
 
 /** Een document zoals in ClickUp: titels, lijsten, markeren, tabellen, afbeeldingen. Bewaart vanzelf, afdrukken als pdf. */
 export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: { id: string; boom: BoomData; onVerwijderd: () => void; onVernieuw: () => void; onOpenItem?: (id: string) => void }) {
@@ -26,41 +29,75 @@ export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: 
   const versie = useRef<string | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Wat nog bewaard moet worden: de titel en (als ze veranderde) de inhoud.
-  const wacht = useRef<{ titel: string; json?: DocNode; tekst?: string } | null>(null)
+  const wacht = useRef<Wacht | null>(null)
   const editorRef = useRef<Editor | null>(null)
   const mag = !!boom.rechten.aanpassen
+  // Paste iemand anders het document intussen aan, dan blijft staan wat jij typte en bewaart er niets meer vanzelf.
+  const [conflict, setConflict] = useState(false)
+  const conflictRef = useRef(false)
+  const dicht = useRef(false)
+  /** Titel en tekst zoals de server ze het laatst had. */
+  const bekend = useRef<{ titel: string; tekst: string }>({ titel: '', tekst: '' })
+  /** Wat het laatst verstuurd werd: viel het antwoord weg, dan kan het toch bewaard zijn. */
+  const verstuurd = useRef<{ titel: string; tekst: string } | null>(null)
 
   const laad = useCallback(async () => {
     try {
       const j = await api<{ doc: Doc }>(`/api/admin/agenda?doc=${id}`)
       setDoc(j.doc); setTitel(j.doc.titel)
       versie.current = j.doc.updated_at; setFout(null); setStatus('bewaard'); wacht.current = null
+      bekend.current = { titel: j.doc.titel, tekst: j.doc.inhoud ?? '' }
+      conflictRef.current = false; setConflict(false)
       setSleutel((n) => n + 1)
     } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [id])
   useEffect(() => { setDoc(null); laad() }, [laad])
 
+  const mijnNaam = boom.personen.find((p) => p.id === boom.ik)?.naam ?? null
+  const doe = useRef(async (_w: Wacht) => {})
+  doe.current = async (w: Wacht) => {
+    if (conflictRef.current) return
+    const titelNu = w.titel.trim() || 'Naamloos document', tekstNu = (w.tekst ?? '').slice(0, 500_000)
+    const stuur = () => actie<{ ok: true; versie: string }>({ actie: 'doc.wijzig', id, titel: titelNu, versie: versie.current, ...(w.json ? { inhoud_json: w.json, inhoud: tekstNu } : {}) })
+    setStatus('bezig')
+    const vorige = verstuurd.current
+    verstuurd.current = { titel: titelNu, tekst: w.json ? tekstNu : bekend.current.tekst }
+    try {
+      const r = await stuur().catch(async (e) => {
+        if (!(e instanceof ApiFout) || e.status !== 409) throw e
+        // Je eigen wijziging: het document werd enkel verplaatst, of het antwoord op je vorige bewaring viel weg. Gewoon verder bewaren.
+        const { doc: nu } = await api<{ doc: Doc }>(`/api/admin/agenda?doc=${id}`)
+        const zelfde = (x: { titel: string; tekst: string } | null) => !!x && nu.titel === x.titel && (nu.inhoud ?? '') === x.tekst
+        if (!mijnNaam || nu.bijgewerkt_door !== mijnNaam || !(zelfde(bekend.current) || zelfde(vorige))) throw e
+        versie.current = nu.updated_at
+        return stuur()
+      })
+      versie.current = r.versie
+    } catch (e) {
+      if (!(e instanceof ApiFout) || e.status !== 409) throw e
+      conflictRef.current = true; setConflict(true); setStatus('wijziging')
+      if (dicht.current && w.json) meldNietBewaard(tekstNu)
+      return
+    }
+    const andereTitel = titelNu !== bekend.current.titel
+    bekend.current = { titel: titelNu, tekst: w.json ? tekstNu : bekend.current.tekst }
+    if (andereTitel) onVernieuw()
+  }
+  // Eén bewaring tegelijk: typ je verder terwijl een trage bewaring loopt, dan vertrekt daarna enkel de laatste versie.
+  const [rij] = useState(() => bewaarRij<Wacht>((w) => doe.current(w), (oud, nieuw) => ({ ...oud, ...nieuw })))
   const bewaar = useCallback(async () => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null }
     const w = wacht.current
-    if (!w) return
     wacht.current = null
-    setStatus('bezig')
     try {
-      const body: Record<string, unknown> = { actie: 'doc.wijzig', id, titel: w.titel.trim() || 'Naamloos document', versie: versie.current }
-      if (w.json) { body.inhoud_json = w.json; body.inhoud = (w.tekst ?? '').slice(0, 500_000) }
-      const r = await actie<{ ok: true; versie: string }>(body)
-      versie.current = r.versie
-      setStatus(wacht.current ? 'wijziging' : 'bewaard')
-      if (w.titel !== doc?.titel) onVernieuw()
+      await (w ? rij.zet(w) : rij.rest())
+      if (!conflictRef.current) setStatus(wacht.current ? 'wijziging' : 'bewaard')
     } catch (e) {
       // Niet verloren: de wijziging blijft wachten tot de volgende poging.
-      wacht.current = { ...w, ...(wacht.current ?? {}) }
       setStatus('wijziging')
       toast.error(e instanceof Error ? e.message : 'Bewaren mislukt')
-      if (e instanceof ApiFout && e.status === 409) { wacht.current = null; laad() }
     }
-  }, [id, doc?.titel, onVernieuw, laad])
+  }, [rij])
 
   // Bewaart 1 seconde na het typen, en meteen bij het verlaten.
   const plan = useCallback((w: { titel?: string; json?: DocNode; tekst?: string }) => {
@@ -71,14 +108,13 @@ export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: 
   }, [bewaar])
   const titelRef = useRef(titel)
   titelRef.current = titel
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
   useEffect(() => {
     const weg = (e: BeforeUnloadEvent) => { if (status !== 'bewaard') { e.preventDefault(); e.returnValue = '' } }
     window.addEventListener('beforeunload', weg)
     return () => window.removeEventListener('beforeunload', weg)
   }, [status])
   // Een ander document openen: wat nog wacht eerst bewaren.
-  useEffect(() => () => { if (wacht.current) void bewaar() }, [bewaar])
+  useEffect(() => { dicht.current = false; return () => { dicht.current = true; void bewaar() } }, [bewaar])
 
   const verwijder = async () => {
     if (!doc || !confirm(`"${doc.titel}" naar de prullenbak? Je kan het daar terugzetten.`)) return
@@ -114,6 +150,12 @@ export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: 
         <button type="button" onClick={druk} className={`btn-secondary !py-1 !px-2.5 !text-xs ${focusRing}`}><Printer className="h-3.5 w-3.5" />Afdrukken</button>
         {boom.rechten.verwijderen && <button type="button" onClick={verwijder} aria-label="Naar de prullenbak" className={`h-8 w-8 rounded-lg hover:bg-red-50 text-gray-500 hover:text-red-600 flex items-center justify-center ${focusRing}`}><Trash2 className="h-4 w-4" /></button>}
       </div>
+      {conflict && (
+        <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 bg-amber-50 text-amber-900 text-sm">
+          <span className="flex-1 min-w-[14rem]">Iemand anders paste dit document intussen aan. Kopieer wat je net typte en laad dan de laatste versie.</span>
+          <button type="button" onClick={() => { void laad() }} className={`btn-secondary !py-1 !px-2.5 !text-xs ${focusRing}`}>Laatste versie laden</button>
+        </div>
+      )}
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-5xl mx-auto px-4 sm:px-10 pt-4 pb-16">
           <input value={titel} disabled={!mag} onChange={(e) => { setTitel(e.target.value); plan({ titel: e.target.value }) }} onBlur={() => { void bewaar() }}
@@ -121,9 +163,9 @@ export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: 
             className="w-full text-3xl font-bold bg-transparent border-0 p-0 mt-4 mb-2 focus:ring-0 focus:outline-none" aria-label="Titel" placeholder="Titel" />
           <div className="flex flex-wrap items-center gap-3 mb-5 text-xs text-gray-500">
             <span>Laatst aangepast {new Date(doc.updated_at).toLocaleString('nl-BE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Brussels' })}{doc.bijgewerkt_door ? ` door ${doc.bijgewerkt_door}` : ''}</span>
-            <WieZietDit doc={doc} boom={boom} mag={mag && (!doc.prive || !doc.eigenaar_id || doc.eigenaar_id === boom.ik)} versie={versie} onDoc={(d) => { setDoc((x) => (x ? { ...x, prive: d.prive, kijkers: d.kijkers, eigenaar_id: d.eigenaar_id, updated_at: d.updated_at } : d)); onVernieuw() }} />
+            <WieZietDit doc={doc} boom={boom} mag={mag && (!doc.prive || !doc.eigenaar_id || doc.eigenaar_id === boom.ik)} versie={versie} eerst={bewaar} onDoc={(d) => { setDoc((x) => (x ? { ...x, prive: d.prive, kijkers: d.kijkers, eigenaar_id: d.eigenaar_id, updated_at: d.updated_at } : d)); onVernieuw() }} />
           </div>
-          <div onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); void bewaar() } }} onBlur={() => { if (wacht.current) void bewaar() }}>
+          <div onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); void bewaar() } }} onBlur={() => { void bewaar() }}>
             <RijkeEditor key={`${doc.id}:${sleutel}`} docId={doc.id} json={doc.inhoud_json ?? null} markdown={doc.inhoud ?? ''} mag={mag}
               onKlaar={(e) => { editorRef.current = e }}
               onWijzig={(json, tekst) => plan({ json, tekst })} />
@@ -146,7 +188,9 @@ img{max-width:100%;border-radius:6pt}mark{padding:0 1pt;border-radius:2pt}a{colo
 pre{background:#f3f3f3;padding:6pt 8pt;border-radius:4pt;white-space:pre-wrap}`
 
 /** Wie ziet dit doc? Iedereen die de map of lijst ziet, of privé: de eigenaar en wie je toevoegt. */
-function WieZietDit({ doc, boom, mag, versie, onDoc }: { doc: Doc; boom: BoomData; mag: boolean; versie: React.MutableRefObject<string | null>; onDoc: (d: Doc) => void }) {
+function WieZietDit({ doc, boom, mag, versie, eerst, onDoc }: { doc: Doc; boom: BoomData; mag: boolean; versie: React.MutableRefObject<string | null>
+  /** Wat je net typte, wordt eerst bewaard: zo vertrekt deze keuze met de juiste versie. */
+  eerst: () => Promise<void>; onDoc: (d: Doc) => void }) {
   const [open, setOpen] = useState(false)
   const [bezig, setBezig] = useState(false)
   const sluit = useCallback(() => setOpen(false), [])
@@ -157,6 +201,7 @@ function WieZietDit({ doc, boom, mag, versie, onDoc }: { doc: Doc; boom: BoomDat
   const zet = async (velden: { prive?: boolean; kijkers?: string[] }) => {
     setBezig(true)
     try {
+      await eerst()
       const r = await actie<{ ok: true; versie: string }>({ actie: 'doc.wijzig', id: doc.id, versie: versie.current, ...velden })
       versie.current = r.versie ?? versie.current
       // De server zet de eigenaar en jezelf erbij als dat nodig is: lees het doc opnieuw.

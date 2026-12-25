@@ -9,20 +9,21 @@ import { algemeneTaken, tegentekenTaken, voornaam, type AlgemeenTeTekenen, type 
 
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { KLANT_TEKENDE_IN_APP, wachtOpOnsEnkel } from '@/lib/contracten/tegenhandtekening'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
 const meervoud = (n: number, een: string, meer: string) => `${n} ${n === 1 ? een : meer}`
 
-async function veilig<T>(naam: string, f: () => Promise<T>, leeg: T): Promise<T> {
-  try { return await f() } catch (e) { console.warn(`[te-tekenen] ${naam}:`, e instanceof Error ? e.message : e); return leeg }
-}
-
 /**
  * Alles wat nog op een handtekening (of akkoord) van iemand van ons wacht, als
- * taken voor het Command Center. Elk deel apart: lukt er één niet, dan tonen we de rest.
+ * taken voor het Command Center. Elk deel apart: lukt er één niet, dan tonen we de rest
+ * en komt dat deel in `nietGelezen`. Zo staat er nooit "niets te tekenen" terwijl er een contract wacht.
  */
-export async function teTekenenOverzicht(admin: Admin): Promise<TeTekenenItem[]> {
+export async function teTekenenOverzicht(admin: Admin, nietGelezen: string[] = []): Promise<TeTekenenItem[]> {
+  async function veilig<T>(naam: string, f: () => Promise<T>, leeg: T): Promise<T> {
+    try { return await f() } catch (e) { console.warn(`[te-tekenen] ${naam}:`, e instanceof Error ? e.message : e); nietGelezen.push(naam); return leeg }
+  }
   const { data: rij } = await admin.from('app_settings').select('value').eq('key', VENNOTEN_SLEUTEL).maybeSingle()
   const inst = leesVennoten((rij as { value?: unknown } | null)?.value)
   const wie = (k: Vennoot) => voornaam(inst[k].naam) || k.charAt(0).toUpperCase() + k.slice(1)
@@ -84,6 +85,8 @@ export async function tegentekenContracten(admin: Admin): Promise<TegentekenCont
       .eq('enkel_ons', true).is('tegengetekend_op', null).order('created_at', { ascending: false }).limit(200),
   ])
   if (error) throw new Error(error.message)
+  // Ook de rest moet gelezen zijn: met een halve lijst zou de agenda taken afvinken of aan de verkeerde persoon geven.
+  stopBijLeesfout(enkel)
   const gezien = new Set(((data ?? []) as { id: string }[]).map((r) => r.id))
   type EnkelRij = { id: string; title: string | null; client_id: string | null; signed_at: string | null; status: string | null; pdf_path: string | null; signed_pdf_path: string | null; tegengetekend_op: string | null; enkel_ons: boolean | null }
   const enkelRijen = ((enkel.error ? [] : enkel.data ?? []) as EnkelRij[])
@@ -92,12 +95,13 @@ export async function tegentekenContracten(admin: Admin): Promise<TegentekenCont
   const rijen = [...((data ?? []) as { id: string; title: string | null; client_id: string | null; signed_at: string | null }[]), ...enkelRijen]
   if (!rijen.length) return []
   const klantIds = Array.from(new Set(rijen.map((r) => r.client_id).filter(Boolean))) as string[]
-  const [{ data: klanten }, { data: kaarten }] = await Promise.all([
-    klantIds.length ? admin.from('clients').select('id, company_name').in('id', klantIds) : Promise.resolve({ data: [] }),
+  const [klanten, kaarten] = await Promise.all([
+    klantIds.length ? admin.from('clients').select('id, company_name').in('id', klantIds) : Promise.resolve({ data: [], error: null }),
     admin.from('opdrachten').select('contract_id, verantwoordelijke').in('contract_id', rijen.map((r) => r.id)),
   ])
-  const klant = new Map(((klanten ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name]))
-  const verantw = new Map(((kaarten ?? []) as { contract_id: string; verantwoordelijke: string | null }[]).map((k) => [k.contract_id, k.verantwoordelijke]))
+  stopBijLeesfout(klanten, kaarten)
+  const klant = new Map(((klanten.data ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name]))
+  const verantw = new Map(((kaarten.data ?? []) as { contract_id: string; verantwoordelijke: string | null }[]).map((k) => [k.contract_id, k.verantwoordelijke]))
   const lijst: TegentekenContract[] = rijen
     .map((r) => ({ id: r.id, titel: String(r.title ?? 'Contract'), klant: r.client_id ? klant.get(r.client_id) ?? null : null, signed_at: r.signed_at, verantwoordelijke: verantw.get(r.id) ?? null, ...(enkelIds.has(r.id) ? { enkel_ons: true } : {}) }))
     .filter((c) => !/^test$/i.test(String(c.klant ?? '').trim()))

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { normalizeBtw, validateBtw } from '@/lib/btw'
@@ -36,7 +37,8 @@ const naarInfo = (r: Rij): KlantInfo => ({
 async function zoekOpBtw(admin: { from: (t: string) => any }, btw: string, behalve?: string): Promise<{ id: string; naam: string } | null> {
   const doel = normalizeBtw(btw)
   if (!doel) return null
-  const { data } = await admin.from('clients').select('id, company_name, btw_nummer').not('btw_nummer', 'is', null)
+  const { data, error } = await admin.from('clients').select('id, company_name, btw_nummer').not('btw_nummer', 'is', null)
+  stopBijLeesfout({ error }) // anders lijkt de klant nieuw en komt hij er dubbel bij
   const hit = ((data ?? []) as { id: string; company_name: string; btw_nummer: string }[]).find((k) => k.id !== behalve && normalizeBtw(k.btw_nummer) === doel)
   return hit ? { id: hit.id, naam: hit.company_name } : null
 }
@@ -68,7 +70,8 @@ export async function GET(req: NextRequest) {
     }
     const id = sp.get('id') ?? ''
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldige klant' }, { status: 400 })
-    const [{ data }, mag] = await Promise.all([admin.from('clients').select(KOLOMMEN).eq('id', id).maybeSingle(), magKlantZien(actor.id, id)])
+    const [klant, mag] = await Promise.all([admin.from('clients').select(KOLOMMEN).eq('id', id).maybeSingle(), magKlantZien(actor.id, id)])
+    const data = rijOfFout(klant)
     if (!data || !mag) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     return NextResponse.json({ klant: naarInfo(data as Rij) })
   } catch (err) {

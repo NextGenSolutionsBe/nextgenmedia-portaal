@@ -14,6 +14,8 @@ export const DIENST_LABELS: Record<string, string> = {
 export const DOORGEREKEND = 'doorgerekend'
 export const NIET_GECATEGORISEERD = 'niet_gecategoriseerd'
 export const isDienst = (v: unknown): v is string => typeof v === 'string' && v in DIENST_LABELS
+/** De dienst van een factuurregel. De databank zet in `dienst` de naam uit de catalogus (social_media): dan telt `service_slug`. */
+export const dienstVanRegel = (r: { dienst?: unknown; service_slug?: unknown }): string | null => [r.dienst, r.service_slug].find(isDienst) ?? null
 export function dienstLabel(slug: string): string {
   if (slug === DOORGEREKEND) return 'Doorgerekende kosten (km, …)'
   if (slug === NIET_GECATEGORISEERD) return 'Niet gecategoriseerd'

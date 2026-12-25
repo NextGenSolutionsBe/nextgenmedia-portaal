@@ -8,10 +8,11 @@ import { bedrijfVanKaart } from '@/lib/opdrachten-kanban'
 import { laadOpleveringen } from '@/lib/opleveringen-server'
 import { MAX_REVISIES_STANDAARD, soortVan } from '@/lib/opleveringen'
 import { brandingKoppeling } from '@/lib/branding/server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
-const MIST = /oplevering|does not exist|schema cache/i
+const MIST = /oplevering|does not exist|could not find/i
 const HINT = 'De tabellen voor opleveringen bestaan nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.'
 
 /** GET — alle opleveringen (?archief=1 ook de gearchiveerde), plus klanten en opdrachten om te koppelen. */
@@ -22,15 +23,16 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const archief = req.nextUrl.searchParams.get('archief') === '1'
     const vast = await vastVoor(persoon.userId)
-    const [lijst, { data: alleKlanten }, { data: alleOpdrachten }, mijn] = await Promise.all([
+    const [lijst, alleKlanten, alleOpdrachten, mijn] = await Promise.all([
       laadOpleveringen(admin, { archief }).catch((e) => { if (MIST.test(String(e?.message))) return null; throw e }),
       admin.from('clients').select('id, company_name, contact_name, email').is('archived_at', null).order('company_name'),
       admin.from('opdrachten').select('id, titel, client_id, status, merk, bedrijf, diensten').not('client_id', 'is', null).order('created_at', { ascending: false }).limit(500),
       vast ? klantenVoor(persoon.userId, vast) : null,
     ])
+    stopBijLeesfout(alleKlanten, alleOpdrachten)
     // Wie aan één bedrijf vastzit, ziet enkel de opleveringen, klanten en kaarten van dat bedrijf.
-    const klanten = (alleKlanten ?? []).filter((k) => !mijn || mijn.has(k.id))
-    const opdrachten = (alleOpdrachten ?? []).filter((o) => !vast || bedrijfVanKaart(o) === vast)
+    const klanten = (alleKlanten.data ?? []).filter((k) => !mijn || mijn.has(k.id))
+    const opdrachten = (alleOpdrachten.data ?? []).filter((o) => !vast || bedrijfVanKaart(o) === vast)
       .map((o) => ({ id: o.id, titel: o.titel, client_id: o.client_id, status: o.status }))
     const zichtbaar = lijst?.filter((o) => rijVanVast(vast, persoon.userId, o) || (!o.bedrijf && !!mijn?.has(o.client_id)))
     if (!zichtbaar) return NextResponse.json({ opleveringen: [], klanten, opdrachten: [], hint: HINT })

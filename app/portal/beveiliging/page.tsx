@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic'
 
 import { redirect } from 'next/navigation'
 import { ShieldCheck } from 'lucide-react'
-import { resolvePortalSession } from '@/lib/portal-auth'
+import { naarLogin, resolvePortalSession } from '@/lib/portal-auth'
 import { PortaalBeveiliging } from './beveiliging-client'
 
 /**
@@ -12,7 +12,7 @@ import { PortaalBeveiliging } from './beveiliging-client'
  */
 export default async function PortaalBeveiligingPage({ searchParams }: { searchParams?: { instellen?: string } }) {
   const session = await resolvePortalSession()
-  if (!session || !session.active) redirect('/login')
+  if (!session || !session.active) redirect(await naarLogin(session))
   return (
     <div className="space-y-4 max-w-3xl">
       <div className="flex items-center gap-3">

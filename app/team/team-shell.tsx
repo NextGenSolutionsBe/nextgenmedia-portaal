@@ -1,10 +1,10 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { CalendarDays, CalendarPlus, Bell, LogOut, LayoutDashboard, Palmtree, ClipboardList } from 'lucide-react'
-import { createClient } from '@/lib/supabase/client'
+import { uitloggen } from '@/lib/uitloggen'
 import { Logo } from '@/components/logo'
 
 // Inklokken en uren zijn weg: planning (inboekingen bevestigen), beschikbaarheid, verlof (versie 3, fase 4) en meldingen.
@@ -20,7 +20,6 @@ const NAV: { href: string; label: string; icon: typeof CalendarDays; exact?: boo
 /** Mobiele shell: kop bovenaan, navigatie onderaan (duim-vriendelijk), op desktop gecentreerd. */
 export function TeamShell({ voornaam, portaal = false, children }: { voornaam: string; portaal?: boolean; children: React.ReactNode }) {
   const pad = usePathname()
-  const router = useRouter()
   const [ongelezen, setOngelezen] = useState(0)
 
   useEffect(() => {
@@ -33,8 +32,6 @@ export function TeamShell({ voornaam, portaal = false, children }: { voornaam: s
     return () => { weg = true; clearInterval(t) }
   }, [pad])
 
-  const uitloggen = async () => { await createClient().auth.signOut(); router.replace('/login') }
-
   return (
     <div className="min-h-dvh flex flex-col">
       <header className="sticky top-0 z-30 bg-white border-b border-gray-100">
@@ -42,7 +39,7 @@ export function TeamShell({ voornaam, portaal = false, children }: { voornaam: s
           <div className="flex items-center gap-2"><Logo className="h-8 w-8" /><span className="font-semibold text-sm">Hoi {voornaam}</span></div>
           <div className="flex items-center gap-3">
             {portaal && <Link href="/admin" prefetch={false} className="text-xs text-gray-600 hover:text-black inline-flex items-center gap-1"><LayoutDashboard className="h-4 w-4" />Portaal</Link>}
-            <button type="button" onClick={uitloggen} className="text-xs text-gray-500 hover:text-black inline-flex items-center gap-1"><LogOut className="h-4 w-4" />Uitloggen</button>
+            <button type="button" onClick={() => { void uitloggen() }} className="text-xs text-gray-500 hover:text-black inline-flex items-center gap-1"><LogOut className="h-4 w-4" />Uitloggen</button>
           </div>
         </div>
       </header>

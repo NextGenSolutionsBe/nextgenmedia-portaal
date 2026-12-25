@@ -2,6 +2,8 @@ import 'server-only'
 import { createHash, randomBytes } from 'crypto'
 import { datumRegel, leesHandtekening, controleerNaam } from '@/lib/contracten/tegenhandtekening'
 import { baseUrl, sendEmail, sendEmailMetAfzenderTerugval, resendKeyFor, EMAIL_FROM } from '@/lib/email'
+import { logPoging, MAIL_BEZIG } from '@/lib/email-poging'
+import { mailSleutel } from '@/lib/email-verzoek'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { MERK_STIJL } from '@/lib/merk-mail'
@@ -12,6 +14,8 @@ import { akkoordVoorwaardenTekst, controleerAkkoord, eigenVoorwaardenVoor, zelfd
 import { klantWorkflow, type KlantWorkflow } from './audit'
 import { laadRapport } from './audit-server'
 import { controleerBuitenApp, controleerKeuze, gekozenTotaal, rapportMail, rapportStand, viaLabel, type RapportStand } from './verkoop-v3'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { haalBestand } from '@/lib/opslag-lezen'
 
 /**
  * Het auditrapport naar de klant (werking versie 3, fase 5): een persoonlijke
@@ -71,7 +75,8 @@ const DEAL_KOL = 'id, bedrijf, contactpersoon, email, client_id, fase, verantwoo
 async function leesDeal(admin: Admin, id: unknown): Promise<DealRij> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new RapportLinkFout('Deal niet gevonden.', 404)
   const { data, error } = await admin.from('ngs_deals').select(DEAL_KOL).eq('id', id).is('verwijderd_op', null).maybeSingle()
-  if (error && /rapport_getekend|schema cache/i.test(error.message)) throw new RapportLinkFout('Het rapport laten tekenen kan pas na de update van de databank.', 503)
+  if (error && /rapport_getekend|could not find/i.test(error.message)) throw new RapportLinkFout('Het rapport laten tekenen kan pas na de update van de databank.', 503)
+  stopBijLeesfout({ error })
   if (!data) throw new RapportLinkFout('Deal niet gevonden.', 404)
   return data as DealRij
 }
@@ -113,21 +118,21 @@ export async function maakRapportLink(admin: Admin, dealId: string, email: strin
   const token = randomBytes(32).toString('base64url')
   const verloopt = new Date(Date.now() + dagen * 86_400_000).toISOString()
   const { error } = await admin.from('ngs_rapport_links').insert({ deal_id: dealId, token_hash: tokenHash(token), email, verloopt_op: verloopt, created_by: door })
-  if (error) throw new RapportLinkFout(/ngs_rapport_links|schema cache/.test(error.message) ? 'De persoonlijke link kan pas na de update van de databank.' : error.message, 500)
+  if (error) throw new RapportLinkFout(/ngs_rapport_links|Could not find/.test(error.message) ? 'De persoonlijke link kan pas na de update van de databank.' : error.message, 500)
   return `${basis()}/rapport/${token}`
 }
 
 /** Het rapport achter een link, of null (onbekend, verlopen of het rapport is niet meer afgerond). */
 export async function rapportVanToken(admin: Admin, token: string): Promise<{ linkId: string; deal: DealRij; rapport: RapportVoorKlant } | null> {
   if (!/^[A-Za-z0-9_-]{30,80}$/.test(token)) return null
-  const { data: l } = await admin.from('ngs_rapport_links').select('id, deal_id, verloopt_op').eq('token_hash', tokenHash(token)).maybeSingle()
+  const l = rijOfFout<{ id: string; deal_id: string; verloopt_op: string } | null>(await admin.from('ngs_rapport_links').select('id, deal_id, verloopt_op').eq('token_hash', tokenHash(token)).maybeSingle())
   if (!l) return null
   try {
     const deal = await leesDeal(admin, l.deal_id)
     // Getekend blijft altijd te bekijken; anders enkel zolang de link geldt en het rapport afgerond is.
     if (!deal.rapport_getekend_op && (new Date(l.verloopt_op).getTime() < Date.now() || !deal.rapport_afgerond_op)) return null
     return { linkId: l.id, deal, rapport: await voorKlant(admin, deal) }
-  } catch { return null }
+  } catch (e) { if (e instanceof RapportLinkFout) return null; throw e }
 }
 
 /** De klant opende het rapport (niet het team, geen linkvoorbeeld: dat beslist de pagina). */
@@ -141,16 +146,24 @@ export async function registreerRapportGeopend(admin: Admin, linkId: string, dea
 // ── Tekenen ─────────────────────────────────────────────────────────────────
 
 /**
+ * Er staat al een handtekening. Wie zelf tekende (nog eens geklikt), krijgt zijn bedankje; een ander leest dat het
+ * niet zijn naam en niet zijn keuze van workflows is die vaststaat.
+ */
+function alGetekend(g: NonNullable<RapportVoorKlant['getekend']>, naam: unknown): { op: string; aantal: number; totaal: number } {
+  const gelijk = (x: unknown) => String(x ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+  if (g.via !== 'app') throw new RapportLinkFout('Dit rapport staat al als getekend. Herlaad de pagina.', 409)
+  if (gelijk(g.door) !== gelijk(naam)) throw new RapportLinkFout(`Dit rapport werd net al getekend door ${g.door ?? 'iemand anders'}. Herlaad de pagina.`, 409)
+  return { op: g.op, aantal: g.workflows.length, totaal: g.totaal }
+}
+
+/**
  * De klant tekent via de link: naam, de gekozen workflows, beide vinkjes en een
  * handtekening. Voorwaardelijk: twee keer tekenen = één handtekening.
  */
 export async function tekenRapport(admin: Admin, token: string, b: Record<string, unknown>, meta: { ip: string | null; ua: string | null }): Promise<{ op: string; aantal: number; totaal: number }> {
   const r = await rapportVanToken(admin, token)
   if (!r) throw new RapportLinkFout('Deze link werkt niet meer. Vraag een nieuwe aan.', 404)
-  if (r.deal.rapport_getekend_op) {
-    const g = r.rapport.getekend!
-    return { op: g.op, aantal: g.workflows.length, totaal: g.totaal }
-  }
+  if (r.deal.rapport_getekend_op) return alGetekend(r.rapport.getekend!, b.naam)
   const naam = controleerNaam(b.naam)
   if (!naam) throw new RapportLinkFout('Vul je voornaam en naam in.')
   const keuze = controleerKeuze(b.workflows, r.rapport.workflows.map((w) => w.id))
@@ -185,7 +198,7 @@ export async function tekenRapport(admin: Admin, token: string, b: Record<string
     const nog = await rapportVanToken(admin, token)
     const g = nog?.rapport.getekend
     if (!g) throw new RapportLinkFout(RAPPORT_AANGEPAST, 409)
-    return { op: g.op, aantal: g.workflows.length, totaal: g.totaal }
+    return alGetekend(g, b.naam)
   }
   await zetKeuze(admin, r.deal.id, keuze.workflows, r.rapport.workflows.map((w) => w.id))
   await systeem(admin, r.deal.id, `Auditrapport getekend door ${naam} in de app: ${gekozen.length} ${gekozen.length === 1 ? 'workflow' : 'workflows'} (${gekozen.map((w) => w.naam).join(', ')}), samen € ${details.totaal.toLocaleString('nl-BE')}`, naam)
@@ -271,10 +284,10 @@ export async function rapportAkkoord(admin: Admin, dealId: unknown): Promise<Rap
   }
 }
 
-/** De handtekening (png) voor de pdf met het akkoord. */
+/** De handtekening (png) voor de pdf met het akkoord. Hapert de opslag, dan een fout: geen getekend rapport zonder handtekening. */
 export async function handtekeningVan(admin: Admin, pad: string | null): Promise<Uint8Array | null> {
   if (!pad) return null
-  const { data } = await admin.storage.from(RAPPORT_BUCKET).download(pad)
+  const data = await haalBestand(admin.storage.from(RAPPORT_BUCKET).download(pad))
   return data ? new Uint8Array(await data.arrayBuffer()) : null
 }
 
@@ -315,9 +328,12 @@ export async function verstuurRapportMail(admin: Admin, dealId: unknown, b: Reco
   const tekst = String(b.body ?? '')
   if (!onderwerp) throw new RapportLinkFout('Het onderwerp is verplicht.')
   const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
+  let mislukt: string | null = null
   if (sleutel) {
     const { data: al } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
     if (al?.status === 'sent') return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
+    if (al?.status === 'bezig') throw new RapportLinkFout(MAIL_BEZIG, 409)
+    if (al?.status === 'error') mislukt = al.id
   }
   const w = await werking(admin)
   const merk = b.merk === 'nextgenmedia' ? 'nextgenmedia' as const : 'nextgensolutions' as const
@@ -330,17 +346,16 @@ export async function verstuurRapportMail(admin: Admin, dealId: unknown, b: Reco
   const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
   const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/rapport/(persoonlijke link)`, merk, handtekening })
   const t = () => new Date().toISOString()
-  let logId: string | null = null
-  try {
-    const { data: rij } = await admin.from('email_messages').insert({
-      to_email: aan, to_client_id: d.client_id, subject: onderwerp, body: tekst, html: htmlLog, from_email: van, kind: 'ngs_rapport', audience: 'extern',
-      related_id: d.id, verzend_sleutel: sleutel, status: 'bezig', sent_by: door.userId, sent_by_email: door.email, updated_at: t(),
-    }).select('id').single()
-    logId = rij?.id ?? null
-  } catch { /* logboek mag het versturen niet tegenhouden */ }
+  const log = await logPoging(admin, mislukt, {
+    to_email: aan, to_client_id: d.client_id, subject: onderwerp, body: tekst, html: htmlLog, from_email: van, kind: 'ngs_rapport', audience: 'extern',
+    related_id: d.id, verzend_sleutel: sleutel, sent_by: door.userId, sent_by_email: door.email, updated_at: t(),
+  })
+  if (log.fout) throw new RapportLinkFout(log.fout, log.status)
+  const logId = log.id
+  // De persoonlijke link is elke keer anders: de sleutel gaat over wat er getypt is, niet over de link.
   const res = await sendEmailMetAfzenderTerugval({
     to: aan, subject: onderwerp, text, html, from: van, apiKey: resendKeyFor(merk),
-    idempotencyKey: sleutel ? `ngs-rapport-${d.id}-${sleutel}` : null,
+    idempotencyKey: mailSleutel(sleutel, [aan, onderwerp, tekst, knop, merk]),
   })
   if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
   if (!res.ok) throw new RapportLinkFout(res.error || 'Verzenden mislukt')

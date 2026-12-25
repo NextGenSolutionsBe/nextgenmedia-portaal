@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { requireStaff } from '@/lib/supabase/server'
+import { getSessionUser, requireStaff } from '@/lib/supabase/server'
 import { LosseTimer } from './losse-timer'
 
 export const dynamic = 'force-dynamic'
@@ -12,6 +12,7 @@ export const metadata = { title: 'Timer' }
  * uit /api/admin/projecten?lopend=1, met dezelfde controles als overal.
  */
 export default async function TimerPagina() {
-  if (!(await requireStaff())) redirect('/login?redirect=/timer')
+  // Wel ingelogd maar niet van het team: naar de eigen omgeving, anders stuurt de inlogpagina meteen terug naar hier.
+  if (!(await requireStaff())) redirect((await getSessionUser()) ? '/' : '/login?redirect=/timer')
   return <LosseTimer />
 }

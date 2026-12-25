@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Download, Eye, FileText, Loader2, Mail, Send, CheckCircle2, XCircle } from 'lucide-react'
 import { datumBe, MERK_INFO, type FactuurMerk } from '@/lib/facturen/factuur-document'
-import { LEVER_LABEL, isLeverStatus } from '@/lib/facturen/peppol'
+import { LEVER_LABEL, PEPPOL_WACHT_MS, isLeverStatus, nogBezig } from '@/lib/facturen/peppol'
 import { KlantAanvullenVenster } from './klant-gegevens'
 import { MailDialog } from '@/components/admin/mail-composer'
 
@@ -16,7 +16,7 @@ import { MailDialog } from '@/components/admin/mail-composer'
  */
 
 type Controle = { fouten: string[]; waarschuwingen: string[]; merk: FactuurMerk | null; nummer: string; datum: string; gefactureerd: boolean }
-type Verzending = { status: 'bezig' | 'verstuurd' | 'mislukt'; levering: string | null; fout: string | null; ontvanger: string; nummer: string; verstuurd_door: string | null; verstuurd_op: string | null; created_at: string }
+type Verzending = { status: 'bezig' | 'verstuurd' | 'mislukt'; levering: string | null; fout: string | null; ontvanger: string; nummer: string; verstuurd_door: string | null; verstuurd_op: string | null; created_at: string; updated_at?: string | null }
 type Kopie = { status: 'bezig' | 'verstuurd' | 'mislukt'; kanaal: 'peppol' | 'pdf'; adres: string; nummer: string; fout: string | null; pogingen: number; verstuurd_door: string | null; verstuurd_op: string | null; created_at: string }
 type PeppolStand = {
   gekoppeld: boolean; koppeling: { fout?: string; naam?: string; geverifieerd?: boolean } | null
@@ -96,6 +96,16 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
   const pdfUrl = (download: boolean) => `/api/admin/invoices/pdf?id=${encodeURIComponent(itemId)}&nummer=${encodeURIComponent(nummer)}&merk=${merk ?? ''}${download ? '&download=1' : ''}`
   const verzending = peppol?.verzending ?? null
   const alVerstuurd = verzending?.status === 'verstuurd'
+  // Zonder duidelijk antwoord mag dezelfde factuur na drie minuten opnieuw: de knop gaat dan vanzelf weer open.
+  const wachtSinds = nogBezig(verzending) ? verzending!.updated_at ?? verzending!.created_at : null
+  const geenAntwoord = verzending?.status !== 'bezig' ? null
+    : verzending.fout ?? (wachtSinds ? null : 'Geen antwoord van Recommand. Opnieuw proberen is veilig: dezelfde factuur vertrekt nooit twee keer.')
+  const [, setKlok] = useState(0)
+  useEffect(() => {
+    if (!open || !wachtSinds) return
+    const t = setTimeout(() => { setKlok((n) => n + 1); void laadPeppol() }, PEPPOL_WACHT_MS - (Date.now() - new Date(wachtSinds).getTime()) + 500)
+    return () => clearTimeout(t)
+  }, [open, wachtSinds]) // eslint-disable-line react-hooks/exhaustive-deps
   const gefactureerd = controle?.gefactureerd ?? false
   const cf = peppol?.clearfacts ?? null
   const kopie = cf?.kopie ?? null
@@ -193,9 +203,9 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
         <div className="text-[11px] text-gray-500">Peppol (Recommand)</div>
         {!peppol && <div className="text-xs text-gray-400 inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Nakijken…</div>}
         {verzending && (
-          <div className={`text-xs rounded-lg p-2 ${verzending.status === 'verstuurd' ? 'bg-green-50 text-green-900' : verzending.status === 'mislukt' ? 'bg-red-50 text-red-900' : 'bg-gray-50 text-gray-700'}`}>
+          <div className={`text-xs rounded-lg p-2 ${verzending.status === 'verstuurd' ? 'bg-green-50 text-green-900' : verzending.status === 'mislukt' ? 'bg-red-50 text-red-900' : geenAntwoord ? 'bg-amber-50 text-amber-900' : 'bg-gray-50 text-gray-700'}`}>
             {verzending.status === 'verstuurd' && <span className="inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />Factuur {verzending.nummer} verstuurd via Peppol op {tijd(verzending.verstuurd_op)}{verzending.verstuurd_door ? ` door ${verzending.verstuurd_door.split('@')[0]}` : ''} · {isLeverStatus(verzending.levering) ? LEVER_LABEL[verzending.levering] : 'onderweg'}</span>}
-            {verzending.status === 'bezig' && <span>Wordt verstuurd…</span>}
+            {verzending.status === 'bezig' && <span className="whitespace-pre-line">{geenAntwoord ? `Factuur ${verzending.nummer} (${tijd(verzending.updated_at ?? verzending.created_at)}): ${geenAntwoord}` : 'Wordt verstuurd…'}</span>}
             {verzending.status === 'mislukt' && <span className="inline-flex items-start gap-1 whitespace-pre-line"><XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />Vorige poging mislukt ({tijd(verzending.created_at)}): {verzending.fout}</span>}
           </div>
         )}
@@ -215,7 +225,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
           <>
             {!kmOk && <p className="text-[11px] text-amber-800">Vink eerst de kilometervergoeding aan en vul de interne kost in.</p>}
             <button type="button" onClick={verstuur}
-              disabled={bezig || !kanPdf || !kmOk || peppol.bereikbaar === false || !!peppol.koppeling?.fout || peppol.koppeling?.geverifieerd === false || verzending?.status === 'bezig'}
+              disabled={bezig || !kanPdf || !kmOk || peppol.bereikbaar === false || !!peppol.koppeling?.fout || peppol.koppeling?.geverifieerd === false || !!wachtSinds}
               className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Versturen via Peppol</button>
           </>
         )}

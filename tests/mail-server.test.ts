@@ -17,7 +17,9 @@ let antwoord: any = { ok: true, id: 'm1' }
 let rechten = new Set<string>(['contracts', 'email'])
 let ziet = true, koppelt = true
 const WIE = { id: '44444444-4444-4444-8444-444444444444', email: adres('medewerker') }
-const stuur = async (o: any) => { mails.push(o); await new Promise((r) => setTimeout(r, 5)); return antwoord }
+/** Loopt net nadat een mail vertrok, één keer. */
+let tijdens: null | (() => void) = null
+const stuur = async (o: any) => { mails.push(o); await new Promise((r) => setTimeout(r, 5)); tijdens?.(); tijdens = null; return antwoord }
 
 const nep: Record<string, unknown> = {
   'server-only': {},
@@ -30,7 +32,7 @@ const nep: Record<string, unknown> = {
   '@/lib/bedrijven/afscherming-server': { magKaartZien: async () => true, magKlantZien: async () => ziet, magRijZien: async () => ziet, magKlantKoppelen: async () => koppelt },
   '@/lib/merk-mail-server': { laadMerkGegevens: async () => null },
   '@/lib/team/nakijken-server': { workflowControle: async () => null },
-  '@/lib/audit': { logAudit: async () => null },
+  '@/lib/audit': { logAudit: async () => null, requestMeta: () => ({}) },
 }
 const M = Module as unknown as { _load: (req: string, parent: unknown, isMain: boolean) => unknown }
 const oud = M._load
@@ -52,7 +54,7 @@ const aankoop = require('../lib/aankoopfacturen/server') as typeof import('../li
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 beforeEach(() => {
-  db = new NepDb(); mails = []; antwoord = { ok: true, id: 'm1' }; ziet = true; koppelt = true
+  db = new NepDb(); mails = []; antwoord = { ok: true, id: 'm1' }; ziet = true; koppelt = true; tijdens = null
   rechten = new Set(['contracts', 'email'])
   db.tabellen.clients = [{ id: KLANT, company_name: 'Bakkerij', email: adres('bakker'), archived_at: null }]
   db.uniek = { email_messages: ['verzend_sleutel'], nieuwsbrief_verzendingen: ['email'], personeel_meldingen: ['sleutel'] }
@@ -125,6 +127,80 @@ test('opnieuw na een onzeker antwoord: zelfde sleutel bij de provider, een aange
   assert.equal((await post({})).status, 200)
   assert.equal((await post({})).j.al_verstuurd, true)
   assert.equal(mails.length, 4)
+})
+
+test('al vertrokken en intussen een ander adres ingevuld: niet doen alsof die persoon iets kreeg', async () => {
+  await post({})
+  const r = await post({ to_email: adres('collega') })
+  assert.equal(r.status, 409)
+  assert.match(r.j.error, /vertrok al naar/)
+  // Zelfde adres met andere hoofdletters, of een aangepaste tekst bij een oplevering: dat blijft "al verstuurd".
+  assert.equal((await post({ to_email: adres('Bakker') })).j.al_verstuurd, true)
+  assert.equal(mails.length, 1)
+})
+
+test('al vertrokken en intussen een andere tekst: enkel bij een oplevering (een sleutel per adres) blijft dat "al verstuurd"', async () => {
+  await post({ kind: 'project_opvolging' })
+  for (const anders of [{ body: 'Andere tekst' }, { subject: 'Ander onderwerp' }]) assert.equal((await post({ kind: 'project_opvolging', ...anders })).status, 409)
+  assert.equal((await post({ kind: 'project_opvolging' })).j.al_verstuurd, true)
+  assert.equal((await post({ kind: 'generic', body: 'Andere tekst' })).j.al_verstuurd, true)
+  assert.equal(mails.length, 1)
+})
+
+test('vertrokken, maar de regel bleef op bezig staan: nog eens klikken loopt niet vast en stuurt geen andere mail', async () => {
+  // De databank zwijgt net nadat de mail vertrok.
+  tijdens = () => { db.stuk.add('email_messages') }
+  await post({})
+  db.stuk.clear()
+  assert.deepEqual([mails.length, db.tabellen.email_messages[0].status], [1, 'bezig'])
+  assert.equal((await post({ body: 'Andere tekst' })).status, 409)
+  assert.equal((await post({ to_email: adres('collega') })).status, 409)
+  assert.equal(mails.length, 1)
+  // Loopt de eerste poging echt nog, dan weigert de provider: de regel blijft van die eerste.
+  antwoord = { ok: false, error: 'concurrent_idempotent_requests' }
+  assert.equal((await post({})).status, 409)
+  assert.equal(db.tabellen.email_messages[0].status, 'bezig')
+  antwoord = { ok: true, id: 'm1' }
+  assert.equal((await post({})).status, 200)
+  // Dezelfde sleutel en dezelfde inhoud: de provider stuurt ze geen tweede keer.
+  assert.deepEqual(mails[2], mails[0])
+  assert.deepEqual(db.tabellen.email_messages.map((r) => r.status), ['sent'])
+  Object.assign(db.tabellen.email_messages[0], { status: 'bezig', created_at: new Date(Date.now() - 25 * 3_600_000).toISOString() })
+  assert.equal((await post({})).status, 409, 'na een dag kent de provider de sleutel niet meer')
+})
+
+test('de opvolgmail op de kaart: één regel per mail, en een fout als ze er niet op raakte', async () => {
+  rechten.add('opdrachten')
+  db.uniek.mail_berichten = ['message_id']
+  db.tabellen.opdrachten = [{ id: ANDER, titel: 'Website', client_id: KLANT, diensten: [] }]
+  const mail = (id: string) => ({ id, status: 'sent', to_email: adres('bakker'), from_email: null, subject: 'Je project', created_at: new Date().toISOString() })
+  db.tabellen.email_messages = [mail(ID)]
+  const noteer = async (email_id = ID) => (await kaartMail.POST(new NextRequest('https://app.test/api', { method: 'POST', body: JSON.stringify({ actie: 'verstuurd', email_id, soort: 'eigen' }) }), { params: Promise.resolve({ id: ANDER }) })).status
+  const stand = () => [db.rijen('opdracht_notities').length, db.rijen('mail_berichten').length]
+  db.stuk.add('opdracht_notities')
+  assert.equal(await noteer(), 503)
+  db.stuk.clear()
+  assert.equal(await noteer(), 200); assert.deepEqual(stand(), [1, 1])
+  assert.equal(await noteer(), 200); assert.deepEqual(stand(), [1, 1], 'het antwoord ging verloren en je klikt nog eens')
+  // Een echte tweede mail met hetzelfde onderwerp krijgt haar eigen regel.
+  await new Promise((r) => setTimeout(r, 5))
+  db.rijen('email_messages').push(mail(KLANT))
+  assert.equal(await noteer(KLANT), 200); assert.deepEqual(stand(), [2, 2])
+})
+
+test('de video van een workflow: dezelfde mail twee keer genoteerd is één regel', async () => {
+  const { workflowActie } = await import('../lib/ngs/workflow-levering-server')
+  db.tabellen.ngs_workflows = [{ id: ID, project_id: ANDER, deal_id: ANDER, naam: 'Offertes', fase: 'oplevering', video_email_id: null }]
+  db.tabellen.ngs_projecten = [{ id: ANDER, client_id: KLANT }]
+  db.tabellen.email_messages = [KLANT, ANDER].map((id) => ({ id, status: 'sent', kind: 'ngs_workflow', to_client_id: KLANT }))
+  const noteer = (email_id: string) => workflowActie(db as any, { actie: 'wf.video_gestuurd', workflow: ID, email_id }, 'Test' as any)
+  await noteer(KLANT)
+  const eerst = db.tabellen.ngs_workflows[0].video_gestuurd_op
+  await new Promise((r) => setTimeout(r, 5))
+  await noteer(KLANT)
+  assert.deepEqual([db.rijen('ngs_deal_notities').length, db.tabellen.ngs_workflows[0].video_gestuurd_op], [1, eerst])
+  await noteer(ANDER)
+  assert.equal(db.rijen('ngs_deal_notities').length, 2)
 })
 
 test('twee keer tegelijk opnieuw proberen verstuurt één mail', async () => {

@@ -25,7 +25,7 @@ export const NIET_ACTIEF = ['geannuleerd', 'geen_interesse']
 export const MIGRATIE_NODIG = 'De opdrachtentabel is niet beschikbaar.'
 
 export function isOntbrekendeTabel(msg: string | null | undefined): boolean {
-  return /does not exist|schema cache|relation|PGRST205|PGRST204|lead_id|bedrag_excl/i.test(msg ?? '')
+  return /does not exist|could not find|relation|PGRST205|PGRST204|lead_id|bedrag_excl/i.test(msg ?? '')
 }
 
 type Rij = { id: string; lead_id: string; titel: string; bedrag_excl: number | string | null; omschrijving: string | null; status: string; created_at: string }
@@ -141,7 +141,7 @@ export async function koppelAanLead(admin: Admin, opdrachtId: string, actor?: { 
         labels: ['Opdracht'], leadbron: 'manueel', gesloten_op: fase === 'gewonnen' || fase === 'verloren' ? new Date().toISOString() : null,
       }
       let ins = await admin.from('sales_leads').insert(rij).select('id').single()
-      if (ins.error && /leadbron|gesloten_op|schema cache|PGRST204/i.test(ins.error.message)) {
+      if (ins.error && /leadbron|gesloten_op|could not find|PGRST204/i.test(ins.error.message)) {
         delete rij.leadbron; delete rij.gesloten_op
         ins = await admin.from('sales_leads').insert(rij).select('id').single()
       }

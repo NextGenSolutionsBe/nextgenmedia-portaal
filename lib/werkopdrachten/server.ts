@@ -65,11 +65,14 @@ export async function kiesbareMedewerkers(admin: Admin): Promise<MensInfo[]> {
   return Object.values(info).sort((a, b) => a.voornaam.localeCompare(b.voornaam))
 }
 
-async function event(admin: Admin, woId: string, soort: string, tekst: string, door: Door | null) {
-  await admin.from('werkopdracht_events').insert({
+/** Een regel in de tijdlijn. Geeft terug of het lukte: een bericht bestaat enkel hier. */
+async function event(admin: Admin, woId: string, soort: string, tekst: string, door: Door | null): Promise<boolean> {
+  const { error } = await admin.from('werkopdracht_events').insert({
     werkopdracht_id: woId, soort, tekst: tekst.slice(0, 4000),
     van: door ? door.soort : 'systeem', door_naam: door?.naam ?? null, personeel_id: door?.soort === 'medewerker' ? door.personeelId : null,
   })
+  if (error) console.error('[werkopdracht_events]', error.message)
+  return !error
 }
 
 async function leesWo(admin: Admin, id: string): Promise<WoRij> {
@@ -228,7 +231,8 @@ async function zichtbaarVoor(admin: Admin, woId: string, personeelId: string): P
 
 /** Wat een medewerker ziet: zijn opdrachten, zonder bedragen, zonder interne bestanden of notities. */
 export async function voorMedewerkerLijst(admin: Admin, personeelId: string) {
-  const { data: mijn } = await admin.from('werkopdracht_mensen').select('werkopdracht_id, status').eq('personeel_id', personeelId)
+  const { data: mijn, error } = await admin.from('werkopdracht_mensen').select('werkopdracht_id, status').eq('personeel_id', personeelId)
+  if (error) throw new Error(error.message) // niet te lezen is geen "geen opdrachten"
   const ids = ((mijn ?? []) as { werkopdracht_id: string; status: string }[]).map((m) => m.werkopdracht_id)
   if (!ids.length) return { opdrachten: [] }
   const { werkopdrachten } = await overzicht(admin, { ids })
@@ -364,11 +368,18 @@ export async function zetMensen(admin: Admin, id: string, personeelIds: string[]
   const nieuw = personeelIds.filter((p) => !huidig.some((h) => h.personeel_id === p))
   const weg = huidig.filter((h) => !personeelIds.includes(h.personeel_id))
   if (weg.some((w) => w.status === 'geaccepteerd')) {
-    const { count } = await admin.from('werkopdracht_uren').select('id', { count: 'exact', head: true }).eq('werkopdracht_id', id).in('personeel_id', weg.map((w) => w.personeel_id)).is('verwijderd_op', null)
+    const { count, error } = await admin.from('werkopdracht_uren').select('id', { count: 'exact', head: true }).eq('werkopdracht_id', id).in('personeel_id', weg.map((w) => w.personeel_id)).is('verwijderd_op', null)
+    if (error) throw new Error('De uren konden niet nagekeken worden. Er is niets aangepast, probeer opnieuw.')
     if (count) throw new Error('Wie al uren noteerde, haal je niet van de opdracht. Hun uren blijven bewaard.')
   }
-  if (weg.length) await admin.from('werkopdracht_mensen').delete().in('id', weg.map((w) => w.id))
-  if (nieuw.length) await admin.from('werkopdracht_mensen').insert(nieuw.map((p) => ({ werkopdracht_id: id, personeel_id: p })))
+  if (nieuw.length) {
+    const { error } = await admin.from('werkopdracht_mensen').insert(nieuw.map((p) => ({ werkopdracht_id: id, personeel_id: p })))
+    if (error) throw new Error(error.message)
+  }
+  if (weg.length) {
+    const { error } = await admin.from('werkopdracht_mensen').delete().in('id', weg.map((w) => w.id))
+    if (error) throw new Error(error.message)
+  }
   const info = await mensenInfo(admin, [...nieuw, ...weg.map((w) => w.personeel_id)])
   if (nieuw.length) await event(admin, id, 'mensen', `Erbij: ${nieuw.map((p) => info[p]?.voornaam ?? 'iemand').join(', ')}.`, door)
   if (weg.length) await event(admin, id, 'mensen', `Eraf: ${weg.map((w) => info[w.personeel_id]?.voornaam ?? 'iemand').join(', ')}.`, door)
@@ -813,7 +824,7 @@ export async function bericht(admin: Admin, woId: string, tekst: unknown, door: 
   let wo: WoRij
   if (door.soort === 'medewerker') wo = (await zichtbaarVoor(admin, woId, door.personeelId)).wo
   else wo = await leesWo(admin, woId)
-  await event(admin, woId, intern && door.soort === 'team' ? 'intern' : 'bericht', t, door)
+  if (!(await event(admin, woId, intern && door.soort === 'team' ? 'intern' : 'bericht', t, door))) throw new Error('Je bericht kon niet bewaard worden. Probeer het opnieuw.')
   if (intern) return
   if (door.soort === 'team') {
     if (WO_STATUS[wo.status].medewerkerZiet) await meldMedewerkers(admin, wo, (await leesMensen(admin, woId)).filter((m) => m.status !== 'geweigerd').map((m) => m.personeel_id), `Bericht over ${wo.titel}`, t.slice(0, 300))

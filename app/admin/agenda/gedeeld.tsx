@@ -45,6 +45,7 @@ export type BoomData = {
 export class ApiFout extends Error { constructor(msg: string, public status: number) { super(msg) } }
 export async function api<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .catch(() => { throw new Error('Geen verbinding met de server. Probeer het opnieuw.') })
   const j = await res.json().catch(() => ({}))
   if (!res.ok) throw new ApiFout((j as { error?: string }).error ?? 'Er ging iets mis', res.status)
   return j as T
@@ -56,6 +57,11 @@ export const actie = async <T = { ok: true; id?: string; versie?: string }>(body
   if (melding) toast.warning(melding)
   return r
 }
+
+/** Het venster is al dicht en de laatste bewaring werd geweigerd omdat een collega de tekst intussen aanpaste: niet stil laten verdwijnen. */
+export const meldNietBewaard = (tekst: string) => toast.error('Een collega paste deze tekst intussen aan. Wat jij net typte, is niet bewaard.', {
+  duration: Infinity, action: { label: 'Kopieer mijn tekst', onClick: () => { void navigator.clipboard?.writeText(tekst) } },
+})
 
 /** Kleurcontext voor kleurVan (klant via de map, labels, lijsten). */
 export function kleurContext(b: BoomData): KleurContext {

@@ -1,10 +1,11 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Plus, Check, Pencil, Archive, RotateCcw, History, ChevronDown, X, Send } from 'lucide-react'
 import { zoekVeld } from '@/lib/zoekveld'
 import { leesStand, LEES_LABEL, sorteerInstructies, vraagtLezen, type Werkinstructie, type LeesStand } from '@/lib/team/werkinstructies'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Data = {
   instructies: Werkinstructie[]
@@ -24,16 +25,21 @@ const STAND_KLEUR: Record<LeesStand, string> = { gelezen: 'bg-green-50 text-gree
 
 export function WerkinstructiesClient() {
   const [d, setD] = useState<Data | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [archief, setArchief] = useState(false)
+  // Voor welke stand van het vinkje de lijst geldt: staat het om en lukt het laden niet, dan blijft de vorige lijst niet staan alsof ze erbij hoort.
+  const [geladen, setGeladen] = useState<boolean | null>(null)
+  const beurt = useRef(0)
   const [zoek, setZoek] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const [bewerk, setBewerk] = useState<Werkinstructie | 'nieuw' | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
 
   const laad = useCallback(() => {
+    const nr = ++beurt.current
     fetch(`/api/admin/werkinstructies${archief ? '?archief=1' : ''}`, { cache: 'no-store' })
-      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setD(j) })
-      .catch((e) => { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setD({ instructies: [], gelezen: {}, lezers: {}, magBeheren: false, diensten: [], sjablonen: [] }) })
+      .then(async (r) => { const j = await r.json(); if (nr !== beurt.current) return; if (!r.ok) throw new Error(j.error); setD(j); setGeladen(archief); setMislukt(false) })
+      .catch((e) => { if (nr !== beurt.current) return; toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) })
   }, [archief])
   useEffect(() => { laad() }, [laad])
 
@@ -49,11 +55,12 @@ export function WerkinstructiesClient() {
 
   const lijst = useMemo(() => {
     const q = zoek.trim().toLowerCase()
-    return sorteerInstructies((d?.instructies ?? []).filter((i) => !q || `${i.titel} ${i.inhoud}`.toLowerCase().includes(q)))
-  }, [d, zoek])
+    return sorteerInstructies((geladen === archief ? d?.instructies ?? [] : []).filter((i) => !q || `${i.titel} ${i.inhoud}`.toLowerCase().includes(q)))
+  }, [d, zoek, geladen, archief])
   const dienstNaam = (s: string | null) => (s ? d?.diensten.find((x) => x.slug === s)?.naam ?? s : null)
   const rolNaam = (s: string | null) => (s ? d?.sjablonen.find((x) => x.key === s)?.naam ?? s : null)
 
+  if (!d && mislukt) return <LaadFout opnieuw={laad} />
   if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   const teLezen = lijst.filter((i) => vraagtLezen(i) && leesStand(i.versie, d.gelezen[i.id] ?? []) !== 'gelezen').length
 
@@ -63,11 +70,12 @@ export function WerkinstructiesClient() {
         <input {...zoekVeld()} value={zoek} onChange={(e) => setZoek(e.target.value)} placeholder="Zoeken" className="input-base !w-56 !py-1.5 text-sm" />
         {teLezen > 0 && <span className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">{teLezen} nog te lezen</span>}
         <div className="flex-1" />
-        {d.magBeheren && <label className="text-xs text-gray-600 flex items-center gap-1.5"><input type="checkbox" checked={archief} onChange={(e) => setArchief(e.target.checked)} />Gearchiveerde tonen</label>}
+        {d.magBeheren && <label className="text-xs text-gray-600 flex items-center gap-1.5"><input type="checkbox" checked={archief} onChange={(e) => { setArchief(e.target.checked); setMislukt(false) }} />Gearchiveerde tonen</label>}
         {d.magBeheren && <button type="button" onClick={() => setBewerk('nieuw')} className="btn-primary !py-1.5 !text-sm"><Plus className="h-4 w-4" />Nieuwe werkinstructie</button>}
       </div>
+      {geladen !== archief && (mislukt ? <LaadFout opnieuw={laad} /> : <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>)}
       {d.fout && <div className="card-base text-sm text-gray-500">{d.fout}</div>}
-      {!lijst.length && !d.fout && <div className="card-base text-sm text-gray-500 text-center py-8">{zoek ? 'Niets gevonden.' : d.magBeheren ? 'Nog geen werkinstructies. Schrijf de eerste met de knop rechtsboven.' : 'Nog geen werkinstructies voor jou.'}</div>}
+      {geladen === archief && !lijst.length && !d.fout && <div className="card-base text-sm text-gray-500 text-center py-8">{zoek ? 'Niets gevonden.' : d.magBeheren ? 'Nog geen werkinstructies. Schrijf de eerste met de knop rechtsboven.' : 'Nog geen werkinstructies voor jou.'}</div>}
       <ul className="space-y-2">
         {lijst.map((i) => {
           const stand = leesStand(i.versie, d.gelezen[i.id] ?? [])

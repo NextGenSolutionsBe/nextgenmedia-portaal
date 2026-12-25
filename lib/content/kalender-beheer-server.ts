@@ -8,14 +8,14 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission, sessionCan, type PortalSession } from '@/lib/portal-auth'
 import type { BeheerConfig } from './kalender-beheer'
 import { kalenderRechten, leesKalenderRol, type KalenderRechten } from './kalender-rol'
+import { rijOfFout } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
 
 export async function leesBeheerConfig(admin: Admin, clientId: string): Promise<BeheerConfig | null> {
-  const { data, error } = await admin.from('clients').select('kalender_beheer, kalender_beheer_wie, kalender_beheer_eigenaar').eq('id', clientId).maybeSingle()
-  if (error) return null   // vóór de migratie: geen beheer
-  return (data ?? null) as BeheerConfig | null
+  // Vóór de migratie (kolom bestaat niet): geen beheer. Een storing is wel een fout.
+  return (rijOfFout(await admin.from('clients').select('kalender_beheer, kalender_beheer_wie, kalender_beheer_eigenaar').eq('id', clientId).maybeSingle()) ?? null) as BeheerConfig | null
 }
 
 export { leesKalenderRol }
@@ -48,7 +48,7 @@ export async function kalenderPoort(): Promise<Poort> {
   const g = await requirePortalPermission('social_media', 'view')
   if (!g.ok) return { fout: g.response }
   const admin = createAdminSupabaseClient()
-  const { data: svc } = await admin.from('client_services').select('active').eq('client_id', g.session.clientId).eq('service_slug', 'social-media').maybeSingle()
+  const svc = rijOfFout(await admin.from('client_services').select('active').eq('client_id', g.session.clientId).eq('service_slug', 'social-media').maybeSingle())
   if (!svc?.active) return { fout: NextResponse.json({ error: 'Social media staat niet actief voor jouw account.' }, { status: 403 }) }
   const rechten = await kalenderRechtenVoorSessie(admin, g.session)
   if (!rechten.bekijken) return { fout: NextResponse.json({ error: 'Je hebt geen toegang tot de contentkalender.' }, { status: 403 }) }

@@ -890,7 +890,8 @@ export function volgendOpvolgmoment(vervaldag: string, vandaag: string): string 
   return plusDagen(vervaldag, OPVOLG_DAGEN[OPVOLG_DAGEN.length - 1])
 }
 
-export type FactuurVoorOpvolging = { id: string; nummer: string | null; klant: string | null; vervaldag: string; factuurdatum: string | null; bedrag_incl: number | null }
+/** `reeks` = een maand van een reeks zonder eigen factuur: dan is `id` geen factuur (`reeks:<reeks>:<maand>`). */
+export type FactuurVoorOpvolging = { id: string; reeks?: boolean; nummer: string | null; klant: string | null; vervaldag: string; factuurdatum: string | null; bedrag_incl: number | null }
 
 export function factuurOpvolging(f: FactuurVoorOpvolging, vandaag: string, inst: Instellingen): Sjabloon {
   const ond: Onderneming = (f.factuurdatum ?? f.vervaldag) >= BV_OPRICHTING ? 'bv' : 'eenmanszaak'
@@ -902,7 +903,7 @@ export function factuurOpvolging(f: FactuurVoorOpvolging, vandaag: string, inst:
     startdatum: f.vervaldag, wettelijke_deadline: null, interne_deadline: volgendOpvolgmoment(f.vervaldag, vandaag),
     deadline_te_bevestigen: false, actief: true, checklist: [], platform_link: null,
     uitleg: `Opvolgen op de vervaldag en 7, 14 en 30 dagen te laat.${bedrag}`,
-    boekhouder: inst[ond].boekhouder || null, herinneringen: [0], bron: 'factuur', factuur_id: f.id, begin: { status: 'openstaand' },
+    boekhouder: inst[ond].boekhouder || null, herinneringen: [0], bron: 'factuur', factuur_id: f.reeks ? null : f.id, begin: { status: 'openstaand' },
   }
 }
 
@@ -1109,6 +1110,9 @@ export function isVervallen(t: FiscaleTaak, gemaakt: Set<string>, vandaag: strin
 
 export type Spiegel = { titel: string; deadline: string | null; dag: string | null; beschrijving: string; klaar: boolean; wie: string | null }
 
+/** De vaste laatste regel van de beschrijving: alles daaronder typte iemand zelf (metEigenTekst). */
+export const spiegelSlot = (taakId: string) => `Openen in Boekhouding & Fiscaal: /admin/fiscaal?taak=${taakId}`
+
 export function spiegelVan(t: FiscaleTaak): Spiegel {
   const wet = t.wettelijke_deadline
   const regels = [
@@ -1119,7 +1123,7 @@ export function spiegelVan(t: FiscaleTaak): Spiegel {
       : `Wettelijke deadline: ${wet ? `${datumLang(wet)}${t.deadline_te_bevestigen ? ' (nog te bevestigen)' : ''}` : 'nog te bevestigen'}`,
     t.interne_deadline ? `${t.soort === 'opvolging' ? 'Volgende opvolging' : 'Interne deadline'}: ${datumLang(t.interne_deadline)}` : null,
   ].filter((r): r is string => !!r)
-  regels.push('', `Openen in Boekhouding & Fiscaal: /admin/fiscaal?taak=${t.id}`)
+  regels.push('', spiegelSlot(t.id))
   const deadline = t.interne_deadline ?? wet
   return {
     titel: `${t.titel} · ${ondernemingKort(t.onderneming)}`.slice(0, 300),

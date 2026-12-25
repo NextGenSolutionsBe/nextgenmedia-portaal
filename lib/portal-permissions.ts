@@ -190,3 +190,21 @@ export function permissionSummary(permissions: Permissions | null | undefined): 
   if (mods.length === live.length) return 'Alle modules'
   return mods.map((m) => MODULE_LABELS[m]).join(', ')
 }
+
+/** Eerste stuk van het adres → module. Wat hier niet staat (dashboard, Beveiliging) is voor elk account. */
+const PAD_MODULE: Record<string, PortalModule> = {
+  contracts: 'contracts', offertes: 'offertes', solutions: 'solutions', tasks: 'tasks', 'social-media': 'social_media', metricool: 'metricool',
+  cms: 'cms', website: 'website', blogs: 'blogs', bestanden: 'files', meetings: 'meetings', diensten: 'diensten', consultancy: 'consultancy',
+  opleveringen: 'opleveringen', events: 'events', founders: 'founders', nieuws: 'nieuws', partners: 'partners',
+}
+
+/**
+ * Bij welke module hoort dit adres van de klantapp (x-ngm-pad uit de middleware)? Null = geen module.
+ * `verborgenMag`: Consultancy staat uit, maar de sparrapporten erin blijven te lezen (zie die pagina).
+ */
+export function moduleVanPad(pad: string | null | undefined): { module: PortalModule; verborgenMag: boolean } | null {
+  const [weg, vraag = ''] = String(pad ?? '').split('?')
+  const deel = weg.startsWith('/portal/') ? weg.slice('/portal/'.length).split('/')[0] : ''
+  const m = Object.prototype.hasOwnProperty.call(PAD_MODULE, deel) ? PAD_MODULE[deel] : null
+  return m ? { module: m, verborgenMag: m === 'consultancy' && new URLSearchParams(vraag).get('tab') === 'sparrapporten' } : null
+}

@@ -17,6 +17,7 @@ import {
 } from '@/lib/facturen/factuur-document'
 import { VOORWAARDEN_URL } from '@/lib/facturen/voorwaarden'
 import { passendeTekens } from '@/lib/pdf-knip'
+import { kaleLetter } from '@/lib/pdf-tekst'
 
 const A4 = { w: 595.28, h: 841.89 }
 const KOLOM = 132
@@ -42,19 +43,22 @@ const STIJL: Record<FactuurDocument['merk'], Stijl> = {
 
 /** Tekens die een lettertype niet kent, worden vervangen of weggelaten (een pdf mag nooit mislukken). */
 const VERVANG: Record<string, string> = { '–': '-', '—': '-', '‘': "'", '’': "'", '“': '"', '”': '"', '…': '...', '•': '-', ' ': ' ', '×': 'x' }
+/** Zonder tekenlijst van het lettertype (Helvetica): enkel wat het zeker kent. */
+const BUITEN = /[^\x20-\x7E\xA0-\xFF€\n]/gu
+const tekstZonder = (s: string) => s.replace(BUITEN, (c) => VERVANG[c] ?? kaleLetter(c).replace(BUITEN, ''))
 function maakVeilig(fonts: PDFFont[]) {
   const sets = fonts.map((f) => { try { return new Set(f.getCharacterSet()) } catch { return null } })
   return (s: string | null | undefined, f: PDFFont): string => {
     const i = fonts.indexOf(f)
     const set = i >= 0 ? sets[i] : null
     const schoon = String(s ?? '').replace(/[\r\t]+/g, ' ')
-    if (!set) return schoon.replace(/[^\x20-\x7E\xA0-\xFF€]/g, (c) => VERVANG[c] ?? '')
+    if (!set) return tekstZonder(schoon)
     let uit = ''
     for (const c of schoon) {
       if (c === '\n') { uit += c; continue }
       const cp = c.codePointAt(0)!
       if (set.has(cp)) { uit += c; continue }
-      const v = VERVANG[c]
+      const v = VERVANG[c] ?? kaleLetter(c)
       if (v && Array.from(v).every((x) => set.has(x.codePointAt(0)!))) uit += v
     }
     return uit

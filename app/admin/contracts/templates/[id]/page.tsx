@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronLeft } from 'lucide-react'
 import { onsZoneVan } from '@/lib/contracten/tegenhandtekening'
+import { rijOfFout } from '@/lib/leesfout'
 import { SignatureZoneEditor } from '@/app/admin/contracts/[id]/setup/signature-zone-editor'
 
 export const dynamic = 'force-dynamic'
@@ -11,7 +12,7 @@ export default async function TemplateSetupPage({ params }: { params: Promise<{ 
   const { id } = await params
   const admin = createAdminSupabaseClient()
 
-  const { data: tpl } = await admin.from('contract_templates').select('*').eq('id', id).maybeSingle()
+  const tpl = rijOfFout(await admin.from('contract_templates').select('*').eq('id', id).maybeSingle())
   if (!tpl) notFound()
 
   let pdfUrl: string | null = null

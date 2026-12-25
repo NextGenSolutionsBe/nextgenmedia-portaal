@@ -1,6 +1,7 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { alleRijen } from '@/lib/alle-rijen'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { directeKostenVoorContracten } from '@/lib/facturen/kosten-data'
 import { dagBrussel } from '@/lib/facturatie/planner-model'
 import { btwOfStandaard } from '@/lib/invoices'
@@ -86,7 +87,8 @@ function naarKandidaat(r: Record<string, unknown>): KandidaatContract {
   }
 }
 
-export async function laadVestingData(admin: Admin = createAdminSupabaseClient()): Promise<VestingData> {
+/** `streng`: een fout zodra iets waarvoor getekend wordt niet gelezen kon worden (tekenen, certificaat, verwijderen, export en de taken in de agenda). Zonder: het scherm toont wat wel lukte. */
+export async function laadVestingData(admin: Admin = createAdminSupabaseClient(), { streng = false }: { streng?: boolean } = {}): Promise<VestingData> {
   const [inst, contracten, registratieRijen, oud, moduleContracten, klanten, contractTermijnen, kostLijnen, handtekeningen, instellingen, certificaatRijen, wamRes, wamTermijnRes] = await Promise.all([
     admin.from('vesting_instellingen').select('*').eq('id', 1).maybeSingle(),
     admin.from('vesting_contracten').select('*').order('ondertekend_op').order('nr'),
@@ -103,6 +105,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
     admin.from('vesting_wam').select('*').order('nr'),
     admin.from('vesting_wam_termijnen').select('*').order('factuurdatum').order('volgnr'),
   ])
+  if (streng) stopBijLeesfout(inst, contracten, registratieRijen, moduleContracten, kostLijnen, instellingen, wamRes, wamTermijnRes)
   const setting = (k: string) => ((instellingen.data ?? []) as { key: string; value: unknown }[]).find((r) => r.key === k)?.value
   const ids = (setting(NIET_MEETELLEN_SLEUTEL) as { ids?: unknown } | undefined)?.ids
   const nietMeetellen = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []

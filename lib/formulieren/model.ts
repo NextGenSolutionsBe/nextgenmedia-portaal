@@ -234,7 +234,7 @@ function leesType(v: unknown): VeldType | null {
   return TYPE_ALIAS[s.toLowerCase().replace(/[\s-]/g, '')] ?? TYPE_ALIAS[s.toLowerCase()] ?? null
 }
 
-const schoneTekst = (v: unknown, max: number): string => String(v ?? '').replace(/[ --]/g, '').trim().slice(0, max)
+const schoneTekst = (v: unknown, max: number): string => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, max)
 
 /** Stabiele, leesbare id uit tekst: kleine letters, cijfers en underscores. */
 export function slug(tekst: string): string {

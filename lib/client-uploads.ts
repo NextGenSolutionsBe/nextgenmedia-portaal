@@ -6,6 +6,7 @@
  * de ene wat de andere weigert en krijg je bestanden die nergens te openen zijn.
  */
 import { padOnder } from './veilig-pad'
+import { VERBODEN_BESTAND } from './agenda/bijlagen'
 
 export const BUCKET = 'client-uploads'
 
@@ -95,9 +96,11 @@ const extensieVan = (naam: unknown) => (String(naam ?? '').match(/\.([a-z0-9]{1,
  * Welk type is dit bestand voor ons? Eerst wat de browser zegt (met de andere
  * schrijfwijzen), anders de extensie. Een .ai-bestand dat als
  * application/postscript of application/pdf binnenkomt, blijft een .ai.
- * Niet toegestaan = null.
+ * Niet toegestaan = null, ook als enkel de naam op een programma of webpagina
+ * eindigt (logo.svg.html): zo heet het bestand straks bij wie het downloadt.
  */
 export function typeVanBestand(naam: unknown, mime: unknown): string | null {
+  if (VERBODEN_BESTAND.test(String(naam ?? ''))) return null
   const m = String(mime ?? '').toLowerCase().split(';')[0].trim()
   const ext = extensieVan(naam)
   const viaExt = EXTENSIE_TYPE[ext] ?? null

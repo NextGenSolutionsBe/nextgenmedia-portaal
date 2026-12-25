@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
 
     let { data: apptRows, error: apptErr } = await q
     // Vóór de migratie bestaat mail_hidden_at nog niet; dan gewoon alles tonen.
-    if (apptErr && /mail_hidden_at|PGRST204|schema cache|column/i.test(apptErr.message ?? '')) {
+    if (apptErr && /mail_hidden_at|PGRST204|could not find|column/i.test(apptErr.message ?? '')) {
       const fallback = await admin
         .from('sales_appointments')
         .select('id, starts_at, created_at, status, attendee_email, pipeline_id, lead_id, calendar_id')
@@ -197,7 +197,7 @@ export async function GET(req: NextRequest) {
     // Ontbreken de kolommen uit de laatste migratie, dan lezen we geen enkele
     // herinnering en lijkt alles "nog in te plannen" terwijl er mails vertrekken.
     // Dat moet op het scherm staan, niet stilletjes verkeerd getoond worden.
-    const missingCols = !!remErr && /PGRST204|schema cache|does not exist|could not find/i.test(remErr.message ?? '')
+    const missingCols = !!remErr && /PGRST204|does not exist|could not find/i.test(remErr.message ?? '')
 
     // Wat nog moet gebeuren bovenaan, daarna de geschiedenis omgekeerd.
     const upcoming = items.filter((i) => i.state !== 'sent').sort((a, b) => a.dueAt.localeCompare(b.dueAt))

@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Check, Loader2, Plus, Sparkles, CalendarPlus, FileText, Archive, ChevronDown, AlertTriangle, ClipboardList } from 'lucide-react'
@@ -40,15 +40,19 @@ export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSlui
   const [d, setD] = useState<Detail | null>(null)
   const [wf, setWf] = useState<WfData | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
+  const staatOpen = useRef(false)
   const laad = useCallback(async () => {
     const [r, rw] = await Promise.all([
-      fetch(`/api/admin/nextgensolutions/levering?project=${id}`, { cache: 'no-store' }),
-      fetch(`/api/admin/nextgensolutions/levering?workflows=${id}`, { cache: 'no-store' }),
+      fetch(`/api/admin/nextgensolutions/levering?project=${id}`, { cache: 'no-store' }).catch(() => null),
+      fetch(`/api/admin/nextgensolutions/levering?workflows=${id}`, { cache: 'no-store' }).catch(() => null),
     ])
-    const j = await r.json().catch(() => ({}))
-    if (!r.ok) { toast.error(j.error || 'Laden mislukt'); onSluit(); return }
+    const j = await r?.json().catch(() => null)
+    // Lukt het verversen even niet, dan blijft het venster open: anders is weg wat je aan het typen was.
+    if (!r?.ok || !j) { toast.error(j?.error || 'Laden mislukt'); if (!staatOpen.current) onSluit(); return }
+    staatOpen.current = true
     setD(j as Detail)
-    if (rw.ok) setWf((await rw.json()) as WfData)
+    const w = rw?.ok ? await rw.json().catch(() => null) : null
+    if (w) setWf(w as WfData)
   }, [id, onSluit])
   useEffect(() => { void laad() }, [laad])
 
@@ -152,7 +156,7 @@ function RapportSectie({ p, rapport, dealId, bezig, doe, stories }: { p: Project
             <div className="space-y-1.5">
               <div className="text-xs font-semibold">Briefing (enkel lege velden)</div>
               {briefingLeeg.map((v) => <div key={v.key} className="text-xs"><b>{v.label}:</b> {voorstel.briefing[v.key]}</div>)}
-              <button type="button" disabled={!!bezig} onClick={() => doe({ actie: 'project.wijzig', briefing: { ...p.briefing, ...Object.fromEntries(briefingLeeg.map((v) => [v.key, voorstel.briefing[v.key]])) } }, 'bri', 'In de briefing gezet. Kijk ze na en bevestig.')} className="btn-secondary !py-1 !text-xs">In de briefing zetten</button>
+              <button type="button" disabled={!!bezig} onClick={() => doe({ actie: 'project.wijzig', briefing: Object.fromEntries(briefingLeeg.map((v) => [v.key, voorstel.briefing[v.key]])) }, 'bri', 'In de briefing gezet. Kijk ze na en bevestig.')} className="btn-secondary !py-1 !text-xs">In de briefing zetten</button>
             </div>
           )}
           {voorstel.stories.length > 0 && (
@@ -181,20 +185,22 @@ function RapportSectie({ p, rapport, dealId, bezig, doe, stories }: { p: Project
 
 /** Briefing: vast formulier, verplicht voor de user stories. Een mens bevestigt. */
 function BriefingSectie({ p, bezig, doe }: { p: Project; bezig: string | null; doe: Doe }) {
-  const [b, setB] = useState<Briefing>(p.briefing)
-  useEffect(() => { setB(p.briefing) }, [p.briefing])
-  const gewijzigd = JSON.stringify(b) !== JSON.stringify(p.briefing)
+  // Enkel wat je zelf typte: een andere knop in dit venster ververst het project, en dat wist je tekst niet.
+  const [typte, setTypte] = useState<Partial<Briefing>>({})
+  useEffect(() => { setTypte((n) => Object.fromEntries(BRIEFING_VELDEN.filter((v) => n[v.key] !== undefined && n[v.key]!.trim() !== p.briefing[v.key].trim()).map((v) => [v.key, n[v.key]]))) }, [p.briefing])
+  const b: Briefing = { ...p.briefing, ...typte }
+  const gewijzigd = BRIEFING_VELDEN.some((v) => b[v.key] !== p.briefing[v.key])
   const mist = briefingOntbreekt(b)
   return (
     <Sectie titel="Briefing" sub={p.briefing_bevestigd_op ? `bevestigd${p.briefing_bevestigd_door ? ` door ${p.briefing_bevestigd_door}` : ''}` : mist.length ? `ontbreekt: ${mist.join(', ').toLowerCase()}` : 'klaar om te bevestigen'} open={!p.briefing_bevestigd_op}>
       {BRIEFING_VELDEN.map((v) => (
         <label key={v.key} className="block"><span className={lbl}>{v.label}{v.verplicht ? ' *' : ''}</span>
-          <textarea rows={2} className={inp} value={b[v.key]} onChange={(e) => setB({ ...b, [v.key]: e.target.value })} placeholder={v.hint} />
+          <textarea rows={2} maxLength={4000} className={inp} value={b[v.key]} onChange={(e) => { const tekst = e.target.value; setTypte((n) => ({ ...n, [v.key]: tekst })) }} placeholder={v.hint} />
         </label>
       ))}
       {p.briefing_bevestigd_op && gewijzigd && <p className="text-[11px] text-amber-800">Aanpassen = de briefing opnieuw bevestigen.</p>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={!gewijzigd || !!bezig} onClick={() => doe({ actie: 'project.wijzig', briefing: b }, 'bri', 'Briefing bewaard.')} className="btn-secondary !py-1.5 !text-sm">{bezig === 'bri' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Bewaren</button>
+        <button type="button" disabled={!gewijzigd || !!bezig} onClick={() => doe({ actie: 'project.wijzig', briefing: typte }, 'bri', 'Briefing bewaard.')} className="btn-secondary !py-1.5 !text-sm">{bezig === 'bri' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Bewaren</button>
         {!p.briefing_bevestigd_op && <button type="button" disabled={!!mist.length || gewijzigd || !!bezig} title={mist.length ? `Vul eerst in: ${mist.join(', ')}` : gewijzigd ? 'Bewaar eerst' : undefined} onClick={() => doe({ actie: 'project.briefing' }, 'bev', 'Briefing bevestigd. Tijd voor de user stories.')} className="btn-primary !py-1.5 !text-sm"><Check className="h-4 w-4" />Briefing bevestigen</button>}
       </div>
     </Sectie>

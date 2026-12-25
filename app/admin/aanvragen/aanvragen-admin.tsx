@@ -14,6 +14,7 @@ import {
   STATUS, SCOPE_LABEL, OFFERTE_LABEL, antwoordRegels, timingTekst, vindType, SOORTEN, isSoort, soortLabel,
   type AanvraagSoort, type AanvraagStatus, type Scope, type OfferteStatus,
 } from '@/lib/aanvragen/model'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 /**
  * Admin — Aanvragen uit het klantportaal. Diensten en consultancy apart.
@@ -61,13 +62,14 @@ export function AanvragenAdmin({ magAanpassen, magVerwijderen = false }: { magAa
   const [soort, setSoort] = useState<AanvraagSoort>(isSoort(zoek.get('soort')) ? zoek.get('soort') as AanvraagSoort : 'dienst')
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>('open')
   const [rijen, setRijen] = useState<Rij[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [alle, setAlle] = useState<Rij[]>([])
   const [open, setOpen] = useState<string | null>(zoek.get('aanvraag'))
   // Vanuit de klantfiche: enkel de aanvragen van die klant.
   const [klant, setKlant] = useState<string | null>(zoek.get('klant'))
 
   const laad = useCallback(async () => {
-    try { const j = await api<{ aanvragen: Rij[] }>('/api/admin/aanvragen'); setAlle(j.aanvragen); setRijen(j.aanvragen) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setRijen([]) }
+    try { const j = await api<{ aanvragen: Rij[] }>('/api/admin/aanvragen'); setAlle(j.aanvragen); setRijen(j.aanvragen); setMislukt(false) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [])
   useEffect(() => { laad() }, [laad])
   // Na een actie enkel die ene rij bijwerken, niet de hele lijst opnieuw laden.
@@ -104,7 +106,7 @@ export function AanvragenAdmin({ magAanpassen, magVerwijderen = false }: { magAa
       {soort === 'consultancy' && <p className="text-xs text-gray-500 flex items-center gap-1"><Info className="h-3.5 w-3.5" />De klant ziet geen uurtarief. Duur en eventuele offerte bepalen wij.</p>}
 
       <div className="card-base !p-0 overflow-hidden">
-        {rijen === null ? <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+        {rijen === null ? (mislukt ? <LaadFout opnieuw={laad} /> : <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>)
           : lijst.length === 0 ? <p className="p-6 text-sm text-gray-500 text-center">Geen aanvragen in deze weergave.</p>
           : (
             <ul className="divide-y divide-gray-100">

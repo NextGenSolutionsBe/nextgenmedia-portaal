@@ -65,6 +65,8 @@ function tokenKlopt(req: NextRequest): boolean | null {
   return timingSafeEqual(a, b)
 }
 
+const NIET_BEWAARD = 'De aanvraag kon niet bewaard worden. Probeer het opnieuw.'
+
 const tekst = (v: unknown, max = 300): string => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
 export async function POST(req: NextRequest) {
@@ -118,7 +120,8 @@ export async function POST(req: NextRequest) {
       bevatAdres(o.omschrijving, email) || zelfdeNaam(o.klant_vrij, bedrijf))
     if (bestaand) {
       // Met wie het stuurde erbij: op de bestaande kaart staan die gegevens misschien niet.
-      await voegNotitieToe(admin, bestaand.id, maakNotitie(contactRegels), 'systeem', null)
+      // De aanvraag staat enkel in deze notitie: niet bewaard = eerlijk een fout aan de website.
+      if (!(await voegNotitieToe(admin, bestaand.id, maakNotitie(contactRegels), 'systeem', null))) throw new Error(NIET_BEWAARD)
       return NextResponse.json({ ok: true, leadId: bestaand.id, opdrachtId: bestaand.id, bestaand: true })
     }
 
@@ -139,13 +142,14 @@ export async function POST(req: NextRequest) {
       ...(verantwoordelijke ? { verantwoordelijke } : {}),
     }
     let { data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single()
-    if (error && /merk|datum|bron|diensten|bedrijf|schema cache|column/i.test(error.message)) {
+    if (error && /merk|datum|bron|diensten|bedrijf|could not find|column/i.test(error.message)) {
       delete rij.merk; delete rij.datum; delete rij.bedrijf
       ;({ data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single())
     }
     if (error) throw new Error(error.message)
     const id = String((nieuw as { id: string }).id)
-    await voegNotitieToe(admin, id, maakNotitie(), 'systeem', null)
+    // De kaart staat er; het bericht zelf zit in de notitie. Opnieuw versturen komt dan op dezelfde kaart.
+    if (!(await voegNotitieToe(admin, id, maakNotitie(), 'systeem', null))) throw new Error(NIET_BEWAARD)
     return NextResponse.json({ ok: true, leadId: id, opdrachtId: id, bestaand: false })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err, 'leads.website') }, { status: 500 })

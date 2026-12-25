@@ -203,7 +203,8 @@ export async function POST(req: NextRequest) {
       const { data } = await admin.from('abm_bedrijven').select('id, lijst_id').eq('id', id).maybeSingle()
       if (!data) return NextResponse.json({ error: 'Deze lead bestaat niet.' }, { status: 404 })
       if ((data as { lijst_id: string | null }).lijst_id) await laadLijstRij(admin, String((data as { lijst_id: string }).lijst_id), vast)
-      await admin.from('abm_bedrijven').update({ verwijderd_op: null, updated_at: new Date().toISOString() }).eq('id', id)
+      const { error } = await admin.from('abm_bedrijven').update({ verwijderd_op: null, updated_at: new Date().toISOString() }).eq('id', id)
+      if (error) throw new Error(error.message)
       return NextResponse.json({ ok: true })
     }
     const lead = await laadLead(admin, id, vast)

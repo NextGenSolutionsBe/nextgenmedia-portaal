@@ -5,6 +5,7 @@ import { Check, Loader2, Lock, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Dialoog, Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { NIET_TOEGEWEZEN, MAX_TYPE_LENGTE, gelijkType, normaliseerType } from '@/lib/contracten/types'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 type TypeRij = { id: string | null; naam: string; actief: boolean; aantal: number }
 
@@ -40,7 +41,7 @@ export function ContracttypesBeheer({ onSluit, onHernoemd, onGewijzigd }: {
   }, [])
   useEffect(() => { void laad() }, [laad])
 
-  const toevoegen = async () => {
+  const toevoegen = useEenTegelijk(async () => {
     const naam = normaliseerType(nieuw)
     if (!naam) return
     setBezig('__nieuw')
@@ -56,7 +57,7 @@ export function ContracttypesBeheer({ onSluit, onHernoemd, onGewijzigd }: {
       setNieuw('')
       await laad(); onGewijzigd?.()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Toevoegen mislukt') } finally { setBezig(null) }
-  }
+  })
 
   const hernoemen = async () => {
     if (!bewerk) return

@@ -111,7 +111,7 @@ export async function POST(req: NextRequest) {
     }
     const { error } = await admin.from('sales_appointments').update(patch).eq('id', id)
     if (error) {
-      if (/outcome|deal_value|commission|setter_profile|PGRST204|schema cache/i.test(error.message)) {
+      if (/outcome|deal_value|commission|setter_profile|PGRST204|could not find/i.test(error.message)) {
         return NextResponse.json({
           error: 'De migratie voor de setter-cijfers is nog niet gedraaid; draai supabase/migrations/99999999_SYNC_ALL.sql.',
         }, { status: 503 })
@@ -137,7 +137,7 @@ export async function POST(req: NextRequest) {
           if (outcome === 'won') leadPatch.deal_waarde_cents = patch.deal_value_cents
           if (outcome === 'lost' && patch.outcome_reason) leadPatch.verlies_reden = patch.outcome_reason
           let { error: lErr } = await admin.from('sales_leads').update(leadPatch).eq('id', leadId)
-          if (lErr && /gesloten_op|deal_waarde|verlies_reden|schema cache|PGRST204/i.test(lErr.message)) {
+          if (lErr && /gesloten_op|deal_waarde|verlies_reden|could not find|PGRST204/i.test(lErr.message)) {
             ;({ error: lErr } = await admin.from('sales_leads').update({ stage_key: doel }).eq('id', leadId))
           }
           if (!lErr) {

@@ -15,8 +15,10 @@ import type { Werkmap } from '@/lib/excel/spec'
  *  - `url`: een serverroute die de werkmap zelf samenstelt (voor pagina's die
  *    op de server renderen, zoals Financiën), met de filters in de querystring.
  */
-export function ExportKnop({ werkmap, url, label = 'Exporteren naar Excel', className = 'btn-secondary text-sm', title }: {
+export function ExportKnop({ werkmap, url, naar = '/api/admin/export/xlsx', label = 'Exporteren naar Excel', className = 'btn-secondary text-sm', title }: {
   werkmap?: () => Werkmap | Promise<Werkmap>
+  /** Welke route van de werkmap een .xlsx maakt: een partner mag niet onder /api/admin. */
+  naar?: string
   url?: string
   label?: string
   className?: string
@@ -31,7 +33,7 @@ export function ExportKnop({ werkmap, url, label = 'Exporteren naar Excel', clas
       let r: Response
       if (werkmap) {
         const w = await werkmap()
-        r = await fetch('/api/admin/export/xlsx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ werkmap: w }) })
+        r = await fetch(naar, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ werkmap: w }) })
       } else if (url) {
         r = await fetch(url, { cache: 'no-store' })
       } else {

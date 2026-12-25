@@ -74,7 +74,8 @@ export async function POST(req: NextRequest) {
       const ext = (file.name.split('.').pop() ?? 'pdf').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'pdf'
       const path = `client-tasks/${client_id}/${randomUUID()}.${ext}`
       const { error: upErr } = await admin.storage.from(BUCKET).upload(path, Buffer.from(await file.arrayBuffer()), { contentType: file.type || 'application/octet-stream', upsert: false })
-      if (!upErr) { attachmentPath = path; attachmentName = file.name.slice(0, 200) }
+      if (upErr) return NextResponse.json({ error: 'De bijlage kon niet opgeladen worden. Er is niets bewaard: probeer opnieuw.' }, { status: 400 })
+      attachmentPath = path; attachmentName = file.name.slice(0, 200)
     }
 
     const { data, error } = await admin.from('client_tasks').insert({

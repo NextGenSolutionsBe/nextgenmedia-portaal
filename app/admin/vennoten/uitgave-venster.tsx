@@ -7,7 +7,7 @@ import { createClient } from '@/lib/supabase/client'
 import { leesGetal } from '@/lib/getal'
 import { alsJpeg } from '@/lib/foto-naar-jpeg'
 import {
-  FREQ, FREQUENTIES, VENNOTEN, betaaldata, delenVan, gelijkVerdeeld, isLopend, terugkerendStand, volgendeBetaling,
+  FREQ, FREQUENTIES, VENNOTEN, betaaldata, delenVan, gelijkVerdeeld, isLopend, terugkerendStand, terugkerendTekst, volgendeBetaling,
   type BonVoorstel, type Frequentie, type Terugkerend, type Uitgave, type Vennoot,
 } from '@/lib/vennoot-uitgaven'
 import type { VennotenData } from '@/lib/vennoot-uitgaven-server'
@@ -113,7 +113,7 @@ export function UitgaveVenster({ u, t, begin = 'eenmalig', beginVennoot, data, v
     try {
       const gemeen = { id: bestaand?.id, vennoot: wie[0], omschrijving: v.omschrijving, doel: v.doel, bedrag: v.bedrag, bon, bon_weg: !bon && bonWeg }
       if (terug) {
-        await post({ ...gemeen, actie: t ? 'terugkerend.wijzig' : 'terugkerend.nieuw', frequentie: v.frequentie, start_datum: v.start, eind_datum: v.eindAan ? v.eind : '' })
+        await post({ ...gemeen, actie: t ? 'terugkerend.wijzig' : 'terugkerend.nieuw', gezien: t ? terugkerendTekst(t) : undefined, frequentie: v.frequentie, start_datum: v.start, eind_datum: v.eindAan ? v.eind : '' })
         onKlaar(t ? 'Terugkerende uitgave aangepast.' : 'Terugkerende uitgave bewaard. Elke betaling telt vanzelf mee.')
       } else {
         await post({ ...gemeen, actie: u ? 'wijzig' : 'nieuw', datum: v.datum, vennoten: wie, verdeling: verdeeld && zelfVerdelen ? delen : undefined })
@@ -124,12 +124,12 @@ export function UitgaveVenster({ u, t, begin = 'eenmalig', beginVennoot, data, v
   const stop = async () => {
     if (!t || !stoppen) return
     setBezig(true)
-    try { await post({ actie: 'terugkerend.stop', id: t.id, datum: stoppen }); onKlaar('Gestopt. Wat al betaald is, blijft meetellen.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Stoppen mislukt'); setBezig(false) }
+    try { await post({ actie: 'terugkerend.stop', id: t.id, datum: stoppen, gezien: terugkerendTekst(t) }); onKlaar('Gestopt. Wat al betaald is, blijft meetellen.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Stoppen mislukt'); setBezig(false) }
   }
   const akkoord = async () => {
     if (!t) return
     setAkBezig(true)
-    try { await post({ actie: 'terugkerend.akkoord', id: t.id }); onKlaar('Akkoord gegeven.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Akkoord mislukt'); setAkBezig(false) }
+    try { await post({ actie: 'terugkerend.akkoord', id: t.id, gezien: terugkerendTekst(t) }); onKlaar('Akkoord gegeven.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Akkoord mislukt'); setAkBezig(false) }
   }
 
   // Wat de afspraak tot vandaag betekent.

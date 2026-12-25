@@ -302,7 +302,7 @@ function Documenten({ itemId }: { itemId: string }) {
   }
   const link = async (url: string, naam: string | null) => {
     setBezig(naam || url)
-    try { await voegTaakLinkToe(itemId, url, naam); setLinkOpen(false); void laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Link toevoegen mislukt') } finally { setBezig(null) }
+    try { await voegTaakLinkToe(itemId, url, naam); setLinkOpen(false); void laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Link toevoegen mislukt'); return false } finally { setBezig(null) }
   }
   const weg = async (b: Bijlage) => {
     if (!confirm(`"${b.naam}" weghalen? Het bestand zelf blijft bewaard.`)) return

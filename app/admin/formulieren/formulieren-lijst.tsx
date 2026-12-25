@@ -13,6 +13,7 @@ import {
 } from '@/lib/formulieren/model'
 import { AiVoorstelPaneel } from '@/components/formulieren/ai-voorstel'
 import { zoekVeld } from '@/lib/zoekveld'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Rij = {
   id: string; titel: string; dienst: string; doel: string | null; status: FormulierStatus
@@ -26,6 +27,7 @@ export function FormulierenLijst({ klantId }: { klantId: string | null }) {
   const router = useRouter()
   const [rijen, setRijen] = useState<Rij[]>([])
   const [laden, setLaden] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [hint, setHint] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [dienst, setDienst] = useState('')
@@ -35,13 +37,13 @@ export function FormulierenLijst({ klantId }: { klantId: string | null }) {
   const [klantNaam, setKlantNaam] = useState<string | null>(null)
 
   const laad = useCallback(async () => {
-    setLaden(true); setHint(null)
+    setLaden(true); setHint(null); setMislukt(false)
     try {
       const r = await fetch(`/api/admin/formulieren${archief ? '?archief=1' : ''}`, { cache: 'no-store' })
       const j = await r.json()
       if (!r.ok) { if (j.code === 'migratie') setHint(j.error); else throw new Error(j.error); setRijen([]); return }
       setRijen(j.formulieren ?? [])
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setRijen([]); setMislukt(true) } finally { setLaden(false) }
   }, [archief])
   useEffect(() => { laad() }, [laad])
 
@@ -107,7 +109,7 @@ export function FormulierenLijst({ klantId }: { klantId: string | null }) {
 
       {laden ? (
         <div className="card-base empty-state"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
-      ) : zichtbaar.length === 0 ? (
+      ) : mislukt ? <LaadFout opnieuw={laad} /> : zichtbaar.length === 0 ? (
         <div className="card-base empty-state">
           <ClipboardPen className="h-8 w-8 mx-auto mb-2 text-gray-300" />
           <p className="text-sm">{rijen.length === 0 ? (archief ? 'Geen gearchiveerde formulieren.' : 'Nog geen formulieren. Start met een sjabloon of laat AI de velden voorstellen.') : 'Geen formulieren voor deze filter.'}</p>

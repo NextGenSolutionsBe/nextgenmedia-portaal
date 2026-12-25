@@ -69,7 +69,7 @@ async function laadVerzendingen(admin: ReturnType<typeof createAdminSupabaseClie
   const { data, error } = await admin.from(TABEL).select('contract_id, status, certificaat, fout, verstuurd_op, pogingen').eq('ontvanger', ontvanger)
   if (error) {
     // Vóór de migratie bestaat de tabel nog niet; dan is er simpelweg nog niets verstuurd.
-    if (/does not exist|schema cache/i.test(error.message)) return []
+    if (/does not exist|could not find/i.test(error.message)) return []
     throw new Error(error.message)
   }
   return (data ?? []) as VerzendRij[]
@@ -100,7 +100,9 @@ async function verstuurEen(
     if (archief?.pad_certificaat) {
       const { data } = await admin.storage.from(ARCHIEF_BUCKET).createSignedUrl(archief.pad_certificaat, LINK_GELDIG)
       certLink = data?.signedUrl ?? null
-      certificaat = !!certLink
+      // Is er een certificaat, dan gaat het mee: een contract vertrekt hier maar één keer.
+      if (!certLink) throw new Error('Het certificaat kon niet opgehaald worden. Probeer het opnieuw.')
+      certificaat = true
     }
 
     const attachments = [

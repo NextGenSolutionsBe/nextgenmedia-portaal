@@ -83,7 +83,7 @@ export async function POST(req: Request) {
       .eq('code_hash', hash(code))
       .maybeSingle()
 
-    if (error && /mcp_oauth_codes|does not exist|schema cache/i.test(error.message)) {
+    if (error && /mcp_oauth_codes|does not exist|could not find/i.test(error.message)) {
       return oauthFout('server_error', 'De OAuth-tabellen bestaan nog niet. Draai de migratie in Supabase.', 500)
     }
     if (error) return tijdelijk()

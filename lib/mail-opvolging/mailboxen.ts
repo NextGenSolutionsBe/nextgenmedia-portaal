@@ -42,6 +42,15 @@ export function mapPaden(lijst: { path: string; specialUse?: string }[]): { inbo
 }
 
 /**
+ * Het tijdstip van een mail, uit haar eigen datumkop. Ontbreekt die of kan ze niet kloppen (van vóór 2000, of
+ * meer dan twee dagen vooruit), dan telt nu.
+ */
+export function mailDatum(datum: Date | string | null | undefined, nu = Date.now()): string {
+  const t = datum ? new Date(datum).getTime() : NaN
+  return new Date(t >= Date.UTC(2000, 0, 1) && t <= nu + 2 * 86_400_000 ? t : nu).toISOString()
+}
+
+/**
  * Mailboxen voor Aankoopfacturen (lib/aankoopfacturen): de gewone mailboxen
  * hierboven die facturen ontvangen (info@nextgenmedia.be, info@nextgensolutions.be),
  * plus eigen mailboxen die enkel deze module leest, elk met een eigen

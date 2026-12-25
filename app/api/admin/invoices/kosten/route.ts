@@ -7,6 +7,8 @@ import { magKlantZien, magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { magIk } from '@/lib/instellingen/laden'
 import { stelClassificatieVoor, type Classificatie } from '@/lib/facturen/kosten-winst'
 import { laadFactuurMetKosten, kostprijsSuggestie, logKost, raaktVesting, type FactuurRef } from '@/lib/facturen/kosten-data'
+import { alVertrokken, reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
+import { urenItemZelfAangepast } from '@/lib/facturatie/uren-item-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -95,7 +97,14 @@ export async function POST(req: NextRequest) {
     const vesting = await raaktVesting(admin, voor.kop.contract_id)
     const reden = tekst(b.reden)
     const nu = new Date().toISOString()
-    let lineId: string | null = null, costId: string | null = null, oud: unknown = null, nieuw: unknown = null
+    let lineId: string | null = null, costId: string | null = null, oud: unknown = null, nieuw: unknown = null, gelogd = actie, waarschuwing: string | null = null
+
+    // Wat de klant al kreeg, verandert hier niet: enkel wat intern is (classificatie, opmerking, kosten).
+    const alBijKlant = async () => {
+      if (ref!.recurring_id) return reeksMaandVertrokken(admin, ref!.recurring_id)
+      const nr = (await alVertrokken(admin, [ref!.invoice_id!])).get(ref!.invoice_id!)
+      return nr ? `Deze factuur vertrok al als ${nr}. Een kost toevoegen kan wel.` : null
+    }
 
     if (actie === 'lijn_toevoegen' || actie === 'lijn_wijzigen') {
       const velden: Record<string, unknown> = {}
@@ -107,24 +116,40 @@ export async function POST(req: NextRequest) {
       if (b.opmerking !== undefined) velden.opmerking = tekst(b.opmerking)
       if (actie === 'lijn_toevoegen') {
         if (!velden.omschrijving) return NextResponse.json({ error: 'Omschrijving is verplicht.' }, { status: 400 })
-        const volgnr = Math.max(0, ...voor.lijnen.map((l) => l.volgnr)) + 1
-        const { data, error } = await admin.from('invoice_lines').insert({ invoice_id: ref.invoice_id ?? null, recurring_id: ref.recurring_id ?? null, volgnr, ...velden }).select('id').single()
-        if (error) throw new Error(error.message)
-        lineId = data.id as string; nieuw = { ...velden, volgnr }
+        // Zonder verkoopprijs is het geen lijn voor de klant (die zou ze op zijn factuur lezen): dan komt enkel de kost erbij.
+        const kostprijs = getal(b.kostprijs_excl), metKost = kostprijs !== null || !!tekst(b.leverancier), metPrijs = !!Number(velden.prijs_excl ?? 0)
+        if (!metPrijs && !metKost) return NextResponse.json({ error: 'Een lijn zonder verkoopprijs noteer je als kost.' }, { status: 400 })
+        if (kostprijs !== null && kostprijs < 0) return NextResponse.json({ error: 'Een kostprijs kan niet negatief zijn.' }, { status: 400 })
+        const weg = metPrijs ? await alBijKlant() : null
+        if (weg) return NextResponse.json({ error: weg }, { status: 409 })
+        if (metPrijs) {
+          const volgnr = Math.max(0, ...voor.lijnen.map((l) => l.volgnr)) + 1
+          await urenItemZelfAangepast(admin, ref.invoice_id)
+          const { data, error } = await admin.from('invoice_lines').insert({ invoice_id: ref.invoice_id ?? null, recurring_id: ref.recurring_id ?? null, volgnr, ...velden }).select('id').single()
+          if (error) throw new Error(error.message)
+          lineId = data.id as string; nieuw = { ...velden, volgnr }
+        }
         // Kostprijs meegegeven bij de lijn → meteen één kostrecord aan die lijn.
-        const kostprijs = getal(b.kostprijs_excl)
-        if (kostprijs !== null || tekst(b.leverancier)) {
-          const { data: k } = await admin.from('invoice_costs').insert({
+        if (metKost) {
+          const { data: k, error: ke } = await admin.from('invoice_costs').insert({
             ...refKolommen(ref), line_id: lineId, omschrijving: String(velden.omschrijving), categorie: tekst(b.categorie) ?? stelClassificatieVoor(String(velden.omschrijving)).categorie,
-            leverancier: tekst(b.leverancier), kostprijs_excl: kostprijs, datum: datum(b.datum), bewijs_url: tekst(b.bewijs_url), opmerking: tekst(b.kost_opmerking), created_by: actor.id,
+            leverancier: tekst(b.leverancier), kostprijs_excl: kostprijs, datum: datum(b.datum), bewijs_url: tekst(b.bewijs_url), opmerking: tekst(b.kost_opmerking) ?? (metPrijs ? null : velden.opmerking ?? null), created_by: actor.id,
           }).select('id').single()
+          if (ke && !metPrijs) throw new Error(ke.message)
           costId = (k?.id as string | undefined) ?? null
+          if (!metPrijs) { gelogd = 'kost_toevoegen'; nieuw = { omschrijving: velden.omschrijving, kostprijs_excl: kostprijs, leverancier: tekst(b.leverancier) } }
+          else if (ke) waarschuwing = 'De lijn is toegevoegd, maar de kost niet. Voeg die nog apart toe.'
         }
       } else {
         lineId = tekst(b.line_id)
         const bestaand = voor.lijnen.find((l) => l.id === lineId)
         if (!lineId || !bestaand) return NextResponse.json({ error: 'Lijn niet gevonden bij deze factuur.' }, { status: 404 })
         oud = bestaand; nieuw = velden
+        // Het venster stuurt altijd elk veld mee: enkel wat echt anders is, telt als zelf aangepast.
+        const anders = Object.keys(velden).filter((k) => velden[k] !== bestaand[k as keyof typeof bestaand])
+        const weg = anders.some((k) => ['omschrijving', 'aantal', 'prijs_excl', 'btw_pct'].includes(k)) ? await alBijKlant() : null
+        if (weg) return NextResponse.json({ error: weg }, { status: 409 })
+        if (anders.length) await urenItemZelfAangepast(admin, ref.invoice_id)
         const { error } = await admin.from('invoice_lines').update({ ...velden, updated_at: nu }).eq('id', lineId)
         if (error) throw new Error(error.message)
       }
@@ -133,7 +158,10 @@ export async function POST(req: NextRequest) {
       const bestaand = voor.lijnen.find((l) => l.id === lineId)
       if (!lineId || !bestaand) return NextResponse.json({ error: 'Lijn niet gevonden bij deze factuur.' }, { status: 404 })
       if (voor.kosten.some((k) => k.line_id === lineId && k.status === 'actief')) return NextResponse.json({ error: 'Er hangen nog kosten aan deze lijn. Koppel ze los of annuleer ze eerst.' }, { status: 409 })
+      const weg = await alBijKlant()
+      if (weg) return NextResponse.json({ error: weg }, { status: 409 })
       oud = bestaand
+      await urenItemZelfAangepast(admin, ref.invoice_id)
       const { error } = await admin.from('invoice_lines').delete().eq('id', lineId)
       if (error) throw new Error(error.message)
     } else if (actie === 'kost_toevoegen' || actie === 'kost_wijzigen') {
@@ -196,13 +224,16 @@ export async function POST(req: NextRequest) {
 
     // Effect op winst en vesting: verschil vóór/na, in euro (negatief = minder winst).
     const na = await laadFactuurMetKosten(admin, ref)
+    if (ref.recurring_id && actie.startsWith('lijn_') && na && na.berekend.lijnenTotaal !== null && Math.abs(na.berekend.lijnenTotaal - na.kop.omzet_excl) > 0.005) {
+      waarschuwing ??= 'De artikelen van deze reeks tellen niet op tot haar bedrag. Zet in Reeks bewerken hetzelfde bedrag, anders komen ze niet op de facturen.'
+    }
     const effectWinst = na ? Math.round((na.berekend.winst - voor.berekend.winst) * 100) / 100 : null
     await logKost(admin, {
-      ref, line_id: lineId, cost_id: costId, actie, oud, nieuw, effect_winst: effectWinst, effect_vesting: vesting ? effectWinst : null, reden,
+      ref, line_id: lineId, cost_id: costId, actie: gelogd, oud, nieuw, effect_winst: effectWinst, effect_vesting: vesting ? effectWinst : null, reden,
       actor_user_id: actor.id, actor_email: actor.email ?? null,
     })
     try { revalidatePath('/admin/invoices'); revalidatePath('/admin/vesting'); revalidatePath('/admin/revenue/omzet') } catch { }
-    return NextResponse.json({ ok: true, id: costId ?? lineId, berekend: na?.berekend ?? null, lijnen: na?.lijnen ?? [], kosten: na?.kosten ?? [], effectWinst, raaktVesting: vesting })
+    return NextResponse.json({ ok: true, warning: waarschuwing, id: costId ?? lineId, berekend: na?.berekend ?? null, lijnen: na?.lijnen ?? [], kosten: na?.kosten ?? [], effectWinst, raaktVesting: vesting })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

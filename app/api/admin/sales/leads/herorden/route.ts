@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
     {
       const { error } = await admin.rpc('sales_herorden', { p_stage: stage, p_ids: ids })
       if (!error) return NextResponse.json({ ok: true, zonderPositie: false })
-      if (!/sales_herorden|function|schema cache|PGRST202|positie/i.test(error.message)) throw new Error(error.message)
+      if (!/sales_herorden|function|could not find|PGRST202|positie/i.test(error.message)) throw new Error(error.message)
     }
     let zonderPositie = false
     const zet = async (id: string, i: number) => {
@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
       if (error) {
         // Vóór de migratie bestaat `positie` nog niet: dan enkel de fase
         // rechtzetten en het bord laten weten dat de volgorde niet bewaard is.
-        if (/positie|schema cache|PGRST204/i.test(error.message)) {
+        if (/positie|could not find|PGRST204/i.test(error.message)) {
           zonderPositie = true
           await admin.from('sales_leads').update({ stage_key: stage }).eq('id', id)
           return

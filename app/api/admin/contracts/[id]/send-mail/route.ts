@@ -2,6 +2,8 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
+import { mailSleutel } from '@/lib/email-verzoek'
+import { looptNog, magNogEens, MAIL_BEZIG } from '@/lib/email-poging'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
@@ -20,13 +22,16 @@ const adressen = (v: unknown): string[] => String(v ?? '').split(/[,;\s]+/).map(
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
-/** Insert/update die ontbrekende kolommen laat vallen (werkt ook vóór de migratie). */
-async function veerkrachtig(admin: Admin, op: 'insert' | 'update', rij: Record<string, unknown>, id?: string): Promise<{ id: string | null; fout: string | null }> {
+/**
+ * Insert/update die ontbrekende kolommen laat vallen (werkt ook vóór de migratie). Met `alsStatus` enkel als de
+ * regel nog in die status staat; staat ze er niet meer in, dan zijn id en fout allebei leeg.
+ */
+async function veerkrachtig(admin: Admin, op: 'insert' | 'update', rij: Record<string, unknown>, id?: string, alsStatus?: string): Promise<{ id: string | null; fout: string | null }> {
   const p = { ...rij }
   for (let i = 0; i < 10; i++) {
     const q = op === 'insert' ? admin.from('email_messages').insert(p).select('id').single() : admin.from('email_messages').update(p).eq('id', id)
-    const { data, error } = await q
-    if (!error) return { id: op === 'insert' ? String(data.id) : id ?? null, fout: null }
+    const { data, error } = await (alsStatus ? q.eq('status', alsStatus).select('id') : q)
+    if (!error) return { id: op === 'insert' ? String(data.id) : alsStatus && !data?.length ? null : id ?? null, fout: null }
     const col = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]
     if (col && col in p) { delete p[col]; continue }
     return { id: null, fout: String(error.message || 'Onbekende fout') }
@@ -78,16 +83,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // na een netwerkfout stuurt nooit een tweede mail.
     const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
     let herprobeerId: string | null = null
+    let bezig: Record<string, string | null> | null = null
     if (sleutel) {
-      const { data: al } = await admin.from('email_messages').select('id, status, to_email, cc, subject, body').eq('verzend_sleutel', sleutel).maybeSingle()
+      const { data: al } = await admin.from('email_messages').select('id, status, created_at, to_email, cc, bcc, subject, body, html').eq('verzend_sleutel', sleutel).maybeSingle()
       if (al) {
-        if (al.status === 'bezig') return NextResponse.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
-        if (al.status !== 'error') {
+        if (al.status === 'bezig') bezig = al
+        else if (al.status !== 'error') {
           // Intussen aangepast in hetzelfde venster: niet doen alsof de nieuwe versie vertrok.
           if (al.to_email !== toEmail || al.subject !== subject || (al.body ?? '') !== body || (al.cc ?? '') !== cc.join(', ')) return NextResponse.json({ error: `Deze mail vertrok al naar ${al.to_email}, zonder je laatste aanpassing. Sluit het venster en open het opnieuw om nog een mail te sturen.` }, { status: 409 })
           return NextResponse.json({ ok: true, id: al.id, log_id: al.id, to: al.to_email, al_verstuurd: true })
         }
-        herprobeerId = String(al.id)
+        if (!bezig) herprobeerId = String(al.id)
       }
     }
     const templateId = typeof b.template_id === 'string' && UUID.test(b.template_id) ? b.template_id : null
@@ -99,6 +105,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const htmlOpts = { bodyText: body, ctaText, ctaLink, merk, handtekening: handtekeningVoor(user.email, merk) }
     const html = buildEmailHtml(htmlOpts)
     const text = buildEmailText(htmlOpts)
+    // Bleef de regel op bezig staan, dan mag exact dezelfde mail nog eens (zie magNogEens).
+    if (bezig && !(magNogEens(bezig) && bezig.to_email === toEmail && bezig.subject === subject && bezig.body === body && (bezig.cc ?? '') === cc.join(', ') && (bezig.bcc ?? '') === bcc.join(', ') && bezig.html === html)) return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
     const nu = () => new Date().toISOString()
     const bijlage = ctaLink ? `Ondertekenlink: ${ctaLink}${contract.signed_pdf_path ? ' · getekende versie beschikbaar' : contract.pdf_path ? ` · contractversie: ${String(contract.pdf_path).split('/').pop()}` : ''}` : contract.pdf_path ? `Contractversie: ${String(contract.pdf_path).split('/').pop()}` : null
 
@@ -109,12 +117,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       template_id: templateId, template_name: templateNaam, kind: 'contract', audience: 'client',
       status: 'bezig', sent_by: user.id, sent_by_email: user.email ?? null, updated_at: nu(),
     }
-    const log = herprobeerId
-      ? await veerkrachtig(admin, 'update', { ...rij, error: null }, herprobeerId)
+    // Enkel wie een mislukte poging als eerste vastneemt, verstuurt ze opnieuw.
+    const log = bezig ? { id: String(bezig.id), fout: null } : herprobeerId
+      ? await veerkrachtig(admin, 'update', { ...rij, error: null }, herprobeerId, 'error')
       : await veerkrachtig(admin, 'insert', { ...rij, verzend_sleutel: sleutel })
     const logId = log.id
     // Twee keer tegelijk met dezelfde sleutel: de andere poging is al bezig.
-    if (!logId && /duplicate|unique/i.test(log.fout ?? '')) return NextResponse.json({ error: 'Deze mail wordt al verstuurd. Wacht even en vernieuw de pagina.' }, { status: 409 })
+    if (!logId && (!log.fout || /duplicate|unique/i.test(log.fout))) return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
     // Zonder regel in het logboek vertrekt er niets: anders weet niemand dat de klant deze mail kreeg.
     if (!logId) {
       console.error('[contractmail] loggen mislukt:', log.fout)
@@ -122,7 +131,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     // 2. Versturen.
-    const result = await sendEmailMetAfzenderTerugval({ to: toEmail, subject, text, html, cc, bcc, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk) })
+    const result = await sendEmailMetAfzenderTerugval({ to: toEmail, subject, text, html, cc, bcc, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk), idempotencyKey: mailSleutel(sleutel, [toEmail, cc.join(','), bcc.join(','), subject, text, html, merk]) })
+
+    if (bezig && looptNog(result)) return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
 
     // 3. Resultaat vastleggen (status + berichtreferentie of foutmelding).
     await veerkrachtig(admin, 'update', { status: result.ok ? 'sent' : 'error', error: result.ok ? null : result.error ?? 'Onbekende fout', provider_id: result.id || null, updated_at: nu() }, logId)
@@ -138,7 +149,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         await admin.from('contracts').update({ status: 'sent', sent_at: nu() }).eq('id', id).not('status', 'in', NIET_NAAR_VERZONDEN)
       } catch { }
     }
-    await logContractEvent(admin, id, herinnering ? 'herinnering_verstuurd' : 'sent', {
+    // Dezelfde mail nog eens (haar regel stond nog op bezig): één regel in de tijdlijn.
+    const al = bezig ? (await admin.from('contract_events').select('id').eq('contract_id', id).contains('meta', { email_message_id: logId }).limit(1)).data : null
+    if (!al?.length) await logContractEvent(admin, id, herinnering ? 'herinnering_verstuurd' : 'sent', {
       actor: user.email ?? user.id, meta: { to: toEmail, cc: cc.length ? cc : null, template: templateNaam, email_message_id: logId, provider_id: result.id ?? null },
     })
 

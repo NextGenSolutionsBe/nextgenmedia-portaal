@@ -23,7 +23,7 @@
  *
  * Regels in `lib/snel-laden-regels.ts` (getest in tests/snel-laden.test.ts).
  */
-import { magVoorladen, isApiGet, paginaSleutel, leer, type Geleerd, MAX_OUD_MS, OPSLAG_SLEUTEL, HERKANS_HEADER, HERKANS_PAUZES_MS, isHerkansbaar, kanOpnieuw } from './snel-laden-regels'
+import { magVoorladen, isApiGet, paginaSleutel, leer, type Geleerd, MAX_OUD_MS, OPSLAG_SLEUTEL, HERKANS_HEADER, HERKANS_PAUZES_MS, WIE_HEADER, isHerkansbaar, kanOpnieuw } from './snel-laden-regels'
 
 type Voor = { t: number; p: Promise<Response> }
 
@@ -38,6 +38,9 @@ const MAX_GEHEUGEN = 40
 let origineel: typeof fetch | null = null
 /** Hoeveel keer dit tabblad iets veranderde: wat het daarvoor opvroeg, tonen we niet meer. */
 let wijzigingen = 0
+/** Voor wie deze pagina geopend werd (zie WIE_HEADER). */
+let geopendVoor: string | null = null
+export function zetGeopendVoor(userId: string | null) { geopendVoor = userId }
 
 function leesGeleerd(): Geleerd {
   try { return JSON.parse(localStorage.getItem(OPSLAG_SLEUTEL) || '{}') as Geleerd } catch { return {} }
@@ -151,6 +154,11 @@ export function installeer() {
     const url = relatief(input)
     const isRequest = typeof Request !== 'undefined' && input instanceof Request
     const methode = (init?.method ?? (isRequest ? (input as Request).method : 'GET')).toUpperCase()
+    if (geopendVoor && url && !isRequest && methode !== 'GET' && methode !== 'HEAD' && /^\/api\/(admin|portal)\//.test(url)) {
+      const headers = new Headers(init?.headers)
+      headers.set(WIE_HEADER, geopendVoor)
+      init = { ...init, headers }
+    }
     const signaal = init?.signal ?? (isRequest ? (input as Request).signal : null)
     // Enkel onze eigen app, en enkel als de vraag nog eens kan vertrekken.
     const herkans = !!url && kanOpnieuw(methode, init?.body, isRequest)

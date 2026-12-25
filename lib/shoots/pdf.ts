@@ -2,7 +2,7 @@ import 'server-only'
 import { PDFDocument, PDFString, PrintScaling, rgb, type PDFPage } from 'pdf-lib'
 import { kaartLink } from '@/lib/kaart-link'
 import { wikkel } from '@/lib/shoot-document'
-import { veilig, asciiNaamdeel } from '@/lib/shoot-document-model'
+import { veilig, veiligeAlineas, asciiNaamdeel } from '@/lib/shoot-document-model'
 import { monoLabel, ngmFonts, ngmLogo, NGM_PDF } from '@/lib/pdf-merk'
 import { datumLang, locatieVan, shootNaam, tijdBereik, type Shoot } from './model'
 import { duurTekst, scriptBlokken, scriptNummer, scriptStand, scriptTitel, spreekSeconden, zonderSterren } from './scripts'
@@ -59,7 +59,7 @@ export async function maakShootplanPdf(s: Shoot, opties: { deel?: PdfDeel } = {}
     y = A4.h - MARGE - 6
   }
   const ruimte = (nodig: number) => { if (y - nodig < ONDER) nieuwePagina() }
-  const regels = (t: string, grootte: number, b: number, f = font) => wikkel(f, veilig(t), grootte, b)
+  const regels = (t: string, grootte: number, b: number, f = font) => wikkel(f, veiligeAlineas(t), grootte, b)
   // Een adres in de pdf is klikbaar: het opent de kaarten-app (een link is mooi meegenomen, nooit nodig).
   const kaartOp = (x: number, yy: number, w: number, h: number, adres: string) => {
     const url = kaartLink(adres)

@@ -368,10 +368,10 @@ async function main() {
 
   await test('gegevens uit de PDF: enkel wat klopt, bestaande map, wie van ons tekent', () => {
     const mappen = [{ id: 'm1', naam: 'Boekhoudkundig & fiscaal', volgorde: 1, parent_id: null }, { id: 'm2', naam: 'Auto', volgorde: 1, parent_id: 'm3' }, { id: 'm3', naam: 'Verzekeringen', volgorde: 2, parent_id: null }]
-    const v = model.leesAcVoorstel('Hier: {"titel":"Volmacht Carmans Accountants","map":"Boekhoudkundig & fiscaal","tegenpartij":"Carmans G. Accountants & Belastingconsulenten BV","tegenpartij_email":"Petra.Surinx@carmansaccountants.be","begin_datum":"2026-11-06","eind_datum":"2026-02-30","labels":["volmacht","btw","fiscaal","x","y"],"ons_nodig":true,"ons_tekenaars":["Bram Reinquin","Chiara Walmagh","Jan"],"partij_nodig":false,"notitie":"Volmacht voor btw en Ondernemingsloket."}', mappen)
-    assert.equal(v.titel, 'Volmacht Carmans Accountants')
+    const v = model.leesAcVoorstel('Hier: {"titel":"Volmacht Kantoor Proef","map":"Boekhoudkundig & fiscaal","tegenpartij":"Kantoor Proef BV","tegenpartij_email":"Lies.Proef@kantoor.test","begin_datum":"2026-11-06","eind_datum":"2026-02-30","labels":["volmacht","btw","fiscaal","x","y"],"ons_nodig":true,"ons_tekenaars":["Bram Reinquin","Chiara Walmagh","Jan"],"partij_nodig":false,"notitie":"Volmacht voor btw en Ondernemingsloket."}', mappen)
+    assert.equal(v.titel, 'Volmacht Kantoor Proef')
     assert.equal(v.map_id, 'm1')
-    assert.equal(v.tegenpartij_email, 'petra.surinx@carmansaccountants.be')
+    assert.equal(v.tegenpartij_email, 'lies.proef@kantoor.test')
     assert.equal(v.begin_datum, '2026-11-06')
     assert.equal(v.eind_datum, null, '30 februari bestaat niet')
     assert.deepEqual(v.labels, ['volmacht', 'btw', 'fiscaal', 'x'])

@@ -5,6 +5,7 @@
 // Deze module rekent enkel de geplande momenten uit die daaruit volgen, zodat
 // het scherm een voorbeeld kan tonen vóór er iets wordt aangemaakt.
 
+import type { FactuurRegel } from '@/lib/facturen/regels'
 import { heeftMaand, verschuifMaanden } from './maanden'
 
 export type ReeksType = 'eenmalig' | 'meerdere' | 'maandelijks'
@@ -100,6 +101,12 @@ export function factuurdagVan(startDatum: string): 'first' | 'mid' | 'last' | 'p
 
 export const reeksTotaal = (m: ReeksMoment[]): { excl: number; incl: number } => ({ excl: rond(m.reduce((t, x) => t + x.bedrag_excl, 0)), incl: rond(m.reduce((t, x) => t + x.bedrag_incl, 0)) })
 
+/** De artikelen van een nieuwe reeks zoals de server ze verwacht. Elk veld gaat mee: zo komen ze op elke factuur van de reeks. */
+export const reeksLijnen = (regels: FactuurRegel[]) => regels.map((x) => ({
+  artikel: x.artikel, omschrijving: x.omschrijving || x.artikel, aantal: x.aantal, eenheid: x.eenheid, prijs_excl: x.prijs_excl, btw_pct: x.btw_pct,
+  korting_pct: x.korting_pct, korting_eur: x.korting_eur, is_extra: x.is_extra, classificatie: x.classificatie, dienst: x.dienst ?? null,
+}))
+
 type Getal = number | string | null | undefined
 const n0 = (v: Getal): number => Number(v) || 0
 const anders = (a: number, b: number) => Math.abs(a - b) > 0.005
@@ -112,6 +119,12 @@ export function heeftEigenBedrag(rij: { amount_excl?: Getal; vat_pct?: Getal } |
   if (rij?.amount_excl === null || rij?.amount_excl === undefined) return false
   return anders(n0(rij.amount_excl), n0(reeks.amount_excl)) || (rij.vat_pct !== null && rij.vat_pct !== undefined && n0(rij.vat_pct) !== n0(reeks.vat_pct))
 }
+
+/**
+ * Horen de artikelen van de reeks bij deze maand? Enkel als ze samen het bedrag van die maand geven. Kwam er na het
+ * factureren een andere prijs of een interne lijn bij de reeks, dan telt het bedrag van de maand zelf.
+ */
+export const lijnenDragenBedrag = (somExcl: number, bedrag: Getal): boolean => !anders(somExcl, n0(bedrag))
 
 export type ReeksLijnPatch = { aantal?: number; prijs_excl?: number; korting_pct?: number; korting_eur?: number; btw_pct?: number }
 

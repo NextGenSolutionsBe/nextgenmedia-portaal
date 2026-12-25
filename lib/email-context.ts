@@ -43,8 +43,8 @@ export async function buildClientMailContext(opts: {
     if (slug) dienst = SERVICE_LABELS[slug] ?? slug
   }
 
-  let datum = now.toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' })
-  let uur = now.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' })
+  let datum = now.toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' })
+  let uur = now.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
   if (opts.shootId) {
     const { data: shoot } = await admin.from('shoot_briefings').select('shoot_date, start_time').eq('id', opts.shootId).eq('client_id', opts.clientId).maybeSingle()
     if (shoot?.shoot_date) datum = new Date(shoot.shoot_date + 'T00:00:00').toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' })

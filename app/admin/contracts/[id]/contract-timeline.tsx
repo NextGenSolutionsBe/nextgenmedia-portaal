@@ -99,7 +99,7 @@ export function ContractTimeline({ events }: { events: Event[] }) {
             <div className="text-sm font-medium text-gray-900 leading-6">{m.label}</div>
             {detail(e) && <div className="text-xs text-gray-600">{detail(e)}</div>}
             <div className="text-xs text-gray-400">
-              {new Date(e.created_at).toLocaleString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+              {new Date(e.created_at).toLocaleString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}
               {who ? ` · ${who}` : ''}
             </div>
           </li>

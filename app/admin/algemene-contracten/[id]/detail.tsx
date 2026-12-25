@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -48,9 +48,11 @@ export function AcDetail({ contract: c, klant = null, heeftGetekendeVersie, mapp
     try {
       const r = await fetch(`/api/admin/algemene-contracten/${c.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })
       const j = await r.json().catch(() => ({}))
+      // Paste iemand het contract intussen aan, dan toont de pagina dat meteen (wat je typte blijft staan).
+      if (r.status === 409) router.refresh()
       if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
-      toast.success(melding); router.refresh(); return true
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); return false } finally { setBezig(null) }
+      toast.success(melding); router.refresh(); return j as { updated_at?: string | null }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); return null } finally { setBezig(null) }
   }
   const verwijder = async () => {
     if (!confirm(`“${c.titel}” verwijderen? Het bestand gaat ook uit de opslag. Dit kan niet ongedaan gemaakt worden.`)) return
@@ -191,8 +193,13 @@ function Handtekeningen({ c, ik }: { c: AlgemeenContract; ik: string | null }) {
   )
 }
 
+/** Deze gaan samen naar de server: die kijkt ze ook samen na. */
+const SAMEN = [['ons_nodig', 'ons_tekenaars'], ['begin_datum', 'eind_datum']]
+
 function Gegevens({ c, mappen, labelVoorstellen, bezig, onBewaar }: {
-  c: AlgemeenContract; mappen: Map[]; labelVoorstellen: string[]; bezig: boolean; onBewaar: (b: Record<string, unknown>) => Promise<boolean>
+  c: AlgemeenContract; mappen: Map[]; labelVoorstellen: string[]; bezig: boolean
+  /** Bewaart enkel deze velden; geeft terug wanneer het contract dan het laatst aangepast is, of null als het niet lukte. */
+  onBewaar: (b: Record<string, unknown>) => Promise<{ updated_at?: string | null } | null>
 }) {
   const [klanten, nieuweKlant] = useKlantenLijst()
   const doc = useDocKlant()
@@ -202,7 +209,29 @@ function Gegevens({ c, mappen, labelVoorstellen, bezig, onBewaar }: {
   })
   const getekend = handtekeningenOns(c).map((x) => x.persoon)
   const [v, setV] = useState(begin)
-  const gewijzigd = JSON.stringify(v) !== JSON.stringify(begin())
+  // Het contract zoals dit scherm het zag: enkel wat jij veranderde gaat naar de server, met wanneer het toen het laatst aangepast was.
+  const [gezien, setGezien] = useState(() => ({ v, op: c.updated_at ?? null }))
+  type Veld = keyof typeof v
+  const verschil = (a: typeof v, b: typeof v) => (Object.keys(a) as Veld[]).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]))
+  const mijn = verschil(v, gezien.v)
+  const gewijzigd = mijn.length > 0
+  const toon = (nieuw: typeof v) => { setV(nieuw); setGezien({ v: begin(), op: c.updated_at ?? null }) }
+  // De pagina ververste: wat je niet aanraakte volgt, wat je typte blijft staan. Paste een collega net datzelfde
+  // veld aan, dan blijft alles zoals je het zag en zegt Bewaren om te herladen.
+  useEffect(() => {
+    const nu = begin()
+    if (verschil(nu, gezien.v).some((k) => mijn.includes(k) && verschil(nu, v).includes(k))) return
+    toon({ ...nu, ...Object.fromEntries(mijn.map((k) => [k, v[k]])) })
+  }, [c]) // eslint-disable-line react-hooks/exhaustive-deps
+  const bewaar = async () => {
+    const alles: Record<string, unknown> = {
+      ...v, map_id: v.map_id || null, client_id: v.client_id || null, begin_datum: v.begin_datum || null, eind_datum: v.eind_datum || null,
+      ons_tekenaars: v.ons_nodig ? Array.from(new Set([...v.ons_tekenaars, ...getekend.filter((g) => (PERSONEN as readonly string[]).includes(g))])) : [],
+    }
+    const mee: string[] = [...mijn, ...SAMEN.filter((s) => s.some((k) => mijn.includes(k as Veld))).flat()]
+    const r = await onBewaar({ ...Object.fromEntries(mee.map((k) => [k, alles[k]])), updated_at: gezien.op })
+    if (r) setGezien({ v, op: r.updated_at ?? gezien.op })
+  }
   const LBL = 'block text-xs font-medium text-gray-600 mb-1'
   return (
     <div className="card-base space-y-3">
@@ -253,8 +282,8 @@ function Gegevens({ c, mappen, labelVoorstellen, bezig, onBewaar }: {
       <div><label className={LBL}>Notitie</label><textarea className="input-base min-h-[70px]" value={v.notitie} maxLength={4000} onChange={(e) => setV({ ...v, notitie: e.target.value })} /></div>
       {gewijzigd && (
         <div className="flex gap-2">
-          <button type="button" disabled={bezig || (v.ons_nodig && !v.ons_tekenaars.length && !getekend.length)} title={v.ons_nodig && !v.ons_tekenaars.length && !getekend.length ? 'Duid aan wie van ons tekent' : undefined} onClick={async () => { await onBewaar({ ...v, map_id: v.map_id || null, client_id: v.client_id || null, begin_datum: v.begin_datum || null, eind_datum: v.eind_datum || null, ons_tekenaars: v.ons_nodig ? Array.from(new Set([...v.ons_tekenaars, ...getekend.filter((g) => (PERSONEN as readonly string[]).includes(g))])) : [] }) }} className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Bewaren</button>
-          <button type="button" onClick={() => setV(begin())} className="btn-secondary text-sm">Annuleren</button>
+          <button type="button" disabled={bezig || (v.ons_nodig && !v.ons_tekenaars.length && !getekend.length)} title={v.ons_nodig && !v.ons_tekenaars.length && !getekend.length ? 'Duid aan wie van ons tekent' : undefined} onClick={bewaar} className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Bewaren</button>
+          <button type="button" onClick={() => toon(begin())} className="btn-secondary text-sm">Annuleren</button>
         </div>
       )}
     </div>

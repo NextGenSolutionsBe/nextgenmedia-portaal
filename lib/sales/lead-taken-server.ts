@@ -144,9 +144,11 @@ async function metStand(admin: Admin, tabel: Bron['tabel'], rijen: TaakRij[]): P
     const s = t.ag_item_id ? standen.get(t.ag_item_id) : null
     if (!s) return t
     const v = standVelden(s)
-    const anders = (Object.keys(v) as (keyof TaakRij)[]).some((k) => (v[k] ?? null) !== (t[k] ?? null))
+    // Staat ze in de agenda weer open, dan is ze hier ook niet meer af.
+    const heropend = !!t.afgerond_op && !s.klaar && !s.weg
+    const anders = heropend || (Object.keys(v) as (keyof TaakRij)[]).some((k) => (v[k] ?? null) !== (t[k] ?? null))
     if (!anders) return t
-    const extra = s.klaar && !t.afgerond_op ? { afgerond_op: nu() } : {}
+    const extra = heropend ? { afgerond_op: null } : s.klaar && !t.afgerond_op ? { afgerond_op: nu() } : {}
     const { data } = await admin.from(tabel).update({ ...v, ...extra, status_gelezen_op: nu(), updated_at: nu() }).eq('id', t.id).select('*').maybeSingle()
     return (data as TaakRij | null) ?? { ...t, ...v, ...extra }
   }))
@@ -243,7 +245,7 @@ async function maakTaak(admin: Admin, bron: Bron, bronId: string, b: LeadTaakInv
       const { data: dubbel } = await admin.from(bron.tabel).select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
       if (dubbel) return { taak: dubbel as TaakRij, herhaald: true }
     }
-    if (/_taken|relation|does not exist|schema cache|persoon_id|ag_item_id/i.test(error.message)) {
+    if (/_taken|relation|does not exist|could not find|persoon_id|ag_item_id/i.test(error.message)) {
       throw new LeadTaakFout('Deze taken zijn nog niet klaar in de databank (migratie ontbreekt). Er is niets aangemaakt.', 503)
     }
     throw new Error(error.message)
@@ -266,7 +268,7 @@ async function taakOpnieuw(admin: Admin, bron: Bron, bronId: string, taakId: str
 async function takenVan(admin: Admin, bron: Bron, bronId: string): Promise<{ taken: TaakRij[]; statusFout: string | null }> {
   const { data, error } = await admin.from(bron.tabel).select('*').eq(bron.kolom, bronId).order('created_at', { ascending: false }).limit(50)
   if (error) {
-    if ((bron.tabel === 'opdracht_taken' || bron.tabel === 'ngs_deal_taken') && /_taken|relation|does not exist|schema cache/i.test(error.message)) return { taken: [], statusFout: null }
+    if ((bron.tabel === 'opdracht_taken' || bron.tabel === 'ngs_deal_taken') && /_taken|relation|does not exist|could not find/i.test(error.message)) return { taken: [], statusFout: null }
     throw new Error(error.message)
   }
   try {

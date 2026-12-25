@@ -2,7 +2,7 @@ import 'server-only'
 import { createHash, randomUUID } from 'node:crypto'
 import { ImapFlow } from 'imapflow'
 import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser'
-import { factuurMailboxen, koppelVariabelen, veiligeFout, type Mailbox } from '@/lib/mail-opvolging/mailboxen'
+import { factuurMailboxen, koppelVariabelen, mailDatum, veiligeFout, type Mailbox } from '@/lib/mail-opvolging/mailboxen'
 import { vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { AiFout, leesAankoopFactuur } from './ai'
 import { maakMailPdf } from './mail-pdf'
@@ -10,6 +10,7 @@ import { gmailKop, gmailRuw, gmailToken, gmailZoek, type GmailKop } from './gmai
 import { isKostSoort, leesRegimes, type BtwRegime, type Regimes } from './beroepskosten'
 import { sendEmail, type SendResult } from '@/lib/email'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { isWeigering } from '@/lib/rij-per-rij'
 import {
   EERSTE_KEER_DAGEN, FACTUUR_MAILBOXEN, MAILTEKST_INDEX, beslisMailtekst, mailtekstNaam, mailtekstVoorPdf, tekstKandidaat, MAX_MAIL_BYTES, MAX_PDF_BYTES, MAX_PDFS_PER_MAIL, bepaalEntiteit, beslisPdf, clearfactsAdres, clearfactsMail, clearfactsStand,
   factuurSleutel, heeftPdf, downloadNaam, isEigenVerkoopfactuur, isFactuurMailbox, isGevoeligeMailbox, isPdfDeel, leesClearfacts, leesMappen, lijktPdf, magGevoeligOpenen, mailTelt, mapNaam, pdfNamen,
@@ -99,7 +100,8 @@ async function bewaar(admin: Admin, h: Herkomst, index: number, naam: string, pd
   if (error) {
     if (!bestaandPad) await admin.storage.from(BUCKET).remove([pad]).then(() => null, () => null)
     if (/duplicate|unique/i.test(error.message)) return null
-    throw new Error(error.message)
+    // Met de code erbij: een ronde ziet zo of de databank deze rij weigert, of gewoon even weg is.
+    throw Object.assign(new Error(error.message), { code: error.code })
   }
   return (data as AankoopFactuur | null) ?? null
 }
@@ -173,7 +175,13 @@ async function leesBinnenRonde(pdf: Uint8Array, o: { onderwerp: string | null; v
  */
 async function verwerkMail(admin: Admin, h: Herkomst, bron: Buffer | Uint8Array, vandaag: string, poging: Poging): Promise<{ pdfs: number; nieuw: number }> {
   const uit = { pdfs: 0, nieuw: 0 }
-  const p = await simpleParser(Buffer.from(bron), { skipImageLinks: true, skipTextToHtml: true })
+  const p = await simpleParser(Buffer.from(bron), { skipImageLinks: true, skipTextToHtml: true }).catch(() => null)
+  if (!p) {
+    // Nog eens proberen geeft nooit iets anders: iemand opent deze mail zelf, wij lezen de volgende.
+    await noteerOvergeslagen(admin, h, '', null, 'Mail kon niet gelezen worden. Open ze zelf.')
+    console.warn('[aankoopfacturen] mail niet te lezen', { mailbox: h.mailbox, map: h.map ?? 'INBOX' })
+    return uit
+  }
   const alle = (p.attachments ?? []).filter((a) => isPdfDeel({ type: a.contentType, filename: a.filename }))
   if (poging.vanaf === 0) {
     for (const a of alle) {
@@ -345,11 +353,10 @@ async function scanMap(admin: Admin, client: ImapFlow, mb: Mailbox, m: { pad: st
           if (!mailTelt({ via_invoices: via, van })) continue
           // legal@: een mail die niet op een factuur lijkt, wordt nooit geopend (geen inhoud, geen AI, niets bewaard).
           if (gevoelig && !magGevoeligOpenen(env.subject ? String(env.subject) : null, pdfNamen(msg.bodyStructure))) continue
-          const datum = env.date ? new Date(env.date) : new Date()
           kandidaten.set(msg.uid, {
             uid: msg.uid, mailbox: mb.gebruiker, map: mapVeld, message_id: (env.messageId ?? `${mb.gebruiker}:${m.pad}:${uidValidity}:${msg.uid}`).slice(0, 500), van,
             vanNaam: env.from?.[0]?.name ? String(env.from[0].name).slice(0, 120) : null, onderwerp: env.subject ? String(env.subject).slice(0, 300) : null,
-            ontvangen: (isNaN(datum.getTime()) ? new Date() : datum).toISOString(), via_invoices: via, grootte: Number(msg.size ?? 0), gevoelig,
+            ontvangen: mailDatum(env.date), via_invoices: via, grootte: Number(msg.size ?? 0), gevoelig,
           })
         }
       })(), ronde.signal)
@@ -386,8 +393,8 @@ async function scanMap(admin: Admin, client: ImapFlow, mb: Mailbox, m: { pad: st
               if (modus === 'zonder_ai') uit.teZwaar++
             } catch (e) {
               // Niet gelukt: deze mail de volgende ronde opnieuw, vanaf de eerste pdf die nog niet af was.
-              // Een poging telt enkel als de mail zelf te zwaar was, niet bij een storing of een late start.
-              const telt = e instanceof TijdOp && (e.zwaar || teltAlsPoging(begonnen, ronde.hardTot))
+              // Een poging telt enkel als het aan de mail zelf ligt (te zwaar, of de databank weigert ze), nooit bij een storing of een late start.
+              const telt = isWeigering(e) || (e instanceof TijdOp && (e.zwaar || teltAlsPoging(begonnen, ronde.hardTot)))
               if (!telt && half && half.sleutel === start.sleutel && half.klaar === start.klaar && half.pogingen === start.pogingen) await bewaarHalverwege(pogingTerug(half))
               if (e instanceof TijdOp) uit.tijdOp = true
               else uit.fout = e instanceof AiFout ? e.message.slice(0, 200) : veiligeFout(e, mb)
@@ -544,7 +551,8 @@ async function scanGmail(admin: Admin, account: string, ronde: Ronde): Promise<S
             uit.nieuw += r.nieuw
             if (modus === 'zonder_ai') uit.teZwaar = (uit.teZwaar ?? 0) + 1
           } catch (e) {
-            const telt = e instanceof TijdOp && (e.zwaar || teltAlsPoging(begonnen, ronde.hardTot))
+            // Zoals bij de gewone mailboxen: een storing telt nooit als poging.
+            const telt = isWeigering(e) || (e instanceof TijdOp && (e.zwaar || teltAlsPoging(begonnen, ronde.hardTot)))
             if (!telt && half && half.sleutel === start.sleutel && half.klaar === start.klaar && half.pogingen === start.pogingen) await bewaarHalverwege(pogingTerug(half))
             if (e instanceof TijdOp) uit.tijdOp = true
             else uit.fout = e instanceof Error ? e.message.slice(0, 200) : 'Lezen lukte niet.'

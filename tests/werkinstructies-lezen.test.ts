@@ -15,7 +15,8 @@ const origineel = M._load
 M._load = function (req: string, parent: unknown, isMain: boolean) {
   if (req === 'server-only') return {}
   if (req === '@/lib/audit') return { logAudit: async () => {}, requestMeta: () => ({}) }
-  if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: () => db, getStaffRow: async () => ({ bedrijven }) }
+  if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: () => db }
+  if (req === '@/lib/bedrijven/afscherming-server') return { vastVoor: async () => (bedrijven.length === 1 ? bedrijven[0] : null) }
   if (req === '@/lib/instellingen/laden') return { magIk: async (_m: string, a: string) => (ik.isAdmin || rechten.includes(a) ? ik : null) }
   if (req === '@/lib/team/rollen-server') return { laadSjablonen: async () => [] }
   return origineel.call(this, req, parent, isMain)
@@ -87,7 +88,9 @@ test('een haperende databank toont nooit een concept; vóór de migratie werkt l
   begin({ concept: true }, eerste('timeout'))
   assert.equal(await post({ actie: 'gelezen', id: ID }), 400)
   begin({ concept: true }, eerste('timeout'))
-  assert.deepEqual((await get('')).body.instructies, [])
+  // Een fout met een knop om opnieuw te proberen, geen lege lijst die op "nog geen werkinstructies" lijkt.
+  const lijst = await get('')
+  assert.deepEqual([lijst.status, lijst.body.instructies, !!lijst.body.error], [400, undefined, true])
   begin({ concept: undefined }, eerste('column werkinstructies.concept does not exist'))
   assert.equal((await get(`versies=${ID}`)).body.versies.length, 1)
   begin({ concept: undefined }, eerste('column werkinstructies.concept does not exist'))

@@ -13,6 +13,7 @@ import { leesActorNamen } from '@/lib/actor-namen'
 import { laadAflettering } from '@/lib/contracten/aflettering-server'
 import { mailStatusVan } from '@/lib/contracten/mailstatus'
 import { contractVerantwoordelijke } from '@/lib/contracten/verantwoordelijke'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 async function getContracts() {
   const admin = createAdminSupabaseClient()
@@ -21,7 +22,7 @@ async function getContracts() {
   // contracten nodig heeft (aflettering en namen). Vroeger waren dat negen rondes na elkaar.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const veilig = async <T,>(vraag: () => PromiseLike<{ data: any }>): Promise<T[]> => { try { return ((await vraag()).data ?? []) as T[] } catch { return [] } }
-  const [{ data: contracts }, { data: clients }, { data: templates }, invoiceRows, mails, kaarten, sigs, contracttypes] = await Promise.all([
+  const [gelezen, { data: clients }, { data: templates }, invoiceRows, mails, kaarten, sigs, contracttypes] = await Promise.all([
     // select('*') zodat ontbrekende kolommen (template_id vóór migratie) nooit breken.
     admin.from('contracts').select('*').order('created_at', { ascending: false }).limit(1000),
     admin.from('clients').select('id, company_name').order('company_name'),
@@ -36,6 +37,8 @@ async function getContracts() {
     // Keuzelijst voor het contracttype-filter (valt vóór de migratie terug op de startlijst).
     typeNamen(admin),
   ])
+  stopBijLeesfout(gelezen)
+  const contracts = gelezen.data
 
   // Aflettering (contractwaarde ↔ facturen) en mailstatus: berekend uit de actuele gegevens, nooit opgeslagen.
   const echte = (contracts ?? []).filter((c) => c.status !== 'template').map((c) => c.id as string)

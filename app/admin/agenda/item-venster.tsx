@@ -11,7 +11,7 @@ import {
 import { dag, uur, zoneNaarIso, plusDagen, vandaag, enkelDeadline, snelleDeadlines, type Item } from '@/lib/agenda/model'
 import { zoekVeld } from '@/lib/zoekveld'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
-import { actie, api, padVan, Lade, Popover, PersonenLijst, KleurKeuze, Schakel, MapKiezer, MapLabel, WieKiezer, labelVoorstel, focusRing, ApiFout, type BoomData } from './gedeeld'
+import { actie, api, padVan, Lade, Popover, PersonenLijst, KleurKeuze, Schakel, MapKiezer, MapLabel, WieKiezer, labelVoorstel, focusRing, ApiFout, meldNietBewaard, type BoomData } from './gedeeld'
 import { DeadlineLabel, KLAAR_STIJL } from './kalender'
 import { DeadlineVerschuiven } from '@/components/admin/deadline-verschuiven'
 import { volgendeKeer } from '@/lib/agenda/herhaling'
@@ -20,11 +20,14 @@ import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { AdresLink } from '@/components/admin/adres-invoer'
 import { laadTaakBestandOp, voegTaakLinkToe, LinkInvoer, uitPlaksel } from './bijlagen'
 import { isBeeld, linkNaam } from '@/lib/agenda/bijlagen'
-import type { DocNode } from '@/lib/agenda/doc-opmaak'
+import { markdownVanDoc, schoonDocJson, type DocNode } from '@/lib/agenda/doc-opmaak'
 import type { PipelineKaart } from '@/lib/agenda/pipeline'
 import { PipelineVeld } from './pipeline-keuze'
 import { VerstuurdeMails } from '@/app/admin/bellijsten/verstuurde-mails'
 import { kanOmzetten, type OmzetNaar } from '@/lib/agenda/omzetten'
+import { bewaarRij } from '@/lib/bewaar-rij'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 // De editor (TipTap) pas laden als een taak opengaat.
 const RijkeEditor = dynamic(() => import('./rijke-editor').then((m) => m.RijkeEditor), {
@@ -53,10 +56,12 @@ export function voorladen(id: string): Promise<Detail> {
   return p
 }
 const vanVoorraad = (id: string) => { const p = voorladen(id); voorraad.delete(id); return p }
+/** Velden van de taak bewaren; geeft terug of het gelukt is. */
+type Bewaar = (velden: Record<string, unknown>) => Promise<boolean>
 const voorlopigeDetail = (i: Item): Detail => ({ item: i, subtaken: [], ouder: null, gemaakt_door: null, gemaakt_op: '', bijlagen: [], docs: [], voorlopig: true })
 
 /** Velden die de app zelf bijhoudt (bv. bij welke lead een terugbeltaak hoort): niet tonen bij Velden. */
-const INTERNE_VELDEN = new Set(['bellijst', 'fiscaal', 'herhaal_dag'])
+const INTERNE_VELDEN = new Set(['bellijst', 'fiscaal', 'herhaal_dag', 'app_tekst', 'akkoord', 'facturen', 'content_sync', 'nodig'])
 
 /** De fiscale taak achter een taak in de space Boekhouding & Fiscaal. */
 function fiscaleTaak(velden: Item['velden']): string | null {
@@ -89,40 +94,78 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
   const [d, setD] = useState<Detail | null>(() => (voorlopig && voorlopig.id === id && voorlopig.bron === 'ag' ? voorlopigeDetail(voorlopig) : null))
   const [fout, setFout] = useState<string | null>(null)
   const versie = useRef<string | null>(voorlopig && voorlopig.id === id ? voorlopig.updated_at : null)
+  /** Zo staat de taak op de server: wat niet bewaard raakt, gaat daarnaar terug. */
+  const opServer = useRef<Item | null>(voorlopig && voorlopig.id === id ? voorlopig : null)
+  /** Eén wijziging tegelijk: elke volgende vertrekt met de versie die de vorige teruggaf. */
+  const rij = useRef<Promise<unknown>>(Promise.resolve())
+  const naElkaar = <T,>(doe: () => Promise<T>): Promise<T> => {
+    const deze = rij.current.then(doe)
+    rij.current = deze.catch(() => null)
+    return deze
+  }
   // Iets bewaard terwijl de taak nog laadde: daarna nog eens vers ophalen, zodat niets terugspringt.
-  const bewaardTijdensLaden = useRef(0)
-  const laad = useCallback(async (vers = true) => {
-    try {
-      const teller = bewaardTijdensLaden.current
-      let j = await (vers ? api<Detail>(`/api/admin/agenda?item=${id}`) : vanVoorraad(id))
-      if (bewaardTijdensLaden.current !== teller) j = await api<Detail>(`/api/admin/agenda?item=${id}`)
-      setD(j); versie.current = j.item.updated_at; setFout(null)
-    } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
+  const bewaard = useRef(0)
+  /** De laatste wijziging per veld: enkel die zet het veld terug als ze niet bewaard raakt. */
+  const laatste = useRef<Record<string, number>>({})
+  /** De taak van de server op het scherm, met alles erin wat je zelf net wijzigde. */
+  const haal = useCallback(async (eerste?: Promise<Detail>) => {
+    // Eerst wat je net wijzigde, dan pas lezen.
+    const lees = async () => { await rij.current; return api<Detail>(`/api/admin/agenda?item=${id}`) }
+    let teller = bewaard.current
+    let j = await (eerste ?? lees())
+    const ouder = () => !!versie.current && Date.parse(j.item.updated_at) < Date.parse(versie.current)
+    // Kwam er tijdens het lezen een bewaring tussen, dan is dit antwoord ouder dan wat al op het scherm staat: opnieuw,
+    // tot je tijdens het lezen niets meer wijzigde. Op de versie alleen hoogstens tien keer, zodat het altijd stopt.
+    for (let n = 0; bewaard.current !== teller || (n < 10 && ouder()); n++) { teller = bewaard.current; j = await lees() }
+    setD(j); versie.current = j.item.updated_at; opServer.current = j.item
+    return j
   }, [id])
+  const laad = useCallback(async (vers = true) => {
+    try { await haal(vers ? undefined : vanVoorraad(id)); setFout(null) } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
+  }, [id, haal])
   useEffect(() => { void laad(false) }, [laad])
 
   const mag = !!boom.rechten.aanpassen
   const personen = useMemo(() => new Map(boom.personen.map((p) => [p.id, p])), [boom.personen])
 
-  /** De beschrijving bewaart vanzelf: zonder versiecontrole (enkel de tekst verandert) en zonder de kalender te herladen. */
-  const bewaarBeschrijving = async (json: DocNode) => {
-    if (!d) return
-    const r = await actie<{ ok: true; versie: string | null }>({ actie: 'item.wijzig', id: d.item.id, beschrijving_json: json })
-    if (r.versie) versie.current = r.versie
-  }
-  const bewaar = async (velden: Record<string, unknown>) => {
-    if (!d) return
-    const vorige = d.item
-    if (d.voorlopig) bewaardTijdensLaden.current++
-    setD({ ...d, item: { ...d.item, ...velden } as Item })
-    try {
-      const r = await actie<{ ok: true; versie: string | null }>({ actie: 'item.wijzig', id: d.item.id, versie: versie.current, ...velden })
+  /**
+   * De beschrijving bewaart vanzelf, zonder de kalender te herladen. `gezien` = de tekst die dit venster kent: staat er
+   * intussen een andere, dan weigert de server (409). Een andere datum of status is geen conflict. Geeft de bewaarde tekst.
+   */
+  const bewaarBeschrijving = async (json: DocNode, gezien: string[]) => {
+    if (!d) return null
+    return naElkaar(async () => {
+      const r = await actie<{ ok: true; versie: string | null; beschrijving?: string | null }>({ actie: 'item.wijzig', id: d.item.id, beschrijving_json: json, beschrijving_gezien: gezien })
       if (r.versie) versie.current = r.versie
+      voorraad.delete(d.item.id)
+      return r.beschrijving ?? null
+    })
+  }
+  const herleesTekst = async () => {
+    const j = await haal()
+    return { json: j.beschrijving_json ?? null, markdown: j.item.beschrijving ?? '' }
+  }
+  /** Meteen tonen en bewaren. Geeft terug of het gelukt is. */
+  const bewaar: Bewaar = async (velden) => {
+    if (!d) return false
+    const nr = ++bewaard.current
+    for (const k of Object.keys(velden)) laatste.current[k] = nr
+    setD((x) => (x ? { ...x, item: { ...x.item, ...velden } as Item } : x))
+    try {
+      await naElkaar(async () => {
+        const r = await actie<{ ok: true; versie: string | null }>({ actie: 'item.wijzig', id: d.item.id, versie: versie.current, ...velden })
+        if (r.versie) versie.current = r.versie
+        opServer.current = { ...(opServer.current ?? d.item), ...velden } as Item
+      })
       onGewijzigd()
+      return true
     } catch (e) {
-      setD((x) => (x ? { ...x, item: vorige } : x))
+      const server = { ...(opServer.current ?? d.item) } as Record<string, unknown>
+      const terug = Object.fromEntries(Object.keys(velden).filter((k) => laatste.current[k] === nr).map((k) => [k, server[k]]))
+      setD((x) => (x ? { ...x, item: { ...x.item, ...terug } as Item } : x))
       toast.error(e instanceof Error ? e.message : 'Bewaren mislukt')
-      if (e instanceof ApiFout && e.status === 409) laad()
+      if (e instanceof ApiFout && e.status === 409) void laad()
+      return false
     }
   }
 
@@ -164,21 +207,20 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
       )}>
       {fout && <div className="m-5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 p-3">{fout}</div>}
       {!d && !fout && <div className="py-16 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
-      {d && <Inhoud d={d} boom={boom} mag={mag} personen={personen} bewaar={bewaar} bewaarBeschrijving={bewaarBeschrijving} onOpen={onOpen} herlaad={() => void laad()} onGewijzigd={onGewijzigd} onDoc={onDoc}
+      {d && <Inhoud d={d} boom={boom} mag={mag} personen={personen} bewaar={bewaar} bewaarBeschrijving={bewaarBeschrijving} herleesTekst={herleesTekst} onOpen={onOpen} herlaad={() => void laad()} onGewijzigd={onGewijzigd} onDoc={onDoc}
         onOmzetten={onOmzetten && mag && !d.voorlopig && kanOmzetten(d.item) ? (naar) => onOmzetten(naar, d.item) : undefined} magMeeting={magMeeting} onBellijst={onBellijst} />}
     </Lade>
   )
 }
 
-function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, herlaad, onGewijzigd, onDoc, onOmzetten, magMeeting, onBellijst }: {
+function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, herleesTekst, onOpen, herlaad, onGewijzigd, onDoc, onOmzetten, magMeeting, onBellijst }: {
   d: Detail; boom: BoomData; mag: boolean; personen: Map<string, BoomData['personen'][number]>
-  bewaar: (v: Record<string, unknown>) => Promise<void>; bewaarBeschrijving: (json: DocNode) => Promise<void>; onOpen: (id: string) => void; herlaad: () => void; onGewijzigd: () => void; onDoc: (id: string) => void
+  bewaar: Bewaar; bewaarBeschrijving: BewaarTekst; herleesTekst: () => Promise<Tekst>; onOpen: (id: string) => void; herlaad: () => void; onGewijzigd: () => void; onDoc: (id: string) => void
   onOmzetten?: (naar: OmzetNaar) => void; magMeeting: boolean
   onBellijst?: (leadId: string) => void
 }) {
   const i = d.item
-  const [titel, setTitel] = useState(i.titel)
-  useEffect(() => setTitel(i.titel), [i.titel])
+  const [titel, setTitel, titelUit] = useTekst(i.titel, (t) => bewaar({ titel: t }))
   const klaar = i.status === 'klaar'
   const [open, setOpen] = useState<null | 'mensen' | 'labels' | 'klant' | 'lijst' | 'kleur' | 'omzetten'>(null)
   const sluit = useCallback(() => setOpen(null), [])
@@ -197,7 +239,7 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
           {klaar && <Check className="h-3.5 w-3.5" />}
         </button>
         <textarea value={titel} disabled={!mag} rows={1} onChange={(e) => setTitel(e.target.value.replace(/\n/g, ' '))}
-          onBlur={() => { const t = titel.trim(); if (t && t !== i.titel) bewaar({ titel: t }); else setTitel(i.titel) }}
+          onBlur={() => { void titelUit(titel.trim() || i.titel) }}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLTextAreaElement).blur() } }}
           className={`flex-1 resize-none text-[26px] font-bold leading-tight bg-transparent border-0 p-0 focus:ring-0 focus:outline-none ${klaar ? 'line-through text-gray-400' : 'text-gray-900'}`}
           style={{ fieldSizing: 'content' } as React.CSSProperties} aria-label="Titel" />
@@ -385,7 +427,7 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, onOpen, he
         </div>
       ) : <>
         {/* Beschrijving */}
-        <Beschrijving key={i.id} json={d.beschrijving_json ?? null} markdown={i.beschrijving ?? ''} itemId={i.id} mag={mag} context={i.titel} opslaan={bewaarBeschrijving} />
+        <Beschrijving key={i.id} json={d.beschrijving_json ?? null} markdown={i.beschrijving ?? ''} itemId={i.id} mag={mag} context={i.titel} opslaan={bewaarBeschrijving} herlees={herleesTekst} />
 
         {/* Bijlagen en docs */}
         <Bijlagen d={d} mag={mag} magToevoegen={!!boom.rechten.toevoegen} herlaad={herlaad} onDoc={onDoc} />
@@ -420,10 +462,31 @@ function Kop({ icoon, children }: { icoon: React.ReactNode; children: React.Reac
   return <div className="flex items-center gap-1.5 label-mono text-[10px] uppercase tracking-wide text-gray-500 -mb-2.5">{icoon}<span>{children}</span></div>
 }
 
-function TekstVeld({ waarde, mag, plaats, onBewaar }: { waarde: string; mag: boolean; plaats: string; onBewaar: (v: string) => void }) {
-  const [v, setV] = useState(waarde)
-  useEffect(() => setV(waarde), [waarde])
-  return <input value={v} disabled={!mag} placeholder={plaats} onChange={(e) => setV(e.target.value)} onBlur={() => { if (v.trim() !== waarde) onBewaar(v.trim()) }}
+/**
+ * Een veld met tekst: volgt de taak en bewaart als je eruit gaat. Lukt dat niet, dan blijft staan wat je typte
+ * en probeert het veld opnieuw zodra je er weer uit gaat.
+ */
+function useTekst(waarde: string, bewaar: (t: string) => Promise<boolean>) {
+  const [tekst, setTekst] = useState(waarde)
+  /** Getypt en nog niet bewaard: dan neemt het veld de tekst van de taak niet over. */
+  const nog = useRef<{ bezig: boolean } | null>(null)
+  useEffect(() => { if (!nog.current) setTekst(waarde) }, [waarde])
+  const uit = async (t = tekst.trim()) => {
+    if (t === waarde) { if (!nog.current?.bezig) nog.current = null; setTekst(waarde); return }
+    const deze = { bezig: true }
+    nog.current = deze
+    const gelukt = await bewaar(t)
+    deze.bezig = false
+    if (!gelukt || nog.current !== deze) return
+    nog.current = null
+    setTekst((x) => (x.trim() === t ? t : x))
+  }
+  return [tekst, setTekst, uit] as const
+}
+
+function TekstVeld({ waarde, mag, plaats, onBewaar }: { waarde: string; mag: boolean; plaats: string; onBewaar: (v: string) => Promise<boolean> }) {
+  const [v, setV, uit] = useTekst(waarde, onBewaar)
+  return <input value={v} disabled={!mag} placeholder={plaats} onChange={(e) => setV(e.target.value)} onBlur={() => { void uit() }}
     onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} className="input-base !py-1.5 text-sm" />
 }
 
@@ -432,7 +495,7 @@ function TekstVeld({ waarde, mag, plaats, onBewaar }: { waarde: string; mag: boo
  * moment, dan staat de taak bovenaan die dag. Bij een taak uit ClickUp met enkel
  * een einde schuift dat einde mee.
  */
-function DeadlineVeld({ i, mag, bewaar, naVerschuiven }: { i: Item; mag: boolean; bewaar: (v: Record<string, unknown>) => Promise<void>; naVerschuiven: () => void }) {
+function DeadlineVeld({ i, mag, bewaar, naVerschuiven }: { i: Item; mag: boolean; bewaar: Bewaar; naVerschuiven: () => void }) {
   const gekoppeld = enkelDeadline(i) && !!i.eind_op
   const zet = (iso: string | null) => bewaar(gekoppeld ? { deadline_op: iso, eind_op: iso } : { deadline_op: iso })
   const dd = i.deadline_op ? dag(i.deadline_op) : '', du = i.deadline_op ? uur(i.deadline_op) : ''
@@ -440,8 +503,8 @@ function DeadlineVeld({ i, mag, bewaar, naVerschuiven }: { i: Item; mag: boolean
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-1.5">
-        <input type="date" disabled={!mag} value={dd} onChange={(e) => e.target.value ? zet(zoneNaarIso(e.target.value, du || '17:00')) : zet(null)} className={`${inp} !w-[9.5rem]`} aria-label="Datum deadline" />
-        <input type="time" step={300} disabled={!mag} value={du} onChange={(e) => e.target.value && zet(zoneNaarIso(dd || vandaag(), e.target.value))} className={`${inp} !w-[6.5rem]`} aria-label="Uur deadline" />
+        <DatumInvoer leegMag disabled={!mag} waarde={dd} onKies={(v) => zet(v ? zoneNaarIso(v, du || '17:00') : null)} className={`${inp} !w-[9.5rem]`} aria-label="Datum deadline" />
+        <DatumInvoer type="time" step={300} disabled={!mag} waarde={du} onKies={(v) => zet(zoneNaarIso(dd || vandaag(), v))} className={`${inp} !w-[6.5rem]`} aria-label="Uur deadline" />
         {mag && i.deadline_op && <button type="button" onClick={() => zet(null)} className="text-xs text-gray-500 underline">wissen</button>}
       </div>
       {mag && (
@@ -459,7 +522,7 @@ function DeadlineVeld({ i, mag, bewaar, naVerschuiven }: { i: Item; mag: boolean
 }
 
 /** Datum en uur. Hele dag = enkel datums; anders begin en einde met uur. Alles in Belgische tijd. */
-function Tijden({ i, mag, bewaar }: { i: Item; mag: boolean; bewaar: (v: Record<string, unknown>) => Promise<void> }) {
+function Tijden({ i, mag, bewaar }: { i: Item; mag: boolean; bewaar: Bewaar }) {
   const sd = i.start_op ? dag(i.start_op) : '', st = i.start_op ? uur(i.start_op) : ''
   const ed = i.eind_op ? dag(i.eind_op) : '', et = i.eind_op ? uur(i.eind_op) : ''
   const zetHeleDag = (aan: boolean) => {
@@ -489,14 +552,14 @@ function Tijden({ i, mag, bewaar }: { i: Item; mag: boolean; bewaar: (v: Record<
       <Schakel aan={i.heel_dag} disabled={!mag} onWissel={() => zetHeleDag(!i.heel_dag)} label={<span className="text-xs text-gray-600">Hele dag (zonder uur)</span>} />
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-gray-500 w-9">{i.heel_dag ? 'Start' : 'Van'}</span>
-        <input type="date" disabled={!mag} value={sd} onChange={(e) => zetStart(e.target.value, st)} className={`${inp} !w-[9.5rem]`} aria-label="Startdatum" />
-        {!i.heel_dag && <input type="time" step={300} disabled={!mag} value={st} onChange={(e) => e.target.value && zetStart(sd || ed || vandaag(), e.target.value)} className={`${inp} !w-[6.5rem]`} aria-label="Startuur" />}
+        <DatumInvoer leegMag disabled={!mag} waarde={sd} onKies={(v) => zetStart(v, st)} className={`${inp} !w-[9.5rem]`} aria-label="Startdatum" />
+        {!i.heel_dag && <DatumInvoer type="time" step={300} disabled={!mag} waarde={st} onKies={(v) => zetStart(sd || ed || vandaag(), v)} className={`${inp} !w-[6.5rem]`} aria-label="Startuur" />}
         {i.heel_dag && sd && <button type="button" onClick={() => bewaar({ start_op: null })} className="text-xs text-gray-500 underline">wissen</button>}
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-gray-500 w-9">{i.heel_dag ? 'Tegen' : 'Tot'}</span>
-        <input type="date" disabled={!mag} value={ed} onChange={(e) => zetEind(e.target.value, et)} className={`${inp} !w-[9.5rem]`} aria-label="Einddatum" />
-        {!i.heel_dag && <input type="time" step={300} disabled={!mag} value={et} onChange={(e) => e.target.value && zetEind(ed || sd || vandaag(), e.target.value)} className={`${inp} !w-[6.5rem]`} aria-label="Einduur" />}
+        <DatumInvoer leegMag disabled={!mag} waarde={ed} onKies={(v) => zetEind(v, et)} className={`${inp} !w-[9.5rem]`} aria-label="Einddatum" />
+        {!i.heel_dag && <DatumInvoer type="time" step={300} disabled={!mag} waarde={et} onKies={(v) => zetEind(ed || sd || vandaag(), v)} className={`${inp} !w-[6.5rem]`} aria-label="Einduur" />}
         {mag && !ed && <>
           <button type="button" onClick={() => zetEind(vandaag(), et)} className="text-xs rounded-full border border-gray-200 px-2 py-0.5 hover:border-gray-400">Vandaag</button>
           <button type="button" onClick={() => zetEind(plusDagen(vandaag(), 1), et)} className="text-xs rounded-full border border-gray-200 px-2 py-0.5 hover:border-gray-400">Morgen</button>
@@ -511,23 +574,60 @@ function Tijden({ i, mag, bewaar }: { i: Item; mag: boolean; bewaar: (v: Record<
  * lijstjes, afvinklijst, tabellen en links. Wat uit ClickUp komt (markdown) wordt
  * netjes getoond. Typen bewaart vanzelf; de microfoon zet tekst onderaan.
  */
-function Beschrijving({ itemId, json, markdown, mag, context, opslaan }: { itemId: string; json: DocNode | null; markdown: string; mag: boolean; context: string; opslaan: (json: DocNode) => Promise<void> }) {
+type Tekst = { json: DocNode | null; markdown: string }
+type BewaarTekst = (json: DocNode, gezien: string[]) => Promise<string | null>
+
+function Beschrijving({ itemId, json, markdown, mag, context, opslaan, herlees }: Tekst & { itemId: string; mag: boolean; context: string; opslaan: BewaarTekst; herlees: () => Promise<Tekst> }) {
   const [stand, setStand] = useState<'' | 'bezig' | 'ok' | 'fout'>('')
+  // Waar de editor van vertrok, en welke tekst de server volgens dit venster heeft (`verstuurd`: viel het antwoord weg, dan kan die er toch staan).
+  const [bron, setBron] = useState({ json, markdown, n: 0 })
+  const bekend = useRef(markdown)
+  const verstuurd = useRef<string | null>(null)
+  // Schreef iemand anders intussen iets in deze taak, dan blijft staan wat jij typte en bewaart er niets meer vanzelf.
+  const [conflict, setConflict] = useState(false)
+  const conflictRef = useRef(false)
+  const dicht = useRef(false)
   const wacht = useRef<DocNode | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const opslaanRef = useRef(opslaan)
   opslaanRef.current = opslaan
   const editorRef = useRef<Editor | null>(null)
+  // Eén bewaring tegelijk, altijd de laatste tekst; wat niet bewaard raakte, gaat mee bij de volgende poging of het sluiten.
+  const [rij] = useState(() => bewaarRij<DocNode>(async (j) => {
+    if (conflictRef.current) return
+    const gezien = [bekend.current, ...(verstuurd.current === null ? [] : [verstuurd.current])]
+    verstuurd.current = markdownVanDoc(schoonDocJson(j))
+    try { bekend.current = (await opslaanRef.current(j, gezien)) ?? '' } catch (e) {
+      if (!(e instanceof ApiFout) || e.status !== 409) throw e
+      conflictRef.current = true; setConflict(true)
+      if (dicht.current) meldNietBewaard(verstuurd.current)
+    }
+  }))
   const flush = useCallback(async () => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null }
     const j = wacht.current
-    if (!j) return
     wacht.current = null
-    setStand('bezig')
-    try { await opslaanRef.current(j); setStand('ok') } catch (e) { setStand('fout'); toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
-  }, [])
+    if (j) setStand('bezig')
+    try { await (j ? rij.zet(j) : rij.rest()); if (conflictRef.current) setStand('fout'); else if (j && !wacht.current) setStand('ok') } catch (e) { setStand('fout'); toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
+  }, [rij])
   // Venster dicht of andere taak: wat nog niet bewaard was, meteen bewaren.
-  useEffect(() => () => { void flush() }, [flush])
+  useEffect(() => { dicht.current = false; return () => { dicht.current = true; void flush() } }, [flush])
+  const toon = useCallback((v: Tekst) => {
+    bekend.current = v.markdown; verstuurd.current = null; dicteer.current = null; aangeraakt.current = false
+    setBron((b) => ({ ...v, n: b.n + 1 }))
+  }, [])
+  // De taak werd opnieuw geladen en de tekst is intussen anders: typte je zelf niets, dan toont de editor de nieuwe.
+  useEffect(() => {
+    if (markdown !== bekend.current && markdown !== verstuurd.current && !wacht.current && !conflictRef.current) toon({ json, markdown })
+  }, [markdown, json, toon])
+  const laadLaatste = async () => {
+    try {
+      const v = await herlees()
+      if (timer.current) { clearTimeout(timer.current); timer.current = null }
+      wacht.current = null; conflictRef.current = false
+      setConflict(false); setStand(''); toon(v)
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+  }
   // Enkel wat iemand zelf doet telt (typen, afvinken, inspreken). Bij het openen zet de editor
   // tabellen netjes; dat mag niet bewaren, anders telt elke geopende taak als "in de app aangepast".
   const handmatig = useRef(false)
@@ -589,9 +689,15 @@ function Beschrijving({ itemId, json, markdown, mag, context, opslaan }: { itemI
           </div>
         )}
       </div>
+      {conflict && (
+        <div role="alert" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl px-4 py-2.5 bg-amber-50 text-amber-900 text-sm">
+          <span className="flex-1 min-w-[14rem]">Iemand anders paste deze tekst intussen aan. Kopieer wat je net typte en laad dan de laatste versie.</span>
+          <button type="button" onClick={() => { void laadLaatste() }} className={`btn-secondary !py-1 !px-2.5 !text-xs ${focusRing}`}>Laatste versie laden</button>
+        </div>
+      )}
       <div onPointerDownCapture={() => { aangeraakt.current = true }} onKeyDownCapture={() => { aangeraakt.current = true }}
         className="rounded-xl border border-gray-100 bg-white px-4 py-3 transition-colors hover:border-gray-200 focus-within:border-gray-300">
-        <RijkeEditor docId={itemId} json={json} markdown={markdown} mag={mag} kort onWijzig={onWijzig} onKlaar={onKlaar}
+        <RijkeEditor key={bron.n} docId={itemId} json={bron.json} markdown={bron.markdown} mag={mag} kort onWijzig={onWijzig} onKlaar={onKlaar}
           placeholder="Schrijf hier. Typ - voor een lijstje, [ ] voor een afvinklijst, # voor een titel. Selecteer tekst om te markeren." />
       </div>
     </div>
@@ -601,8 +707,7 @@ function Beschrijving({ itemId, json, markdown, mag, context, opslaan }: { itemI
 function Subtaken({ d, boom, mag, personen, onOpen, herlaad }: { d: Detail; boom: BoomData; mag: boolean; personen: Map<string, BoomData['personen'][number]>; onOpen: (id: string) => void; herlaad: () => void }) {
   const [nieuw, setNieuw] = useState('')
   const [bezig, setBezig] = useState(false)
-  if (!d.subtaken.length && !mag) return null
-  const voegToe = async () => {
+  const voegToe = useEenTegelijk(async () => {
     const t = nieuw.trim()
     if (!t) return
     setBezig(true)
@@ -610,7 +715,8 @@ function Subtaken({ d, boom, mag, personen, onOpen, herlaad }: { d: Detail; boom
       await actie({ actie: 'item.nieuw', titel: t, parent_id: d.item.id, lijst_id: d.item.lijst_id, client_id: d.item.client_id, heel_dag: true, toegewezen: d.item.toegewezen })
       setNieuw(''); herlaad()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Toevoegen mislukt') } finally { setBezig(false) }
-  }
+  })
+  if (!d.subtaken.length && !mag) return null
   const wissel = async (s: Item) => {
     try { await actie({ actie: 'item.wijzig', id: s.id, status: s.status === 'klaar' ? 'open' : 'klaar' }); herlaad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }
@@ -708,7 +814,7 @@ function Bijlagen({ d, mag, magToevoegen, herlaad, onDoc }: { d: Detail; mag: bo
   }
   const link = async (url: string, naam: string | null) => {
     setBezig(naam || linkNaam(url))
-    try { await voegTaakLinkToe(d.item.id, url, naam); setLinkOpen(false); herlaad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Link toevoegen mislukt') } finally { setBezig(null) }
+    try { await voegTaakLinkToe(d.item.id, url, naam); setLinkOpen(false); herlaad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Link toevoegen mislukt'); return false } finally { setBezig(null) }
   }
   const weg = async (b: Bijlage) => {
     if (!confirm(`"${b.naam}" uit deze taak halen?`)) return

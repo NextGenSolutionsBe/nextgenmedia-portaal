@@ -3,6 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { eisPersoneel, magGevoelig, audit, ruimNieuwOp, BUCKET } from '@/lib/personeel/server'
 import { isDocumentMap, mapLabel } from '@/lib/personeel/model'
 import { tekst, dagOf, isUuid, veiligeBestandsnaam, MAX_DOCUMENT_BYTES } from '@/lib/personeel/invoer'
+import { padOnder } from '@/lib/veilig-pad'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -14,22 +15,27 @@ async function magMap(map: string, persoon: Parameters<typeof magGevoelig>[0]) {
   return !GEVOELIG.includes(map) || (await magGevoelig(persoon))
 }
 
+const TE_GROOT = 'Maximaal 20 MB per document.'
+/** Enkel wat stap 1 zelf uitdeelt: <medewerker>/<map>/<uuid>-<naam>. */
+const eigenPad = (pad: unknown, id: string, map: string): pad is string =>
+  padOnder(pad, `${id}/${map}/`) && /^[0-9a-f-]{36}-[A-Za-z0-9._-]{1,160}$/i.test(pad.slice(`${id}/${map}/`.length))
+
 /**
- * POST (multipart: file, map, vervalt_op?, verplicht?, vervang?) — uploaden of
- * vervangen. Vervangen houdt dezelfde rij (en dus de geschiedenis), het oude
- * bestand wordt verwijderd. Wie het document toevoegde of aanpaste, wordt bewaard.
+ * POST — uploaden of vervangen, in twee stappen: het bestand gaat rechtstreeks naar de
+ * opslag, want Vercel weigert alles boven 4,5 MB.
+ *  1. { link: true, naam, grootte, map, vervang? } → uploadlink
+ *  2. { pad, naam, mime, map, vervalt_op?, verplicht?, vervang? } → bewaren
+ * Vervangen houdt dezelfde rij (en dus de geschiedenis), het oude bestand wordt
+ * verwijderd. Wie het document toevoegde of aanpaste, wordt bewaard.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
     if (!isUuid(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
-    const fd = await req.formData()
-    const vervang = String(fd.get('vervang') ?? '')
+    const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
+    const vervang = String(b.vervang ?? '')
     const g = await eisPersoneel(vervang ? 'aanpassen' : 'toevoegen'); if (!g.ok) return g.response
-    const file = fd.get('file') as File | null
-    if (!file || file.size === 0) return NextResponse.json({ error: 'Kies een bestand.' }, { status: 400 })
-    if (file.size > MAX_DOCUMENT_BYTES) return NextResponse.json({ error: 'Maximaal 20 MB per document.' }, { status: 400 })
-    const map = String(fd.get('map') ?? 'overig')
+    const map = String(b.map ?? 'overig')
     if (!isDocumentMap(map)) return NextResponse.json({ error: 'Onbekende documentmap.' }, { status: 400 })
     if (!(await magMap(map, g.persoon))) return NextResponse.json({ error: 'Deze map is enkel voor bevoegde admins.' }, { status: 403 })
     const { data: p } = await g.admin.from('personeel').select('id').eq('id', id).maybeSingle()
@@ -44,10 +50,30 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (!(await magMap(String(oud.map), g.persoon))) return NextResponse.json({ error: 'Deze map is enkel voor bevoegde admins.' }, { status: 403 })
     }
 
-    const pad = `${id}/${map}/${crypto.randomUUID()}-${veiligeBestandsnaam(file.name)}`
-    const { error: upFout } = await g.admin.storage.from(BUCKET).upload(pad, Buffer.from(await file.arrayBuffer()), { contentType: file.type || 'application/octet-stream', upsert: false })
-    if (upFout) throw new Error(`Uploaden mislukt: ${upFout.message}`)
-    const vervaltOp = dagOf(fd.get('vervalt_op')), verplicht = String(fd.get('verplicht') ?? '') === 'true'
+    if (b.link === true) {
+      const g2 = Number(b.grootte)
+      if (!Number.isFinite(g2) || g2 <= 0) return NextResponse.json({ error: 'Kies een bestand.' }, { status: 400 })
+      if (g2 > MAX_DOCUMENT_BYTES) return NextResponse.json({ error: TE_GROOT }, { status: 413 })
+      const nieuw = `${id}/${map}/${crypto.randomUUID()}-${veiligeBestandsnaam(String(b.naam ?? 'document'))}`
+      const { data: l, error: lFout } = await g.admin.storage.from(BUCKET).createSignedUploadUrl(nieuw)
+      if (lFout || !l?.token) throw new Error(lFout?.message ?? 'Uploadlink maken mislukt')
+      return NextResponse.json({ pad: nieuw, token: l.token, bucket: BUCKET })
+    }
+
+    const pad = b.pad
+    if (!eigenPad(pad, id, map)) return NextResponse.json({ error: 'Ongeldig bestand' }, { status: 400 })
+    // Hoort dit bestand al bij een document, dan is het geen nieuwe upload (en mag het hieronder nooit opgeruimd worden).
+    const { data: al, error: alFout } = await g.admin.from('personeel_documenten').select('id').eq('pad', pad).limit(1)
+    if (alFout) throw new Error(alFout.message)
+    if (al?.length) return NextResponse.json({ error: 'Dit bestand is al bewaard.' }, { status: 409 })
+    const { data: blob, error: dl } = await g.admin.storage.from(BUCKET).download(pad)
+    if (dl || !blob) return NextResponse.json({ error: 'Het bestand is niet opgeladen. Probeer opnieuw.' }, { status: 400 })
+    if (blob.size === 0 || blob.size > MAX_DOCUMENT_BYTES) {
+      await g.admin.storage.from(BUCKET).remove([pad])
+      return NextResponse.json({ error: blob.size ? TE_GROOT : 'Dit bestand is leeg.' }, { status: 400 })
+    }
+    const file = { name: String(b.naam ?? '').trim() || 'document', type: typeof b.mime === 'string' ? b.mime.slice(0, 120) : '', size: blob.size }
+    const vervaltOp = dagOf(b.vervalt_op), verplicht = b.verplicht === true
 
     if (vervang && oud) {
       const { data: rij, error } = await g.admin.from('personeel_documenten').update({ naam: file.name.slice(0, 200), pad, mime: file.type || null, grootte: file.size, map, vervalt_op: vervaltOp ?? oud.vervalt_op, gewijzigd_door: g.persoon.email, updated_at: new Date().toISOString() }).eq('id', vervang).eq('personeel_id', id).select('id').maybeSingle()

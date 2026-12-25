@@ -34,7 +34,7 @@ export function AftelBlokken({ start, einde, licht }: { start: string; einde: st
   if (nu === null) return <div className="h-[62px]" aria-hidden />
   const a = aftelling(start, einde, nu)
   if (a.fase !== 'komend') {
-    return <div className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ${a.fase === 'bezig' ? 'bg-green-500 text-white' : licht ? 'bg-white/15 text-white' : 'bg-gray-100 text-gray-600'}`}>{a.fase === 'bezig' && <span className="h-2 w-2 rounded-full bg-white animate-pulse" />}{a.tekst}</div>
+    return <div className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ${a.fase === 'bezig' ? 'bg-green-500 text-white' : licht ? 'bg-white/15 text-white' : 'bg-gray-100 text-gray-600'}`}>{a.fase === 'bezig' && <span className="h-2 w-2 rounded-full bg-white animate-pulse" />}<span>{a.tekst}</span></div>
   }
   const blokken: [number, string][] = [[a.dagen, a.dagen === 1 ? 'dag' : 'dagen'], [a.uren, 'uur'], [a.minuten, 'min'], [a.seconden, 'sec']]
   return (
@@ -90,7 +90,7 @@ export function EventKaart({ e }: { e: PortaalEvent }) {
         <h3 className="font-semibold leading-snug line-clamp-2">{e.titel}</h3>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
           <span className="inline-flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{uurKort(e.start_op)}–{uurKort(e.einde_op)}</span>
-          <span className="inline-flex items-center gap-1">{e.vorm === 'online' ? <Monitor className="h-3.5 w-3.5" /> : <MapPin className="h-3.5 w-3.5" />}{plaatsKort(e)}</span>
+          <span className="inline-flex items-center gap-1">{e.vorm === 'online' ? <Monitor className="h-3.5 w-3.5" /> : <MapPin className="h-3.5 w-3.5" />}<span>{plaatsKort(e)}</span></span>
         </div>
         {e.samenvatting && <p className="text-sm text-gray-600 line-clamp-2">{e.samenvatting}</p>}
         <div className="mt-auto pt-2 flex items-center justify-between gap-2 text-sm">

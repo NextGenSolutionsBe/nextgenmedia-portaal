@@ -54,7 +54,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { error } = await admin.from('opleveringen').update(patch).eq('id', id)
     if (error) throw new Error(error.message)
     // Net gekoppeld aan een traject en al goedgekeurd? Dan komt de factuur van die fase meteen vrij.
-    if (branding.velden.branding_offerte_id) await import('@/lib/branding/server').then((m) => m.brandingNaOplevering(admin, id)).catch(() => 0)
+    if (branding.velden.branding_offerte_id) await import('@/lib/branding/server').then((m) => m.brandingNaOplevering(admin, id)).catch((e) => console.warn('[branding] na koppelen:', e instanceof Error ? e.message : e))
     return NextResponse.json({ ok: true })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'oplevering.PATCH') }, { status: 500 }) }
 }

@@ -188,7 +188,8 @@ async function main() {
     assert.equal(m.bron, 'klantboeking')
     assert.equal(m.beheer_token_hash, hashToken(token))
     assert.ok(!JSON.stringify(m).includes(token)) // enkel de hash staat in de databank
-    assert.deepEqual(google.events.get(m.google_event_id!)!.attendees, [{ email: 'jan@voorbeeld.be', displayName: 'Jan Janssens' }])
+    // Van de publieke pagina: in de gedeelde Google-afspraak enkel de voornaam, zoals in de mail.
+    assert.deepEqual(google.events.get(m.google_event_id!)!.attendees, [{ email: 'jan@voorbeeld.be', displayName: 'Jan' }])
     assert.equal(m.clickup_status, 'overgeslagen')
     assert.equal(m.clickup_task_id, null)
     assert.equal(clickup.verzoeken, 0)

@@ -5,9 +5,11 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesGetal } from '@/lib/getal'
-import { INVOICE_DAYS, DEFAULT_VAT, inclFromExcl } from '@/lib/invoices'
+import { stopBijLeesfout } from '@/lib/leesfout'
+import { INVOICE_DAYS, DEFAULT_VAT, inclFromExcl, normalizeInvoiceStatus } from '@/lib/invoices'
 import { stopRecurring } from '@/lib/facturatie/recurring'
 import { zetReeksLijnen } from '@/lib/facturatie/reeks-server'
+import { reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
 import { klantenVoor, magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
@@ -33,7 +35,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await magRijZien(actor.id, 'recurring_invoices', id))) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const vast = await vastVoor(actor.id)
-    const [{ data: rec }, { data: maanden }, { data: alleKlanten }, { data: alleContracten }, mijnKlanten] = await Promise.all([
+    const [{ data: rec }, { data: maanden, error: maandFout }, { data: alleKlanten }, { data: alleContracten }, mijnKlanten] = await Promise.all([
       admin.from('recurring_invoices').select('*').eq('id', id).maybeSingle(),
       admin.from('recurring_invoice_months').select('month, status, invoice_id').eq('recurring_id', id),
       admin.from('clients').select('id, company_name').order('company_name').limit(2000),
@@ -41,7 +43,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       vast ? klantenVoor(actor.id, vast) : null,
     ])
     if (!rec) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
-    const uitgevoerd = (maanden ?? []).filter((m) => m.status === 'verstuurd' || m.status === 'betaald' || m.invoice_id).length
+    // Zonder de maanden zou het scherm "nog niets verstuurd" tonen.
+    if (maandFout) throw new Error(maandFout.message)
+    const uitgevoerd = (maanden ?? []).filter((m) => normalizeInvoiceStatus(m.status) === 'verstuurd' || m.invoice_id).length
     const klanten = (alleKlanten ?? []).filter((k) => !mijnKlanten || mijnKlanten.has(k.id))
     const contracten = (alleContracten ?? []).filter((c) => rijVanVast(vast, actor.id, c)).map((c) => ({ id: c.id, title: c.title, client_id: c.client_id }))
     return NextResponse.json({ reeks: rec, uitgevoerd, klanten, contracten })
@@ -107,6 +111,22 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     }
     if (heeft('active')) patch.active = !!b.active
     if (!Object.keys(patch).length) return NextResponse.json({ ok: true })
+    // Een maand die de klant al kreeg maar die nog niet gemarkeerd is, volgt nog de reeks: eerst markeren, dan pas een andere prijs of dag.
+    // Bij een andere start of een ander einde telt dat enkel voor de maanden die daardoor wegvallen.
+    const anders = (k: string) => k in patch && String(patch[k]) !== String((oud as Record<string, unknown>)[k])
+    const alle = anders('amount_excl') || anders('vat_pct') || anders('invoice_day') || (patch.active === false && oud.active !== false)
+    if (alle || anders('start_month') || anders('end_month')) {
+      const vertrokken = await reeksMaandVertrokken(admin, id, (m) => alle || (!!start && m < start) || (!!eind && m > eind.slice(0, 7)))
+      if (vertrokken) return NextResponse.json({ error: vertrokken }, { status: 409 })
+    }
+    // Een gefactureerde maand zonder eigen factuur leest haar klant bij de reeks: die zou dan mee veranderen.
+    if (oud.client_id && anders('client_id')) {
+      const [maanden, vertrokken] = await Promise.all([admin.from('recurring_invoice_months').select('status, invoice_id').eq('recurring_id', id), reeksMaandVertrokken(admin, id)])
+      stopBijLeesfout(maanden)
+      if (vertrokken || (maanden.data ?? []).some((m) => !m.invoice_id && normalizeInvoiceStatus(m.status) === 'verstuurd')) {
+        return NextResponse.json({ error: 'Van deze reeks zijn al maanden gefactureerd. Zet ze stop en maak een nieuwe reeks voor de andere klant.' }, { status: 409 })
+      }
+    }
     // De artikelen komen op de factuur: die gaan mee met een nieuw bedrag of tarief.
     if (typeof patch.amount_excl === 'number') {
       const uitleg = await zetReeksLijnen(admin, id, oud, { excl: patch.amount_excl, btw: Number(patch.vat_pct) })
@@ -152,23 +172,25 @@ async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ i
       return NextResponse.json(r)
     }
 
-    const { data: maanden } = await admin.from('recurring_invoice_months').select('month, status, invoice_id').eq('recurring_id', id)
-    const uitgevoerd = (maanden ?? []).filter((m) => m.status === 'verstuurd' || m.status === 'betaald' || m.invoice_id)
+    // Enkel verwijderen als zeker is dat er niets verstuurd werd: lukt het lezen niet, dan stopt het hier.
+    const { data: maanden, error: maandFout } = await admin.from('recurring_invoice_months').select('month, status, invoice_id').eq('recurring_id', id)
+    if (maandFout) throw new Error(maandFout.message)
+    const uitgevoerd = (maanden ?? []).filter((m) => normalizeInvoiceStatus(m.status) === 'verstuurd' || m.invoice_id)
     if (uitgevoerd.length) {
       return NextResponse.json({ error: `Er zijn al ${uitgevoerd.length} maand(en) verstuurd of gefactureerd. Die horen in de historiek: zet de reeks stop in plaats van ze te verwijderen.` }, { status: 409 })
     }
-    await admin.from('invoice_costs').delete().eq('recurring_id', id)
-    await admin.from('invoice_lines').delete().eq('recurring_id', id)
-    await admin.from('recurring_invoice_months').delete().eq('recurring_id', id)
+    const vertrokken = await reeksMaandVertrokken(admin, id)
+    if (vertrokken) return NextResponse.json({ error: vertrokken }, { status: 409 })
+    // De maanden, lijnen en kosten gaan in de databank mee weg met de reeks: alles of niets.
     const { error } = await admin.from('recurring_invoices').delete().eq('id', id)
     if (error) throw new Error(error.message)
-    // De prognose die er automatisch bij aangemaakt werd, enkel als niets anders ze gebruikt.
+    // De prognose die er automatisch bij aangemaakt werd, enkel als zeker is dat niets anders ze gebruikt.
     if (rec.revenue_id) {
-      const [{ count: a }, { count: c }] = await Promise.all([
+      const [facturen, reeksen] = await Promise.all([
         admin.from('invoices').select('id', { count: 'exact', head: true }).eq('revenue_id', rec.revenue_id),
         admin.from('recurring_invoices').select('id', { count: 'exact', head: true }).eq('revenue_id', rec.revenue_id),
       ])
-      if (!a && !c) await admin.from('revenue_entries').delete().eq('id', rec.revenue_id)
+      if (facturen.count === 0 && reeksen.count === 0) await admin.from('revenue_entries').delete().eq('id', rec.revenue_id)
     }
     await logAudit({
       actorUserId: actor.id, actorEmail: actor.email ?? null, actorRole: 'staff', action: 'recurring_verwijderd', entityType: 'recurring_invoice', entityId: id,

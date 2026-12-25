@@ -100,6 +100,9 @@ export function taakTitel(soort: AkkoordSoort, items: TaakItem[], open: string[]
   return titel.slice(0, 300)
 }
 
+/** De vaste laatste regel: alles daaronder typte iemand zelf (metEigenTekst). */
+export const SLOT = 'Deze taak volgt de app: is alles getekend of goedgekeurd, dan vinkt ze zichzelf af.'
+
 export function taakBeschrijving(soort: AkkoordSoort, items: TaakItem[], open: string[]): string {
   const t = TEKST[soort]
   const openItems = items.filter((i) => open.includes(i.k))
@@ -112,7 +115,7 @@ export function taakBeschrijving(soort: AkkoordSoort, items: TaakItem[], open: s
     regels.push(t.klaar)
   }
   if (gedaan.length && openItems.length) regels.push('', `Al gedaan: ${lijstTekst(gedaan.map((i) => i.t))}.`)
-  regels.push('', 'Deze taak volgt de app: is alles getekend of goedgekeurd, dan vinkt ze zichzelf af.')
+  regels.push('', SLOT)
   return regels.join('\n')
 }
 

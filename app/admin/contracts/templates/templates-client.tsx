@@ -18,6 +18,7 @@ import { NgsSoortKiezer } from '@/components/admin/ngs-soort-kiezer'
 import type { NgsSoort } from '@/lib/uitvoering/model'
 import { SERVICE_SLUG_NAAR_DIENST, STANDAARD_DIENSTEN } from '@/lib/bedrijven/model'
 import type { ContractVerantwoordelijke } from '@/lib/contracten/verantwoordelijke'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 type Template = {
   id: string; name: string; category: string | null; active: boolean
@@ -182,7 +183,7 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const submit = async () => {
+  const submit = useEenTegelijk(async () => {
     if (!name.trim()) { setError('Naam is verplicht'); return }
     if (file && pdfTeGroot(file)) { setError(`PDF te groot — max ${MAX_PDF_MB} MB.`); return }
     setLoading(true); setError(null)
@@ -199,7 +200,7 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
       if (file && json.id) { window.location.href = `/admin/contracts/templates/${json.id}` }
       else onDone()
     } catch (e) { setError(e instanceof Error ? e.message : 'Fout'); setLoading(false) }
-  }
+  })
 
   const inp = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg'
   return (
@@ -244,7 +245,7 @@ function EditDialog({ template, onClose, onDone }: { template: Template; onClose
   const categories: string[] = [...TEMPLATE_CATEGORIES]
   if (template.category && !categories.includes(template.category)) categories.unshift(template.category)
 
-  const submit = async () => {
+  const submit = useEenTegelijk(async () => {
     if (!name.trim()) { toast.error('Naam is verplicht'); return }
     setLoading(true)
     try {
@@ -257,7 +258,7 @@ function EditDialog({ template, onClose, onDone }: { template: Template; onClose
       toast.success('Template bijgewerkt')
       onDone()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt'); setLoading(false) }
-  }
+  })
 
   return (
     <Dialoog titel="Template bewerken" onSluit={onClose}>
@@ -331,7 +332,7 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
       .then((r) => r.json()).then((j) => { if (j.voorstel) setVerantwoordelijke(j.voorstel); if (j.bedrijf) setBedrijf((b) => b ?? j.bedrijf) }).catch(() => null)
   }, [clientId, opdrachtId, zelfGekozen])
 
-  const submit = async () => {
+  const submit = useEenTegelijk(async () => {
     if (!verantwoordelijke) { setError('Kies wie verantwoordelijk is voor dit contract.'); return }
     if (!bedrijf) { setError('Kies voor welk bedrijf dit contract is: NextGenMedia of NextGenSolutions.'); return }
     if (bedrijf === 'nextgensolutions' && !ngsSoort) { setError('Kies of dit contract voor een audit, een implementatie of iets anders is.'); return }
@@ -362,7 +363,7 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
       const json = await readJson(res)
       window.location.href = `/admin/contracts/${json.id}`
     } catch (e) { setError(e instanceof Error ? e.message : 'Fout'); setLoading(false) }
-  }
+  })
 
   const inp = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg'
   const lbl = 'block text-xs font-medium text-gray-600 mb-1'

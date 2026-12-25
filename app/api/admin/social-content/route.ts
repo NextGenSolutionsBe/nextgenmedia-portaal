@@ -9,6 +9,7 @@ import { contentMaandenControle } from '@/lib/team/nakijken-server'
 import { naContentWijziging } from '@/lib/content/agenda-sync-server'
 import { haalTerugVoorVerwijderen } from '@/lib/content/metricool-plannen-server'
 import { alleRijen } from '@/lib/alle-rijen'
+import { intussenGewijzigd, INTUSSEN_GEWIJZIGD } from '@/lib/content/item-verschil'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -113,7 +114,7 @@ export async function PATCH(req: NextRequest) {
     const user = await assertAdmin()
     const admin = createAdminSupabaseClient()
     const body = await req.json()
-    const { id, platforms: rawPlatforms, platform: rawPlatform, interne_notitie, ingepland, ingepland_op: _c, ingepland_door: _d, klant_gewijzigd_op: _a, klant_gewijzigd_door: _b, ...rest } = body
+    const { id, platforms: rawPlatforms, platform: rawPlatform, interne_notitie, gezien, ingepland, ingepland_op: _c, ingepland_door: _d, klant_gewijzigd_op: _a, klant_gewijzigd_door: _b, ...rest } = body
     void _a; void _b; void _c; void _d
     if (rest.status !== undefined) return NextResponse.json({ error: 'Wijzig de status via de statusknop.' }, { status: 400 })
     // Knop Ingepland: een vinkje los van de status (verandert niets aan goedkeuring, Metricool of de agenda).
@@ -127,12 +128,6 @@ export async function PATCH(req: NextRequest) {
       await logContentActiviteit(admin, { item_id: rij.id, client_id: rij.client_id, door: user.email ?? null, rol: 'nextgenmedia', actie: ingepland ? 'als ingepland aangeduid' : 'ingepland ongedaan gemaakt', details: null })
       return NextResponse.json({ ok: true, item: { ingepland_op: rij.ingepland_op, ingepland_door: rij.ingepland_door } })
     }
-    // Interne notitie → aparte tabel, nooit op het item zelf (de klant kan zijn items lezen).
-    if (interne_notitie !== undefined) {
-      const tekst = typeof interne_notitie === 'string' && interne_notitie.trim() ? interne_notitie.slice(0, 20000) : null
-      const { error: ne } = await admin.from('social_content_interne_notities').upsert({ item_id: id, notitie: tekst, gewijzigd_door: user.email ?? null, updated_at: new Date().toISOString() }, { onConflict: 'item_id' })
-      if (ne) throw new Error(ne.message)
-    }
     const clean: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(rest)) {
       if (v !== undefined && VELDEN.has(k)) clean[k] = v === '' ? null : v
@@ -144,6 +139,18 @@ export async function PATCH(req: NextRequest) {
       )
       clean.platforms = resolvedPlatforms
       clean.platform = resolvedPlatforms[0] ?? null
+    }
+    // Vanuit het bewerkpaneel: paste de klant of een collega intussen hetzelfde veld aan, dan niets overschrijven.
+    if (gezien && Object.keys(clean).length) {
+      const { data: nu, error: leesFout } = await admin.from('social_content_items').select('title, content_type, planned_date, planned_time, caption, script, media_notes, platform, platforms').eq('id', id).maybeSingle()
+      if (leesFout) throw new Error(leesFout.message)
+      if (nu && intussenGewijzigd(nu, gezien, clean).length) return NextResponse.json({ error: INTUSSEN_GEWIJZIGD }, { status: 409 })
+    }
+    // Interne notitie → aparte tabel, nooit op het item zelf (de klant kan zijn items lezen).
+    if (interne_notitie !== undefined) {
+      const tekst = typeof interne_notitie === 'string' && interne_notitie.trim() ? interne_notitie.slice(0, 20000) : null
+      const { error: ne } = await admin.from('social_content_interne_notities').upsert({ item_id: id, notitie: tekst, gewijzigd_door: user.email ?? null, updated_at: new Date().toISOString() }, { onConflict: 'item_id' })
+      if (ne) throw new Error(ne.message)
     }
     if (Object.keys(clean).length) {
       const { data: rij, error } = await admin.from('social_content_items').update(clean).eq('id', id).select('id, client_id').maybeSingle()
@@ -171,14 +178,22 @@ export async function DELETE(req: NextRequest) {
     const singleId = req.nextUrl.searchParams.get('id')
 
     let bodyIds: string[] | null = null
+    let vanKlant: string | null = null
     try {
       const body = await req.json().catch(() => null)
       if (body && Array.isArray(body.ids) && body.ids.length > 0) {
         bodyIds = body.ids.filter((v: unknown): v is string => typeof v === 'string')
+        vanKlant = typeof body.clientId === 'string' && body.clientId ? body.clientId : null
       }
     } catch { /* geen body — enkel-delete via query param */ }
 
-    const gevraagd = bodyIds && bodyIds.length > 0 ? bodyIds : singleId ? [singleId] : []
+    let gevraagd = bodyIds && bodyIds.length > 0 ? bodyIds : singleId ? [singleId] : []
+    // Zegt het scherm van welke klant, dan gaat er nooit iets van een andere klant mee weg.
+    if (gevraagd.length && vanKlant) {
+      const { data, error: leesFout } = await admin.from('social_content_items').select('id').eq('client_id', vanKlant).in('id', gevraagd)
+      if (leesFout) throw new Error(leesFout.message)
+      gevraagd = ((data ?? []) as { id: string }[]).map((r) => r.id)
+    }
     if (gevraagd.length === 0) return NextResponse.json({ error: 'Geen ID(s)' }, { status: 400 })
 
     // Staat er iets ingepland in Metricool, dan eerst terug naar concept: anders verschijnt het toch.

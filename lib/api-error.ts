@@ -19,6 +19,9 @@ const INTERNAL_MARKERS = [
   'syntax error', 'invalid input', 'null value in', 'permission denied',
   'pgrst', 'postgres', 'supabase', 'jwt', 'schema cache', 'does not exist',
   'econnrefused', 'etimedout', 'fetch failed', 'at async', 'at object.',
+  // Een databank onder druk of een waarde die niet past.
+  'connection pool', 'connection slots', 'retrying the connection', 'canceling statement', 'json object', 'out of range', 'field overflow', 'value too long',
+  'deadlock', 'could not serialize', 'upstream',
 ]
 
 const GENERIC = 'Er ging iets mis. Probeer het opnieuw of neem contact op als het blijft gebeuren.'
@@ -30,14 +33,19 @@ export function looksInternal(message: string): boolean {
   return INTERNAL_MARKERS.some((marker) => m.includes(marker))
 }
 
+/** Een fout van JavaScript zelf (verkeerde of lege invoer die we niet verwachtten). Onze eigen meldingen zijn altijd een gewone Error. */
+const isCodefout = (err: unknown) => err instanceof TypeError || err instanceof RangeError || err instanceof SyntaxError || err instanceof ReferenceError
+
 /**
  * Veilige melding voor de gebruiker + volledige fout in de serverlog.
  * `context` maakt de logregel terugvindbaar (bv. 'clients.POST').
  */
 export function safeMessage(err: unknown, context?: string): string {
-  const raw = err instanceof Error ? err.message : String(err ?? '')
+  // supabase-js geeft zijn fout als gewoon object: dat is altijd techniek (en als tekst "[object Object]").
+  const isObject = !!err && typeof err === 'object' && !(err instanceof Error)
+  const raw = err instanceof Error ? err.message : isObject ? '' : String(err ?? '')
   // Altijd volledig loggen — dit is de plek waar wij de details wél zien.
   console.error(`[api${context ? `:${context}` : ''}]`, err)
-  if (!raw) return GENERIC
+  if (!raw || isCodefout(err)) return GENERIC
   return looksInternal(raw) ? GENERIC : raw
 }

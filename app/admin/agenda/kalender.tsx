@@ -185,7 +185,7 @@ const deadlineVerschoven = (i: Item, n: number): Verplaatsing => ({ start_op: nu
  * De deadline als duidelijk label: zwart met een klokje, rood als ze voorbij is.
  * `lang` = "Deadline 17:00"; anders kort ("17:00", of "vr 17:00" op een andere dag).
  */
-export function DeadlineLabel({ i, opDag, lang = false, klein = false }: { i: Pick<Item, 'deadline_op' | 'status'>; opDag?: string; lang?: boolean; klein?: boolean }) {
+export function DeadlineLabel({ i, opDag, lang = false, klein = false, metUur = false }: { i: Pick<Item, 'deadline_op' | 'status'>; opDag?: string; lang?: boolean; klein?: boolean; metUur?: boolean }) {
   if (!i.deadline_op) return null
   const l = deadlineLabel(i.deadline_op, opDag)
   const kort = l.tekst.replace(/^Deadline /, '')
@@ -193,7 +193,8 @@ export function DeadlineLabel({ i, opDag, lang = false, klein = false }: { i: Pi
   return (
     <span title={`${l.tekst}${laat ? ' (voorbij)' : ''}`}
       className={`inline-flex shrink-0 items-center gap-0.5 rounded font-semibold tabular-nums leading-none whitespace-nowrap ${klein ? 'h-[19px] px-1.5 text-[11.5px]' : 'h-[22px] px-2 text-[12.5px]'} ${i.status === 'klaar' ? 'bg-black/10 text-current' : laat ? 'bg-red-600 text-white' : 'bg-gray-900 text-white'}`}>
-      <Clock className={klein ? 'h-3 w-3' : 'h-3.5 w-3.5'} />{lang ? l.tekst : kort}
+      {/* Naast de titel in een smal blokje enkel het klokje: de titel gaat voor, het uur staat in de tooltip. Op een eigen regel (metUur) staat het uur er, behalve in een half blok. */}
+      <Clock className={klein ? 'h-3 w-3' : 'h-3.5 w-3.5'} />{lang ? l.tekst : <span className={!klein ? '' : metUur ? '[@container(max-width:115px)]:hidden' : '[@container(max-width:190px)]:hidden'}>{kort}</span>}
     </span>
   )
 }
@@ -289,7 +290,7 @@ function Chip({ i, kleur, h, onOpen, onKlaar, personen, tijd, sleep, opDag, lang
   return (
     <div data-item={voorladenId(i)} draggable={sleep} onDragStart={(e) => { e.dataTransfer.setData('text/agenda-item', i.id); e.dataTransfer.effectAllowed = 'move' }}
       onClick={open} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(i) }} {...houdProps}
-      className={`group relative flex items-center gap-1.5 rounded-lg pl-2 pr-1 h-[30px] text-[13px] font-medium leading-none cursor-pointer select-none [-webkit-touch-callout:none] shadow-[0_1px_2px_rgba(0,0,0,0.05)] hover:brightness-[0.97] ${staatCls} ${focusRing}`}
+      className={`group relative flex items-center gap-1.5 rounded-lg pl-2 pr-1 h-[30px] [container-type:inline-size] text-[13px] font-medium leading-none cursor-pointer select-none [-webkit-touch-callout:none] shadow-[0_1px_2px_rgba(0,0,0,0.05)] hover:brightness-[0.97] ${staatCls} ${focusRing}`}
       style={stijlVan(i, kleur)} title={h ? `${i.titel} · ${h.naam}` : i.titel}>
       <Vinkje i={i} onKlaar={onKlaar} klein />
       {i.urgent && !klaar && <Flag className="h-3.5 w-3.5 shrink-0 text-red-600 fill-red-600" />}
@@ -299,8 +300,8 @@ function Chip({ i, kleur, h, onOpen, onKlaar, personen, tijd, sleep, opDag, lang
       {/* De titel gaat voor: is het smal, dan krimpt eerst het label (tot enkel het mapje). */}
       {h && <span className="inline-flex min-w-0 shrink-[100] overflow-hidden"><HerkomstLabel h={h} klein /></span>}
       {!dl && i.deadline_op && <DeadlineLabel i={i} opDag={opDag} klein />}
-      {i.prive && <Lock className="h-2.5 w-2.5 shrink-0 opacity-60" />}
-      {i.herhaling && <Repeat className="h-2.5 w-2.5 shrink-0 opacity-60" aria-label="Terugkerende taak" />}
+      {i.prive && <Lock className="h-2.5 w-2.5 shrink-0 opacity-60 [@container(max-width:160px)]:hidden" />}
+      {i.herhaling && <Repeat className="h-2.5 w-2.5 shrink-0 opacity-60 [@container(max-width:160px)]:hidden" aria-label="Terugkerende taak" />}
       <BijlageBadge n={i.bijlagen} />
       {/* Bij een deadline in de week gaat de plaats naar de titel; wie het doet staat in de taak. */}
       {!(dl && !lang) && <span className="hidden sm:inline-flex [@media(hover:hover)]:group-hover:invisible"><Avatars ids={i.toegewezen} personen={personen} max={2} maat={20} /></span>}
@@ -995,7 +996,7 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
                           {/* Kort blok: de klant naast de titel. */}
                           {h && hoogte < 34 && !i.deadline_op && <span className="ml-auto inline-flex min-w-0 shrink-[100] overflow-hidden"><HerkomstLabel h={h} klein /></span>}
                         </div>
-                        {i.deadline_op && hoogte >= 50 && <div className="mt-0.5 overflow-hidden"><DeadlineLabel i={i} opDag={d} lang={weergave === 'dag'} klein /></div>}
+                        {i.deadline_op && hoogte >= 50 && <div className="mt-0.5 overflow-hidden"><DeadlineLabel i={i} opDag={d} lang={weergave === 'dag'} klein metUur /></div>}
                         {hoogte >= 34 && (
                           <div className={`flex items-center gap-1 mt-0.5 tabular-nums text-[12px] ${klaar ? 'text-[color:var(--klaar-tekst)] opacity-80' : 'text-gray-600'}`}>
                             <span className={`shrink-0 ${h ? '[@container(max-width:200px)]:hidden' : ''}`}>{hhmm(b.vanMin)}–{hhmm(b.totMin)}</span>

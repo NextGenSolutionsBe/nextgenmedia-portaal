@@ -1,18 +1,22 @@
+import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { Toaster } from 'sonner'
 import { SnelLaden } from '@/components/snel-laden'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { PortalSidebar } from '@/components/portal/sidebar'
-import { resolvePortalSession, sessionCan, touchLastLogin } from '@/lib/portal-auth'
-import { PORTAL_MODULES } from '@/lib/portal-permissions'
+import { naarLogin, resolvePortalSession, sessionCan, touchLastLogin } from '@/lib/portal-auth'
+import { MODULE_IMPLEMENTED, PORTAL_MODULES, moduleVanPad } from '@/lib/portal-permissions'
 import { getLang } from '@/lib/i18n-server'
 import { leesKalenderRol } from '@/lib/content/kalender-beheer-server'
 
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
   // Resolveert owner óf subaccount → clientId + rechten + actief.
   const session = await resolvePortalSession()
-  if (!session) redirect('/login')
-  if (!session.active) redirect('/login')
+  if (!session || !session.active) redirect(await naarLogin(session))
+  // Geen recht op deze pagina: hier al doorsturen, vóór er iets getekend is. De pagina doet het ook, maar pas onder
+  // loading.tsx; dan verwijst de browser door en dat gaf op een trage verbinding even "Application error".
+  const hier = moduleVanPad(headers().get('x-ngm-pad'))
+  if (hier && ((!MODULE_IMPLEMENTED[hier.module] && !hier.verborgenMag) || !sessionCan(session, hier.module, 'view'))) redirect('/portal')
 
   // Alles tegelijk opvragen: na elkaar waren dat twaalf rondes naar de databank
   // vóór de pagina zelf iets kon tonen. Elke lezing blijft apart en mag mislukken
@@ -71,11 +75,13 @@ export default async function PortalLayout({ children }: { children: React.React
 
   // Modules waarvoor deze gebruiker view-recht heeft (owner = alles).
   const kalenderDicht = kalenderRol === 'geen'
+  if ((hier?.module === 'cms' && !hasCms) || (hier?.module === 'metricool' && !hasMetricool)
+    || (hier?.module === 'social_media' && (kalenderDicht || !activeServices.includes('social-media')))) redirect('/portal')
   const allowedModules = PORTAL_MODULES.filter((m) => sessionCan(session, m, 'view') && !(m === 'social_media' && kalenderDicht))
 
   return (
     <div className="flex min-h-screen">
-      <SnelLaden />
+      <SnelLaden wie={session.userId} />
       <PortalSidebar
         companyName={client?.company_name ?? 'Klantenportaal'}
         activeServices={activeServices}

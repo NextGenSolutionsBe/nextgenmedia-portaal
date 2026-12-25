@@ -250,7 +250,7 @@ function Detail({ o, terug, magDownloaden, magFeedback }: { o: KlantOplevering; 
                 <div key={f.id} className={`rounded-xl border p-3 text-sm ${f.soort === 'goedkeuring' ? 'border-green-300 bg-green-50' : f.soort === 'revisie' ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-white'}`}>
                   <p className="text-xs font-semibold flex items-center gap-1.5">
                     {f.soort === 'goedkeuring' ? <CheckCircle2 className="h-4 w-4 text-green-700" /> : f.soort === 'revisie' ? <RotateCcw className="h-4 w-4 text-amber-700" /> : <MessageSquare className="h-4 w-4" />}
-                    {f.soort === 'goedkeuring' ? 'Goedgekeurd' : f.soort === 'revisie' ? `Revisieronde ${f.ronde}` : 'Opmerking'}
+                    <span>{f.soort === 'goedkeuring' ? 'Goedgekeurd' : f.soort === 'revisie' ? `Revisieronde ${f.ronde}` : 'Opmerking'}</span>
                     <span className="font-normal text-gray-500">· {new Date(f.created_at).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
                   </p>
                   {f.tekst && <p className="mt-1 whitespace-pre-line">{f.tekst}</p>}
@@ -332,12 +332,12 @@ function FeedbackFormulier({ o, v, punten, setPunten, huidigeTijd, onVerstuurd }
       <div className="grid gap-2">
         {rondes.over > 0 && (
           <button type="button" disabled={!!bezig || !heeftInhoud} onClick={() => stuur('revisie')} className="btn-primary justify-center">
-            {bezig === 'revisie' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}Revisie aanvragen (ronde {rondes.volgende} van {rondes.max})
+            {bezig === 'revisie' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}<span>Revisie aanvragen (ronde {rondes.volgende} van {rondes.max})</span>
           </button>
         )}
         {rondes.over === 0 && (
           <button type="button" disabled={!!bezig || !heeftInhoud} onClick={() => stuur('opmerking')} className="btn-secondary justify-center">
-            {bezig === 'opmerking' ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}Opmerking sturen
+            {bezig === 'opmerking' ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}<span>Opmerking sturen</span>
           </button>
         )}
         {!bevestig ? (
@@ -347,7 +347,7 @@ function FeedbackFormulier({ o, v, punten, setPunten, huidigeTijd, onVerstuurd }
             <p className="text-sm">Ben je tevreden met {v.label.toLowerCase()}? Na goedkeuren bezorgen we de finale versie.</p>
             <div className="flex gap-2">
               <button type="button" onClick={() => setBevestig(false)} className="btn-secondary text-sm flex-1 justify-center">Nog niet</button>
-              <button type="button" disabled={!!bezig} onClick={() => stuur('goedkeuring')} className="btn-primary text-sm flex-1 justify-center !bg-green-700 !border-green-700">{bezig === 'goedkeuring' && <Loader2 className="h-4 w-4 animate-spin" />}Ja, goedkeuren</button>
+              <button type="button" disabled={!!bezig} onClick={() => stuur('goedkeuring')} className="btn-primary text-sm flex-1 justify-center !bg-green-700 !border-green-700">{bezig === 'goedkeuring' && <Loader2 className="h-4 w-4 animate-spin" />}<span>Ja, goedkeuren</span></button>
             </div>
           </div>
         )}

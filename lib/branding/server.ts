@@ -8,6 +8,8 @@ import { leesWerking } from '@/lib/werking/instellingen'
 import { doorlooptijdTekst, schemaTekst, type BrandingInstellingen, type BrandingKey, type BrandingMoment, type SchemaStap } from '@/lib/werking/presets'
 import { opleveringStatus, type Versie } from '@/lib/opleveringen'
 import { SJABLONEN } from '@/lib/formulieren/model'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { rijenBijIds } from '@/lib/alle-rijen'
 import {
   brandingFacturen, brandingSleutel, feedbackVertraging, isIntakeHuisstijl, momentVanSleutel, opleveringKlaar, starttoestand, verwachteOplevering, wachtOpVan,
   type StartStap, type Vertraging, type WachtOp,
@@ -21,6 +23,7 @@ import {
  *  - Een factuur die wacht (na het concept, bij oplevering) komt vrij zodra de
  *    gekoppelde oplevering goedgekeurd is, of als iemand ze zelf vrijgeeft.
  * Er vertrekt nooit een mail; versturen blijft een mens.
+ * Lukt een lezing niet, dan is dat een fout en geen "er is niets": de oproeper zegt of schrijft het op.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -71,18 +74,28 @@ async function invoeg(admin: Admin, rij: Record<string, unknown>): Promise<strin
  * staat meteen klaar, de rest wacht op Opleveringen.
  */
 export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: string | null = null): Promise<{ aantal: number }> {
-  const [{ data }, b] = await Promise.all([admin.from('offertes').select(OFFERTE_VELDEN).eq('id', offerteId).maybeSingle(), leesBranding(admin)])
-  const o = data as OfferteRij | null
+  const [offerte, b] = await Promise.all([admin.from('offertes').select(OFFERTE_VELDEN).eq('id', offerteId).maybeSingle(), leesBranding(admin)])
+  const o = rijOfFout(offerte) as OfferteRij | null
   if (!o || o.status !== 'geaccepteerd' || !o.client_id) return { aantal: 0 }
   const p = pakketVan(o, b)
   if (!p) return { aantal: 0 }
   const inhoud = leesInhoud(o.inhoud)
   const btwRuw = Number(String(inhoud.prijs.btw ?? '21').replace(',', '.'))
   const btw = Number.isFinite(btwRuw) && btwRuw >= 0 && btwRuw <= 100 ? btwRuw : 21
-  const termijn = await betaaltermijnVan(admin, 'nextgenmedia')
+  // Eén keer per offerte: een factuur die het team intussen annuleerde of samenvoegde, komt niet opnieuw bij Te factureren.
+  const [termijn, { data: al, error: alFout }, { data: bestaand, error: bestaandFout }] = await Promise.all([
+    betaaltermijnVan(admin, 'nextgenmedia'),
+    admin.from('offerte_events').select('id').eq('offerte_id', o.id).eq('soort', 'branding_facturen').limit(1),
+    admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', `branding:${o.id}:%`),
+  ])
+  if (alFout || bestaandFout) throw new Error((alFout ?? bestaandFout).message)
+  if (al?.length) return { aantal: 0 }
+  // Brak een eerste keer halverwege af, dan maken we enkel wat nog ontbreekt.
+  const gehad = new Set(((bestaand ?? []) as { voorstel_sleutel: string }[]).map((x) => x.voorstel_sleutel))
   const dag = vandaag()
   const ids: string[] = []
   for (const f of brandingFacturen({ naam: p.naam, bedrag: p.bedrag, schema: p.schema })) {
+    if (gehad.has(brandingSleutel(o.id, f.sleutel))) continue
     const id = await invoeg(admin, {
       client_id: o.client_id, invoice_date: dag, invoice_month: dag.slice(0, 7), description: f.titel,
       amount_excl: f.bedrag, vat_pct: btw, amount_incl: inclFromExcl(f.bedrag, btw), contract_bedrag_excl: f.bedrag,
@@ -108,17 +121,19 @@ export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: s
 export async function zetBrandingKlaar(admin: Admin, offerteId: string, moment: BrandingMoment, door: string | null): Promise<number> {
   const wacht = wachtOpVan(moment)
   if (!wacht || !UUID.test(offerteId)) return 0
-  const { data } = await admin.from('invoices').select('id, payment_term_days, voorstel_sleutel').like('voorstel_sleutel', `branding:${offerteId}:%`).eq('wacht_op', wacht).eq('status', 'te_versturen')
+  const wachtend = await admin.from('invoices').select('id, payment_term_days, voorstel_sleutel').like('voorstel_sleutel', `branding:${offerteId}:%`).eq('wacht_op', wacht).eq('status', 'te_versturen')
+  stopBijLeesfout(wachtend)
   let n = 0
-  for (const f of (data ?? []) as { id: string; payment_term_days: number | null }[]) n += await geefVrij(admin, f, wacht, door)
+  for (const f of (wachtend.data ?? []) as { id: string; payment_term_days: number | null }[]) n += await geefVrij(admin, f, wacht, door)
   return n
 }
 
 async function geefVrij(admin: Admin, f: { id: string; payment_term_days: number | null }, wacht: WachtOp, door: string | null, reden = 'Goedgekeurd in Opleveringen'): Promise<number> {
   const dag = vandaag()
   const termijn = Number.isFinite(Number(f.payment_term_days)) && f.payment_term_days !== null ? Number(f.payment_term_days) : 30
-  const { data } = await admin.from('invoices').update({ wacht_op: null, invoice_date: dag, invoice_month: dag.slice(0, 7), due_date: plusDagen(dag, termijn), updated_at: new Date().toISOString() })
+  const { data, error } = await admin.from('invoices').update({ wacht_op: null, invoice_date: dag, invoice_month: dag.slice(0, 7), due_date: plusDagen(dag, termijn), updated_at: new Date().toISOString() })
     .eq('id', f.id).eq('wacht_op', wacht).select('id')
+  if (error) throw new Error(error.message)
   if (!(data ?? []).length) return 0
   try { await admin.from('invoice_wijzigingen').insert({ invoice_id: f.id, actie: 'aangepast', veld: 'wacht_op', oud: wacht, nieuw: 'klaar om te factureren', reden, actor_email: door }) } catch { /* */ }
   try { revalidatePath('/admin/invoices') } catch { /* buiten een request */ }
@@ -128,19 +143,19 @@ async function geefVrij(admin: Admin, f: { id: string; payment_term_days: number
 /** Eén wachtende factuur zelf vrijgeven (knop Nu klaarzetten). */
 export async function geefFactuurVrij(admin: Admin, invoiceId: string, door: string | null): Promise<boolean> {
   if (!UUID.test(invoiceId)) return false
-  const { data } = await admin.from('invoices').select('id, payment_term_days, wacht_op').eq('id', invoiceId).maybeSingle()
-  const f = data as { id: string; payment_term_days: number | null; wacht_op: WachtOp | null } | null
+  const f = rijOfFout(await admin.from('invoices').select('id, payment_term_days, wacht_op').eq('id', invoiceId).maybeSingle()) as { id: string; payment_term_days: number | null; wacht_op: WachtOp | null } | null
   if (!f?.wacht_op) return false
   return (await geefVrij(admin, f, f.wacht_op, door, 'Zelf vrijgegeven')) > 0
 }
 
 /** Status van een oplevering zonder posters of links (snel). */
 async function statusVan(admin: Admin, opleveringId: string): Promise<string> {
-  const [{ data: vs }, { data: fb }] = await Promise.all([
+  const [vs, fb] = await Promise.all([
     admin.from('oplevering_versies').select('id, nummer, is_finaal, bericht, gepubliceerd_op, verloopt_op, verwijderd_op').eq('oplevering_id', opleveringId),
     admin.from('oplevering_feedback').select('versie_id, soort').eq('oplevering_id', opleveringId),
   ])
-  return opleveringStatus((vs ?? []) as Versie[], (fb ?? []) as { versie_id: string; soort: 'revisie' | 'goedkeuring' | 'opmerking' }[])
+  stopBijLeesfout(vs, fb)
+  return opleveringStatus((vs.data ?? []) as Versie[], (fb.data ?? []) as { versie_id: string; soort: 'revisie' | 'goedkeuring' | 'opmerking' }[])
 }
 
 /**
@@ -148,11 +163,21 @@ async function statusVan(admin: Admin, opleveringId: string): Promise<string> {
  * bij een brandingtraject, dan komt de factuur van die fase vrij.
  */
 export async function brandingNaOplevering(admin: Admin, opleveringId: string, door: string | null = null): Promise<number> {
-  const { data } = await admin.from('opleveringen').select('id, branding_offerte_id, branding_fase').eq('id', opleveringId).maybeSingle()
-  const o = data as { branding_offerte_id: string | null; branding_fase: string | null } | null
+  const o = rijOfFout(await admin.from('opleveringen').select('id, branding_offerte_id, branding_fase').eq('id', opleveringId).maybeSingle()) as { branding_offerte_id: string | null; branding_fase: string | null } | null
   if (!o?.branding_offerte_id || (o.branding_fase !== 'concept' && o.branding_fase !== 'oplevering')) return 0
   if (!opleveringKlaar(await statusVan(admin, opleveringId))) return 0
   return zetBrandingKlaar(admin, o.branding_offerte_id, o.branding_fase, door)
+}
+
+/** Vangnet, elk uur: ging het vrijgeven na een goedkeuring mis (een storing, een afgebroken verzoek), dan bleef de factuur wachten. */
+export async function brandingVangnet(admin: Admin): Promise<{ vrijgegeven: number }> {
+  const wachtend = await admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', 'branding:%').not('wacht_op', 'is', null).eq('status', 'te_versturen')
+  stopBijLeesfout(wachtend)
+  const offertes = [...new Set(((wachtend.data ?? []) as { voorstel_sleutel: string }[]).map((f) => f.voorstel_sleutel.split(':')[1]))]
+  const opleveringen = await rijenBijIds<{ id: string }>(offertes, (blok, van, tot) => admin.from('opleveringen').select('id').in('branding_offerte_id', blok).order('id').range(van, tot))
+  let vrijgegeven = 0
+  for (const o of opleveringen) vrijgegeven += await brandingNaOplevering(admin, o.id)
+  return { vrijgegeven }
 }
 
 // ── Trajecten per klant ─────────────────────────────────────────────────────
@@ -162,12 +187,13 @@ export type TrajectKort = { offerteId: string; nummer: string | null; titel: str
 /** De aanvaarde brandingoffertes van een klant, nieuwste eerst. */
 export async function trajectenVanKlant(admin: Admin, clientId: string, b?: BrandingInstellingen): Promise<TrajectKort[]> {
   if (!UUID.test(clientId)) return []
-  const [{ data }, inst] = await Promise.all([
+  const [aanvaard, inst] = await Promise.all([
     admin.from('offertes').select(OFFERTE_VELDEN).eq('client_id', clientId).eq('status', 'geaccepteerd').eq('bron', 'opgemaakt').order('geaccepteerd_op', { ascending: false }).limit(50),
     b ? Promise.resolve(b) : leesBranding(admin),
   ])
+  stopBijLeesfout(aanvaard)
   const uit: TrajectKort[] = []
-  for (const o of (data ?? []) as OfferteRij[]) {
+  for (const o of (aanvaard.data ?? []) as OfferteRij[]) {
     const p = pakketVan(o, inst)
     if (!p || !o.geaccepteerd_op) continue
     const pk = inst.pakketten.find((x) => x.key === p.key)
@@ -189,20 +215,30 @@ export async function vorigeBranding(admin: Admin, clientId: string): Promise<Vo
   return { offerteId: t.offerteId, nummer: t.nummer, key: t.key, naam: t.naam, waarde: t.upgradeVan ? prijs : t.bedrag, aanvaardOp: t.aanvaardOp }
 }
 
-/** Hangt aan dit contract een project waarvan de brandingofferte al facturen klaarzette? Dan plant het contract niets bij. */
-export async function brandingFacturenVoorContract(admin: Admin, contractId: string): Promise<number> {
-  const { data: k } = await admin.from('opdrachten').select('id').eq('contract_id', contractId).limit(5)
-  const kaarten = ((k ?? []) as { id: string }[]).map((x) => x.id)
-  if (!kaarten.length) return 0
-  const { data: of } = await admin.from('offertes').select('id').in('opdracht_id', kaarten).eq('status', 'geaccepteerd')
-  const offertes = ((of ?? []) as { id: string }[]).map((x) => x.id)
-  if (!offertes.length) return 0
-  let n = 0
-  for (const id of offertes) {
-    const { data } = await admin.from('invoices').select('id, status, gebundeld_in').like('voorstel_sleutel', `branding:${id}:%`)
-    n += ((data ?? []) as { status: string; gebundeld_in: string | null }[]).filter(factuurBestaat).length
-  }
-  return n
+export type BrandingRij = { id: string; description: string | null; amount_excl: number | string | null; status: string; gebundeld_in: string | null }
+/** `aanvaard` = wat de klant op de offertes van het project samen aanvaardde (excl. btw), null als een bedrag ontbreekt. */
+export type BrandingBijContract = { facturen: BrandingRij[]; aanvaard: number | null }
+
+/**
+ * Per contract de facturen die de aanvaarde brandingofferte van zijn project al klaarzette (geannuleerde tellen niet,
+ * samengevoegde wel). Ze hangen niet aan het contract zelf: wie telt wat er al staat, vraagt ze hier bij.
+ */
+export async function brandingFacturenVan(admin: Admin, contractIds: string[]): Promise<Map<string, BrandingBijContract>> {
+  const uit = new Map<string, BrandingBijContract>()
+  const kaarten = await rijenBijIds<{ id: string; contract_id: string }>(contractIds, (blok, van, tot) => admin.from('opdrachten').select('id, contract_id').in('contract_id', blok).order('id').range(van, tot))
+  const offertes = await rijenBijIds<{ id: string; opdracht_id: string; bedrag_excl: number | string | null }>(kaarten.map((k) => k.id), (blok, van, tot) => admin.from('offertes').select('id, opdracht_id, bedrag_excl').in('opdracht_id', blok).eq('status', 'geaccepteerd').order('id').range(van, tot))
+  await Promise.all(offertes.map(async (o) => {
+    const { data, error } = await admin.from('invoices').select('id, description, amount_excl, status, gebundeld_in').like('voorstel_sleutel', `branding:${o.id}:%`).order('voorstel_sleutel')
+    if (error) throw new Error(error.message)
+    const contract = kaarten.find((k) => k.id === o.opdracht_id)?.contract_id
+    if (!contract) return
+    const al = uit.get(contract), bedrag = Number(o.bedrag_excl) || null
+    uit.set(contract, {
+      facturen: [...(al?.facturen ?? []), ...((data ?? []) as BrandingRij[]).filter(factuurBestaat)],
+      aanvaard: !al ? bedrag : al.aanvaard && bedrag ? al.aanvaard + bedrag : null,
+    })
+  }))
+  return uit
 }
 
 /**
@@ -223,7 +259,8 @@ export async function brandingKoppeling(admin: Admin, clientId: string, b: Recor
 
 // ── Het traject in beeld ────────────────────────────────────────────────────
 
-export type TrajectFactuur = { id: string; titel: string; bedrag: number; status: string; wacht_op: WachtOp | null; betaald: boolean; betaald_op: string | null; datum: string | null; moment: BrandingMoment | null }
+/** `factuur_id` = de factuur waarop dit deel staat: samen op een andere factuur gezet, dan is dat de hoofdfactuur. */
+export type TrajectFactuur = { id: string; factuur_id: string; titel: string; bedrag: number; status: string; wacht_op: WachtOp | null; betaald: boolean; betaald_op: string | null; datum: string | null; moment: BrandingMoment | null }
 export type BrandingTraject = {
   offerte: { id: string; nummer: string | null; titel: string; clientId: string; klant: string | null; aanvaardOp: string }
   pakket: { key: BrandingKey; naam: string; revisies: number; doorlooptijd: string; weken_tot: number }
@@ -238,25 +275,34 @@ export type BrandingTraject = {
 
 export async function laadTraject(admin: Admin, offerteId: string): Promise<BrandingTraject | null> {
   if (!UUID.test(offerteId)) return null
-  const [{ data }, b] = await Promise.all([admin.from('offertes').select(OFFERTE_VELDEN).eq('id', offerteId).maybeSingle(), leesBranding(admin)])
-  const o = data as OfferteRij | null
+  const [offerte, b] = await Promise.all([admin.from('offertes').select(OFFERTE_VELDEN).eq('id', offerteId).maybeSingle(), leesBranding(admin)])
+  const o = rijOfFout(offerte) as OfferteRij | null
   if (!o || o.status !== 'geaccepteerd' || !o.client_id || !o.geaccepteerd_op) return null
   const p = pakketVan(o, b)
   if (!p) return null
   const pk = b.pakketten.find((x) => x.key === p.key)
-  const [{ data: fs }, { data: ops }, { data: inz }, { data: links }, { data: klant }] = await Promise.all([
-    admin.from('invoices').select('id, description, amount_excl, status, wacht_op, betaalstatus, betaald_op, betaald_bedrag, amount_incl, invoice_date, voorstel_sleutel').like('voorstel_sleutel', `branding:${o.id}:%`).order('voorstel_sleutel'),
+  const lezingen = await Promise.all([
+    admin.from('invoices').select('id, description, amount_excl, status, wacht_op, betaalstatus, betaald_op, betaald_bedrag, amount_incl, invoice_date, voorstel_sleutel, gebundeld_in').like('voorstel_sleutel', `branding:${o.id}:%`).order('voorstel_sleutel'),
     admin.from('opleveringen').select('id, titel, branding_fase').eq('branding_offerte_id', o.id),
     admin.from('formulier_inzendingen').select('created_at, formulier_id, formulieren(titel, doel)').eq('client_id', o.client_id).order('created_at', { ascending: false }).limit(50),
     admin.from('formulier_links').select('formulier_id, formulieren(titel, doel)').eq('client_id', o.client_id).limit(50),
     admin.from('clients').select('company_name').eq('id', o.client_id).maybeSingle(),
   ])
-  const facturen: TrajectFactuur[] = ((fs ?? []) as Record<string, unknown>[]).map((f) => {
-    const incl = Number(f.amount_incl) || 0
-    const betaald = f.betaalstatus === 'betaald' || (incl > 0 && (Number(f.betaald_bedrag) || 0) >= incl - 0.005)
+  stopBijLeesfout(...lezingen)
+  const [{ data: fs }, { data: ops }, { data: inz }, { data: links }, { data: klant }] = lezingen
+  const delen = (fs ?? []) as Record<string, unknown>[]
+  // Samen op een andere factuur gezet: dan zegt die hoofdfactuur of het deel verstuurd en betaald is.
+  const samen = delen.map((f) => f.gebundeld_in).filter(Boolean)
+  const hs = samen.length ? await admin.from('invoices').select('id, status, betaalstatus, betaald_op, betaald_bedrag, amount_incl, invoice_date').in('id', samen) : { data: [], error: null }
+  stopBijLeesfout(hs)
+  const hoofden = (hs.data ?? []) as Record<string, unknown>[]
+  const facturen: TrajectFactuur[] = delen.map((f) => {
+    const hoofd = hoofden.find((h) => h.id === f.gebundeld_in) ?? f
+    const incl = Number(hoofd.amount_incl) || 0
+    const betaald = hoofd.betaalstatus === 'betaald' || (incl > 0 && (Number(hoofd.betaald_bedrag) || 0) >= incl - 0.005)
     return {
-      id: String(f.id), titel: String(f.description ?? ''), bedrag: Number(f.amount_excl) || 0, status: String(f.status), wacht_op: (f.wacht_op as WachtOp | null) ?? null,
-      betaald, betaald_op: betaald ? (f.betaald_op ? String(f.betaald_op).slice(0, 10) : null) : null, datum: f.invoice_date ? String(f.invoice_date).slice(0, 10) : null,
+      id: String(f.id), factuur_id: String(hoofd.id), titel: String(f.description ?? ''), bedrag: Number(f.amount_excl) || 0, status: String(hoofd.status), wacht_op: (f.wacht_op as WachtOp | null) ?? null,
+      betaald, betaald_op: betaald ? (hoofd.betaald_op ? String(hoofd.betaald_op).slice(0, 10) : null) : null, datum: hoofd.invoice_date ? String(hoofd.invoice_date).slice(0, 10) : null,
       moment: momentVanSleutel(f.voorstel_sleutel as string | null),
     }
   }).filter((f) => !['geannuleerd', 'gecrediteerd'].includes(f.status))
@@ -275,14 +321,15 @@ export async function laadTraject(admin: Admin, offerteId: string): Promise<Bran
 
   // Feedback per gedeelde versie van de gekoppelde opleveringen.
   const opIds = ((ops ?? []) as { id: string }[]).map((x) => x.id)
-  const [{ data: vs }, { data: fb }] = opIds.length
+  const [vs, fb] = opIds.length
     ? await Promise.all([
         admin.from('oplevering_versies').select('id, oplevering_id, nummer, is_finaal, bericht, gepubliceerd_op, verloopt_op, verwijderd_op').in('oplevering_id', opIds),
         admin.from('oplevering_feedback').select('versie_id, oplevering_id, soort, created_at').in('oplevering_id', opIds).order('created_at'),
       ])
-    : [{ data: [] }, { data: [] }]
-  const versies = (vs ?? []) as (Versie & { oplevering_id: string })[]
-  const feedback = (fb ?? []) as { versie_id: string; oplevering_id: string; soort: 'revisie' | 'goedkeuring' | 'opmerking'; created_at: string }[]
+    : [{ data: [], error: null }, { data: [], error: null }]
+  stopBijLeesfout(vs, fb)
+  const versies = (vs.data ?? []) as (Versie & { oplevering_id: string })[]
+  const feedback = (fb.data ?? []) as { versie_id: string; oplevering_id: string; soort: 'revisie' | 'goedkeuring' | 'opmerking'; created_at: string }[]
   const rondes = versies.filter((v) => v.gepubliceerd_op && !v.is_finaal).map((v) => ({
     gedeeld: v.gepubliceerd_op as string,
     antwoord: feedback.find((f) => f.versie_id === v.id && f.soort !== 'opmerking')?.created_at ?? null,

@@ -6,6 +6,8 @@ import { safeMessage } from '@/lib/api-error'
 import { weigerActie } from '@/lib/uitvoering/rechten-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
+import { magKlantKoppelen, magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { NgsFout, laadNgs, maakDeal, notities, verplaatsDeal, verwijderDeal, voegNotitieToe, wijzigDeal, zetVervolg, belpoging, auditStap, contractenVoorDeal, zetBeslisser } from '@/lib/ngs/server'
 import { RapportLinkFout, rapportAkkoord, rapportBuitenApp, rapportBuitenAppTerug } from '@/lib/ngs/rapport-link-server'
 import { zorgVoorDealKaart } from '@/lib/sales/deal-kaarten-server'
@@ -28,6 +30,20 @@ async function wie(user: { email?: string | null }) {
   return ident?.naam || user.email || null
 }
 
+/**
+ * Naar Audit krijgt de deal de klant van het getekende contract (of de klant die meekomt), en het contract de deal.
+ * Wie aan één bedrijf vastzit, kiest daarvoor enkel een contract en een klant van zijn bedrijf.
+ */
+async function auditFout(userId: string, b: Record<string, unknown>): Promise<string | null> {
+  const contract = typeof b.audit_contract_id === 'string' && b.audit_contract_id ? b.audit_contract_id : null
+  const klant = typeof b.client_id === 'string' && b.client_id ? b.client_id : null
+  const [magContract, magKlant] = await Promise.all([
+    contract ? magRijZien(userId, 'contracts', contract) : true,
+    klant ? magKlantKoppelen(userId, klant) : true,
+  ])
+  return !magContract ? 'Dit contract hoort bij het andere bedrijf.' : !magKlant ? 'Deze klant hoort bij het andere bedrijf.' : null
+}
+
 export async function GET(req: NextRequest) {
   const user = await requireStaff()
   if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -36,7 +52,10 @@ export async function GET(req: NextRequest) {
     const deal = req.nextUrl.searchParams.get('deal')
     if (deal) return NextResponse.json({ notities: await notities(admin, deal) })
     const contractenVan = req.nextUrl.searchParams.get('contracten')
-    if (contractenVan) return NextResponse.json({ contracten: await contractenVoorDeal(admin, contractenVan) })
+    if (contractenVan) {
+      const vast = await vastVoor(user.id)
+      return NextResponse.json({ contracten: await contractenVoorDeal(admin, contractenVan, (c) => rijVanVast(vast, user.id, c)) })
+    }
     const rapportVan = req.nextUrl.searchParams.get('rapport')
     if (rapportVan) return NextResponse.json(await rapportAkkoord(admin, rapportVan), { headers: { 'Cache-Control': 'no-store' } })
     return NextResponse.json(await laadNgs(admin, await wie(user)), { headers: { 'Cache-Control': 'no-store' } })
@@ -62,7 +81,14 @@ export async function POST(req: NextRequest) {
     switch (b.actie) {
       case 'nieuw': { const nieuw = await maakDeal(admin, b, door); antwoord = { ok: true, id: nieuw }; samenvatting = `Deal ${String(b.bedrijf ?? '')}`; b.id = nieuw; break }
       case 'wijzig': await wijzigDeal(admin, moetId(), b, door); samenvatting = 'Deal aangepast'; break
-      case 'verplaats': { const r = await verplaatsDeal(admin, moetId(), b, door); antwoord = { ok: true, deal: r.deal, waarschuwing: r.waarschuwing }; samenvatting = `Naar ${r.deal.fase}`; break }
+      case 'verplaats': {
+        const fout = b.naar === 'audit' ? await auditFout(user.id, b) : null
+        if (fout) throw new NgsFout(fout, 403)
+        const r = await verplaatsDeal(admin, moetId(), b, door)
+        antwoord = { ok: true, deal: r.deal, waarschuwing: r.waarschuwing }
+        samenvatting = `Naar ${r.deal.fase}`
+        break
+      }
       case 'vervolg': await zetVervolg(admin, moetId(), b.vervolg_op, door); samenvatting = 'Vervolgafspraak'; break
       case 'belpoging': { const r = await belpoging(admin, moetId(), b, door); antwoord = { ok: true, voorstel: r.voorstel }; samenvatting = `Belpoging: ${String(b.uitkomst ?? '')}`; break }
       case 'auditstap': await auditStap(admin, moetId(), b.stap, b.aan, door); samenvatting = `Audit: ${String(b.stap ?? '')}`; break

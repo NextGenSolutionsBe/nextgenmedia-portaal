@@ -2,7 +2,11 @@
 // gebruikt, ook als het item nog niet als gefactureerd gemarkeerd is.
 
 import { leesFactuurnummer, zelfdeFactuurnummer } from '@/lib/facturatie/factuurnummer'
+import { maandNaam } from '@/lib/facturatie/planner-model'
+import { rijenBijIds } from '@/lib/alle-rijen'
 import { ilikeExact } from '@/lib/ilike'
+import { normalizeInvoiceStatus } from '@/lib/invoices'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export type VertrokkenRij = { nummer: string; item_id: string | null; invoice_id: string | null }
 export type ZelfdeItem = { id: string; invoice_id: string | null; recurring_id: string | null; maand: string | null }
@@ -16,6 +20,42 @@ export function isZelfdeItem(r: Pick<VertrokkenRij, 'item_id' | 'invoice_id'>, i
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
+
+/**
+ * Welke van deze facturen heeft de klant al (per mail of via Peppol), en met welk nummer? Ook zolang niemand ze als
+ * gefactureerd markeerde, ook als niet zeker is of ze aankwam, en ook als ze vertrok toen ze nog een maand van een
+ * reeks was. Lukt het lezen niet, dan een fout.
+ */
+export async function alVertrokken(admin: Admin, ids: string[]): Promise<Map<string, string>> {
+  const lees = async (kolom: 'invoice_id' | 'item_id', waarden: string[]) => (await Promise.all(([['factuur_links', ['verstuurd', 'bezig', 'onzeker']], ['factuur_peppol', ['verstuurd', 'bezig']]] as const).map(([tabel, statussen]) =>
+    rijenBijIds<{ invoice_id: string; item_id: string; nummer: string }>(waarden, (blok, a, b) => admin.from(tabel).select('id, invoice_id, item_id, nummer').in(kolom, blok).in('status', statussen).order('id').range(a, b), 100)))).flat()
+  const [zelf, maanden] = await Promise.all([
+    lees('invoice_id', ids),
+    rijenBijIds<{ recurring_id: string; month: string; invoice_id: string }>(ids, (blok, a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, invoice_id').in('invoice_id', blok).order('id').range(a, b)),
+  ])
+  const vanMaand = new Map(maanden.map((m) => [`rec:${m.recurring_id}:${m.month}`, m.invoice_id]))
+  const alsMaand = await lees('item_id', [...vanMaand.keys()])
+  return new Map([...alsMaand.map((r) => [vanMaand.get(r.item_id)!, r.nummer] as const), ...zelf.map((r) => [r.invoice_id, r.nummer] as const)])
+}
+
+/**
+ * Een maand van deze reeks die de klant al heeft maar die nog niemand markeerde: haar bedrag en datum volgen
+ * nog de reeks, dus die mag dan niet veranderen of wegvallen. `raakt` = enkel deze maanden. Geeft de uitleg terug, of null.
+ */
+export async function reeksMaandVertrokken(admin: Admin, recurringId: string, raakt: (maand: string) => boolean = () => true): Promise<string | null> {
+  const [mails, peppol, maanden] = await Promise.all([
+    admin.from('factuur_links').select('item_id, nummer').like('item_id', `rec:${recurringId}:%`).in('status', ['verstuurd', 'bezig', 'onzeker']).limit(1000),
+    admin.from('factuur_peppol').select('item_id, nummer').like('item_id', `rec:${recurringId}:%`).in('status', ['verstuurd', 'bezig']).limit(1000),
+    admin.from('recurring_invoice_months').select('month, status, invoice_id, verwijderd_op').eq('recurring_id', recurringId).limit(1000),
+  ])
+  stopBijLeesfout(mails, peppol, maanden)
+  // Gefactureerd, geannuleerd of een eigen factuur: die volgt de reeks niet meer.
+  const klaar = new Set(((maanden.data ?? []) as { month: string; status: string | null; invoice_id: string | null; verwijderd_op: string | null }[])
+    .filter((m) => m.invoice_id || m.verwijderd_op || normalizeInvoiceStatus(m.status) !== 'te_versturen').map((m) => m.month))
+  const r = ([...(mails.data ?? []), ...(peppol.data ?? [])] as { item_id: string; nummer: string }[])
+    .map((x) => ({ maand: x.item_id.split(':')[2], nummer: x.nummer })).find((x) => raakt(x.maand) && !klaar.has(x.maand))
+  return r ? `De factuur van ${maandNaam(r.maand)} vertrok al als ${r.nummer}. Markeer ze eerst als gefactureerd.` : null
+}
 
 /** Vindt ook "2027-31" als we "2027-0031" zoeken; daarna telt enkel zelfdeFactuurnummer. */
 function patroon(nummer: string): string {

@@ -402,7 +402,8 @@ function Beoordelen({ lijst, nietMee, onTeltMee, onVernieuw }: { lijst: Kandidaa
         <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
           {lijst.map((k) => (
             <li key={k.id} className="flex items-center gap-3 px-3.5 py-3 flex-wrap sm:flex-nowrap">
-              <div className="min-w-0 flex-1">
+              {/* Op de gsm de klant op een eigen regel: naast de knoppen bleef er één letter over. */}
+              <div className="min-w-0 flex-1 basis-full sm:basis-0">
                 <div className="text-sm font-medium text-gray-900 truncate">{k.klant ?? '—'}</div>
                 <div className="text-xs text-gray-500 truncate">{k.titel} · {isGetekend(k.status) ? `getekend ${datumKort(k.signed_at)}` : (STATUS_KLANT[k.status] ?? k.status)}</div>
               </div>

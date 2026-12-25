@@ -35,7 +35,7 @@ export function nepDatabank(tabellen: Record<string, Rij[]>) {
     from(tabel: string) {
       const filters: ((r: Rij) => boolean)[] = []
       const volgorde: { kol: string; op: boolean }[] = []
-      let soort: Soort = 'select', data: any = null, conflict = '', enkel: '' | 'single' | 'maybe' = '', bereik: [number, number] | null = null, max = 1000
+      let soort: Soort = 'select', data: any = null, conflict = '', enkel: '' | 'single' | 'maybe' = '', bereik: [number, number] | null = null, max = 1000, telt = false
       const rijen = () => (tabellen[tabel] ??= [])
       const voerUit = async () => {
         await db.voor?.(tabel, soort)
@@ -53,6 +53,7 @@ export function nepDatabank(tabellen: Record<string, Rij[]>) {
             if (tabel === 'invoices' && d.voorstel_sleutel && rijen().some((r) => r.voorstel_sleutel === d.voorstel_sleutel && r.status !== 'geannuleerd')) {
               return { data: null, error: { code: '23505', message: 'duplicate key value' } }
             }
+            if (tabel === 'recurring_invoice_months' && rijen().some((r) => r.recurring_id === d.recurring_id && r.month === d.month)) return { data: null, error: { code: '23505', message: 'duplicate key value' } }
             const nieuw = { id: randomUUID(), ...d, ...(tabel === 'invoices' ? { updated_at: tijd() } : {}) }
             rijen().push(nieuw); uit.push(nieuw)
           }
@@ -69,10 +70,10 @@ export function nepDatabank(tabellen: Record<string, Rij[]>) {
         }
         const kopie = uit.map((r) => ({ ...r }))
         if (enkel === 'single') return kopie.length === 1 ? { data: kopie[0], error: null } : { data: null, error: { message: 'geen rij' } }
-        return { data: enkel === 'maybe' ? kopie[0] ?? null : kopie, error: null }
+        return { data: enkel === 'maybe' ? kopie[0] ?? null : kopie, error: null, ...(telt ? { count: past.length } : {}) }
       }
       const q: any = {
-        select() { return q },
+        select(_kolommen?: string, o?: { count?: string }) { telt = !!o?.count; return q },
         insert(d: any) { soort = 'insert'; data = d; return q },
         update(d: any) { soort = 'update'; data = d; return q },
         upsert(d: any, o?: { onConflict?: string }) { soort = 'upsert'; data = d; conflict = o?.onConflict ?? 'id'; return q },

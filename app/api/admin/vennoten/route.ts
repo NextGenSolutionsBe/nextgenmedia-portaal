@@ -39,25 +39,26 @@ async function postMetAkkoord(req: NextRequest) {
     let samenvatting = ''
     const inv = { userId: ik.id, naam, ip: meta.ip, ua: meta.userAgent }
     const moetId = () => { if (!id) throw new UitgaveFout('Ongeldige vraag.'); return id }
+    // `gezien` bij een akkoord, stoppen of aanpassen: de tekst die op het scherm stond (uitgaveTekst, extraTekst, terugkerendTekst).
     switch (b.actie) {
       // Extra budget: telt pas als alle drie akkoord gaven; wie het voorstelt of aanpast gaat zelf akkoord.
       case 'extra.nieuw': { b.id = await maakExtra(admin, b, inv); samenvatting = `Extra budget ${String(b.maand ?? '')}: ${String(b.bedrag ?? '')} voor ${Array.isArray(b.vennoten) ? b.vennoten.join(', ') : ''}`; break }
       case 'extra.wijzig': await wijzigExtra(admin, moetId(), b, inv); samenvatting = 'Extra budget aangepast'; break
       case 'extra.archiveer': await archiveerExtra(admin, moetId(), b.reden, naam); samenvatting = `Extra budget geschrapt: ${String(b.reden ?? '')}`; break
       case 'extra.terugzetten': await zetExtraTerug(admin, moetId()); samenvatting = 'Extra budget teruggezet'; break
-      case 'extra.akkoord': await keurExtraGoed(admin, moetId(), inv); samenvatting = 'Akkoord met extra budget'; break
+      case 'extra.akkoord': await keurExtraGoed(admin, moetId(), inv, b.gezien); samenvatting = 'Akkoord met extra budget'; break
       // Terugkerende uitgaven (lease, huur, abonnement).
       case 'terugkerend.nieuw': { b.id = await maakTerugkerend(admin, b, inv); samenvatting = `Terugkerende uitgave ${String(b.vennoot)}: ${String(b.omschrijving ?? '')} (${String(b.bedrag ?? '')} per ${String(b.frequentie ?? '')})`; break }
       case 'terugkerend.wijzig': await wijzigTerugkerend(admin, moetId(), b, inv); samenvatting = 'Terugkerende uitgave aangepast'; break
-      case 'terugkerend.stop': await stopTerugkerend(admin, moetId(), b.datum, inv); samenvatting = `Terugkerende uitgave gestopt${typeof b.datum === 'string' ? ` op ${b.datum}` : ''}`; break
+      case 'terugkerend.stop': await stopTerugkerend(admin, moetId(), b.datum, inv, b.gezien); samenvatting = `Terugkerende uitgave gestopt${typeof b.datum === 'string' ? ` op ${b.datum}` : ''}`; break
       case 'terugkerend.archiveer': await archiveerTerugkerend(admin, moetId(), b.reden, naam); samenvatting = `Terugkerende uitgave geschrapt: ${String(b.reden ?? '')}`; break
       case 'terugkerend.terugzetten': await zetTerugkerendTerug(admin, moetId()); samenvatting = 'Terugkerende uitgave teruggezet'; break
-      case 'terugkerend.akkoord': await keurTerugkerendGoed(admin, moetId(), inv); samenvatting = 'Akkoord met terugkerende uitgave'; break
+      case 'terugkerend.akkoord': await keurTerugkerendGoed(admin, moetId(), inv, b.gezien); samenvatting = 'Akkoord met terugkerende uitgave'; break
       case 'nieuw': { const nieuw = await maakUitgave(admin, b, naam); samenvatting = `Uitgave ${String(b.vennoot)}: ${String(b.omschrijving ?? '')} (${String(b.bedrag ?? '')})`; b.id = nieuw; break }
       case 'wijzig': if (!id) throw new UitgaveFout('Ongeldige vraag.'); await wijzigUitgave(admin, id, b); samenvatting = 'Uitgave aangepast'; break
       case 'archiveer': if (!id) throw new UitgaveFout('Ongeldige vraag.'); await archiveerUitgave(admin, id, b.reden, naam); samenvatting = `Uitgave gearchiveerd: ${String(b.reden ?? '')}`; break
       case 'terugzetten': if (!id) throw new UitgaveFout('Ongeldige vraag.'); await zetTerug(admin, id); samenvatting = 'Uitgave teruggezet uit het archief'; break
-      case 'akkoord': if (!id) throw new UitgaveFout('Ongeldige vraag.'); await keurUitgaveGoed(admin, id, { userId: ik.id, naam, ip: meta.ip, ua: meta.userAgent }); samenvatting = 'Akkoord met de uitgave'; break
+      case 'akkoord': if (!id) throw new UitgaveFout('Ongeldige vraag.'); await keurUitgaveGoed(admin, id, { userId: ik.id, naam, ip: meta.ip, ua: meta.userAgent }, b.gezien); samenvatting = 'Akkoord met de uitgave'; break
       case 'regels': { const v = await nieuweRegels(admin, b, naam); samenvatting = `Regels uitgaven vennoten: versie ${v.versie}`; break }
       case 'teken': if (!id) throw new UitgaveFout('Ongeldige vraag.'); await tekenRegels(admin, id, { userId: ik.id, email: ik.email ?? null, naam, handtekening: b.handtekening, ip: meta.ip, ua: meta.userAgent }); samenvatting = 'Regels uitgaven vennoten getekend'; break
       default: throw new UitgaveFout('Onbekende actie.')

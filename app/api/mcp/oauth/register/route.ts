@@ -85,7 +85,7 @@ export async function POST(req: Request) {
   if (error) {
     // Bestaat de tabel nog niet, zeg dat dan met zoveel woorden. Een kale
     // 500 stuurt je hier het verkeerde konijnenhol in.
-    const hint = /mcp_oauth_clients|does not exist|schema cache/i.test(error.message)
+    const hint = /mcp_oauth_clients|does not exist|could not find/i.test(error.message)
       ? 'De OAuth-tabellen bestaan nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.'
       : safeMessage(error.message, 'mcp.register')
     return oauthFout('server_error', hint, 500)

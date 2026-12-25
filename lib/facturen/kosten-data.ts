@@ -46,6 +46,7 @@ export type FactuurKop = {
 export type FactuurMetKosten = { kop: FactuurKop; lijnen: Lijn[]; kosten: Kost[]; berekend: FactuurKostenWinst }
 
 type Rij = Record<string, unknown>
+type MaandRij = { recurring_id: string; month: string; status: string | null; amount_excl?: unknown; vat_pct?: unknown; amount_incl?: unknown }
 type Samengevoegd = { id: string; contract_id: string | null; gebundeld_in: string }
 
 /** De facturen die in deze facturen samengevoegd zijn. Zonder de kolom (vóór de migratie): geen. */
@@ -96,8 +97,8 @@ export async function kostenPerFactuur(admin: Admin, invoiceIds: string[], recur
     lijnenVan('recurring_id', recIds),
     kostenVan(admin, 'invoice_id', invoiceIds),
     kostenVan(admin, 'recurring_id', recIds),
-    // Recurring maandstatus (geannuleerd?) is nodig om een maand juist te tellen.
-    rijenBijIds<{ recurring_id: string; month: string; status: string }>(recIds, (blok, a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status').in('recurring_id', blok).in('month', maanden).order('id').range(a, b)),
+    // Van de maand zelf: de status (geannuleerd?) en haar eigen bedrag. Een gefactureerde maand houdt haar bedrag als de reeks daarna een andere prijs krijgt.
+    rijenBijIds<MaandRij>(recIds, (blok, a, b) => admin.from('recurring_invoice_months').select('*').in('recurring_id', blok).in('month', maanden).order('id').range(a, b)),
     samengevoegdIn(admin, invoiceIds),
   ])
   const opAangemaakt = (x: Rij, y: Rij) => String(x.created_at ?? '').localeCompare(String(y.created_at ?? ''))
@@ -134,7 +135,7 @@ export async function kostenPerFactuur(admin: Admin, invoiceIds: string[], recur
   }
   const kostenPerRecMaand = new Map<string, Kost[]>()
   for (const r of kostenRec.sort(opAangemaakt)) { const s = `${r.recurring_id}:${r.maand}`; kostenPerRecMaand.set(s, [...(kostenPerRecMaand.get(s) ?? []), naarKost(r)]) }
-  const maandStatus = new Map(maandRijen.map((m) => [`${m.recurring_id}:${m.month}`, m.status]))
+  const maandRij = new Map(maandRijen.map((m) => [`${m.recurring_id}:${m.month}`, m]))
 
   for (const i of inv) {
     const kop: FactuurKop = {
@@ -148,13 +149,15 @@ export async function kostenPerFactuur(admin: Admin, invoiceIds: string[], recur
   const recMap = new Map(rec.map((r) => [String(r.id), r]))
   for (const ref of recurringRefs) {
     const r = recMap.get(ref.recurring_id); if (!r) continue
+    const m = maandRij.get(`${ref.recurring_id}:${ref.maand}`)
+    const eigen = m && nn(m.amount_excl) !== null ? m : null
     const kop: FactuurKop = {
-      ref: { recurring_id: ref.recurring_id, maand: ref.maand }, omzet_excl: n(r.amount_excl), btw_pct: n(r.vat_pct), omzet_incl: nn(r.amount_incl), omschrijving: (r.description as string | null) ?? null,
-      factuurstatus: normalizeInvoiceStatus(maandStatus.get(`${ref.recurring_id}:${ref.maand}`) ?? 'te_versturen'), client_id: (r.client_id as string | null) ?? null, contract_id: null,
+      ref: { recurring_id: ref.recurring_id, maand: ref.maand }, omzet_excl: n((eigen ?? r).amount_excl), btw_pct: n(eigen?.vat_pct ?? r.vat_pct), omzet_incl: nn((eigen ?? r).amount_incl), omschrijving: (r.description as string | null) ?? null,
+      factuurstatus: normalizeInvoiceStatus(m?.status ?? 'te_versturen'), client_id: (r.client_id as string | null) ?? null, contract_id: null,
       kind: 'client', bevestigd: !!r.geen_directe_kosten_bevestigd_op, invoice_month: ref.maand,
     }
     const l = lijnenPerRec.get(ref.recurring_id) ?? []; const k = kostenPerRecMaand.get(`${ref.recurring_id}:${ref.maand}`) ?? []
-    uit.set(rijSleutel(kop.ref), { kop, lijnen: l, kosten: k, berekend: berekenKostenWinst({ omzet_excl: kop.omzet_excl, btw_pct: kop.btw_pct, omzet_incl: kop.omzet_incl, omschrijving: kop.omschrijving, factuurstatus: kop.factuurstatus, lijnen: l, kosten: k, geenDirecteKostenBevestigd: kop.bevestigd }) })
+    uit.set(rijSleutel(kop.ref), { kop, lijnen: l, kosten: k, berekend: berekenKostenWinst({ omzet_excl: kop.omzet_excl, btw_pct: kop.btw_pct, omzet_incl: kop.omzet_incl, omschrijving: kop.omschrijving, factuurstatus: kop.factuurstatus, lijnen: l, kosten: k, geenDirecteKostenBevestigd: kop.bevestigd, lijnen_bedrag: n(r.amount_excl) }) })
   }
   return uit
 }
@@ -229,9 +232,11 @@ export async function directeKostenPerJaar(admin: Admin, year: number): Promise<
   ])
   // Wat al gefactureerd is, telt ook als de reeks later korter werd.
   const gefactureerd = new Set(maanden.filter(maandIsGefactureerd).map((m) => `${m.recurring_id}:${m.month}`))
+  // Een maand met een eigen factuur telt via die factuur, een weggehaalde maand niet (zoals loadCore in lib/finance-data.ts).
+  const nietViaReeks = new Set(maanden.filter((m) => m.invoice_id || m.verwijderd_op).map((m) => `${m.recurring_id}:${m.month}`))
   const invoiceIds = inv.filter((i) => (i.kind ?? 'client') === 'client').map((i) => i.id)
   const refs: { recurring_id: string; maand: string }[] = []
-  for (const r of rec) for (let mi = 0; mi < 12; mi++) { const maand = `${year}-${String(mi + 1).padStart(2, '0')}`; if (recurringActiveInMonth(r, maand) || gefactureerd.has(`${r.id}:${maand}`)) refs.push({ recurring_id: r.id, maand }) }
+  for (const r of rec) for (let mi = 0; mi < 12; mi++) { const maand = `${year}-${String(mi + 1).padStart(2, '0')}`; if (!nietViaReeks.has(`${r.id}:${maand}`) && (recurringActiveInMonth(r, maand) || gefactureerd.has(`${r.id}:${maand}`))) refs.push({ recurring_id: r.id, maand }) }
   const per = await kostenPerFactuur(admin, invoiceIds, refs)
   const perMaand = Array(12).fill(0) as number[]; const omzetPerMaand = Array(12).fill(0) as number[]
   const statusTelling: Record<KostenStatus, number> = { volledig: 0, voorlopig: 0, controle_vereist: 0, geen_directe_kosten: 0, ongecontroleerd: 0 }

@@ -13,6 +13,7 @@
 // Deze module beslist; de interface (knoppen) en de portaalroutes (servercontrole)
 // lezen allebei hieruit, zodat ze nooit uit elkaar lopen.
 
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { magKalenderBeheren, klantOvergangen as oudeOvergangen, type BeheerConfig, type Status } from './kalender-beheer'
 
 export const KALENDER_ROLLEN = ['geen', 'bekijken', 'feedback', 'meewerken', 'beheren'] as const
@@ -184,10 +185,12 @@ type LeesClient = { from: (t: string) => any }
 /**
  * Rol van één klant, altijd op zijn eigen id; null = Standaard (ook vóór de
  * migratie of bij een onbekende waarde — nooit meer rechten dan voorheen).
+ * Lukt het lezen niet, dan een fout: Standaard zou een klant met "Geen toegang"
+ * even laten goedkeuren.
  */
 export async function leesKalenderRol(db: LeesClient, clientId: string): Promise<KalenderRol | null> {
   const { data, error } = await db.from('clients').select('kalender_rol').eq('id', clientId).maybeSingle()
-  if (error) return null
+  stopBijLeesfout({ error })
   const rol = (data as { kalender_rol?: unknown } | null)?.kalender_rol
   return isKalenderRol(rol) ? rol : null
 }

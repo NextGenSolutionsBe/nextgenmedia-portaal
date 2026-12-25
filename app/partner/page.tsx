@@ -1,6 +1,6 @@
 export const dynamic = 'force-dynamic'
 
-import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createClient, createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { formatEuro, formatDate } from '@/lib/utils'
 import { Briefcase, CheckCircle2, Clock, AlertCircle, TrendingUp, Plus, ArrowDownLeft, ArrowUpRight, Wallet, HandCoins, Layers } from 'lucide-react'
@@ -9,7 +9,7 @@ import { computePartnerFinance, type LedgerRow, type PaymentRow, type DealRow, t
 
 export default async function PartnerDashboard() {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getSessionUser()
   if (!user) redirect('/login')
 
   const { data: partner } = await supabase
@@ -17,7 +17,7 @@ export default async function PartnerDashboard() {
     .select('id, name, commission_pct, hourly_rate, active')
     .eq('user_id', user.id)
     .maybeSingle()
-  if (!partner) redirect('/login')
+  if (!partner) redirect('/login?reden=geen_toegang')
   if (partner.active === false) redirect('/login?reden=geen_toegang')
 
   // Separate queries — no FK joins (avoids silent PostgREST failures)

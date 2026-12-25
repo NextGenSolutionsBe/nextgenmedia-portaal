@@ -55,12 +55,12 @@ test('wat nog leesbaar bewaard staat, wordt één keer omgezet', async () => {
   const { versleutelRest } = require('../lib/versleutel-rest-server') as typeof import('../lib/versleutel-rest-server')
   const db: Record<string, Record<string, string | null>[]> = {
     sales_calendar_connections: [{ id: 'a', refresh_token: 'plain:geheim-1' }, { id: 'b', refresh_token: null }, { id: 'c', refresh_token: 'plain:geheim-2' }],
-    clients: [{ id: 'k', framer_api_key: 'plain:sleutel' }],
+    clients: [{ id: 'k', framer_api_key: 'plain:sleutel' }, { id: 'oud', framer_api_key: 'sleutel-zonder-voorvoegsel' }, { id: 'leeg', framer_api_key: '' }],
     personeel_gevoelig: [{ personeel_id: 'p', rijksregisternummer_enc: 'plain:1', iban_enc: 'plain:2' }],
   }
   let tussendoor: (() => void) | null = null
   const admin = { from: (naam: string) => {
-    if (naam === 'lead_bronnen') return { select: () => ({ like: () => ({ limit: async () => ({ data: null, error: { message: 'even niet' } }) }) }) }
+    if (naam === 'lead_bronnen') { const stuk = { select: () => stuk, not: () => stuk, neq: () => stuk, limit: async () => ({ data: null, error: { message: 'even niet' } }) }; return stuk }
     const rijen = db[naam] ?? [], filters: ((r: Record<string, string | null>) => boolean)[] = []
     let patch: Record<string, string> | null = null
     const klaar = () => {
@@ -72,7 +72,9 @@ test('wat nog leesbaar bewaard staat, wordt één keer omgezet', async () => {
     const q = {
       select: () => q, update: (p: Record<string, string>) => { patch = p; return q }, limit: async () => klaar(),
       eq: (k: string, v: string) => { filters.push((r) => r[k] === v); return q },
-      like: (k: string) => { filters.push((r) => String(r[k] ?? '').startsWith('plain:')); return q },
+      // Zoals Postgres: een lege kolom (null) valt bij beide filters weg.
+      not: (k: string, _op: string, v: string) => { filters.push((r) => r[k] !== null && !String(r[k]).startsWith(v.slice(0, -1))); return q },
+      neq: (k: string, v: string) => { filters.push((r) => r[k] !== null && r[k] !== v); return q },
       then: (ok: (x: unknown) => unknown) => Promise.resolve(klaar()).then(ok),
     }
     return q
@@ -90,6 +92,8 @@ test('wat nog leesbaar bewaard staat, wordt één keer omgezet', async () => {
   assert.equal(decryptSecret(db.sales_calendar_connections[0].refresh_token), 'geheim-1'); assert.ok(isEncrypted(db.sales_calendar_connections[0].refresh_token))
   assert.equal(db.sales_calendar_connections[1].refresh_token, null); assert.equal(db.sales_calendar_connections[2].refresh_token, nieuw)
   assert.equal(decryptSecret(db.clients[0].framer_api_key), 'sleutel')
+  assert.ok(isEncrypted(db.clients[1].framer_api_key), 'ook wat zonder voorvoegsel bewaard stond')
+  assert.equal(decryptSecret(db.clients[1].framer_api_key), 'sleutel-zonder-voorvoegsel'); assert.equal(db.clients[2].framer_api_key, '')
   assert.equal(decryptSecret(db.personeel_gevoelig[0].rijksregisternummer_enc), '1'); assert.equal(decryptSecret(db.personeel_gevoelig[0].iban_enc), '2')
   const na = JSON.stringify(db); tussendoor = null
   assert.equal((await versleutelRest(admin)).omgezet, 0); assert.equal(JSON.stringify(db), na)

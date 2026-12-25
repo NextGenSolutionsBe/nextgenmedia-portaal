@@ -1,15 +1,17 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Check, FileText, Layers, Loader2, Plus, Sparkles, Trash2, Unlink, Lock, Unlock } from 'lucide-react'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
+import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { naControleJson } from '@/components/admin/ter-controle'
 import {
   urenPerWeek, workflowUren, voorstelVoor, binnenVork, waaromNietApart, waaromNietAfronden, terugverdienMaanden,
   type Proces, type Workflow, type Prijzen, type ProcesVoorstel, type Betrokkene,
 } from '@/lib/ngs/audit'
 import { maatLabel } from '@/lib/werking/instellingen'
+import { getalAlsInvoer, leesGetal } from '@/lib/getal'
 import type { RapportDeal } from '@/lib/ngs/audit-server'
 import { Venster, eur, inp, lbl } from './ui'
 
@@ -17,6 +19,8 @@ type Data = { deal: RapportDeal; processen: Proces[]; workflows: Workflow[]; pri
 const API = '/api/admin/nextgensolutions/levering/rapport'
 /** Afgehandeld via Ter controle (de eerste keren nakijken): geen foutmelding tonen. */
 class TerControle extends Error {}
+/** Na een stap: bewaard en opnieuw geladen, wel bewaard maar het herladen lukte niet, of niet bewaard. */
+type Uitkomst = 'vers' | 'bewaard' | false
 
 async function doe(body: Record<string, unknown>) {
   const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -24,6 +28,26 @@ async function doe(body: Record<string, unknown>) {
   if (r.status === 409 && (await naControleJson(j))) throw new TerControle('Ter controle')
   if (!r.ok) throw new Error(j.error || 'Mislukt')
   return j as Record<string, unknown>
+}
+
+/**
+ * Wat je typte blijft staan tot het bewaard is: na elke stap laadt het rapport opnieuw, en dat wist nooit een ander veld.
+ * Is het rapport afgerond (`vast`), dan zie je enkel wat er echt in staat; na Opnieuw openen staat je concept er weer.
+ * `bewaard` pas als het rapport ook vers geladen is (`Uitkomst`): anders komt de vorige tekst weer in het veld.
+ */
+function useConcept<T extends Record<string, unknown>>(bron: T, vast = false) {
+  const [typte, setTypte] = useState<Partial<T>>({})
+  // Inspreken loopt door terwijl er al bewaard en herladen werd: altijd verder op wat er nu staat.
+  const nu = useRef(bron)
+  nu.current = bron
+  return {
+    v: (vast ? bron : { ...bron, ...typte }) as T,
+    /** Enkel wat je zelf typte en nog niet bewaard is. */
+    typte,
+    zet: (x: Partial<T> | ((nu: T) => Partial<T>)) => setTypte((n) => ({ ...n, ...(typeof x === 'function' ? x({ ...nu.current, ...n } as T) : x) })),
+    /** Bewaard: wat je verstuurde is geen concept meer, wat je intussen verder typte wel. */
+    bewaard: (verstuurd: Partial<T>) => setTypte((n) => Object.fromEntries(Object.entries(n).filter(([k, x]) => x !== verstuurd[k])) as Partial<T>),
+  }
 }
 
 /**
@@ -37,19 +61,28 @@ export function RapportVenster({ dealId, onSluit }: { dealId: string; onSluit: (
   const [bezig, setBezig] = useState<string | null>(null)
   const [kies, setKies] = useState<Set<string>>(new Set())
   const [voorstel, setVoorstel] = useState<ProcesVoorstel[] | null>(null)
-  const [notities, setNotities] = useState({ audit: '', briefing: '' })
-  const laad = useCallback(async () => {
-    const r = await fetch(`${API}?deal=${dealId}`, { cache: 'no-store' })
-    const j = await r.json().catch(() => null)
-    if (!r.ok || !j) { toast.error(j?.error || 'Laden mislukt'); return }
+  const { v: notities, typte, zet: setNotities, bewaard: notitiesBewaard } = useConcept({ audit: d?.deal.audit_notities ?? '', briefing: d?.deal.briefing_notities ?? '' }, !!d?.deal.rapport_afgerond_op)
+  const vraag = useRef(0)
+  const getoond = useRef(0)
+  /**
+   * Zegt of het scherm nu toont wat er op de server staat. Een traag antwoord komt nooit over een later heen: daar zit
+   * deze stap al in. `melding`: wat er staat als het niet lukt, bv. na een stap die wel bewaard is.
+   */
+  const laad = useCallback(async (melding?: string): Promise<boolean> => {
+    const deze = ++vraag.current
+    const r = await fetch(`${API}?deal=${dealId}`, { cache: 'no-store' }).catch(() => null)
+    const j = await r?.json().catch(() => null)
+    if (getoond.current > deze) return true
+    if (!r?.ok || !j) { toast.error(melding || j?.error || 'Laden mislukt'); return false }
+    getoond.current = deze
     setD(j as Data)
-    setNotities({ audit: j.deal.audit_notities ?? '', briefing: j.deal.briefing_notities ?? '' })
+    return true
   }, [dealId])
   useEffect(() => { laad() }, [laad])
 
-  const stap = async (sleutel: string, body: Record<string, unknown>, melding?: string) => {
+  const stap = async (sleutel: string, body: Record<string, unknown>, melding?: string): Promise<Uitkomst> => {
     setBezig(sleutel)
-    try { await doe({ deal: dealId, ...body }); if (melding) toast.success(melding); await laad(); return true }
+    try { await doe({ deal: dealId, ...body }); if (melding) toast.success(melding); return (await laad('Bewaard, maar het scherm is nog niet vernieuwd.')) ? 'vers' : 'bewaard' }
     catch (e) { if (!(e instanceof TerControle)) toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
   }
   if (!d) return <Venster titel="Auditrapport" onSluit={onSluit} breed><div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Venster>
@@ -59,10 +92,13 @@ export function RapportVenster({ dealId, onSluit }: { dealId: string; onSluit: (
   const los = d.processen.filter((x) => !x.workflow_id)
   const waarom = waaromNietAfronden(d.workflows, d.processen, p)
   const totaal = d.workflows.reduce((s, w) => s + (w.prijs ?? 0), 0)
-  const bewaarNotities = () => stap('notities', { actie: 'notities', audit_notities: notities.audit, briefing_notities: notities.briefing })
+  // Enkel wat je in dit venster typte gaat mee: in het andere veld kan een collega net iets geschreven hebben.
+  const getypt = { audit_notities: typte.audit, briefing_notities: typte.briefing }
+  const ietsGetypt = Object.keys(typte).length > 0
+  const bewaarNotities = async () => { if (ietsGetypt && (await stap('notities', { actie: 'notities', ...getypt })) === 'vers') notitiesBewaard(notities) }
   const vraagVoorstel = async () => {
     setBezig('ai')
-    try { await doe({ deal: dealId, actie: 'notities', audit_notities: notities.audit, briefing_notities: notities.briefing }); const j = await doe({ deal: dealId, actie: 'voorstel', audit_notities: notities.audit, briefing_notities: notities.briefing }); setVoorstel(j.voorstel as ProcesVoorstel[]) }
+    try { if (ietsGetypt) await doe({ deal: dealId, actie: 'notities', ...getypt }); const j = await doe({ deal: dealId, actie: 'voorstel', audit_notities: notities.audit, briefing_notities: notities.briefing }); setVoorstel(j.voorstel as ProcesVoorstel[]) }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
 
@@ -73,11 +109,11 @@ export function RapportVenster({ dealId, onSluit }: { dealId: string; onSluit: (
         <section className="space-y-2">
           <div className="grid sm:grid-cols-2 gap-3">
             <label className="block"><span className={lbl}>Notities van de auditdag</span>
-              <div className="relative"><textarea rows={5} className={`${inp} pr-10`} value={notities.audit} onChange={(e) => setNotities({ ...notities, audit: e.target.value })} onBlur={bewaarNotities} placeholder="Welke processen, wie doet ze, hoeveel uur per week?" />
-                <div className="absolute right-1.5 top-1.5"><DicteerKnop klein zet={(f) => setNotities((n) => ({ ...n, audit: f(n.audit) }))} context={d.deal.bedrijf} /></div></div>
+              <div className="relative"><textarea rows={5} className={`${inp} pr-10`} value={notities.audit} onChange={(e) => setNotities({ audit: e.target.value })} onBlur={bewaarNotities} placeholder="Welke processen, wie doet ze, hoeveel uur per week?" />
+                <div className="absolute right-1.5 top-1.5"><DicteerKnop klein zet={(f) => setNotities((n) => ({ audit: f(n.audit) }))} context={d.deal.bedrijf} /></div></div>
             </label>
             <label className="block"><span className={lbl}>Briefing aan de bouwer</span>
-              <textarea rows={5} className={inp} value={notities.briefing} onChange={(e) => setNotities({ ...notities, briefing: e.target.value })} onBlur={bewaarNotities} placeholder="Wat moet de bouwer weten (30 minuten)?" />
+              <textarea rows={5} className={inp} value={notities.briefing} onChange={(e) => setNotities({ briefing: e.target.value })} onBlur={bewaarNotities} placeholder="Wat moet de bouwer weten (30 minuten)?" />
             </label>
           </div>
           <button type="button" onClick={vraagVoorstel} disabled={!!bezig || notities.audit.trim().length < 40} className="btn-secondary text-sm">{bezig === 'ai' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}Eerste versie voorstellen</button>
@@ -139,7 +175,7 @@ function Betrokkenen({ lijst, zet, vast }: { lijst: Betrokkene[]; zet: (l: Betro
       {lijst.map((b, i) => (
         <div key={i} className="flex gap-1.5">
           <input className={inp} value={b.naam} onChange={(e) => zet(lijst.map((x, j) => (j === i ? { ...x, naam: e.target.value } : x)))} placeholder="Wie (functie of naam)" aria-label="Wie" />
-          <input className={`${inp} !w-24`} inputMode="decimal" value={String(b.uren)} onChange={(e) => zet(lijst.map((x, j) => (j === i ? { ...x, uren: Number(e.target.value.replace(',', '.')) || 0 } : x)))} aria-label="Uren per week" />
+          <GetalInvoer className={`${inp} !w-24`} waarde={b.uren} onWaarde={(n) => zet(lijst.map((x, j) => (j === i ? { ...x, uren: n } : x)))} aria-label="Uren per week" />
           <span className="text-xs text-gray-500 self-center shrink-0">u/week</span>
           {!vast && <button type="button" onClick={() => zet(lijst.filter((_, j) => j !== i))} className="h-9 w-9 shrink-0 rounded-lg border border-gray-200 text-gray-500 hover:text-red-600" aria-label="Weghalen"><Trash2 className="h-4 w-4 mx-auto" /></button>}
         </div>
@@ -150,25 +186,24 @@ function Betrokkenen({ lijst, zet, vast }: { lijst: Betrokkene[]; zet: (l: Betro
 }
 
 function ProcesRij({ p, prijzen, gekozen, onKies, onBewaar, onWeg, onLos, bezig, vast }: {
-  p: Proces; prijzen: Prijzen; gekozen: boolean; onKies: (aan: boolean) => void; onBewaar: (b: Record<string, unknown>) => void; onWeg: () => void; onLos: () => void; bezig: boolean; vast: boolean
+  p: Proces; prijzen: Prijzen; gekozen: boolean; onKies: (aan: boolean) => void; onBewaar: (b: Record<string, unknown>) => Promise<Uitkomst>; onWeg: () => void; onLos: () => void; bezig: boolean; vast: boolean
 }) {
-  const [naam, setNaam] = useState(p.naam)
-  const [lijst, setLijst] = useState<Betrokkene[]>(p.betrokkenen)
-  useEffect(() => { setNaam(p.naam); setLijst(p.betrokkenen) }, [p])
+  const { v, typte, zet, bewaard } = useConcept({ naam: p.naam, lijst: p.betrokkenen }, vast)
+  const { naam, lijst } = v
   const uren = urenPerWeek(lijst.filter((b) => b.naam.trim()))
   const gewijzigd = naam !== p.naam || JSON.stringify(lijst) !== JSON.stringify(p.betrokkenen)
   return (
     <div className={`rounded-xl border p-3 space-y-2 ${p.workflow_id ? 'border-gray-100' : 'border-amber-300 bg-amber-50/40'}`}>
       <div className="flex items-center gap-2">
         {!vast && <input type="checkbox" className="h-4 w-4" checked={gekozen} onChange={(e) => onKies(e.target.checked)} aria-label={`${p.naam} kiezen om te bundelen`} />}
-        <input className={`${inp} font-medium`} value={naam} onChange={(e) => setNaam(e.target.value)} aria-label="Naam van het proces" />
+        <input className={`${inp} font-medium`} value={naam} onChange={(e) => zet({ naam: e.target.value })} aria-label="Naam van het proces" />
         <span className="text-xs text-gray-600 shrink-0 tabular-nums">{uren} u/week</span>
       </div>
-      <Betrokkenen lijst={lijst} zet={setLijst} vast={vast} />
+      <Betrokkenen lijst={lijst} zet={(l) => zet({ lijst: l })} vast={vast} />
       {!p.workflow_id && <p className="text-xs text-amber-800">{waaromNietApart({ soort: 'tijd' }, p.uren_per_week, prijzen) ?? 'Nog in geen workflow.'}</p>}
       {!vast && (
         <div className="flex gap-2 flex-wrap">
-          {gewijzigd && <button type="button" className="btn-primary !py-1 text-xs" disabled={bezig} onClick={() => onBewaar({ naam, betrokkenen: lijst.filter((b) => b.naam.trim()) })}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Bewaren</button>}
+          {gewijzigd && <button type="button" className="btn-primary !py-1 text-xs" disabled={bezig} onClick={async () => { if ((await onBewaar({ naam: typte.naam, betrokkenen: typte.lijst?.filter((b) => b.naam.trim()) })) === 'vers') bewaard(v) }}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Bewaren</button>}
           {p.workflow_id && <button type="button" className="btn-secondary !py-1 text-xs" disabled={bezig} onClick={onLos}><Unlink className="h-3.5 w-3.5" />Losmaken uit de workflow</button>}
           <button type="button" className="text-xs text-red-600 underline" disabled={bezig} onClick={() => { if (confirm(`${p.naam} uit het rapport halen?`)) onWeg() }}>Weghalen</button>
         </div>
@@ -177,7 +212,7 @@ function ProcesRij({ p, prijzen, gekozen, onKies, onBewaar, onWeg, onLos, bezig,
   )
 }
 
-function NieuwProces({ prijzen, onVoegToe }: { prijzen: Prijzen; onVoegToe: (b: Record<string, unknown>) => Promise<boolean> }) {
+function NieuwProces({ prijzen, onVoegToe }: { prijzen: Prijzen; onVoegToe: (b: Record<string, unknown>) => Promise<Uitkomst> }) {
   const [naam, setNaam] = useState('')
   const [lijst, setLijst] = useState<Betrokkene[]>([{ naam: '', uren: 0 }])
   const [bezig, setBezig] = useState(false)
@@ -196,52 +231,63 @@ function NieuwProces({ prijzen, onVoegToe }: { prijzen: Prijzen; onVoegToe: (b: 
 }
 
 function WorkflowRij({ w, processen, prijzen, vast, bezig, onBewaar, onWeg }: {
-  w: Workflow; processen: Proces[]; prijzen: Prijzen; vast: boolean; bezig: boolean; onBewaar: (b: Record<string, unknown>) => void; onWeg: () => void
+  w: Workflow; processen: Proces[]; prijzen: Prijzen; vast: boolean; bezig: boolean; onBewaar: (b: Record<string, unknown>) => Promise<Uitkomst>; onWeg: () => void
 }) {
-  const [v, setV] = useState({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? String(w.geschatte_uren) : '', markt: w.marktcheck ?? '' })
-  useEffect(() => { setV({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? String(w.geschatte_uren) : '', markt: w.marktcheck ?? '' }) }, [w])
+  const { v, typte, zet: setV, bewaard } = useConcept({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? getalAlsInvoer(w.geschatte_uren) : '', markt: w.marktcheck ?? '' }, vast)
   const delen = useMemo(() => processen.filter((x) => x.workflow_id === w.id), [processen, w.id])
   const uren = workflowUren(w, processen)
   const andere = w.soort === 'andere_waarde'
-  const formule = voorstelVoor({ soort: w.soort, geschatte_uren: Number(v.geschat) || null }, uren, prijzen)
-  const prijs = Number(v.prijs.replace(',', '.')) || 0
+  const formule = voorstelVoor({ soort: w.soort, geschatte_uren: leesGetal(v.geschat) }, uren, prijzen)
+  const prijs = leesGetal(v.prijs) ?? 0
   const buiten = !andere && prijs > 0 && !binnenVork(w.maat, prijs, prijzen)
   const vork = w.maat ? prijzen.maten[w.maat] : null
   const apart = waaromNietApart(w, uren, prijzen)
   const tvt = terugverdienMaanden(prijs || null, uren, w, prijzen)
-  const bewaar = () => onBewaar({
-    naam: v.naam, oplossing: v.oplossing, interface_of_logboek: v.interface, prijs: v.prijs ? v.prijs.replace(',', '.') : null, prijs_reden: v.reden,
-    ...(andere ? { geschatte_uren: v.geschat ? v.geschat.replace(',', '.') : null, marktcheck: v.markt } : {}),
-  })
+  // Enkel wat je in dit venster typte gaat mee, prijs en reden altijd samen. Zonder prijs houdt de server die er staat,
+  // of neemt hij de formule als er nog geen is.
+  const bewaar = async () => {
+    const klaar = await onBewaar({
+      naam: typte.naam, oplossing: typte.oplossing, interface_of_logboek: typte.interface, marktcheck: typte.markt,
+      ...(typte.geschat === undefined ? {} : { geschatte_uren: typte.geschat || null }),
+      ...(typte.prijs === undefined && typte.reden === undefined ? {} : { prijs: v.prijs || null, prijs_reden: v.reden }),
+    })
+    if (klaar === 'vers') bewaard(v)
+  }
+  const naarFormule = async () => {
+    const klaar = await onBewaar({ prijs: null })
+    if (klaar === 'vers') bewaard({ prijs: v.prijs, reden: v.reden })
+    // Niet herladen: een leeg veld is de formule, zo zet een volgende Bewaren de vorige prijs niet terug.
+    else if (klaar) setV({ prijs: '', reden: '' })
+  }
   return (
     <div className="rounded-xl border border-blue-100 bg-white p-3.5 space-y-2.5">
       <div className="flex items-center gap-2 flex-wrap">
-        <input className={`${inp} font-semibold flex-1 min-w-[12rem]`} value={v.naam} onChange={(e) => setV({ ...v, naam: e.target.value })} aria-label="Naam van de workflow" />
+        <input className={`${inp} font-semibold flex-1 min-w-[12rem]`} value={v.naam} onChange={(e) => setV({ naam: e.target.value })} aria-label="Naam van de workflow" />
         <span className="text-xs rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-blue-900">{andere ? 'Andere waarde' : w.maat ? maatLabel(w.maat) : 'Geen maat'}</span>
       </div>
       {!andere && <p className="text-xs text-gray-600">{delen.map((x) => x.naam).join(' + ') || 'Geen processen'} · {uren} u/week bespaard</p>}
       {apart && <p className="text-xs text-amber-800 inline-flex items-center gap-1.5"><AlertTriangle className="h-3.5 w-3.5" />{apart}</p>}
       {andere && (
         <div className="grid sm:grid-cols-2 gap-2">
-          <label className="block"><span className={lbl}>Geschatte uren werk</span><input className={inp} inputMode="decimal" value={v.geschat} onChange={(e) => setV({ ...v, geschat: e.target.value })} /></label>
-          <label className="block"><span className={lbl}>Marktcheck</span><input className={inp} value={v.markt} onChange={(e) => setV({ ...v, markt: e.target.value })} placeholder="Wat kost dit elders?" /></label>
+          <label className="block"><span className={lbl}>Geschatte uren werk</span><input className={inp} inputMode="decimal" value={v.geschat} onChange={(e) => setV({ geschat: e.target.value })} /></label>
+          <label className="block"><span className={lbl}>Marktcheck</span><input className={inp} value={v.markt} onChange={(e) => setV({ markt: e.target.value })} placeholder="Wat kost dit elders?" /></label>
         </div>
       )}
-      <label className="block"><span className={lbl}>Oplossing</span><textarea rows={3} className={inp} value={v.oplossing} onChange={(e) => setV({ ...v, oplossing: e.target.value })} placeholder="Wat bouwen we, en hoe ziet de klant het (interface of logboek)?" /></label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.interface} onChange={(e) => setV({ ...v, interface: e.target.checked })} />Er is een interface of minstens een logboek</label>
+      <label className="block"><span className={lbl}>Oplossing</span><textarea rows={3} className={inp} value={v.oplossing} onChange={(e) => setV({ oplossing: e.target.value })} placeholder="Wat bouwen we, en hoe ziet de klant het (interface of logboek)?" /></label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.interface} onChange={(e) => setV({ interface: e.target.checked })} />Er is een interface of minstens een logboek</label>
       <div className="grid sm:grid-cols-2 gap-2 items-end">
-        <label className="block"><span className={lbl}>Vaste prijs (excl. btw)</span><input className={inp} inputMode="decimal" value={v.prijs} onChange={(e) => setV({ ...v, prijs: e.target.value })} placeholder={formule.prijs ? String(formule.prijs) : ''} /></label>
+        <label className="block"><span className={lbl}>Vaste prijs (excl. btw)</span><input className={inp} inputMode="decimal" value={v.prijs} onChange={(e) => setV({ prijs: e.target.value })} placeholder={formule.prijs ? String(formule.prijs) : ''} /></label>
         <p className="text-[11px] text-gray-500 pb-2">
           {/* Intern: de formule. De klant ziet dit nooit. */}
           {andere ? `${v.geschat || 0} u × ${eur(prijzen.andere_uurprijs)} = ${formule.prijs ? eur(formule.prijs) : '—'}` : `${uren} u × ${prijzen.weken} weken × ${eur(prijzen.uurwaarde)} = ${formule.prijs ? eur(formule.prijs) : '—'}`}
           {vork ? ` · vork ${eur(vork.min)}${vork.max ? ` tot ${eur(vork.max)}` : ' en meer'}` : ''}{tvt ? ` · terugverdiend in ± ${tvt.toLocaleString('nl-BE')} maanden` : ''}
         </p>
       </div>
-      {buiten && <label className="block"><span className={lbl}>Waarom buiten de vork? (minstens tien tekens)</span><input className={inp} value={v.reden} onChange={(e) => setV({ ...v, reden: e.target.value })} /></label>}
+      {buiten && <label className="block"><span className={lbl}>Waarom buiten de vork? (minstens tien tekens)</span><input className={inp} value={v.reden} onChange={(e) => setV({ reden: e.target.value })} /></label>}
       {!vast && (
         <div className="flex gap-2 flex-wrap">
           <button type="button" className="btn-primary !py-1 text-xs" disabled={bezig || (buiten && v.reden.trim().length < 10)} onClick={bewaar}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Bewaren</button>
-          {w.prijs_reden && <button type="button" className="btn-secondary !py-1 text-xs" disabled={bezig} onClick={() => onBewaar({ prijs: null })}>Terug naar de formule</button>}
+          {w.prijs_reden && <button type="button" className="btn-secondary !py-1 text-xs" disabled={bezig} onClick={naarFormule}>Terug naar de formule</button>}
           <button type="button" className="text-xs text-red-600 underline" disabled={bezig} onClick={() => { if (confirm(`${w.naam} uit het rapport halen? De processen blijven en komen los te staan.`)) onWeg() }}>Weghalen</button>
         </div>
       )}

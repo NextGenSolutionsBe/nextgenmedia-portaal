@@ -2,12 +2,14 @@ import 'server-only'
 import { createHash, randomBytes, randomUUID } from 'crypto'
 import { datumRegel, leesHandtekening, controleerNaam } from '@/lib/contracten/tegenhandtekening'
 import { baseUrl, sendEmail, sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
+import { logPoging, MAIL_BEZIG } from '@/lib/email-poging'
+import { mailSleutel } from '@/lib/email-verzoek'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { mailMerkVan, MERK_STIJL } from '@/lib/merk-mail'
 import { INFO_ADRES } from '@/lib/meetings/meeting-mail'
 import { pdfInfo, stempelBlok, type Invulling } from './pdf'
-import { laadVelden } from './velden-server'
+import { laadVelden, VeldFout } from './velden-server'
 import { controleerOnsNieuw, controleerPartijWaarden, invulling, veldenNaAanpassing, type AcVeld, type VeldWaarden } from './velden'
 import { leesContractPdf } from './ai'
 import {
@@ -16,6 +18,8 @@ import {
 } from './model'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { inBlokken } from '@/lib/alle-rijen'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { haalBestand } from '@/lib/opslag-lezen'
 
 /**
  * Algemene contracten, de serverkant (regels in ./model.ts). Enkel de
@@ -45,7 +49,7 @@ const veiligeNaam = (naam: string) => naam.normalize('NFKD').replace(/[^\w.\-]+/
 const stempel = (op: string) => op.replace(/[^0-9]/g, '').slice(0, 17)
 const basis = () => baseUrl().replace(/\/$/, '')
 
-const KOLOMMEN_BASIS = 'id, map_id, titel, tegenpartij, tegenpartij_email, labels, notitie, begin_datum, eind_datum, bestand_naam, bestand_grootte, ons_nodig, ondertekenaar, ons_tekenaars, ons_zones, ons_handtekeningen, ons_zone, ons_getekend_op, ons_getekend_door, partij_nodig, partij_zone, partij_getekend_op, partij_naam, partij_geopend_op, laatst_verstuurd_op, gearchiveerd_op, created_at, created_by, versie, paginas'
+const KOLOMMEN_BASIS = 'id, map_id, titel, tegenpartij, tegenpartij_email, labels, notitie, begin_datum, eind_datum, bestand_naam, bestand_grootte, ons_nodig, ondertekenaar, ons_tekenaars, ons_zones, ons_handtekeningen, ons_zone, ons_getekend_op, ons_getekend_door, partij_nodig, partij_zone, partij_getekend_op, partij_naam, partij_geopend_op, laatst_verstuurd_op, gearchiveerd_op, created_at, created_by, updated_at, versie, paginas'
 /** Met de klant (client_id, sinds 6 dec 2026). Ontbreekt die kolom nog, dan leest de module zonder. */
 export const KOLOMMEN = `${KOLOMMEN_BASIS}, client_id`
 const zonderKlantKolom = (e: { message?: string } | null | undefined) => !!e && /client_id/.test(e.message ?? '')
@@ -76,8 +80,9 @@ export async function laadOverzicht(admin: Admin): Promise<{ mappen: Map[]; cont
     admin.from('algemene_contract_mappen').select('*').order('volgorde').order('naam'),
     lees(KOLOMMEN),
   ])
-  if (m.error) throw new AcFout(/does not exist|schema cache/i.test(m.error.message) ? 'De tabellen voor algemene contracten bestaan nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.' : m.error.message, 500)
+  if (m.error) throw new AcFout(/does not exist|could not find/i.test(m.error.message) ? 'De tabellen voor algemene contracten bestaan nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.' : m.error.message, 500)
   const c = zonderKlantKolom(c0.error) ? await lees(KOLOMMEN_BASIS) : c0
+  stopBijLeesfout(c)
   const mappen = ((m.data ?? []) as Map[]).map((x) => ({ id: x.id, naam: x.naam, volgorde: x.volgorde, parent_id: x.parent_id ?? null }))
   const contracten = ((c.data ?? []) as AlgemeenContract[]).map((x) => ({ ...x, labels: x.labels ?? [], client_id: x.client_id ?? null }))
   const klanten = await klantNamen(admin, contracten.map((x) => x.client_id)).catch(() => [])
@@ -88,10 +93,14 @@ export async function laadContract(admin: Admin, id: string): Promise<Volledig> 
   const lees = (kol: string) => admin.from('algemene_contracten').select(`${kol}, bestand_pad, huidig_pad`).eq('id', id).maybeSingle()
   let r = await lees(KOLOMMEN)
   if (zonderKlantKolom(r.error)) r = await lees(KOLOMMEN_BASIS)
-  const data = r.data
+  const data = rijOfFout<Volledig | null>(r)
   if (!data) throw new AcFout('Contract niet gevonden.', 404)
   return { ...data, labels: data.labels ?? [], client_id: data.client_id ?? null }
 }
+
+/** Hetzelfde voor een pagina: null als het contract niet bestaat, een fout als het niet te lezen is. */
+export const vindContract = (admin: Admin, id: string): Promise<Volledig | null> =>
+  laadContract(admin, id).catch((e) => { if (e instanceof AcFout && e.status === 404) return null; throw e })
 
 /**
  * De algemene contracten van één klant, voor de klantfiche (enkel zaakvoerders roepen dit aan).
@@ -138,9 +147,18 @@ export async function maakContract(admin: Admin, b: Record<string, unknown>, doo
   let paginas = 1
   try { paginas = (await pdfInfo(bytes)).paginas } catch { throw new AcFout('De PDF kan niet gelezen worden (beschadigd of beveiligd).') }
   const naam = typeof b.bestand_naam === 'string' && b.bestand_naam.trim() ? b.bestand_naam.trim().slice(0, 200) : pad.split('/').pop()
+  // Dezelfde PDF nog eens (het antwoord van de eerste keer kwam niet aan): hetzelfde contract, geen tweede.
+  const { data: al, error: alFout } = await admin.from('algemene_contracten').select('id, created_at, updated_at').eq('bestand_pad', pad).limit(1)
+  if (alFout) throw new AcFout('Het contract kon niet bewaard worden. Probeer het zo opnieuw.', 503)
+  if (al?.length) {
+    const { id, created_at, updated_at } = al[0] as { id: string; created_at: string; updated_at: string }
+    // Paste nog niemand het aan, dan geldt wat er nu ingevuld is.
+    if (updated_at && updated_at === created_at) await wijzigContract(admin, id, { ...b, updated_at }, door.email)
+    return id
+  }
+  // De plaats van de handtekeningen blijft leeg: dan geldt de standaardplek tot de app of iemand van ons er een kiest.
   const rij: Record<string, unknown> = {
     ...c.velden, bestand_pad: pad, bestand_naam: naam, bestand_grootte: bytes.length, bestand_sha256: sha(bytes), paginas,
-    ons_zone: standaardZone('ons', paginas), partij_zone: standaardZone('partij', paginas),
     created_by: door.email, created_by_user: door.userId,
   }
   let r = await admin.from('algemene_contracten').insert(rij).select('id').single()
@@ -153,12 +171,20 @@ export async function maakContract(admin: Admin, b: Record<string, unknown>, doo
 
 // ── Aanpassen, archiveren, verwijderen ──────────────────────────────────────
 
+const INTUSSEN = 'Dit contract werd intussen aangepast. Herlaad de pagina.'
+const NET_GETEKEND = 'Er werd net getekend op dit contract. Herlaad de pagina en probeer opnieuw.'
+
 /**
  * Gegevens, plaatsen en archiveren. `ik` = wie dit vraagt: `mijn_zone` bewaart de plaats van jouw handtekening.
  * Wie van ons tekent aanpassen herrekent of al onze handtekeningen er zijn (een nieuwe persoon = weer "wacht op ons").
+ * De gegevens komen met `updated_at` (het contract zoals het scherm het zag): paste iemand het intussen aan, dan
+ * weigert de server. Zonder (een tabblad van vroeger, dat het hele formulier stuurt) ook. Eén actie (map, archief,
+ * een plaats) mag altijd. Geeft terug wanneer het contract nu het laatst aangepast is.
  */
-export async function wijzigContract(admin: Admin, id: string, b: Record<string, unknown>, door: string | null, ik?: string | null): Promise<void> {
+export async function wijzigContract(admin: Admin, id: string, b: Record<string, unknown>, door: string | null, ik?: string | null): Promise<string | null> {
   const c = await laadContract(admin, id)
+  const gezien = typeof b.updated_at === 'string' ? b.updated_at : null
+  if (gezien ? gezien !== c.updated_at : 'titel' in b) throw new AcFout(INTUSSEN, 409)
   const upd: Record<string, unknown> = {}
   const v = controleerVelden(b, true)
   if ('fout' in v) throw new AcFout(v.fout)
@@ -191,12 +217,15 @@ export async function wijzigContract(admin: Admin, id: string, b: Record<string,
   }
   // Enkel wat echt verandert (zo telt "naar dezelfde map slepen" niet als aanpassing).
   for (const k of Object.keys(upd)) if (k in c && JSON.stringify((c as Record<string, unknown>)[k] ?? null) === JSON.stringify(upd[k] ?? null) && !['ons_handtekeningen', 'ons_getekend_op', 'ons_getekend_door'].includes(k)) delete upd[k]
-  if (!Object.keys(upd).length) return
+  if (!Object.keys(upd).length) return c.updated_at ?? null
   if ('client_id' in upd && upd.client_id) {
-    const { data: k } = await admin.from('clients').select('id').eq('id', upd.client_id).maybeSingle()
+    const k = rijOfFout(await admin.from('clients').select('id').eq('id', upd.client_id).maybeSingle())
     if (!k) throw new AcFout('Die klant bestaat niet (meer).')
   }
-  const schrijf = (u: Record<string, unknown>) => admin.from('algemene_contracten').update({ ...u, updated_at: new Date().toISOString() }).eq('id', id).eq('versie', c.versie).select('id')
+  const schrijf = (u: Record<string, unknown>) => {
+    const q = admin.from('algemene_contracten').update({ ...u, updated_at: new Date().toISOString() }).eq('id', id).eq('versie', c.versie)
+    return (gezien ? q.eq('updated_at', gezien) : q).select('id, updated_at')
+  }
   let r = await schrijf(upd)
   if (zonderKlantKolom(r.error) && 'client_id' in upd) {
     delete upd.client_id
@@ -205,7 +234,7 @@ export async function wijzigContract(admin: Admin, id: string, b: Record<string,
   }
   const { data: gelukt, error } = r
   if (error) throw new AcFout(error.message, 500)
-  if (!(gelukt ?? []).length) throw new AcFout('Er werd net getekend op dit contract. Herlaad de pagina en probeer opnieuw.', 409)
+  if (!(gelukt ?? []).length) throw new AcFout(gezien ? INTUSSEN : NET_GETEKEND, 409)
   const velden = Object.keys(upd).filter((k) => !k.endsWith('_zone') && !['ons_zones', 'ons_handtekeningen', 'ons_getekend_op', 'ons_getekend_door', 'ondertekenaar'].includes(k))
   if ('archief' in b) await logEvent(admin, id, b.archief ? 'gearchiveerd' : 'teruggezet', door)
   else if (velden.length === 1 && velden[0] === 'map_id') {
@@ -214,15 +243,19 @@ export async function wijzigContract(admin: Admin, id: string, b: Record<string,
     const mappen = ((rijen ?? []) as Map[]).map((x) => ({ ...x, parent_id: x.parent_id ?? null }))
     await logEvent(admin, id, 'verplaatst', door, { naar: padNaam(mappen, (upd.map_id as string | null) ?? null) ?? 'Zonder map', van: padNaam(mappen, c.map_id) ?? 'Zonder map' })
   } else if (velden.length) await logEvent(admin, id, 'aangepast', door, { velden })
+  return gelukt[0].updated_at ?? null
 }
 
 /** Verwijderen kan enkel zolang niemand tekende (een vergissing bij het opladen); anders archiveren. */
 export async function verwijderContract(admin: Admin, id: string): Promise<void> {
   const c = await laadContract(admin, id)
   if (handtekeningenOns(c).length || c.partij_getekend_op) throw new AcFout('Er staat al een handtekening op. Archiveer het contract in de plaats.', 409)
-  await admin.storage.from(AC_BUCKET).remove([c.bestand_pad]).catch(() => null)
-  const { error } = await admin.from('algemene_contracten').delete().eq('id', id)
+  const { data: weg, error } = await admin.from('algemene_contracten').delete().eq('id', id).eq('versie', c.versie).select('id')
   if (error) throw new AcFout(error.message, 500)
+  if (!(weg ?? []).length) throw new AcFout(NET_GETEKEND, 409)
+  // Pas daarna de PDF, en enkel als geen ander contract ze gebruikt. Lukt dat nu niet, dan ruimt de planner ze op.
+  const los = await zonderContract(admin, [c.bestand_pad]).catch(() => [])
+  if (los.length) await admin.storage.from(AC_BUCKET).remove(los).catch(() => null)
 }
 
 // ── Mappen ──────────────────────────────────────────────────────────────────
@@ -230,16 +263,17 @@ export async function verwijderContract(admin: Admin, id: string): Promise<void>
 export async function mapActie(admin: Admin, b: Record<string, unknown>, door: string | null): Promise<void> {
   const uuid = (v: unknown) => (typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v) ? v : null)
   const id = uuid(b.id)
-  const { data: rijen } = await admin.from('algemene_contract_mappen').select('*')
+  const { data: rijen, error: leesFout } = await admin.from('algemene_contract_mappen').select('*')
+  if (leesFout) throw new AcFout('De mappen konden niet gelezen worden. Probeer het zo opnieuw.', 503)
   const mappen = ((rijen ?? []) as Map[]).map((x) => ({ ...x, parent_id: x.parent_id ?? null }))
   const heeftOuderKolom = (rijen ?? []).length === 0 || 'parent_id' in ((rijen ?? [])[0] ?? {})
   // In welke map (null = bovenaan); enkel als het verzoek het vraagt.
   const vraagtOuder = 'parent_id' in b
   const ouder = vraagtOuder ? uuid(b.parent_id) : undefined
   if (vraagtOuder && ouder && !heeftOuderKolom) throw new AcFout('Submappen zijn nog niet beschikbaar: de databank wordt nog bijgewerkt.', 503)
-  const dubbel = (e: { message: string }) => {
+  const dubbel = (e: { message: string }, tekst = 'Daar staat al een map met die naam.') => {
     const ja = /duplicate|unique/i.test(e.message)
-    throw new AcFout(ja ? 'Daar staat al een map met die naam.' : e.message, ja ? 409 : 500)
+    throw new AcFout(ja ? tekst : e.message, ja ? 409 : 500)
   }
 
   if (b.actie === 'maak') {
@@ -261,10 +295,14 @@ export async function mapActie(admin: Admin, b: Record<string, unknown>, door: s
   }
   if (b.actie === 'verwijder') {
     if (!id) throw new AcFout('Ongeldige map.')
-    // Niets gaat verloren: submappen en contracten schuiven een niveau hoger.
+    // Niets gaat verloren: submappen en contracten schuiven een niveau hoger. Pas als dat gelukt is, gaat de map weg.
     const boven = mappen.find((m) => m.id === id)?.parent_id ?? null
-    if (heeftOuderKolom) await admin.from('algemene_contract_mappen').update({ parent_id: boven }).eq('parent_id', id)
-    await admin.from('algemene_contracten').update({ map_id: boven }).eq('map_id', id)
+    if (heeftOuderKolom) {
+      const { error: subFout } = await admin.from('algemene_contract_mappen').update({ parent_id: boven }).eq('parent_id', id)
+      if (subFout) dubbel(subFout, 'Een submap heeft dezelfde naam als een map een niveau hoger. Geef ze eerst een andere naam.')
+    }
+    const { error: cFout } = await admin.from('algemene_contracten').update({ map_id: boven }).eq('map_id', id)
+    if (cFout) throw new AcFout(cFout.message, 500)
     const { error } = await admin.from('algemene_contract_mappen').delete().eq('id', id)
     if (error) throw new AcFout(error.message, 500)
     return
@@ -302,7 +340,7 @@ async function stempelEnBewaar(admin: Admin, c: Volledig, wie: 'ons' | 'partij',
 
 /** De velden van het contract, met wat iemand bij het tekenen verplaatste, toevoegde of weghaalde. */
 async function veldenVoorTekenen(admin: Admin, c: Volledig, defs: unknown): Promise<{ velden: AcVeld[]; waarden: VeldWaarden; aangepast: boolean }> {
-  const v = await laadVelden(admin, c.id)
+  const v = await laadVelden(admin, c.id).catch((e) => { throw e instanceof VeldFout ? new AcFout(e.message, e.status) : e })
   if (defs === undefined || defs === null) return { ...v, aangepast: false }
   return { velden: veldenNaAanpassing(v.velden, defs, v.waarden, c.paginas ?? 1), waarden: v.waarden, aangepast: true }
 }
@@ -370,13 +408,10 @@ export async function maakLink(admin: Admin, contractId: string, email: string |
 /** Het contract achter een link, of null (onbekend, verlopen of gearchiveerd). */
 export async function vindLink(admin: Admin, token: string): Promise<{ linkId: string; email: string | null; contract: Volledig } | null> {
   if (!/^[A-Za-z0-9_-]{30,80}$/.test(token)) return null
-  const { data: l } = await admin.from('algemene_contract_links').select('id, contract_id, email, verloopt_op').eq('token_hash', tokenHash(token)).maybeSingle()
+  const l = rijOfFout<{ id: string; contract_id: string; email: string | null; verloopt_op: string } | null>(await admin.from('algemene_contract_links').select('id, contract_id, email, verloopt_op').eq('token_hash', tokenHash(token)).maybeSingle())
   if (!l || new Date(l.verloopt_op).getTime() < Date.now()) return null
-  try {
-    const contract = await laadContract(admin, l.contract_id)
-    if (contract.gearchiveerd_op) return null
-    return { linkId: l.id, email: l.email ?? null, contract }
-  } catch { return null }
+  const contract = await vindContract(admin, l.contract_id)
+  return contract && !contract.gearchiveerd_op ? { linkId: l.id, email: l.email ?? null, contract } : null
 }
 
 export async function markeerGeopend(admin: Admin, linkId: string, contractId: string): Promise<void> {
@@ -440,9 +475,12 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   const tekst = String(b.body ?? '')
   if (!onderwerp) throw new AcFout('Het onderwerp is verplicht.')
   const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
+  let mislukt: string | null = null
   if (sleutel) {
     const { data: al } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
     if (al?.status === 'sent') return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
+    if (al?.status === 'bezig') throw new AcFout(MAIL_BEZIG, 409)
+    if (al?.status === 'error') mislukt = al.id
   }
   const merk = mailMerkVan(b.merk)
   const van = merk === 'nextgenmedia' ? EMAIL_FROM : MERK_STIJL[merk].van
@@ -457,24 +495,23 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   // Bijlage: de huidige versie (met alle handtekeningen), als ze klein genoeg is.
   let bijlage: { filename: string; content: string; contentType: string } | null = null
   if (b.bijlage !== false) {
-    const { data: f } = await admin.storage.from(AC_BUCKET).download(c.huidig_pad ?? c.bestand_pad)
-    if (f) {
-      const buf = Buffer.from(await f.arrayBuffer())
-      if (buf.length <= MAX_BIJLAGE) bijlage = { filename: downloadNaam(c), content: buf.toString('base64'), contentType: 'application/pdf' }
-    }
+    // Hapert de opslag, dan een fout: geen mail over een bijlage die er niet bij zit.
+    const f = await haalBestand(admin.storage.from(AC_BUCKET).download(c.huidig_pad ?? c.bestand_pad))
+    if (!f) throw new AcFout('De PDF werd niet gevonden in de opslag. Er is niets verstuurd.', 500)
+    const buf = Buffer.from(await f.arrayBuffer())
+    if (buf.length <= MAX_BIJLAGE) bijlage = { filename: downloadNaam(c), content: buf.toString('base64'), contentType: 'application/pdf' }
   }
   const t = () => new Date().toISOString()
-  let logId: string | null = null
-  try {
-    const { data: rij } = await admin.from('email_messages').insert({
-      to_email: aan, subject: onderwerp, body: tekst, html: htmlLog, from_email: van, kind: 'algemeen_contract', audience: 'extern',
-      related_id: id, verzend_sleutel: sleutel, status: 'bezig', sent_by: door.userId, sent_by_email: door.email, updated_at: t(),
-    }).select('id').single()
-    logId = rij?.id ?? null
-  } catch { /* logboek mag het versturen niet tegenhouden */ }
+  const log = await logPoging(admin, mislukt, {
+    to_email: aan, subject: onderwerp, body: tekst, html: htmlLog, from_email: van, kind: 'algemeen_contract', audience: 'extern',
+    related_id: id, verzend_sleutel: sleutel, sent_by: door.userId, sent_by_email: door.email, updated_at: t(),
+  })
+  if (log.fout) throw new AcFout(log.fout, log.status)
+  const logId = log.id
+  // De persoonlijke link is elke keer anders: de sleutel gaat over wat er getypt en gekozen is, niet over de link.
   const res = await sendEmailMetAfzenderTerugval({
     to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk),
-    idempotencyKey: sleutel ? `algemeen-contract-${id}-${sleutel}` : null, ...(bijlage ? { attachments: [bijlage] } : {}),
+    idempotencyKey: mailSleutel(sleutel, [aan, onderwerp, tekst, knop, merk, b.bijlage === false ? 'zonder bijlage' : 'met bijlage']), ...(bijlage ? { attachments: [bijlage] } : {}),
   })
   if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
   if (!res.ok) throw new AcFout(res.error || 'Verzenden mislukt')

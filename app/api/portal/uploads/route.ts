@@ -8,7 +8,7 @@ import {
 
 export const dynamic = 'force-dynamic'
 
-const MIST = /client_uploads|does not exist|schema cache/i
+const MIST = /client_uploads|does not exist|could not find/i
 const HINT = 'De tabel voor klantuploads bestaat nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.'
 
 /** Wat de klant zelf van zijn uploads te zien krijgt. `admin_notitie` zit hier

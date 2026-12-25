@@ -6,7 +6,8 @@ import { createClient } from '@/lib/supabase/client'
 import { Eye, EyeOff, Loader2 } from 'lucide-react'
 import { Suspense } from 'react'
 import { Woordmerk } from '@/components/logo'
-import { binnenDeApp } from '@/lib/doorsturen'
+import { binnenDeApp, netDoorgestuurd } from '@/lib/doorsturen'
+import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
 
 function LoginForm() {
   const router = useRouter()
@@ -28,7 +29,7 @@ function LoginForm() {
   useEffect(() => {
     supabase.auth.getUser().then(({ data: { user } }) => {
       // Zonder toegang niet doorsturen: / stuurt meteen terug naar hier en zo leest niemand de melding.
-      if (user && !geenToegang) router.replace(redirect)
+      if (user && !geenToegang && !netDoorgestuurd(sessionStorage)) router.replace(redirect)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -39,7 +40,10 @@ function LoginForm() {
     setError(null)
     const { error } = await supabase.auth.signInWithPassword({ email, password })
     if (error) {
-      setError('Ongeldig e-mailadres of wachtwoord')
+      // Geen verbinding, een storing of te veel pogingen zegt niets over het wachtwoord.
+      setError(error.status === 429 ? 'Te veel pogingen na elkaar. Wacht even en probeer het dan opnieuw.'
+        : isTijdelijkeAuthFout(error) ? 'Inloggen lukt nu even niet. Probeer het zo opnieuw.'
+        : 'Ongeldig e-mailadres of wachtwoord')
       setLoading(false)
       return
     }
@@ -104,7 +108,7 @@ function LoginForm() {
         className="w-full flex items-center justify-center gap-2 py-2.5 bg-gray-900 text-white font-medium rounded-md hover:bg-gray-800 transition-colors disabled:opacity-60 text-sm"
       >
         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-        Inloggen
+        <span>Inloggen</span>
       </button>
     </form>
   )

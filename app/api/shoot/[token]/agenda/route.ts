@@ -14,7 +14,8 @@ export const dynamic = 'force-dynamic'
  */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
-  const l = await vindLink(createAdminSupabaseClient(), token).catch(() => null)
+  const l = await vindLink(createAdminSupabaseClient(), token).catch(() => undefined)
+  if (l === undefined) return NextResponse.json({ error: 'Dit lukte even niet. Probeer het opnieuw.' }, { status: 503 })
   if (!l) return NextResponse.json({ error: 'Deze link werkt niet meer.' }, { status: 404 })
   const link = `${baseUrl().replace(/\/$/, '')}/shoot/${token}`
   const ics = bouwShootIcs(l.shoot, { methode: 'PUBLISH', link, volgnummer: volgnummer() })

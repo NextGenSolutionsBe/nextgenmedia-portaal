@@ -12,6 +12,7 @@ import { FACTURATIE_SOORTEN, NOTITIE_MAX, TIMER_NAKIJKEN_MIN, duurTekst, klokTek
 import { leesDuur } from '@/lib/duur'
 import { urenMaandVan, urenTekst } from '@/lib/facturatie/planner-model'
 import type { TijdData, UrenRegel, ProjectFactuurRij } from '@/lib/uitvoering/tijd-server'
+import { bewaarRij } from '@/lib/bewaar-rij'
 
 const leesMinuten = (v: string) => leesDuur(v)
 
@@ -158,17 +159,21 @@ function LopendeTimer({ regelId, startOp, notitie, project, bezig, post, onStop,
   const vak = useRef<HTMLTextAreaElement>(null)
   const minuten = lopendeMinuten(startOp)
 
-  const bewaar = useCallback(async (tekst: string) => {
+  const doe = useRef(async (_t: string) => {})
+  doe.current = async (tekst: string) => {
     if (tekst === bewaard.current) return
     setStand('bewaren')
-    try { await post({ actie: 'tijd.wijzig', regel_id: regelId, notitie: tekst }); bewaard.current = tekst; setStand('bewaard') } catch { setStand('fout') }
-  }, [post, regelId])
+    await post({ actie: 'tijd.wijzig', regel_id: regelId, notitie: tekst })
+    bewaard.current = tekst
+    setStand('bewaard')
+  }
+  // Eén bewaring tegelijk: een trage of herhaalde oude versie komt zo nooit na de nieuwe toe.
+  const [rij] = useState(() => bewaarRij<string>((t) => doe.current(t)))
+  const bewaar = useCallback(async (tekst: string) => { try { await rij.zet(tekst) } catch { setStand('fout') } }, [rij])
   // Venster dicht of timer elders gestopt: wat nog niet bewaard was, gaat alsnog mee.
   const laatste = useRef(wat)
   laatste.current = wat
-  useEffect(() => () => {
-    if (laatste.current !== bewaard.current) void post({ actie: 'tijd.wijzig', regel_id: regelId, notitie: laatste.current }).catch(() => {})
-  }, [post, regelId])
+  useEffect(() => () => { void bewaar(laatste.current) }, [bewaar])
   // Bewaart een seconde na het typen (niet terwijl je inspreekt).
   useEffect(() => {
     if (spreekt || wat === bewaard.current) return
@@ -176,13 +181,15 @@ function LopendeTimer({ regelId, startOp, notitie, project, bezig, post, onStop,
     return () => window.clearTimeout(h)
   }, [wat, spreekt, bewaar])
 
+  // Eerst wat nog aan het bewaren is, anders komt die oudere tekst na het stoppen toe.
+  const stopNu = async (minuten?: number, notitie?: string) => { await rij.rest().catch(() => undefined); await onStop(minuten, notitie) }
   const stop = () => {
     // Liep de timer heel lang (vergeten?), dan eerst vragen hoe lang er echt gewerkt werd.
     if (minuten >= TIMER_NAKIJKEN_MIN) setNakijken(duurTekst(minuten).replace(' ', ''))
     if (minuten >= TIMER_NAKIJKEN_MIN || !wat.trim()) { setVraag(true); window.setTimeout(() => vak.current?.focus(), 0); return }
-    void onStop(undefined, wat.trim())
+    void stopNu(undefined, wat.trim())
   }
-  const bevestig = () => void onStop(nakijken !== null ? (leesMinuten(nakijken) ?? undefined) : undefined, wat.trim() || undefined)
+  const bevestig = () => void stopNu(nakijken !== null ? (leesMinuten(nakijken) ?? undefined) : undefined, wat.trim() || undefined)
 
   return (
     <div className="rounded-lg overflow-hidden ring-1 ring-gray-900">

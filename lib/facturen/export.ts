@@ -2,9 +2,17 @@
 // Pure regels, getest in tests/facturen-verzenden.test.ts.
 
 import { DEFAULT_VAT, billingDateFor } from '@/lib/invoices'
+import { dagBrussel } from '@/lib/facturatie/planner-model'
 import { maandenTussen, verschuifMaanden } from '@/lib/facturatie/maanden'
 
-export type ExportMaand = { recurring_id: string; month: string; billing_date: string | null; amount_excl: number | string | null; vat_pct: number | string | null; extern_factuurnummer: string | null; verwijderd_op?: string | null; cancelled_at?: string | null }
+/**
+ * De datum die op de factuur zelf staat (pdf en Peppol): de dag waarop ze vertrok. Vóór 16 december 2026 maakte de
+ * app geen facturen en is `sent_at` enkel de klik op Gefactureerd: dan geldt de datum uit Facturen.
+ */
+export const factuurDag = (verstuurdOp: string | null | undefined, datum: string): string =>
+  (verstuurdOp && verstuurdOp >= '2026-12-16' ? dagBrussel(verstuurdOp) ?? datum : datum)
+
+export type ExportMaand = { recurring_id: string; month: string; billing_date: string | null; sent_at?: string | null; amount_excl: number | string | null; vat_pct: number | string | null; extern_factuurnummer: string | null; verwijderd_op?: string | null; cancelled_at?: string | null }
 export type ExportReeks = { id: string; client_id: string | null; description: string | null; service_slug: string | null; dienst: string | null; bedrijf: string | null; klant_referentie: string | null; start_month: string | null; invoice_day: string | null; amount_excl: number | string | null; vat_pct: number | string | null; created_by?: string | null }
 export type ExportMaandRegel = { reeks: ExportReeks; datum: string; omschrijving: string; nummer: string; excl: number; pct: number }
 
@@ -21,7 +29,7 @@ export function exportMaanden(maanden: ExportMaand[], reeksen: ExportReeks[], va
     const reeks = per.get(m.recurring_id)
     if (!reeks || m.verwijderd_op || m.cancelled_at) continue
     const maand = m.month.slice(0, 7)
-    const datum = String(m.billing_date ?? billingDateFor(maand, reeks.invoice_day)).slice(0, 10)
+    const datum = factuurDag(m.sent_at, String(m.billing_date ?? billingDateFor(maand, reeks.invoice_day)).slice(0, 10))
     if (datum < van || datum > tot) continue
     uit.push({
       reeks, datum, nummer: m.extern_factuurnummer ?? '',

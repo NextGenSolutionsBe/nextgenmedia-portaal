@@ -9,7 +9,7 @@ import { valideerSnelleKlant, zoekDubbel, type BestaandeKlant } from '@/lib/clie
 
 export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f-]{36}$/i
-const MIST = /abm_bedrijven|schema cache/i
+const MIST = /abm_bedrijven|could not find/i
 const HINT = 'Account-based marketing vereist een database-migratie (abm_bedrijven).'
 
 /**
@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
       ])
       // Werking versie 3: geen voicemail; bij Niet opgenomen een sms (voorgestelde tekst, er vertrekt niets vanzelf).
       const sms = { sjabloon: inst?.werking.klantcontact.sms_tekst ?? null, afzender: ident?.naam ?? null }
-      if (error) return NextResponse.json({ notities: [], sms, hint: /abm_notities|schema cache/.test(error.message) ? 'Notities vereisen een database-migratie (abm_notities).' : error.message })
+      if (error) return NextResponse.json({ notities: [], sms, hint: /abm_notities|Could not find/.test(error.message) ? 'Notities vereisen een database-migratie (abm_notities).' : error.message })
       return NextResponse.json({ notities: data ?? [], sms })
     }
     // Tegelijk: de bedrijven en per bedrijf de laatste notitie (voor de kaart).
@@ -143,7 +143,7 @@ export async function POST(req: NextRequest) {
       const n = controleerNotitie(b)
       if (!n.ok) return NextResponse.json({ error: n.fout }, { status: 400 })
       const { data, error } = await admin.from('abm_notities').insert({ abm_id: id, ...n.waarde, door: p.naam ?? p.email ?? null }).select('*').single()
-      if (error) return NextResponse.json({ error: /abm_notities|schema cache/.test(error.message) ? 'Notities vereisen een database-migratie (abm_notities).' : error.message }, { status: 400 })
+      if (error) return NextResponse.json({ error: /abm_notities|Could not find/.test(error.message) ? 'Notities vereisen een database-migratie (abm_notities).' : error.message }, { status: 400 })
       if ('opvolgen_op' in b) await admin.from('abm_bedrijven').update({ opvolgen_op: isDag(b.opvolgen_op) ? b.opvolgen_op : null, updated_at: new Date().toISOString() }).eq('id', id)
       else await admin.from('abm_bedrijven').update({ updated_at: new Date().toISOString() }).eq('id', id)
       await logAudit({ action: 'abm.notitie', entityType: 'abm', entityId: id, summary: `Account-based marketing: ${bedrijf.naam}: ${uitkomstLabel(n.waarde.uitkomst) ?? 'notitie'}`, actorUserId: p.userId, actorEmail: p.email, ...meta })

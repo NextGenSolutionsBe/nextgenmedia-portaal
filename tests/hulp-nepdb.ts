@@ -40,7 +40,7 @@ class Vraag implements PromiseLike<any> {
   is(k: string, v: unknown) { this.f.push((r) => (r[k] ?? null) === v); return this }
   in(k: string, l: unknown[]) { this.f.push((r) => l.includes(r[k])); return this }
   lt() { return this }
-  gte() { return this }
+  gte(k: string, v: unknown) { this.f.push((r) => String(r[k]) >= String(v)); return this }
   not(k: string) { this.f.push((r) => r[k] !== null && r[k] !== undefined); return this }
   or() { return this }
   ilike(k: string, v: string) { const re = new RegExp(`^${v.replace(/\\([\\%_])|([.*+?^${}()|[\]])|(_)|(%)/g, (_m, esc, sp, een, veel) => (esc ? `\\${esc}`.replace('\\_', '_').replace('\\%', '%') : sp ? `\\${sp}` : een ? '.' : veel ? '.*' : ''))}$`, 'i'); this.f.push((r) => re.test(String(r[k] ?? ''))); return this }

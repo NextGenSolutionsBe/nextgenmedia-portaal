@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission } from '@/lib/portal-auth'
 import { alleRijen } from '@/lib/alle-rijen'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,16 +13,17 @@ export async function GET() {
   if (!g.ok) return g.response
   try {
     const admin = createAdminSupabaseClient()
-    const { data: client } = await admin
-      .from('clients').select('id, cms_enabled').eq('id', g.session.clientId).maybeSingle()
+    // Niet kunnen lezen is iets anders dan nog geen collecties hebben.
+    const client = rijOfFout(await admin
+      .from('clients').select('id, cms_enabled').eq('id', g.session.clientId).maybeSingle())
     if (!client?.cms_enabled) return NextResponse.json({ enabled: false, collections: [] })
 
-    const { data: cols } = await admin
+    const cols = rijOfFout(await admin
       .from('cms_collections')
       .select('id, framer_collection_id, name, slug, fields, item_count')
       .eq('client_id', g.session.clientId)
       .eq('client_editable', true)
-      .order('name', { ascending: true })
+      .order('name', { ascending: true }))
 
     const collectionIds = (cols ?? []).map((c) => c.id)
     let items: unknown[] = []

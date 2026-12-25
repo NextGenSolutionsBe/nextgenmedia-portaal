@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { MONTH_CLIENT_TYPES, MONTH_CLIENT_TYPE_LABEL, type MonthClientType } from '@/lib/month-phases'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { EntryEditDialog } from '@/app/admin/maandplanning/entry-edit-dialog'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Entry = { id: string; plan_month: string; planning_type: string | null; note: string | null }
 
@@ -17,6 +18,7 @@ const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${Str
 
 export function ClientMonths({ clientId }: { clientId: string }) {
   const [entries, setEntries] = useState<Entry[]>([])
+  const [mislukt, setMislukt] = useState(false)
   const [adding, setAdding] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [bewerk, setBewerk] = useState<Entry | null>(null)
@@ -26,8 +28,9 @@ export function ClientMonths({ clientId }: { clientId: string }) {
     try {
       const res = await fetch(`/api/admin/month-planning-clients?client_id=${clientId}`)
       const j = await res.json()
+      setMislukt(!res.ok)
       if (res.ok) setEntries((j.entries ?? []) as Entry[])
-    } catch { /* stil */ }
+    } catch { setMislukt(true) }
   }, [clientId])
 
   useEffect(() => { load() }, [load])
@@ -53,7 +56,7 @@ export function ClientMonths({ clientId }: { clientId: string }) {
         <button onClick={() => setAdding(true)} className="text-xs text-gray-500 hover:text-black inline-flex items-center gap-1"><Plus className="h-3.5 w-3.5" />Toevoegen</button>
       </div>
 
-      {entries.length === 0 ? (
+      {mislukt && entries.length === 0 ? <LaadFout klein opnieuw={load} /> : entries.length === 0 ? (
         <p className="text-sm text-gray-400">Nog niet ingepland.</p>
       ) : (
         <div className="space-y-1.5">

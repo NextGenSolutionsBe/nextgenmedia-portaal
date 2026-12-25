@@ -5,17 +5,20 @@
 
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { laadFactuurItem } from '@/lib/facturatie/item-server'
-import { nummerAlGebruikt } from '@/lib/facturatie/factuurnummer-server'
-import { tabVan, vandaagBrussel, type PlannerStatus } from '@/lib/facturatie/planner-model'
+import { eersteVertrek, nummerAlGebruikt } from '@/lib/facturatie/factuurnummer-server'
+import { dagBrussel, tabVan, vandaagBrussel, type PlannerStatus } from '@/lib/facturatie/planner-model'
 import type { ItemDetail } from '@/lib/facturatie/item-model'
 import { vertrokOpAnder } from '@/lib/facturen/nummer-vertrokken'
-import { bouwFactuur, isFactuurMerk, merkVanBedrijf, type FactuurDocument, type FactuurMerk } from '@/lib/facturen/factuur-document'
+import { berekenTotalen } from '@/lib/facturen/regels'
+import { bouwFactuur, euroBe, isFactuurMerk, merkVanBedrijf, type FactuurDocument, type FactuurMerk } from '@/lib/facturen/factuur-document'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
 export type FactuurItem = {
   id: string; status: PlannerStatus; detail: ItemDetail; invoice_id: string | null; recurring_id: string | null; maand: string | null
   verzonden_op: string | null; bedrijf: string | null
+  /** Het bedrag excl. btw zoals het bij het item staat (planner, omzet, contract). */
+  bedrag_excl?: number | null
 }
 
 const GEBLOKKEERD: Partial<Record<PlannerStatus, string>> = {
@@ -68,7 +71,16 @@ export async function bereidFactuur(admin: Admin, o: { id: string; veld?: string
     else if (vertrok) fouten.push(`Factuurnummer ${nummer} staat al op een factuur die per mail of via Peppol vertrok. Kies het volgende nummer.`)
   }
 
-  const datum = gefactureerd ? (item.verzonden_op ?? item.detail.datum) : vandaagBrussel()
+  // Wat de klant krijgt, is wat overal in de app als bedrag staat. Een lijn die enkel intern bedoeld was
+  // (Kosten en winst) mag dus nooit ongemerkt op de factuur komen.
+  const artikelen = berekenTotalen(item.detail.regels).excl
+  if (typeof item.bedrag_excl === 'number' && item.detail.regels.length > 0 && Math.abs(artikelen - item.bedrag_excl) > 0.02) {
+    fouten.push(`De artikelen tellen op tot ${euroBe(artikelen)}, maar de factuur staat op ${euroBe(item.bedrag_excl)} excl. btw. Zet eerst de artikelen of het bedrag juist (Factuur bewerken).`)
+  }
+
+  // Vertrok ze al met dit nummer (gemaild, nog niet gemarkeerd), dan blijft die dag haar datum.
+  const vertrek = gefactureerd ? null : await eersteVertrek(admin, [item.id, ...(item.recurring_id && item.maand ? [`rec:${item.recurring_id}:${item.maand}`] : [])], nummer)
+  const datum = gefactureerd ? (item.verzonden_op ?? item.detail.datum) : dagBrussel(vertrek) ?? vandaagBrussel()
   const standaard = merkVanBedrijf(item.bedrijf)
   const merk = isFactuurMerk(o.merk) ? o.merk : standaard
   const u = bouwFactuur(item.detail, { merk: merk ?? 'nextgenmedia', nummer, datum })

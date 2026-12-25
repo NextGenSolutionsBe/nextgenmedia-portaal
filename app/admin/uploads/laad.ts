@@ -2,6 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { signedUrlMap } from '@/lib/supabase/server'
 import { BUCKET, LOSSE_BESTANDEN } from '@/lib/client-uploads'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import type { AdminUpload } from './uploads-view'
 
 /**
@@ -15,7 +16,7 @@ type Admin = SupabaseClient<any>
 
 const KOLOMMEN = 'id, client_id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, grootte, status, admin_notitie, door_naam, door_email, created_at, map_id'
 
-export const MIST_TABEL = /client_uploads|does not exist|schema cache/i
+export const MIST_TABEL = /client_uploads|does not exist|could not find/i
 
 export type Klant = { id: string; naam: string; archived_at: string | null }
 
@@ -26,7 +27,9 @@ export async function laadKlanten(admin: Admin): Promise<Klant[]> {
   if (error && /archived_at/i.test(error.message)) {
     const terugval = await admin.from('clients').select('id, company_name').order('company_name')
     data = terugval.data as unknown as typeof data
+    error = terugval.error
   }
+  stopBijLeesfout({ error })
   return ((data ?? []) as unknown as Rij[])
     .map((c) => ({ id: c.id, naam: c.company_name ?? '(zonder naam)', archived_at: c.archived_at ?? null }))
 }

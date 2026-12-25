@@ -25,6 +25,7 @@ import { BrandingKeuze, PresetKnoppen } from './presets-blok'
 import { InsprekenBlok } from './inspreken-blok'
 import { kopInvullen, metKlantContact, vulOfferteIn } from '@/lib/offerte-invullen'
 import type { OfferteVoorstel } from '@/lib/offerte-inspreken'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 const plus = (n: number) => { const d = new Date(`${vandaag()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
@@ -129,6 +130,8 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
   const [inhoud, setInhoud] = useState<OfferteInhoud>(() => legeInhoud(vandaag(), plus(GELDIG_DAGEN)))
   const [contacten, setContacten] = useState<Record<Verantwoordelijke, OfferteContact> | null>(null)
   const [laden, setLaden] = useState(!!offerteId)
+  /** Het concept kon niet gelezen worden: dan nooit een leeg formulier dat er bij bewaren overheen gaat. */
+  const [nietGeladen, setNietGeladen] = useState<string | null>(null)
   const [bezig, setBezig] = useState<'voorbeeld' | 'bewaar' | 'verstuur' | null>(null)
   const [mail, setMail] = useState<Rij | null>(null)
   const [toonFouten, setToonFouten] = useState(false)
@@ -141,11 +144,10 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
 
   // Klanten, volgend nummer en de contacten per verantwoordelijke.
   useEffect(() => {
-    fetch('/api/admin/clients-list').then((r) => r.json()).then((j) => {
-      const lijst = (j.clients ?? []) as KlantOptie[]
+    void haalKlanten().then((lijst) => {
       setKlanten(lijst)
       if (beginKlant && !offerteId) { const k = lijst.find((x) => x.id === beginKlant); if (k) kiesKlant(k) }
-    }).catch(() => setKlanten([]))
+    })
     api<{ volgend_nummer: string; contacten: Record<Verantwoordelijke, OfferteContact> }>('/api/admin/offertes/opmaken').then((j) => {
       setContacten(j.contacten)
       if (!offerteId) setInhoud((i) => (i.algemeen.offertenummer ? i : { ...i, algemeen: { ...i.algemeen, offertenummer: j.volgend_nummer } }))
@@ -163,7 +165,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
       setKlant(o.client_id ? { id: o.client_id, company_name: o.klant_naam ?? 'Klant' } : null)
       if (o.status !== 'concept') toast.message('Deze offerte is al verstuurd. Bewaren maakt een kopie met een nieuw nummer.')
       setStatus(o.status)
-    }).catch((e) => toast.error(e instanceof Error ? e.message : 'Laden mislukt')).finally(() => setLaden(false))
+    }).catch((e) => setNietGeladen(e instanceof Error ? e.message : 'Laden mislukt')).finally(() => setLaden(false))
   }, [offerteId, router])
 
   const kiesKlant = (k: KlantOptie | null) => {
@@ -243,6 +245,15 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
   }
 
   if (laden) return <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  if (nietGeladen) return (
+    <div className="card-base text-center py-10 space-y-3">
+      <p className="text-sm text-gray-700">Deze offerte kon niet geladen worden. {nietGeladen}</p>
+      <div className="flex justify-center gap-2">
+        <Link href="/admin/offertes" className="btn-secondary">Terug naar Offertes</Link>
+        <button type="button" onClick={() => window.location.reload()} className="btn-primary">Opnieuw proberen</button>
+      </div>
+    </div>
+  )
 
   const fout = (veld: string) => toonFouten ? fouten.find((f) => f.veld === veld)?.fout : undefined
   const contact = wie && contacten ? contacten[wie] : null

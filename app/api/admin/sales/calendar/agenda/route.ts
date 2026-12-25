@@ -61,7 +61,7 @@ export async function PATCH(req: NextRequest) {
         error: 'Er bestaat al een koppeling van deze Google-agenda voor dat merk. Pas die aan, of kies hier een ander merk.',
       }, { status: 409 })
     }
-    if (error && /signature_|pipeline_id|clickup_|PGRST204|schema cache/i.test(error.message)) {
+    if (error && /signature_|pipeline_id|clickup_|PGRST204|could not find/i.test(error.message)) {
       // Kolommen bestaan nog niet → op zijn minst de naam bewaren.
       ;({ error } = await admin.from('sales_calendar_connections').update({ name }).eq('id', id))
       if (!error) {

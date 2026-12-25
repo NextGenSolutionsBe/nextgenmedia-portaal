@@ -12,6 +12,7 @@ import { KOST_SOORTEN, kostSoortLabel, type KostSoort, type Vennoot } from '@/li
 import type { ContractWeergave } from '@/lib/vesting-weergave'
 import { Akkoord, LeadKiezer, Paneel, Rekensom, RolKnop, api, datumKort, eur, pct, procentUitleg, VerwijderBlok } from './delen'
 import { BewijsKiezer, BewijsLink, FactuurToevoegen, type BewijsWaarde } from './bewijs-kiezer'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 const INP = 'input-base'
 
@@ -280,7 +281,7 @@ function KostForm({ contractId, lijn, onKlaar, onAnnuleer }: { contractId: strin
   const [fout, setFout] = useState<string | null>(null)
   const b = leesGetal(bedrag)
 
-  const bewaar = async () => {
+  const bewaar = useEenTegelijk(async () => {
     // Nooit een grijze knop zonder uitleg: zeg wat er ontbreekt.
     if (b === null || b <= 0) { setFout('Vul het bedrag in (excl. btw), bv. 1500 of 1.500,50.'); return }
     setFout(null)
@@ -292,7 +293,7 @@ function KostForm({ contractId, lijn, onKlaar, onAnnuleer }: { contractId: strin
       toast.success(lijn ? 'Kost aangepast. Iedereen tekent het contract opnieuw.' : `Kost toegevoegd: ${eur(b, true)} gaat van de waarde af.${bewijs ? '' : ' De factuur voeg je later toe.'}`)
       onKlaar()
     } catch (e) { setFout(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
-  }
+  })
 
   return (
     <div className="space-y-2">

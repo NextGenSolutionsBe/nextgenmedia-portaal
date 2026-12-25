@@ -30,7 +30,7 @@ export async function RecentActivity({ kaal = false }: { kaal?: boolean } = {}) 
       <div className="space-y-1.5">
         {rows.map((r) => {
           const href = hrefFor(r.entity_type, r.entity_id)
-          const when = new Date(r.created_at).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+          const when = new Date(r.created_at).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
           const body = (
             <div className="flex items-start gap-2 text-xs py-1">
               <span className="h-1.5 w-1.5 rounded-full bg-gray-300 mt-1.5 shrink-0" />

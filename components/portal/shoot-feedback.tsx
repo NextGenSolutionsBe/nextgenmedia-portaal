@@ -79,7 +79,7 @@ export function ShootFeedback({ shootId, initialFeedback }: { shootId: string; i
           className="btn-primary text-sm shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-          Versturen
+          <span>Versturen</span>
         </button>
       </div>
       {error && <div className="text-xs text-red-600">{error}</div>}

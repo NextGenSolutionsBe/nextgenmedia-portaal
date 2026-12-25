@@ -1,9 +1,9 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 import { useState } from 'react'
-import { createClient } from '@/lib/supabase/client'
+import { uitloggen } from '@/lib/uitloggen'
 import { cn } from '@/lib/utils'
 import { ThemaSchakelaar } from '@/components/thema-schakelaar'
 import { useRefresh } from '@/lib/use-refresh'
@@ -84,17 +84,8 @@ export function PortalSidebar({
   lang?: Lang
 }) {
   const pathname = usePathname()
-  const router = useRouter()
   const { refresh, spinning } = useRefresh()
   const [mobileOpen, setMobileOpen] = useState(false)
-
-  const handleLogout = async () => {
-    // Eerst de 2FA-markering van deze sessie server-side wissen, dan afmelden.
-    try { await fetch('/api/auth/2fa/logout', { method: 'POST' }) } catch { /* uitloggen mag nooit blokkeren */ }
-    const supabase = createClient()
-    await supabase.auth.signOut()
-    router.replace('/login')
-  }
 
   const closeMobile = () => setMobileOpen(false)
 
@@ -202,7 +193,7 @@ export function PortalSidebar({
             {t(lang, 'nav.security')}
           </Link>
           <button
-            onClick={handleLogout}
+            onClick={() => { void uitloggen() }}
             className="sidebar-item w-full text-red-600 hover:text-red-700 hover:bg-red-50"
           >
             <LogOut className="h-4 w-4" />

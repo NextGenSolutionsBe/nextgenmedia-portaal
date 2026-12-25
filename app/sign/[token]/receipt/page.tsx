@@ -5,6 +5,7 @@ import { CheckCircle2, FileText, Shield } from 'lucide-react'
 import { akkoordRegels } from '@/lib/voorwaarden'
 import { NgmKop, NgmLogo, NgmSchil } from '@/components/ngm-merk'
 import { NgsKop, NgsLogo, NgsSchil } from '@/components/ngs-merk'
+import { rijOfFout } from '@/lib/leesfout'
 
 function formatDateLong(dateStr: string | null | undefined): string {
   if (!dateStr) return '—'
@@ -13,6 +14,7 @@ function formatDateLong(dateStr: string | null | undefined): string {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+    timeZone: 'Europe/Brussels',
   })
 }
 
@@ -32,11 +34,11 @@ function formatDateTime(dateStr: string | null | undefined): string {
 export default async function ReceiptPage({ params }: { params: { token: string } }) {
   const admin = createAdminSupabaseClient()
 
-  const { data: contract } = await admin
+  const contract = rijOfFout(await admin
     .from('contracts')
     .select('*')
     .eq('access_token', params.token)
-    .maybeSingle()
+    .maybeSingle())
 
   // Buiten de app ondertekend: er is geen elektronische handtekening om te bewijzen.
   if (!contract || contract.status !== 'signed' || contract.ondertekening_wijze === 'manueel') notFound()
@@ -89,7 +91,7 @@ export default async function ReceiptPage({ params }: { params: { token: string 
         </div>
         <div className="text-right text-xs text-gray-400">
           <div>Ref: {referenceId}</div>
-          <div>Gegenereerd op {new Date().toLocaleDateString('nl-BE')}</div>
+          <div>Gegenereerd op {new Date().toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels' })}</div>
         </div>
       </div>
 
@@ -235,7 +237,7 @@ export default async function ReceiptPage({ params }: { params: { token: string 
             bewijs van authenticiteit. Dit document mag niet worden gewijzigd na ondertekening.
           </p>
           <p className="pt-1 border-t border-gray-200">
-            NextGenMedia · Ref: {referenceId} · Gegenereerd op {new Date().toLocaleDateString('nl-BE')}
+            NextGenMedia · Ref: {referenceId} · Gegenereerd op {new Date().toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels' })}
           </p>
         </div>
 

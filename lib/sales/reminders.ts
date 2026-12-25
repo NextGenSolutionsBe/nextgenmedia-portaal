@@ -249,7 +249,7 @@ async function saveReminderRow(
     const msg = error.message ?? ''
     // Kolom bestaat niet → laten vallen en opnieuw. Elke andere fout is echt.
     const missing = optional.find((c) => c in working && msg.includes(c))
-    const schemaIssue = /PGRST204|schema cache|does not exist|could not find/i.test(msg)
+    const schemaIssue = /PGRST204|does not exist|could not find/i.test(msg)
     if (!missing || !schemaIssue) {
       console.error('[reminders] wegschrijven mislukt', error)
       return false
@@ -441,7 +441,7 @@ export async function rescheduleReminder(
   return {
     ok: true,
     message: atMs > now
-      ? `Staat klaar voor ${new Date(atMs).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.`
+      ? `Staat klaar voor ${new Date(atMs).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}.`
       : 'De mail is verstuurd.',
   }
 }

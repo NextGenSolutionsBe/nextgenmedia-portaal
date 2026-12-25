@@ -51,7 +51,7 @@ export async function GET() {
       admin.from('kantoor_leden').select('id, bedrijf_id, email, naam, actief, auth_user_id, uitgenodigd_op'),
     ])
     if (error) {
-      if (/kantoor_|does not exist|schema cache/i.test(error.message)) {
+      if (/kantoor_|does not exist|could not find/i.test(error.message)) {
         return NextResponse.json({ bedrijven: [], leden: [], hint: 'Draai eerst de migratie.' })
       }
       throw new Error(error.message)

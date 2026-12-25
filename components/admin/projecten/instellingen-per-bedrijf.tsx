@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Save, Mail, Send, Paperclip, FileSpreadsheet, ChevronRight } from 'lucide-react'
 
@@ -35,19 +35,24 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [rows, setRows] = useState<Pipeline[]>([])
+  // De rijen zoals de server ze heeft. Pas je iets aan, dan staat er in `rows` een nieuwe rij.
+  const bewaard = useRef<Pipeline[]>([])
   const [active, setActive] = useState(0)
   const [defaultFrom, setDefaultFrom] = useState('')
   const [testTo, setTestTo] = useState('')
   const [lijsten, setLijsten] = useState<ClickupLijst[]>([])
   const [clickupIngesteld, setClickupIngesteld] = useState(true)
+  const [beheerder, setBeheerder] = useState(true)
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const res = await fetch('/api/admin/sales/pipelines')
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
-      setRows(j.pipelines ?? [])
+      bewaard.current = j.pipelines ?? []
+      setRows(bewaard.current)
       setDefaultFrom(j.defaultFrom ?? '')
+      setBeheerder(j.beheerder !== false)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -63,15 +68,27 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
   const p = rows[active]
   const set = (patch: Partial<Pipeline>) =>
     setRows((prev) => prev.map((r, i) => (i === active ? { ...r, ...patch } : r)))
+  // Deze velden past enkel een zaakvoerder aan: van een ander neemt de server ze niet over, dus dan zijn ze alleen-lezen.
+  const veld = {
+    readOnly: !beheerder, title: beheerder ? undefined : 'Enkel een zaakvoerder kan dit aanpassen.',
+    className: `input-base ${beheerder ? '' : 'bg-gray-50 text-gray-500'}`,
+  }
+
+  /** Bewaart één merk. Weigert de server het, dan een fout met de reden (en over welk merk, als dat niet openstaat). */
+  const bewaar = async (r: Pipeline) => {
+    const res = await fetch('/api/admin/sales/pipelines', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(r),
+    })
+    const j = await res.json(); if (!res.ok) throw new Error(r === p ? j.error : `${r.name}: ${j.error}`)
+    bewaard.current = bewaard.current.map((x) => (x.id === r.id ? r : x))
+  }
 
   const save = async () => {
     if (!p) return
     setSaving(true)
     try {
-      const res = await fetch('/api/admin/sales/pipelines', {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p),
-      })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
+      // Elk merk dat je aanpaste, niet enkel het tabblad dat openstaat.
+      for (const r of rows) if (!bewaard.current.includes(r)) await bewaar(r)
       toast.success('Opgeslagen.')
       onClose()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt') } finally { setSaving(false) }
@@ -81,10 +98,8 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
     if (!p) return
     setTesting(true)
     try {
-      // Eerst opslaan, anders test je de vorige instellingen.
-      await fetch('/api/admin/sales/pipelines', {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p),
-      })
+      // Eerst opslaan, anders test je de vorige instellingen. Lukt dat niet, dan vertrekt er geen testmail.
+      await bewaar(p)
       const res = await fetch('/api/admin/sales/pipelines', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: p.id, to: testTo }),
@@ -151,7 +166,7 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
 
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Afzender</label>
-              <input className="input-base" value={p.reminder_from ?? ''}
+              <input {...veld} value={p.reminder_from ?? ''}
                 onChange={(e) => set({ reminder_from: e.target.value })}
                 placeholder={p.fallbackFrom ?? defaultFrom} />
               <p className="text-[11px] text-gray-500 mt-1">
@@ -172,7 +187,7 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
 
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Antwoorden gaan naar</label>
-              <input className="input-base" type="email" value={p.reminder_reply_to ?? ''}
+              <input {...veld} type="email" value={p.reminder_reply_to ?? ''}
                 onChange={(e) => set({ reminder_reply_to: e.target.value })}
                 placeholder="leeg = naar de afzender" />
             </div>
@@ -181,10 +196,10 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
               <label className="block text-xs font-medium text-gray-600 mb-1 flex items-center gap-1.5">
                 <Paperclip className="h-3 w-3 text-gray-400" />Brochure in bijlage
               </label>
-              <input className="input-base" value={p.brochure_url ?? ''}
+              <input {...veld} value={p.brochure_url ?? ''}
                 onChange={(e) => set({ brochure_url: e.target.value })}
                 placeholder="/brochures/Kennismaking.pdf" />
-              <input className="input-base mt-1.5" value={p.brochure_filename ?? ''}
+              <input {...veld} className={`${veld.className} mt-1.5`} value={p.brochure_filename ?? ''}
                 onChange={(e) => set({ brochure_filename: e.target.value })}
                 placeholder="Bestandsnaam zoals de prospect hem ziet" />
               <p className="text-[11px] text-gray-500 mt-1">
@@ -199,7 +214,7 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
                 <label className="block text-xs font-medium text-gray-600 mb-1">
                   Melding bij elke nieuwe afspraak naar
                 </label>
-                <input className="input-base" type="email" value={p.notify_email ?? ''}
+                <input {...veld} type="email" value={p.notify_email ?? ''}
                   onChange={(e) => set({ notify_email: e.target.value })}
                   placeholder={p.key === 'nextgensolutions' ? 'info@nextgensolutions.be' : 'info@nextgenmedia.be'} />
                 <p className="text-[11px] text-gray-500 mt-1">
@@ -212,7 +227,7 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
                 <label className="block text-xs font-medium text-gray-600 mb-1">
                   Lijst in de agenda voor {p.name}
                 </label>
-                <select className="input-base" value={p.ag_lijst_id ?? ''}
+                <select className={veld.className} title={veld.title} disabled={!beheerder} value={p.ag_lijst_id ?? ''}
                   onChange={(e) => set({ ag_lijst_id: e.target.value || null })}>
                   <option value="">Standaard (de lijst {p.name} in de agenda)</option>
                   {lijsten.map((l) => <option key={l.id} value={l.id}>{l.pad}</option>)}

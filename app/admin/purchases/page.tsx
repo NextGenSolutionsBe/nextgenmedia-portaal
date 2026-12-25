@@ -1,30 +1,32 @@
 export const dynamic = 'force-dynamic'
 
-import { createClient, createAdminSupabaseClient, trySignedUrl } from '@/lib/supabase/server'
+import { getSessionUser, createAdminSupabaseClient, trySignedUrl } from '@/lib/supabase/server'
 import { ShoppingCart, Clock, Archive } from 'lucide-react'
 import { aankoopRegels, type AankoopRegels } from '@/lib/aankopen/goedkeuring-server'
 import { laadAankoopActor, rechtenVoor } from '@/lib/aankopen/rechten'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 import { pastBijFilter } from '@/lib/bedrijven/model'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { PurchaseForm } from './purchase-form'
 import { FoundersSetup } from './founders-setup'
 import { PurchaseCard, type Purchase, type Approval, type Certificaat, type Wijziging, type Rechten } from './purchase-card'
 
 export default async function PurchasesPage() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getSessionUser()
   const currentEmail = user?.email ?? ''
 
   const admin = createAdminSupabaseClient()
-  const [{ data: pRows }, { data: aRows }, { data: cRows }, { data: eRows }, actor] = await Promise.all([
+  const [aankopen, akkoorden, { data: cRows }, { data: eRows }, actor] = await Promise.all([
     admin.from('purchases').select('*').order('created_at', { ascending: false }),
     admin.from('purchase_approvals').select('*'),
     admin.from('purchase_certificates').select('purchase_id, version, certificate_no, file_name, status, generated_at').order('version', { ascending: false }),
     admin.from('purchase_edits').select('id, purchase_id, version, actie, actor_email, oud, nieuw, opmerking, created_at').order('created_at', { ascending: false }).limit(500),
     laadAankoopActor(),
   ])
-  const alle = (pRows ?? []) as Purchase[]
+  stopBijLeesfout(aankopen, akkoorden)
+  const aRows = akkoorden.data
+  const alle = (aankopen.data ?? []) as Purchase[]
   // Klantnaam bij aankopen die aan een klant hangen (fase 7).
   const klantIds = [...new Set(alle.map((p) => p.client_id).filter((x): x is string => !!x))]
   if (klantIds.length) {

@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
     if (error) {
       // Functie of tabel ontbreekt (migratie nog niet gedraaid): dan bellen
       // zonder slot, in plaats van het bellen helemaal blokkeren.
-      if (/claim_lead|does not exist|schema cache/i.test(error.message)) {
+      if (/claim_lead|does not exist|could not find/i.test(error.message)) {
         return NextResponse.json({ ok: true, zonderSlot: true })
       }
       throw new Error(error.message)

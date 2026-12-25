@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { laadOverzicht } from '@/lib/algemene-contracten/server'
+import { safeMessage } from '@/lib/api-error'
 import type { AcKlant, AlgemeenContract, Map } from '@/lib/algemene-contracten/model'
 import { AcOverzicht } from './overzicht'
 
@@ -12,7 +13,7 @@ const UUID = /^[0-9a-f-]{36}$/i
 export default async function AlgemeneContractenPagina({ searchParams }: { searchParams: Promise<{ map?: string; klant?: string; opladen?: string }> }) {
   if (!(await requireAdmin())) redirect('/admin')
   let mappen: Map[] = [], contracten: AlgemeenContract[] = [], klanten: AcKlant[] = [], fout: string | null = null
-  try { ({ mappen, contracten, klanten } = await laadOverzicht(createAdminSupabaseClient())) } catch (e) { fout = e instanceof Error ? e.message : 'Laden mislukt' }
+  try { ({ mappen, contracten, klanten } = await laadOverzicht(createAdminSupabaseClient())) } catch (e) { fout = safeMessage(e, 'algemene-contracten') }
   const sp = await searchParams
   const klant = sp.klant && UUID.test(sp.klant) ? sp.klant : null
   // Vanaf de klantfiche: de naam van die klant ook als er nog geen contract aan hangt.

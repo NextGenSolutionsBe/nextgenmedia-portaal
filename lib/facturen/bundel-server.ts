@@ -4,9 +4,11 @@
 // de andere facturen gaan op geannuleerd met een verwijzing naar de hoofdfactuur.
 
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { btwOfStandaard } from '@/lib/invoices'
 import { regelUitBedrag } from '@/lib/facturen/regels'
 import { laadFactuurItem } from '@/lib/facturatie/item-server'
+import { alVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { tabVan, type PlannerStatus } from '@/lib/facturatie/planner-model'
 import { bundelFout, bundelTitel, bundelTotalen, isOpen, kiesHoofd, regelsUitRijen, samenvoegTitel, standaardMee, waaromNietBundelen, waaromNietSamen, type BundelFactuur } from '@/lib/facturen/bundel'
 
@@ -35,6 +37,12 @@ export type BundelStand = {
 const titelVan = (r: Pick<Rij, 'description'>) => (r.description ?? '').trim() || 'Factuur'
 const datumVan = (r: Pick<Rij, 'invoice_date'>) => String(r.invoice_date ?? '').slice(0, 10)
 
+/** Heeft de klant een van deze facturen al (gemaild of via Peppol, nog niet gemarkeerd), dan verandert er niets meer aan. */
+async function eisNietVertrokken(admin: Admin, rijen: Rij[]) {
+  const nummers = await alVertrokken(admin, rijen.map((r) => r.id))
+  for (const r of rijen) if (nummers.has(r.id)) throw new BundelFout(`${titelVan(r)} vertrok al als ${nummers.get(r.id)} en kan niet meer samengevoegd of apart gezet worden.`)
+}
+
 async function teFactureren(admin: Admin, id: string): Promise<boolean> {
   const r = await laadFactuurItem(admin, `inv:${id}`)
   if (r.status !== 200) return false
@@ -59,11 +67,14 @@ export async function bundelStand(admin: Admin, invoiceId: string): Promise<Bund
     .order('invoice_date').limit(60)
   const rijen = (open ?? []) as Rij[]
   const ids = rijen.map((r) => r.id)
+  const nummers = await alVertrokken(admin, [invoiceId, ...ids])
+  if (nummers.has(invoiceId)) return leeg
   const { data: met } = ids.length ? await admin.from('invoices').select('gebundeld_in').in('gebundeld_in', ids) : { data: [] }
   const metBundel = new Set(((met ?? []) as { gebundeld_in: string }[]).map((r) => r.gebundeld_in))
   const mogelijk: Rij[] = []
   let anders = 0
   for (const r of rijen) {
+    if (nummers.has(r.id)) continue
     const reden = waaromNietBundelen(hoofd, { ...r, heeft_bundel: metBundel.has(r.id) })
     if (reden) { if (!r.wacht_op) anders++; continue }
     mogelijk.push(r)
@@ -80,7 +91,8 @@ export async function bundelStand(admin: Admin, invoiceId: string): Promise<Bund
 async function contractTitels(admin: Admin, ids: (string | null)[]): Promise<Map<string, string>> {
   const uniek = [...new Set(ids.filter((x): x is string => !!x))]
   if (!uniek.length) return new Map()
-  const { data } = await admin.from('contracts').select('id, title').in('id', uniek)
+  const { data, error } = await admin.from('contracts').select('id, title').in('id', uniek)
+  stopBijLeesfout({ error }) // de titel van het contract wordt de titel van de factuur
   return new Map(((data ?? []) as { id: string; title: string | null }[]).map((c) => [c.id, (c.title ?? '').trim() || 'Contract']))
 }
 
@@ -88,7 +100,8 @@ async function contractTitels(admin: Admin, ids: (string | null)[]): Promise<Map
 async function zorgVoorRegel(admin: Admin, f: Rij) {
   const bedrag = Number(f.amount_excl) || 0
   if (!(bedrag > 0)) return
-  const { count } = await admin.from('invoice_lines').select('id', { count: 'exact', head: true }).eq('invoice_id', f.id)
+  const { count, error: telFout } = await admin.from('invoice_lines').select('id', { count: 'exact', head: true }).eq('invoice_id', f.id)
+  stopBijLeesfout({ error: telFout }) // een telling die mislukt is geen nul: dan kwam het bedrag er een tweede keer bij
   if ((count ?? 0) > 0) return
   const r = regelUitBedrag(titelVan(f), bedrag, btwOfStandaard(f.vat_pct))
   const { error } = await admin.from('invoice_lines').insert({
@@ -118,11 +131,13 @@ export async function bundel(admin: Admin, o: { hoofd: string; andere: string[];
   const andere = [...new Set(o.andere)].filter((x) => x !== o.hoofd)
   if (!andere.length) throw new BundelFout('Kies minstens één andere factuur.', 400)
   if (andere.length > 40) throw new BundelFout('Hoogstens 40 facturen tegelijk.', 400)
-  const [{ data: h }, { data: rest }, { data: kinderVan }] = await Promise.all([
+  const gelezen = await Promise.all([
     admin.from('invoices').select(KOL).eq('id', o.hoofd).maybeSingle(),
     admin.from('invoices').select(KOL).in('id', andere),
     admin.from('invoices').select('gebundeld_in').in('gebundeld_in', andere),
   ])
+  stopBijLeesfout(...gelezen)
+  const [{ data: h }, { data: rest }, { data: kinderVan }] = gelezen
   if (!h) throw new BundelFout('Factuur niet gevonden.', 404)
   const hoofd = h as Rij
   if (!isOpen(hoofd) || !(await teFactureren(admin, hoofd.id))) throw new BundelFout('Deze factuur staat niet bij Te factureren.')
@@ -133,6 +148,7 @@ export async function bundel(admin: Admin, o: { hoofd: string; andere: string[];
     const reden = waaromNietBundelen(hoofd, { ...r, heeft_bundel: metBundel.has(r.id) })
     if (reden) throw new BundelFout(`${titelVan(r)}: ${reden}`)
   }
+  await eisNietVertrokken(admin, [hoofd, ...rijen])
   const volgorde = andere.map((id) => rijen.find((r) => r.id === id)!)
   for (const f of [hoofd, ...volgorde]) await zorgVoorRegel(admin, f)
 
@@ -151,13 +167,16 @@ export async function bundel(admin: Admin, o: { hoofd: string; andere: string[];
 }
 
 export async function ontbundel(admin: Admin, o: { hoofd: string; door: string | null }): Promise<{ facturen: number }> {
-  const [{ data: h }, { count }] = await Promise.all([
+  const gelezen = await Promise.all([
     admin.from('invoices').select(KOL).eq('id', o.hoofd).maybeSingle(),
     admin.from('invoices').select('id', { count: 'exact', head: true }).eq('gebundeld_in', o.hoofd),
   ])
+  stopBijLeesfout(...gelezen)
+  const [{ data: h }, { count }] = gelezen
   if (!h) throw new BundelFout('Factuur niet gevonden.', 404)
   if (!count) throw new BundelFout('Er zitten geen andere facturen in deze factuur.')
   if (!isOpen(h as Rij)) throw new BundelFout('Deze factuur is al gefactureerd. Terug apart kan dan niet meer.')
+  await eisNietVertrokken(admin, [h as Rij])
   const { data: lijnen, error: le } = await admin.from('invoice_lines').select('*').eq('invoice_id', o.hoofd).is('gebundeld_uit', null).order('volgnr')
   if (le) throw new Error(le.message)
   const blijven = (lijnen ?? []) as Record<string, unknown>[]
@@ -180,7 +199,8 @@ export async function samenvoegen(admin: Admin, o: { ids: string[]; titel: strin
   const ids = [...new Set(o.ids)]
   if (ids.length < 2) throw new BundelFout('Duid minstens twee facturen aan.', 400)
   if (ids.length > 40) throw new BundelFout('Hoogstens 40 facturen tegelijk.', 400)
-  const { data } = await admin.from('invoices').select(KOL).in('id', ids)
+  const { data, error } = await admin.from('invoices').select(KOL).in('id', ids)
+  stopBijLeesfout({ error })
   const rijen = (data ?? []) as Rij[]
   if (rijen.length !== ids.length) throw new BundelFout('Een van de facturen bestaat niet meer.', 404)
   const reden = waaromNietSamen(rijen)

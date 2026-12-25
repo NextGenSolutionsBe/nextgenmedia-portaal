@@ -17,6 +17,7 @@ import {
 } from '@/lib/opdrachten-kanban'
 import type { OpdrachtStatus } from '@/lib/opdrachten'
 import { formatEuro } from '@/lib/utils'
+import { leesGetal } from '@/lib/getal'
 import { geopendTekst } from '@/lib/klant-geopend'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
 import { KlantKoppelen } from './klant-koppelen'
@@ -75,6 +76,18 @@ const uit = (o: KaartOpdracht | null): Concept => ({
 
 const gelijk = (a: Concept[Veld], b: Concept[Veld]) => JSON.stringify(a) === JSON.stringify(b)
 
+/** Deze velden zoals de server ze verwacht: leeg wordt null, en een klant uit de lijst gaat voor op een getypte naam. */
+const voorServer = (velden: Veld[], c: Concept, body: Record<string, unknown>) => {
+  for (const k of velden) {
+    const v = c[k]
+    if (k === 'client_id') { body.client_id = v || null; if (!v) body.klant_vrij = c.klant_vrij }
+    else if (k === 'diensten') body.diensten = v
+    else body[k] = typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : v
+  }
+  if (body.client_id) delete body.klant_vrij
+  return body
+}
+
 /**
  * Het venster van één kaart. Bovenaan fase en verantwoordelijke, dan **Taken**
  * en **Activiteit** (alles wat er op de kaart gebeurde, met de notitie en
@@ -107,7 +120,19 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   const { taken, setTaken, statusFout: takenFout, laad: laadTaken } = useKaartTaken(o?.id ?? null)
   const [gebeurtenissen, setGebeurtenissen] = useState<Gebeurtenis[]>([])
   const aangeraakt = useRef(new Set<Veld>())
+  // Wat er nu in de velden staat: tijdens het bewaren kan je verder typen.
+  const nu = useRef(c)
+  nu.current = c
   const [bezig, setBezig] = useState(false)
+  // Een nieuwe kaart komt er één keer, ook met twee keer Cmd/Ctrl+S.
+  const maakt = useRef(false)
+  // Eén bewaring tegelijk: een volgende vertrekt pas na het antwoord op de vorige, zodat de laatste tekst blijft.
+  const rij = useRef<Promise<unknown>>(Promise.resolve())
+  const stuur = useCallback((body: Record<string, unknown>) => {
+    const deze = rij.current.then(() => fetch('/api/admin/opdrachten', { method: 'id' in body ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))
+    rij.current = deze.catch(() => null)
+    return deze
+  }, [])
   const [eigenDienst, setEigenDienst] = useState('')
   const [eersteNotitie, setEersteNotitie] = useState('')
   // Een nieuwe kaart die dubbel zou zijn (23 dec 2026): de server weigert en noemt de bestaande kaart.
@@ -154,10 +179,10 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   // Wat een dicht blok in één regel toont. Niets is verplicht behalve de verantwoordelijke:
   // wat nog ontbreekt staat er rustig bij ("nog aan te vullen").
   const nogAanTeVullen = o ? ontbreektVoorFase(kolom, { naam: klantNaam, btw: klantBtw || c.btw_nummer, diensten: c.diensten }) : []
-  const waardeGetal = Number(String(c.bedrag_excl).replace(',', '.'))
+  const waardeGetal = leesGetal(c.bedrag_excl)
   const gegevensKort = [
     c.diensten.length ? projectOnderwerp(c.diensten) : null,
-    c.bedrag_excl && Number.isFinite(waardeGetal) ? formatEuro(waardeGetal) : o?.waarde ? formatEuro(o.waarde) : null,
+    waardeGetal !== null ? formatEuro(waardeGetal) : o?.waarde ? formatEuro(o.waarde) : null,
     nogAanTeVullen.length ? `nog aan te vullen: ${nogAanTeVullen.join(', ')}` : null,
   ].filter(Boolean).join(' · ')
   const OFFERTE_STAND: Record<string, string> = { concept: 'concept', verstuurd: 'verstuurd', geaccepteerd: 'bevestigd', ingetrokken: 'ingetrokken' }
@@ -176,37 +201,40 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   }, [vuil, onClose])
 
   const bewaar = useCallback(async () => {
+    if (maakt.current) return
     if (!c.titel.trim()) { toast.error('Geef de opdracht een titel.'); return }
     if (!PROJECT_VERANTWOORDELIJKEN.includes(c.verantwoordelijke as never)) { toast.error('Kies een verantwoordelijke'); return }
     if (o && !gewijzigd.length) { toast.message('Niets gewijzigd.'); return }
     setBezig(true)
+    maakt.current = !o
     try {
-      const velden = o ? gewijzigd : (Object.keys(c) as Veld[])
-      const body: Record<string, unknown> = o ? { id: o.id } : { status }
-      for (const k of velden) {
-        const v = c[k]
-        if (k === 'client_id') { body.client_id = v || null; if (!v) body.klant_vrij = c.klant_vrij }
-        else if (k === 'diensten') body.diensten = v
-        else body[k] = typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : v
-      }
-      if (body.client_id) delete body.klant_vrij
+      const body = o ? voorServer(gewijzigd, c, { id: o.id }) : voorServer(Object.keys(c) as Veld[], c, { status })
       if (!o && eersteNotitie.trim()) body.notitie = eersteNotitie.trim()
-      const res = await fetch('/api/admin/opdrachten', { method: o ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const res = await stuur(body)
       const j = await res.json()
       if (!res.ok) {
-        if (res.status === 409 && j.dubbel?.id) { setDubbelNieuw({ id: j.dubbel.id, titel: j.dubbel.titel ?? '', melding: j.error }); return }
+        if (res.status === 409 && j.dubbel?.id) { maakt.current = false; setDubbelNieuw({ id: j.dubbel.id, titel: j.dubbel.titel ?? '', melding: j.error }); return }
         throw new Error(j.error)
       }
       setDubbelNieuw(null)
-      aangeraakt.current.clear()
+      // Bewaard is wat we verstuurden. Een veld waarin je intussen verder typte, blijft nog te bewaren.
+      for (const k of [...aangeraakt.current]) if (gelijk(nu.current[k], c[k])) aangeraakt.current.delete(k)
       toast.success(o ? 'Bewaard.' : 'Kaart toegevoegd.')
+      // Een nieuwe kaart opent hierna opnieuw met wat bewaard is: wat je intussen verder typte, gaat er dus eerst nog bij.
+      let al = c
+      while (!o && nu.current !== al) {
+        const vers = nu.current
+        const later = (Object.keys(vers) as Veld[]).filter((k) => !gelijk(vers[k], al[k]))
+        if (!later.length || await stuur(voorServer(later, vers, { id: j.id })).then((r) => r.ok, () => false)) al = vers
+        else if (nu.current === vers) { toast.error('Wat je na het bewaren nog typte, is niet bewaard.'); break }
+      }
       onOpgeslagen(o?.id ?? j.id)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
-  }, [c, o, gewijzigd, status, eersteNotitie, onOpgeslagen])
+    } catch (e) { maakt.current = false; toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
+  }, [c, o, gewijzigd, status, eersteNotitie, onOpgeslagen, stuur])
 
   useEffect(() => {
     const toets = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void bewaar() }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (!e.repeat) void bewaar() } // ingehouden = één keer
       if (e.key === 'Escape' && !document.querySelector('[role="dialog"][aria-label]:not([data-venster])')) sluit()
     }
     window.addEventListener('keydown', toets)
@@ -487,7 +515,8 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
             <section className="px-5 py-4">
               <p className="text-sm font-semibold flex items-center gap-2"><MessageSquare className="h-4 w-4" />Eerste notitie <span className="text-[11px] font-normal text-gray-500 flex items-center gap-1"><Lock className="h-3 w-3" />enkel intern</span></p>
               <div className="mt-2">
-                <textarea rows={3} className="input-base" value={eersteNotitie} onChange={(e) => setEersteNotitie(e.target.value)} maxLength={4000}
+                {/* Vertrekt één keer, samen met de kaart: tijdens het bewaren kan er niets meer bij. */}
+                <textarea rows={3} className="input-base" value={eersteNotitie} onChange={(e) => setEersteNotitie(e.target.value)} readOnly={bezig} maxLength={4000}
                   placeholder="Bv. afspraak gehad om dit te bespreken, klant wil starten in januari" aria-label="Eerste notitie" />
                 <div className="mt-1"><DicteerKnop zet={setEersteNotitie} context={dicteerContext} /></div>
               </div>

@@ -1,6 +1,6 @@
 export const dynamic = 'force-dynamic'
 
-import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createClient, createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { PartnerAssignmentsClient } from './assignments-client'
 
@@ -19,12 +19,12 @@ function inferOrigin(a: {
 
 export default async function PartnerAssignmentsPage() {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getSessionUser()
   if (!user) redirect('/login')
 
   const { data: partner } = await supabase
     .from('freelancers').select('id, hourly_rate, active').eq('user_id', user.id).maybeSingle()
-  if (!partner) redirect('/login')
+  if (!partner) redirect('/login?reden=geen_toegang')
   if (partner.active === false) redirect('/login?reden=geen_toegang')
 
   // select('*') so the new `origin` column is included without breaking on

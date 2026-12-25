@@ -3,6 +3,7 @@ import { mailMerkVan } from '@/lib/merk-mail'
 import { GSM_MELDING_MIN } from '@/lib/meetings/kalender'
 import { randomUUID } from 'crypto'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { sendEmail, sendEmailMetAfzenderTerugval, baseUrl, EMAIL_FROM, resendKeyFor } from '@/lib/email'
 import { defaultFromFor } from '@/lib/sales/pipelines'
 import { buildEmailHtml } from '@/lib/email-html'
@@ -94,9 +95,9 @@ async function bewaar(admin: Admin, id: string, velden: Partial<MeetingRij>): Pr
   throw new Error('Meeting niet bewaard')
 }
 
+/** Null = bestaat niet. Lukt het lezen niet, dan een fout: anders lijkt een meeting die gewoon doorgaat verdwenen. */
 export async function leesMeeting(admin: Admin, id: string): Promise<MeetingRij | null> {
-  const { data } = await admin.from('klant_meetings').select('*').eq('id', id).maybeSingle()
-  return (data as MeetingRij | null) ?? null
+  return rijOfFout<MeetingRij | null>(await admin.from('klant_meetings').select('*').eq('id', id).maybeSingle())
 }
 
 // ── 1. Google Calendar + Meet ────────────────────────────────────────────────
@@ -106,15 +107,19 @@ const locatieVan = (m: MeetingRij): string => (m.vorm === 'locatie' ? m.locatie 
 /** Online altijd met Meet; op locatie enkel als die er bewust bij gevraagd is. */
 export const wilMeet = (m: Pick<MeetingRij, 'vorm' | 'met_meet'>): boolean => m.vorm !== 'locatie' || m.met_meet === true
 
-const eventVelden = (m: MeetingRij) => ({
-  summary: m.titel,
-  description: googleOmschrijving(m),
-  startsAt: new Date(m.starts_at).toISOString(),
-  endsAt: new Date(m.ends_at).toISOString(),
-  timezone: m.tijdzone || STANDAARD_TIJDZONE,
-  attendees: genodigden(m),
-  location: locatieVan(m),
-})
+/** De genodigden zien deze afspraak in hun eigen agenda: titel, omschrijving en namen dus zoals in de mail. */
+const eventVelden = (m: MeetingRij) => {
+  const g = voorGenodigde(m)
+  return {
+    summary: g.titel,
+    description: googleOmschrijving(g),
+    startsAt: new Date(m.starts_at).toISOString(),
+    endsAt: new Date(m.ends_at).toISOString(),
+    timezone: m.tijdzone || STANDAARD_TIJDZONE,
+    attendees: genodigden(g),
+    location: locatieVan(m),
+  }
+}
 
 /**
  * Ontbreekt de Meet-link nog, dan eerst even wachten. Een net aangemaakte
@@ -146,7 +151,7 @@ export async function contactregelOpKomendeMeetings(admin: Admin, opts: { toepas
   let overgeslagen = 0
   const fouten: string[] = []
   for (const m of rijen) {
-    const nieuw = googleOmschrijving(m)
+    const nieuw = googleOmschrijving(voorGenodigde(m))
     const heeftGasten = genodigden(m).length > 0
     if (!m.agenda_id || !m.google_calendar_id || !m.google_event_id || !heeftGasten || !contactRegel(m)) { overgeslagen++; continue }
     if (!opts.toepassen) { bijgewerkt++; continue }
@@ -317,9 +322,8 @@ export async function planHerinnering(admin: Admin, m: MeetingRij): Promise<Heri
 }
 
 export async function laatsteHerinnering(admin: Admin, meetingId: string): Promise<HerinneringRij | null> {
-  const { data } = await admin.from('klant_meeting_herinneringen').select('*').eq('meeting_id', meetingId)
-    .order('created_at', { ascending: false }).limit(1).maybeSingle()
-  return (data as HerinneringRij | null) ?? null
+  return rijOfFout<HerinneringRij | null>(await admin.from('klant_meeting_herinneringen').select('*').eq('meeting_id', meetingId)
+    .order('created_at', { ascending: false }).limit(1).maybeSingle())
 }
 
 /** Mail opbouwen uit de meeting zoals ze NU is: een gewijzigde titel of agenda gaat mee. */
@@ -339,6 +343,26 @@ export function bouwHerinnering(m: MeetingRij, ontvangers: Persoon[]) {
 const BEZIG_VERLOPEN_MS = 10 * 60_000
 
 export type VerzendUitkomst = 'verzonden' | 'mislukt' | 'overgeslagen' | 'niet_geclaimd' | 'onzeker'
+
+/** De meeting was even niet te lezen en er is nog niets vertrokken: terug klaarzetten voor de volgende ronde, nooit intrekken. */
+async function nietGelezen(zet: (v: Record<string, unknown>) => unknown, e: unknown): Promise<VerzendUitkomst> {
+  console.error('[meetings:herinnering] niet gelezen', veiligeFout(e))
+  await zet({ status: 'gepland', bezig_sinds: null })
+  return 'onzeker'
+}
+
+/**
+ * De meeting is verplaatst terwijl deze herinnering nog bezig was (een nieuwe plannen kon toen niet): dezelfde rij
+ * opnieuw klaarzetten voor het nieuwe moment, niet nu al versturen.
+ */
+async function naarNieuwMoment(r: HerinneringRij, startsAt: string, zet: (v: Record<string, unknown>) => unknown): Promise<VerzendUitkomst> {
+  const keuze = kiesHerinnering(startsAt)
+  await zet(keuze
+    ? { status: 'gepland', moment: keuze.moment, gepland_voor: keuze.geplandVoor, voor_start: new Date(startsAt).toISOString(), verzend_sleutel: `${r.verzend_sleutel.slice(0, 3)}${randomUUID()}`, fout: null, bezig_sinds: null }
+    : { status: 'geannuleerd', geannuleerd_op: nu(), bezig_sinds: null })
+  return 'overgeslagen'
+}
+const anderMoment = (r: HerinneringRij, startsAt: string) => !!r.voor_start && Date.parse(r.voor_start) !== Date.parse(startsAt)
 
 /**
  * Eén herinnering versturen. Eerst atomair claimen (gepland → bezig), zodat
@@ -360,7 +384,8 @@ export async function verstuurHerinnering(admin: Admin, h: HerinneringRij): Prom
     admin.from('klant_meeting_herinneringen').update({ ...velden, updated_at: nu() }).eq('id', r.id)
 
   if (r.afspraak_id) return verstuurAfspraakHerinnering(admin, r, zet)
-  const m = r.meeting_id ? await leesMeeting(admin, r.meeting_id) : null
+  let m: MeetingRij | null = null
+  try { if (r.meeting_id) m = await leesMeeting(admin, r.meeting_id) } catch (e) { return nietGelezen(zet, e) }
   if (!m || m.status !== 'ingepland') {
     await zet({ status: 'geannuleerd', geannuleerd_op: nu(), bezig_sinds: null })
     return 'overgeslagen'
@@ -369,6 +394,7 @@ export async function verstuurHerinnering(admin: Admin, h: HerinneringRij): Prom
     await zet({ status: 'overgeslagen', fout: 'Te kort voor de start van de meeting; niet meer verstuurd.', bezig_sinds: null })
     return 'overgeslagen'
   }
+  if (anderMoment(r, m.starts_at)) return naarNieuwMoment(r, m.starts_at, zet)
   // Op locatie zonder Meet hoort er geen link te zijn: dan staat het adres in de mail.
   if (wilMeet(m) && !m.meet_url) {
     await zet({ status: 'mislukt', fout: 'Er is nog geen Google Meet-link. Los eerst de agenda-stap op en verstuur dan opnieuw.', bezig_sinds: null })
@@ -422,10 +448,9 @@ type AfspraakRij = {
 }
 
 async function leesAfspraak(admin: Admin, id: string): Promise<AfspraakRij | null> {
-  const { data } = await admin.from('sales_appointments')
+  return rijOfFout(await admin.from('sales_appointments')
     .select('id, starts_at, status, titel, attendee_email, meet_url, adres, pipeline_id, calendar_id, sales_leads ( sales_companies ( name ), sales_contacts ( name ) )')
-    .eq('id', id).maybeSingle()
-  return (data as AfspraakRij | null) ?? null
+    .eq('id', id).maybeSingle()) as unknown as AfspraakRij | null
 }
 
 const MOMENT_MIN: Record<string, number> = { '24u': 24 * 60, '2u': 2 * 60 }
@@ -438,7 +463,8 @@ const MOMENT_MIN: Record<string, number> = { '24u': 24 * 60, '2u': 2 * 60 }
 export async function afspraakHerinneringBijwerken(admin: Admin, afspraakId: string): Promise<void> {
   try {
     const a = await leesAfspraak(admin, afspraakId)
-    const { data: lijst } = await admin.from('klant_meeting_herinneringen').select('*').eq('afspraak_id', afspraakId).order('created_at', { ascending: true })
+    const { data: lijst, error: lijstFout } = await admin.from('klant_meeting_herinneringen').select('*').eq('afspraak_id', afspraakId).order('created_at', { ascending: true })
+    stopBijLeesfout({ error: lijstFout })
     const rijen = (lijst ?? []) as HerinneringRij[]
     const actief = rijen.filter((x) => ['gepland', 'mislukt'].includes(x.status))
     const intrekken = async () => {
@@ -470,7 +496,8 @@ export async function afspraakHerinneringBijwerken(admin: Admin, afspraakId: str
 }
 
 async function verstuurAfspraakHerinnering(admin: Admin, r: HerinneringRij, zet: (v: Record<string, unknown>) => unknown): Promise<VerzendUitkomst> {
-  const a = await leesAfspraak(admin, r.afspraak_id as string)
+  let a: AfspraakRij | null
+  try { a = await leesAfspraak(admin, r.afspraak_id as string) } catch (e) { return nietGelezen(zet, e) }
   if (!a || a.status === 'cancelled') {
     await zet({ status: 'geannuleerd', geannuleerd_op: nu(), bezig_sinds: null })
     return 'overgeslagen'
@@ -479,6 +506,7 @@ async function verstuurAfspraakHerinnering(admin: Admin, r: HerinneringRij, zet:
     await zet({ status: 'overgeslagen', fout: 'Te kort voor de start van de afspraak; niet meer verstuurd.', bezig_sinds: null })
     return 'overgeslagen'
   }
+  if (anderMoment(r, a.starts_at)) return naarNieuwMoment(r, a.starts_at, zet)
   if (!a.meet_url && !a.adres) {
     await zet({ status: 'mislukt', fout: 'De afspraak heeft geen Meet-link en geen adres; de herinnering zou nergens naar verwijzen.', bezig_sinds: null })
     return 'mislukt'
@@ -488,9 +516,10 @@ async function verstuurAfspraakHerinnering(admin: Admin, r: HerinneringRij, zet:
     await zet({ status: 'mislukt', fout: 'Geen e-mailadres van de prospect.', bezig_sinds: null })
     return 'mislukt'
   }
-  const { data: pipe } = a.pipeline_id
+  const { data: pipe, error: pipeFout } = a.pipeline_id
     ? await admin.from('sales_pipelines').select('key, name, reminder_from, reminder_reply_to').eq('id', a.pipeline_id).maybeSingle()
-    : { data: null }
+    : { data: null, error: null }
+  if (pipeFout) return nietGelezen(zet, pipeFout.message) // anders vertrekt ze in naam van het verkeerde bedrijf
   const merk = pipe as { key?: string; name?: string; reminder_from?: string | null; reminder_reply_to?: string | null } | null
   const { data: agenda } = a.calendar_id ? await admin.from('sales_calendar_connections').select('name, signature_email').eq('id', a.calendar_id).maybeSingle() : { data: null }
   const merkNaam = merk?.name ?? 'NextGenMedia'
@@ -564,7 +593,10 @@ export async function verwerkHerinneringen(admin: Admin, limiet = 25): Promise<R
     .or(`and(status.eq.gepland,gepland_voor.lte."${nu()}"),and(status.eq.bezig,bezig_sinds.lt."${grens}")`)
     .order('gepland_voor').limit(limiet)
   if (error) throw new Error(error.message)
-  for (const h of (data ?? []) as HerinneringRij[]) telling[await verstuurHerinnering(admin, h)]++
+  for (const h of (data ?? []) as HerinneringRij[]) {
+    // Loopt er één mis, dan gaan de andere gewoon door; staat ze dan nog op 'bezig', dan komt ze na tien minuten terug.
+    telling[await verstuurHerinnering(admin, h).catch((e): VerzendUitkomst => { console.error('[meetings:herinnering]', e); return 'onzeker' })]++
+  }
   return telling
 }
 

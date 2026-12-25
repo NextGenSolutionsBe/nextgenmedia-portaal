@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { listSetters } from '@/lib/sales/setters'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { leesGetal } from '@/lib/getal'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,9 +40,9 @@ export async function PATCH(req: NextRequest) {
     }
 
     if ('uurtarief' in b) {
-      // Euro's binnen, centen opslaan. "50,00" en "50.00" allebei aanvaarden.
-      const euros = Number(String(b.uurtarief ?? '').replace(',', '.'))
-      if (!Number.isFinite(euros) || euros < 0) {
+      // Euro's binnen, centen opslaan. "50,00" en "50.00" allebei aanvaarden; leeg is 0.
+      const euros = String(b.uurtarief ?? '').trim() ? leesGetal(b.uurtarief) : 0
+      if (euros === null || euros < 0) {
         return NextResponse.json({ error: 'Het uurtarief klopt niet.' }, { status: 400 })
       }
       patch.hourly_rate_cents = Math.round(euros * 100)
@@ -78,7 +79,7 @@ export async function PATCH(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     let { error } = await admin.from('sales_setters').update(patch).eq('id', id)
     // Kolom onbezoldigd nog niet gemigreerd? Dan de rest wél bewaren.
-    if (error && /onbezoldigd|PGRST204|schema cache/i.test(error.message)) {
+    if (error && /onbezoldigd|PGRST204|could not find/i.test(error.message)) {
       delete patch.onbezoldigd
       ;({ error } = await admin.from('sales_setters').update(patch).eq('id', id))
       if (!error) {

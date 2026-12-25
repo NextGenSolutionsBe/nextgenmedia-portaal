@@ -1,6 +1,7 @@
 import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { rijOfFout } from '@/lib/leesfout'
 import type { ProjectFase } from './levering'
 import {
   isWfFase, wfFaseLabel, waaromNietNaarWf, faseWissel, wachtStart, wachtStop, leesLink, leesZelfCalls, projectFaseUitWorkflows,
@@ -177,7 +178,8 @@ export async function workflowActie(admin: Admin, b: Record<string, unknown>, do
         const f = await maakWorkflowFactuur(admin, w.id, door)
         if (f) return { ok: true, factuur: f }
       } catch (e) {
-        return { ok: true, waarschuwing: `De factuur kon niet klaargezet worden (${e instanceof Error ? e.message : 'onbekende fout'}). Maak ze met de hand bij Facturen.` }
+        console.error('[ngs:workflowfactuur]', e)
+        return { ok: true, waarschuwing: `De factuur kon niet klaargezet worden. ${naar === 'klaar' ? 'Zet de workflow terug op Nazorg, dan probeert de app het opnieuw.' : 'De app probeert het opnieuw bij de volgende stap van deze workflow.'}` }
       }
     }
     return { ok: true }
@@ -242,6 +244,9 @@ export async function workflowActie(admin: Admin, b: Record<string, unknown>, do
     const mail = m as { status: string; kind: string | null; to_client_id: string | null } | null
     const klant = (p as { client_id: string | null } | null)?.client_id ?? null
     if (!mail || mail.status !== 'sent' || mail.kind !== 'ngs_workflow' || (mail.to_client_id && klant && mail.to_client_id !== klant)) throw new WfFout('Geen verzonden mail gevonden.')
+    // Dezelfde mail nog eens (het antwoord ging verloren): ze staat er al.
+    const al = rijOfFout<{ video_email_id: string | null } | null>(await admin.from('ngs_workflows').select('video_email_id').eq('id', w.id).maybeSingle())
+    if (al?.video_email_id === emailId) return { ok: true }
     await zetWf(admin, w.id, { video_gestuurd_op: t, video_email_id: emailId })
     await tijdlijn(admin, w.deal_id, `${w.naam}: video naar de klant gestuurd`, door)
     return { ok: true }

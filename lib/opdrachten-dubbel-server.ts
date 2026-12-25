@@ -85,7 +85,7 @@ export async function zoekKaartVoorDocument(admin: Admin, doc: DocVoorKaart, voo
  * koppelingen zonder (planning en sessies van Personeel, het logboek van de facturatie).
  * Bij samenvoegen verhuist alles naar de blijvende kaart: niets gaat verloren.
  */
-const VERWIJZINGEN: { tabel: string; kolom: string }[] = [
+export const VERWIJZINGEN: { tabel: string; kolom: string }[] = [
   { tabel: 'opdracht_notities', kolom: 'opdracht_id' },
   { tabel: 'opdracht_taken', kolom: 'opdracht_id' },
   { tabel: 'offertes', kolom: 'opdracht_id' },

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { offerteVanToken, pdfVan } from '@/lib/offertes-server'
 import { offerteBestandsnaam } from '@/lib/offertes'
+import { BESTAND_HAPERT } from '@/lib/opslag-lezen'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,6 +25,6 @@ export async function GET(req: NextRequest, { params }: { params: { token: strin
       },
     })
   } catch {
-    return new NextResponse('Fout', { status: 500 })
+    return new NextResponse(BESTAND_HAPERT, { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
   }
 }

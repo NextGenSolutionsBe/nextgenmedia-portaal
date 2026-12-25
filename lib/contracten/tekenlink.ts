@@ -1,13 +1,16 @@
 import { createHash } from 'crypto'
 import { klantVelden, saneerVelden } from './ons-velden'
 
+export { tekstVoorFont } from '../pdf-tekst'
+
 /**
  * Wat er via de publieke tekenlink (/sign/<token> → /api/sign) binnenkomt, nakijken op de
  * server. Puur, getest in tests/tekenlink.test.ts. Enkel op de server gebruiken.
  */
 
-/** Eén regel tekst: geen nieuwe regels (die komen anders in de mail aan Legal terecht). */
-export const eenRegel = (v: unknown, max = 200): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
+/** Eén regel tekst: geen nieuwe regels (die komen anders in de mail aan Legal terecht), geen stuurtekens en geen halve emoji aan het einde. */
+export const eenRegel = (v: unknown, max = 200): string =>
+  typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max).replace(/[\ud800-\udbff]$/, '') : ''
 
 /** Merkteken van de pdf die de ondertekenaar ziet, zonder het pad te tonen. */
 export const documentVersie = (pdfPad: unknown): string => createHash('sha256').update(String(pdfPad ?? '')).digest('hex').slice(0, 32)
@@ -52,21 +55,3 @@ export function klantWaarden(velden: unknown, invoer: unknown): { ok: true; waar
   return { ok: true, waarden }
 }
 
-const LETTERS: Record<string, string> = { ł: 'l', Ł: 'L', ı: 'i', đ: 'd', Đ: 'D', '\u2010': '-', '\u2011': '-', '\u2212': '-' }
-
-/**
- * Tekst voor een standaardlettertype van pdf-lib (Helvetica): dat weigert elk teken buiten
- * WinAnsi (ş, ł, een emoji, een onzichtbare spatie). Enkel wat het lettertype niet kent
- * verandert, liefst in de letter zonder teken; al de rest (€, –, ’, é) blijft exact.
- */
-export function tekstVoorFont(font: { encodeText: (t: string) => unknown }, tekst: string): string {
-  const past = (t: string) => { try { font.encodeText(t); return true } catch { return false } }
-  return Array.from(tekst.normalize('NFC')).map((c) => {
-    // Witruimte die pdf-lib zelf verwerkt (nieuwe regel, tab).
-    if (/[\n\r\t\f\v\b\u0085\u2028\u2029]/.test(c) || past(c)) return c
-    if (/[\u200b-\u200f\u2060\ufe00-\ufe0f\ufeff]/.test(c)) return ''
-    if (/\s/.test(c)) return ' '
-    const kaal = LETTERS[c] ?? c.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-    return kaal && past(kaal) ? kaal : '?'
-  }).join('')
-}

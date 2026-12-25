@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Plus, Pencil, Ban, Undo2, CheckCircle2, AlertTriangle, ExternalLink, Info, Wallet, Trash2 } from 'lucide-react'
 import { formatEuro, formatDate } from '@/lib/utils'
+import { leesGetal } from '@/lib/getal'
 import {
   CLASSIFICATIE_LABEL, KOSTEN_STATUS_LABEL, KOSTEN_CATEGORIEEN, stelClassificatieVoor,
   type Classificatie, type KostenStatus, type Lijn, type Kost, type FactuurKostenWinst,
@@ -43,7 +44,8 @@ const pct = (v: number | null) => (v === null ? '—' : `${(v * 100).toLocaleStr
 
 // LET OP: de prop heet bewust NIET `ref` — React 18 geeft `ref` niet door aan
 // een functiecomponent, waardoor dit venster leeg bleef.
-export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, onChanged }: { factuur: FactuurRefProps; titel: string; clientId: string | null; onClose: () => void; onChanged?: () => void }) {
+// onChanged zegt of de factuurregels zelf veranderden (true) of enkel de kosten.
+export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, onChanged, nietBewaard = false }: { factuur: FactuurRefProps; titel: string; clientId: string | null; onClose: () => void; onChanged?: (regels: boolean) => void; /** Staat er in de factuur nog iets dat niet bewaard is? Een lijn aanpassen zou dat wissen. */ nietBewaard?: boolean }) {
   const [data, setData] = useState<Antwoord | null>(null)
   const [laden, setLaden] = useState(true)
   const [bezig, setBezig] = useState(false)
@@ -68,10 +70,13 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       const effect = typeof j.effectWinst === 'number' && j.effectWinst !== 0 ? ` Winst ${j.effectWinst > 0 ? '+' : ''}${formatEuro(j.effectWinst)}${j.raaktVesting ? ' (telt door in Vesting)' : ''}.` : ''
       toast.success(melding + effect)
-      await laad(); onChanged?.()
+      if (j.warning) toast.warning(j.warning)
+      await laad(); onChanged?.(String(body.action).startsWith('lijn_'))
       return true
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(false) }
   }
+
+  const openLijn = (f: NonNullable<typeof lijnForm>) => { if (nietBewaard) toast.error('Sla eerst je wijzigingen op.'); else setLijnForm(f) }
 
   // Classificatie + kostprijs voorstellen zodra de omschrijving van een nieuwe lijn bekend is.
   const stelVoor = async (omschrijving: string) => {
@@ -134,8 +139,8 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
               {/* Lijnen */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <h4 className="font-semibold text-xs text-gray-500">Factuurlijnen (intern)</h4>
-                  <button disabled={bezig} onClick={() => setLijnForm({ omschrijving: '', aantal: '1', prijs_excl: '', btw_pct: String(data.kop.btw_pct), classificatie: 'dienst', opmerking: '', kostprijs_excl: '', leverancier: '', voorstel: '' })} className={`${knop} bg-white border-gray-200 text-gray-700 hover:border-gray-400`}><Plus className="h-3 w-3" />Lijn</button>
+                  <h4 className="font-semibold text-xs text-gray-500">Factuurlijnen <span className="font-normal">· omschrijving en prijs staan op de factuur van de klant</span></h4>
+                  <button disabled={bezig} onClick={() => openLijn({ omschrijving: '', aantal: '1', prijs_excl: '', btw_pct: String(data.kop.btw_pct), classificatie: 'dienst', opmerking: '', kostprijs_excl: '', leverancier: '', voorstel: '' })} className={`${knop} bg-white border-gray-200 text-gray-700 hover:border-gray-400`}><Plus className="h-3 w-3" />Lijn</button>
                 </div>
                 {data.lijnen.length === 0 ? (
                   <p className="text-xs text-gray-500">Geen lijnen ingevoerd; de factuur telt als één geheel ({formatEuro(b.omzetExcl)}). Voeg lijnen toe om per onderdeel te classificeren.</p>
@@ -153,7 +158,7 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
                           <td className={`table-td text-right tabular font-semibold ${l.winst < 0 ? 'text-red-600' : ''}`}>{formatEuro(l.winst)}</td>
                           <td className="table-td"><div className="flex justify-end gap-1">
                             <button onClick={() => setKostForm({ line_id: l.id, omschrijving: l.omschrijving, categorie: stelClassificatieVoor(l.omschrijving).categorie ?? '', leverancier: '', kostprijs_excl: '', datum: '', bewijs_url: '', opmerking: '', reden: '' })} className={`${knop} bg-white border-gray-200 text-gray-600`} title="Kost aan deze lijn koppelen"><Plus className="h-3 w-3" />Kost</button>
-                            <button onClick={() => setLijnForm({ id: l.id, omschrijving: l.omschrijving, aantal: String(l.aantal), prijs_excl: String(l.prijs_excl), btw_pct: String(l.btw_pct), classificatie: l.classificatie, opmerking: l.opmerking ?? '', kostprijs_excl: '', leverancier: '', voorstel: '' })} className="h-6 w-6 flex items-center justify-center rounded hover:bg-gray-100 text-gray-400"><Pencil className="h-3 w-3" /></button>
+                            <button onClick={() => openLijn({ id: l.id, omschrijving: l.omschrijving, aantal: String(l.aantal), prijs_excl: String(l.prijs_excl), btw_pct: String(l.btw_pct), classificatie: l.classificatie, opmerking: l.opmerking ?? '', kostprijs_excl: '', leverancier: '', voorstel: '' })} className="h-6 w-6 flex items-center justify-center rounded hover:bg-gray-100 text-gray-400"><Pencil className="h-3 w-3" /></button>
                           </div></td>
                         </tr>
                       ))}
@@ -256,7 +261,7 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
         {/* Lijnformulier */}
         {lijnForm && data && (
           <div className="border-t border-gray-100 p-5 bg-gray-50/70 space-y-2">
-            <div className="text-xs font-semibold">{lijnForm.id ? 'Lijn bewerken' : 'Lijn toevoegen'} <span className="font-normal text-gray-500">— intern; de klantfactuur blijft {formatEuro(data.kop.omzet_excl)} excl. btw</span></div>
+            <div className="text-xs font-semibold">{lijnForm.id ? 'Lijn bewerken' : 'Lijn toevoegen'} <span className="font-normal text-gray-500">· {ref.recurring_id ? 'geldt voor elke maand van de reeks' : `staat op de factuur van de klant; het factuurbedrag blijft ${formatEuro(data.kop.omzet_excl)} excl. btw`}</span></div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <label className="text-[11px] text-gray-600 col-span-2">Omschrijving *<input className={inp} value={lijnForm.omschrijving} onChange={(e) => setLijnForm({ ...lijnForm, omschrijving: e.target.value })} onBlur={(e) => { if (!lijnForm.id && e.target.value.trim()) stelVoor(e.target.value) }} /></label>
               <label className="text-[11px] text-gray-600">Aantal<input className={inp} inputMode="decimal" value={lijnForm.aantal} onChange={(e) => setLijnForm({ ...lijnForm, aantal: e.target.value })} /></label>
@@ -270,7 +275,7 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
             {lijnForm.voorstel && <p className="text-[11px] text-gray-500">Voorstel: {lijnForm.voorstel}</p>}
             <div className="flex gap-2">
               <button disabled={bezig} onClick={async () => {
-                const ok = await post({ action: lijnForm.id ? 'lijn_wijzigen' : 'lijn_toevoegen', line_id: lijnForm.id, omschrijving: lijnForm.omschrijving, aantal: lijnForm.aantal, prijs_excl: lijnForm.prijs_excl, btw_pct: lijnForm.btw_pct, classificatie: lijnForm.classificatie, opmerking: lijnForm.opmerking, kostprijs_excl: lijnForm.kostprijs_excl === '' ? null : lijnForm.kostprijs_excl, leverancier: lijnForm.leverancier }, lijnForm.id ? 'Lijn bijgewerkt.' : 'Lijn toegevoegd.')
+                const ok = await post({ action: lijnForm.id ? 'lijn_wijzigen' : 'lijn_toevoegen', line_id: lijnForm.id, omschrijving: lijnForm.omschrijving, aantal: lijnForm.aantal, prijs_excl: lijnForm.prijs_excl, btw_pct: lijnForm.btw_pct, classificatie: lijnForm.classificatie, opmerking: lijnForm.opmerking, kostprijs_excl: lijnForm.kostprijs_excl === '' ? null : lijnForm.kostprijs_excl, leverancier: lijnForm.leverancier }, lijnForm.id ? 'Lijn bijgewerkt.' : leesGetal(lijnForm.prijs_excl) ? 'Lijn toegevoegd.' : 'Kost toegevoegd. Zonder verkoopprijs komt er niets op de factuur.')
                 if (ok) setLijnForm(null)
               }} className="btn-primary text-xs">{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}Opslaan</button>
               {lijnForm.id && <button disabled={bezig} onClick={async () => { if (confirm('Lijn verwijderen? Kosten die eraan hangen moeten eerst losgekoppeld of geannuleerd zijn.')) { const ok = await post({ action: 'lijn_verwijderen', line_id: lijnForm.id }, 'Lijn verwijderd.'); if (ok) setLijnForm(null) } }} className="btn-secondary text-xs text-red-600">Verwijderen</button>}

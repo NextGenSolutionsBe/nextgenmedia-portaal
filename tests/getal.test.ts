@@ -3,7 +3,7 @@
 //   npx tsx tests/getal.test.ts
 
 import assert from 'node:assert/strict'
-import { leesGetal, getalAlsInvoer } from '../lib/getal'
+import { leesGetal, getalAlsInvoer, isGeenBedrag } from '../lib/getal'
 import { getal } from '../lib/facturen/regels'
 
 let n = 0
@@ -44,6 +44,17 @@ test('4. Terug naar invoer met komma; factuurregels gebruiken dezelfde lezer', (
   assert.equal(getalAlsInvoer(null), '')
   assert.equal(getal('1.250,50'), 1250.5)
   assert.equal(getal('', 21), 21)
+})
+
+test('5. Bedragen zoals op een offerte, met ,- erachter', () => {
+  for (const t of ['1.300,-', '1300,-', '1.300,—', '€ 1.300,-', '1.300,--']) assert.equal(leesGetal(t), 1300, t)
+  assert.equal(leesGetal('99,-'), 99)
+  for (const t of [',-', '1.300 excl.', '1300 euro per maand', '12-5', '-']) assert.equal(leesGetal(t), null, t)
+})
+
+test('6. Een bedrag dat we niet lezen of dat negatief is, houden we tegen; leeg en 0 mogen', () => {
+  for (const t of ['', '  ', '0', '1.250,50', '750,-']) assert.equal(isGeenBedrag(t), false, t)
+  for (const t of ['abc', '-5', '1300 excl.', '-']) assert.equal(isGeenBedrag(t), true, t)
 })
 
 console.log(`\n${n} tests geslaagd\n`)

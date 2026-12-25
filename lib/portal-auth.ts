@@ -1,6 +1,7 @@
 import 'server-only'
 import { cache } from 'react'
-import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createClient, createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
+import { gebruikerVan } from '@/lib/supabase/auth-fout'
 import { NextResponse } from 'next/server'
 import { redirect } from 'next/navigation'
 import {
@@ -36,8 +37,7 @@ export type PortalSession = {
  * ernaar vragen verandert, en de cache leeft niet langer dan het verzoek.
  */
 export const resolvePortalSession = cache(async (): Promise<PortalSession | null> => {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await gebruikerVan(createClient)
   if (!user) return null
   // Vrijwillige tweestapsverificatie: heeft dit account een app, dan telt de
   // sessie pas na de code (of een herstelcode). Zonder app: ongewijzigd.
@@ -85,9 +85,27 @@ export const resolvePortalSession = cache(async (): Promise<PortalSession | null
 
 /** Ingelogd, maar de (vrijwillige) tweede stap ontbreekt nog in deze sessie? */
 async function tweedeStapOntbreekt(): Promise<boolean> {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await gebruikerVan(createClient)
   return !!user && !(await klantTweedeStapOk(user.id))
+}
+
+/**
+ * Waar iemand zonder geldige portaalsessie heen gaat. "Geen toegang, neem contact op" enkel als dat zeker is. Is de
+ * sessie weg (uitgelogd op een ander toestel, nieuw wachtwoord) of lukte een lezing even niet, dan gewoon naar het
+ * inloggen; wie nog ingelogd is, komt daar vanzelf terug (één keer, zie netDoorgestuurd).
+ */
+export async function naarLogin(session: PortalSession | null): Promise<string> {
+  const GEEN_TOEGANG = '/login?reden=geen_toegang'
+  if (session) return session.active ? '/login' : GEEN_TOEGANG
+  const user = await getSessionUser()
+  if (!user) return '/login'
+  const admin = createAdminSupabaseClient()
+  const [eigen, sub] = await Promise.all([
+    admin.from('clients').select('id').eq('owner_user_id', user.id).limit(1),
+    admin.from('client_users').select('id').eq('auth_user_id', user.id).limit(1),
+  ])
+  const zeker = !eigen.error && !sub.error && !eigen.data?.length && !sub.data?.length
+  return zeker ? GEEN_TOEGANG : '/login'
 }
 
 /** Heeft de sessie een bepaald recht? Owner mag altijd alles. */
@@ -134,7 +152,7 @@ export async function requirePortalView(module: PortalModule, opts?: { ookVerbor
   if (!MODULE_IMPLEMENTED[module] && !opts?.ookVerborgen) redirect('/portal')
   const session = await resolvePortalSession()
   if (!session && await tweedeStapOntbreekt()) redirect('/login/verify?redirect=/portal')
-  if (!session || !session.active) redirect('/login')
+  if (!session || !session.active) redirect(await naarLogin(session))
   if (!sessionCan(session, module, 'view')) redirect('/portal')
   return session
 }

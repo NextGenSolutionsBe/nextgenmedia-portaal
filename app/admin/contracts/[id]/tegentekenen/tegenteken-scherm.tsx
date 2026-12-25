@@ -11,6 +11,7 @@ import { DATUM_HOOGTE, datumRegel } from '@/lib/contracten/tegenhandtekening'
 import { FIELD_FONT_PT } from '@/lib/contract-render'
 import { ONS_SNELLE_VELDEN, onsLabels, voorstelOnsWaarde } from '@/lib/contracten/ons-velden'
 import type { ContractField } from '@/lib/contract-field'
+import { bewaarVorigeHandtekening, leesVorigeHandtekening } from '@/lib/contracten/vorige-handtekening'
 
 const rond = (v: number) => Math.round(v * 10) / 10
 
@@ -20,7 +21,7 @@ const rond = (v: number) => Math.round(v * 10) / 10
  * datum en uur van tekenen (vanzelf ingevuld). Rechts enkel tekenen. Met
  * "Ondertekenen en volgende" ga je meteen naar het volgende contract.
  */
-export function TegentekenScherm({ contractId, pdfUrl, beginZone, naam, email, vennootschap, beginVelden = [], bedrijf, klant, volgendeId, aantalOpen, positie, qs }: {
+export function TegentekenScherm({ contractId, pdfUrl, documentVersie, beginZone, naam, email, vennootschap, beginVelden = [], bedrijf, klant, volgendeId, aantalOpen, positie, qs }: {
   contractId: string
   /** Onze invulvelden (wie = 'ons'): datum, naam, btw-nummer …; hier in te vullen, aan te passen of toe te voegen. */
   beginVelden?: ContractField[]
@@ -28,6 +29,8 @@ export function TegentekenScherm({ contractId, pdfUrl, beginZone, naam, email, v
   /** Naam van de vennootschap voor "Bedrijf" (NextGen Agency BV). */
   vennootschap?: string
   pdfUrl: string | null
+  /** Merkteken van deze pdf: de server tekent enkel als het contract die nog heeft. */
+  documentVersie: string
   beginZone: OnsZone
   /** Naam uit je account; staat in het certificaat, niet in het blok. */
   naam: string
@@ -49,8 +52,8 @@ export function TegentekenScherm({ contractId, pdfUrl, beginZone, naam, email, v
   // Datum en uur lopen mee tot je tekent; de server zet het echte moment van tekenen.
   useEffect(() => { const t = setInterval(() => setDatum(datumRegel(new Date())), 15_000); return () => clearInterval(t) }, [])
   // Je handtekening van het vorige contract staat klaar (enkel in dit tabblad); opnieuw tekenen kan altijd.
-  useEffect(() => { try { setVorige(sessionStorage.getItem(BEWAAR)) } catch { setVorige(null) } }, [])
-  const kies = (v: string | null) => { setPng(v); try { if (v) sessionStorage.setItem(BEWAAR, v); else sessionStorage.removeItem(BEWAAR) } catch { /* geen opslag */ } }
+  useEffect(() => { setVorige(leesVorigeHandtekening(email)) }, [email])
+  const kies = (v: string | null) => { setPng(v); bewaarVorigeHandtekening(email, v) }
 
   // Onze velden: wat we invullen komt op dezelfde kopie als onze handtekening.
   const [velden, setVelden] = useState<ContractField[]>(beginVelden)
@@ -83,7 +86,7 @@ export function TegentekenScherm({ contractId, pdfUrl, beginZone, naam, email, v
     if (ontbreekt.length) { toast.error(`Vul nog in: ${ontbreekt.join(', ')}.`); return }
     setBezig(true)
     try {
-      const body = { handtekening: png, zone, velden: waarden, ...(veldenAangepast ? { veld_defs: velden } : {}) }
+      const body = { handtekening: png, zone, document_versie: documentVersie, velden: waarden, ...(veldenAangepast ? { veld_defs: velden } : {}) }
       const r = await fetch(`/api/admin/contracts/${contractId}/tegentekenen`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Tekenen mislukt')
@@ -175,8 +178,6 @@ export function TegentekenScherm({ contractId, pdfUrl, beginZone, naam, email, v
     </div>
   )
 }
-
-const BEWAAR = 'ngm.tegenteken.handtekening'
 
 /** Eén PDF-pagina met het verplaatsbare vak voor onze handtekening. */
 function PdfMetVak({ pdfUrl, zone, setZone, png, datum, velden, waarden, zetVeld }: {

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 
 // Een kleine browser: window, location, localStorage en een fetch die telt.
 const vragen: string[] = []
+let kop: Headers = new Headers()
 const opslag = new Map<string, string>()
 const g = globalThis as unknown as Record<string, unknown>
 g.location = new URL('https://app.test/admin/opdrachten')
@@ -14,6 +15,7 @@ g.window = globalThis
 g.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input)
   vragen.push(`${init?.method ?? 'GET'} ${url}`)
+  kop = new Headers(init?.headers)
   return new Response(JSON.stringify({ n: ++teller, url }), { headers: { 'Content-Type': 'application/json' } })
 }
 
@@ -70,4 +72,21 @@ test('onthouden voor terugkeren: nooit iets van vóór een wijziging', async () 
   assert.equal(snel.uitGeheugen<{ n: number }>('/api/admin/planner?x=1')?.n, a.data.n)
   await fetch('/api/admin/planner', { method: 'POST', body: '{}' })
   assert.equal(snel.uitGeheugen('/api/admin/planner?x=1'), null)
+})
+
+test('elke schrijfactie zegt voor wie het tabblad geopend werd, al de rest blijft zoals ze was', async () => {
+  const snel = await import('../lib/snel-laden')
+  snel.installeer()
+  await fetch('/api/admin/vennoten', { method: 'POST', body: '{}' })
+  assert.equal(kop.get('x-ngm-wie'), null, 'nog niemand gekend')
+  snel.zetGeopendVoor('gebruiker-1')
+  await fetch('/api/admin/vennoten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+  assert.equal(kop.get('x-ngm-wie'), 'gebruiker-1'); assert.equal(kop.get('content-type'), 'application/json')
+  await fetch('/api/portal/tasks', { method: 'patch', headers: [['Accept', 'text/plain']], body: '{}' })
+  assert.equal(kop.get('x-ngm-wie'), 'gebruiker-1'); assert.equal(kop.get('accept'), 'text/plain')
+  for (const [u, methode] of [['/api/admin/vennoten', 'GET'], ['/api/auth/uitloggen', 'POST'], ['https://opslag.test/api/admin/x', 'PUT']] as const) {
+    await fetch(u, { method: methode })
+    assert.equal(kop.get('x-ngm-wie'), null, `${methode} ${u}`)
+  }
+  snel.zetGeopendVoor(null)
 })

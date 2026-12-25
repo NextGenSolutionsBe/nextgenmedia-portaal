@@ -13,6 +13,8 @@ import { useUitkomsten, GeenInteresseForm, TerugbellenForm, AfspraakPlanner } fr
 import { BelKlok } from './belklok'
 import { VerstuurdeMails } from './verstuurde-mails'
 import { cn } from '@/lib/utils'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Notitie = { id: string; soort: string; uitkomst: string | null; tekst: string | null; door: string | null; created_at: string }
 type Modus = null | 'geen' | 'terug' | 'afspraak' | 'dubbel' | 'mailKies' | 'mail' | 'naMail'
@@ -54,6 +56,9 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
   const [modus, setModus] = useState<Modus>(null)
   const [klaar, setKlaar] = useState(false)
   const [notities, setNotities] = useState<Notitie[] | null>(null)
+  /** De geschiedenis is niet te lezen: dan nooit "Nog niet gebeld". */
+  const [nietGelezen, setNietGelezen] = useState(false)
+  const [opnieuw, setOpnieuw] = useState(0)
   const perId = useMemo(() => new Map(leads.map((l) => [l.id, l])), [leads])
   const lead = perId.get(ids[i]) ?? null
   const u = useUitkomsten(onVeranderd)
@@ -78,11 +83,11 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
 
   useEffect(() => {
     if (!lead) return
-    setNotities(null)
+    setNotities(null); setNietGelezen(false)
     let weg = false
-    api<{ notities: Notitie[] }>(`/api/admin/bellijsten?notities=${lead.id}`).then((r) => { if (!weg) setNotities(r.notities) }).catch(() => { if (!weg) setNotities([]) })
+    api<{ notities: Notitie[] }>(`/api/admin/bellijsten?notities=${lead.id}`).then((r) => { if (!weg) setNotities(r.notities) }).catch(() => { if (!weg) setNietGelezen(true) })
     return () => { weg = true }
-  }, [lead?.id, lead?.gebeld_aantal, lead?.opvolgen_op]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lead?.id, lead?.gebeld_aantal, lead?.opvolgen_op, opnieuw]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scrollen van de pagina eronder uit zolang focus mode open is.
   useEffect(() => {
@@ -107,7 +112,8 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Archiveren lukte niet.') }
   }, [lead, onVeranderd, volgende])
 
-  const nietOpgenomen = useCallback(async () => { if (lead && await u.nietOpgenomen(lead)) volgende() }, [lead, u, volgende])
+  // Eén tik = één belletje, ook als iemand twee keer tikt voor de volgende lead er staat.
+  const nietOpgenomen = useEenTegelijk(async () => { if (lead && await u.nietOpgenomen(lead)) volgende() })
 
   useEffect(() => {
     const toets = (e: KeyboardEvent) => {
@@ -119,7 +125,8 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
       if (eenmalig && (k === 'arrowright' || k === 'j' || k === 'arrowleft' || k === 'k')) return
       if (k === 'arrowright' || k === 'j') { e.preventDefault(); volgende(); return }
       if (k === 'arrowleft' || k === 'k') { e.preventDefault(); vorige(); return }
-      if (!lead || klaar) return
+      // Een toets die ingedrukt blijft, geldt één keer.
+      if (!lead || klaar || e.repeat) return
       if (k === 'b') {
         const n = telefoonNummers(lead.telefoon)[0]
         if (n) { e.preventDefault(); window.location.href = `tel:${n.tel}` }
@@ -279,7 +286,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
 
               <div className="card-base">
                 <div className="label-mono mb-2">Geschiedenis</div>
-                {notities === null ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
+                {nietGelezen ? <LaadFout klein opnieuw={() => setOpnieuw((n) => n + 1)} /> : notities === null ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
                   : notities.length === 0 ? <p className="text-sm text-gray-500">Nog niet gebeld.</p>
                   : (
                     <ul className="space-y-2">

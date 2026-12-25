@@ -4,14 +4,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   X, Plus, Trash2, Copy, ArrowUp, ArrowDown, Loader2, Check, ChevronLeft, ChevronRight, Search, UserPlus, Pencil, Car,
-  Bookmark, Paperclip, AlertTriangle, Building2, Settings2, Wallet,
+  Bookmark, Paperclip, AlertTriangle, Building2, Settings2, Wallet, RotateCcw,
 } from 'lucide-react'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { INP } from '@/app/admin/instellingen/ui'
 import { formatEuro } from '@/lib/utils'
 import { berekenRegel, berekenTotalen, hernummer, kmRegel, nieuweRegel, samengevoegdeRegels, verplaatsRegel, dupliceerRegel, verwijderRegel, EENHEDEN, type FactuurRegel } from '@/lib/facturen/regels'
 import { FACTUUR_TYPES, adresRegels, ontbrekendeGegevens, prijsTekst, type FactuurType, type KlantInfo } from '@/lib/facturatie/item-model'
-import { factuurdagVan } from '@/lib/facturatie/reeks'
+import { factuurdagVan, reeksLijnen } from '@/lib/facturatie/reeks'
+import { vandaagBrussel } from '@/lib/facturatie/planner-model'
+import { deelstappen, metVolgnummer, nieuweSleutel } from '@/lib/deelstappen'
+import { laadOpViaLink } from '@/lib/opladen-via-link'
 import { MaandKiezer } from '@/components/ui/maand-kiezer'
 import { dubbelsVoorNieuw, type DubbelKandidaat } from '@/lib/facturatie/dubbels'
 import { DubbelMelding } from './dubbel'
@@ -50,7 +53,6 @@ export type WizardProps = {
 }
 
 const STAPPEN = ['Klantinformatie', 'Basisinformatie', 'Artikelen', 'Mededeling & controle'] as const
-const vandaagIso = () => new Date().toISOString().slice(0, 10)
 const lbl = 'block text-xs font-medium text-gray-700 mb-1'
 const hint = 'text-[11px] text-gray-500 mt-1'
 
@@ -58,9 +60,15 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const bewerken = !!invoiceId
   const [stap, setStap] = useState(0)
   const [laden, setLaden] = useState(true)
+  /** Een bestaande factuur of maand die niet te lezen was: dan tonen we geen leeg formulier, want opslaan zou de echte gegevens wissen. */
+  const [laadFout, setLaadFout] = useState('')
+  const [poging, setPoging] = useState(0)
   const [bezig, setBezig] = useState(false)
   // Eén sleutel per wizard: dezelfde opslagactie wordt op de server nooit twee keer verwerkt.
-  const aanmaakSleutel = useRef(typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`)
+  const aanmaakSleutel = useRef(nieuweSleutel())
+  /** Interne kosten die al bewaard zijn: na een verbinding die wegviel gaat Opslaan verder, zonder dubbels. */
+  const stappen = useRef(deelstappen())
+  const vorigePoging = useRef<string | null>(null)
   const opslaanBezig = useRef(false)
   const [klanten, setKlanten] = useState<KlantOptie[]>([])
   const [contracten, setContracten] = useState<ContractOptie[]>([])
@@ -70,7 +78,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   // ── Het item ──
   const [klant, setKlant] = useState<KlantInfo | null>(null)
   const [basis, setBasis] = useState({
-    datum: standaardDatum ?? vandaagIso(), contract_id: '', titel: '', type: 'eenmalig' as FactuurType,
+    datum: standaardDatum ?? vandaagBrussel(), contract_id: '', titel: '', type: 'eenmalig' as FactuurType,
     prestatie_van: '', prestatie_tot: '', termijn: '30', klant_referentie: '', eind_maand: '',
     /** null = volgt het type (terugkerend = ja); true/false = uitdrukkelijk gekozen. */
     terugkerende_omzet: null as boolean | null,
@@ -78,9 +86,17 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const [regels, setRegels] = useState<FactuurRegel[]>([])
   /** Regels uit samengevoegde facturen bij het openen: de server weigert als dat intussen veranderde. */
   const samengevoegd = useRef<string[]>([])
+  /** De maand waar de factuur over gaat, als die verschilt van haar datum (januari staat op 31 december): die blijft. */
+  const eigenPeriode = useRef<string | null>(null)
+  /** De regels die dit venster laadde of al verstuurde: staat er intussen iets anders op de factuur, dan weigert de server. */
+  const geladen = useRef<FactuurRegel[]>([])
+  /** Kreeg de klant deze factuur al (of is ze gefactureerd)? Dan zegt het venster dat bovenaan. */
+  const [vertrokken, setVertrokken] = useState<{ nummer: string | null } | null>(null)
   const [kosten, setKosten] = useState<InterneKost[]>([])
   // Interne kost is een verplichte keuze bij een nieuw item: een kost met bedrag, of uitdrukkelijk geen.
   const [geenKost, setGeenKost] = useState(false)
+  /** Interne kost die al bij deze maand van de reeks staat: die gaat mee naar de factuur, dus niet nog eens invullen. */
+  const [maandKost, setMaandKost] = useState(0)
   const [mededeling, setMededeling] = useState('')
   const [notitie, setNotitie] = useState('')
   const [bijlagen, setBijlagen] = useState<File[]>([])
@@ -102,7 +118,13 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
         if (invoiceId) {
           const r = await fetch(`/api/admin/invoices/${invoiceId}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
           const f = j.factuur
-          if (f.client_id) await kiesKlant(f.client_id, true)
+          setVertrokken(j.vertrokken || f.verzendstatus === 'verstuurd' ? { nummer: j.vertrokken ?? f.extern_factuurnummer ?? null } : null)
+          if (f.client_id) {
+            const kr = await fetch(`/api/admin/invoices/klant?id=${f.client_id}`, { cache: 'no-store' }); const kj = await kr.json()
+            if (kr.ok) setKlant(kj.klant)
+            else if (kr.status === 404) toast.error(kj.error) // de klant is weg: kies er een andere
+            else throw new Error(kj.error)
+          }
           setBasis({
             datum: String(f.invoice_date).slice(0, 10), contract_id: f.contract_id ?? '', titel: f.description ?? '', type: (f.factuur_type ?? 'eenmalig') as FactuurType,
             prestatie_van: f.prestatie_van ? String(f.prestatie_van).slice(0, 10) : '', prestatie_tot: f.prestatie_tot ? String(f.prestatie_tot).slice(0, 10) : '',
@@ -110,33 +132,44 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
             klant_referentie: f.klant_referentie ?? '', eind_maand: '',
             terugkerende_omzet: typeof f.terugkerende_omzet === 'boolean' ? f.terugkerende_omzet : null,
           })
-          setRegels(j.regels ?? []); samengevoegd.current = samengevoegdeRegels(j.regels ?? []); setMededeling(f.mededeling ?? ''); setNotitie(f.note ?? '')
+          eigenPeriode.current = f.periode && f.periode !== String(f.invoice_date).slice(0, 7) ? String(f.periode) : null
+          setRegels(j.regels ?? []); samengevoegd.current = samengevoegdeRegels(j.regels ?? []); geladen.current = j.regels ?? []; setMededeling(f.mededeling ?? ''); setNotitie(f.note ?? '')
         } else if (recurringMaand) {
-          const r = await fetch(`/api/admin/invoices/item?id=${encodeURIComponent(recurringMaand.momentId)}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
+          const haal = async (pad: string) => { const r = await fetch(`/api/admin/invoices/${pad}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j }
+          const [j, k] = await Promise.all([haal(`item?id=${encodeURIComponent(recurringMaand.momentId)}`), haal(`kosten?recurring_id=${recurringMaand.recurring_id}&maand=${recurringMaand.maand}`)])
+          setMaandKost(Number(k.berekend?.directeKosten) || 0)
           const d = j.detail
+          if (!d) throw new Error('Voor deze maand bestaat al een eigen item. Open dat item om het aan te passen.')
           if (d.klant) setKlant(d.klant)
-          setBasis((b) => ({ ...b, datum: d.datum, contract_id: j.contract_id ?? '', titel: d.titel ?? '', type: 'terugkerend', termijn: String(d.betaaltermijn ?? i.betalingstermijn_dagen) }))
+          setBasis((b) => ({ ...b, datum: d.datum, contract_id: j.contract_id ?? '', titel: d.titel ?? '', type: 'terugkerend', klant_referentie: d.klant_referentie ?? '', termijn: String(d.betaaltermijn ?? i.betalingstermijn_dagen) }))
+          eigenPeriode.current = recurringMaand.maand
           setRegels(hernummer((d.regels ?? []).map((x: FactuurRegel) => ({ ...x, id: null })))); setMededeling(d.mededeling ?? ''); setNotitie(d.notitie ?? '')
         } else {
           setBasis((b) => ({ ...b, termijn: String(i.betalingstermijn_dagen) }))
           setRegels([nieuweRegel({}, i.standaard_btw_pct)])
         }
-      } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (!weg) setLaden(false) }
+      } catch (e) {
+        const m = e instanceof Error && e.name === 'Error' ? e.message : 'De verbinding viel weg.'
+        toast.error(m)
+        if (!weg && (invoiceId || recurringMaand)) setLaadFout(m)
+      } finally { if (!weg) setLaden(false) }
     })()
     return () => { weg = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [invoiceId, recurringMaand?.momentId])
+  }, [invoiceId, recurringMaand?.momentId, poging])
 
-  const kiesKlant = useCallback(async (id: string, stil = false) => {
+  const kiesKlant = useCallback(async (id: string) => {
     try {
       const r = await fetch(`/api/admin/invoices/klant?id=${id}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
       setKlant(j.klant)
       // Een contract van een andere klant past niet meer.
       setBasis((b) => (b.contract_id && !contracten.some((c) => c.id === b.contract_id && (!c.client_id || c.client_id === id)) ? { ...b, contract_id: '' } : b))
-      if (!stil) toast.success(`${j.klant.naam} geselecteerd.`)
+      toast.success(`${j.klant.naam} geselecteerd.`)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Klant laden mislukt') }
   }, [contracten])
 
+  /** Een nieuwe maandelijkse reeks: geen eigen prestatieperiode of bijlage, die horen bij de factuur van een maand. */
+  const nieuweReeks = basis.type === 'terugkerend' && !bewerken && !recurringMaand
   const totalen = useMemo(() => berekenTotalen(regels), [regels])
   // Mogelijke dubbel: zelfde klant en bedrag, bijna dezelfde omschrijving … Enkel een waarschuwing; bewaren kan altijd.
   const [dubbelGezien, setDubbelGezien] = useState<Set<string>>(() => new Set())
@@ -160,13 +193,34 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
     if (i === 2 && !bewerken) {
       const echte = kosten.filter((k) => k.omschrijving.trim())
       if (echte.some((k) => !((k.bedrag ?? 0) > 0))) return 'Vul het bedrag in van elke interne kost.'
-      if (!geenKost && echte.length === 0) return 'Interne kost: vul in wat deze factuur ons kost, of kies Geen interne kost.'
+      if (!geenKost && echte.length === 0 && !maandKost) return 'Interne kost: vul in wat deze factuur ons kost, of kies Geen interne kost.'
     }
     return null
   }
   const volgende = () => { const f = stapFout(stap); if (f) { toast.error(f); return } setStap((s) => Math.min(STAPPEN.length - 1, s + 1)) }
 
   // ── Opslaan ──
+  const stuurKost = (body: Record<string, unknown>) => fetch('/api/admin/invoices/kosten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.ok)
+
+  /** Interne kosten (niet op de factuur) bij een item of bij één maand van een reeks. Geeft terug wat niet lukte. */
+  const bewaarKosten = async (ref: { invoice_id: string } | { recurring_id: string; maand: string }): Promise<string[]> => {
+    const plek = 'maand' in ref ? `${ref.recurring_id}:${ref.maand}` : ref.invoice_id
+    const lijst = metVolgnummer(kosten.filter((k) => k.omschrijving.trim()), (k) => [k.omschrijving.trim(), k.bedrag, k.leverancier.trim()].join('|'))
+    const mislukt: string[] = []
+    for (const { rij: k, keer, sleutel } of lijst) {
+      const ok = await stappen.current.doe(`kost:${plek}:${sleutel}`,
+        () => stuurKost({ action: 'kost_toevoegen', ...ref, omschrijving: k.omschrijving, kostprijs_excl: k.bedrag, leverancier: k.leverancier || null, ...('maand' in ref ? {} : { datum: basis.datum }) }),
+        async () => {
+          const r = await fetch(`/api/admin/invoices/kosten?${new URLSearchParams(ref)}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
+          const gelijk = (j.kosten as { omschrijving: string; kostprijs_excl: number | null; leverancier: string | null; status: string }[])
+            .filter((x) => x.status === 'actief' && x.omschrijving === k.omschrijving.trim() && x.kostprijs_excl === k.bedrag && (x.leverancier ?? '') === k.leverancier.trim())
+          return gelijk.length >= keer
+        })
+      if (!ok) mislukt.push(`kost “${k.omschrijving}”`)
+    }
+    return mislukt
+  }
+
   const opslaan = async () => {
     for (let i = 0; i < 3; i++) { const f = stapFout(i); if (f) { setStap(i); toast.error(f); return } }
     if (opslaanBezig.current) return
@@ -178,67 +232,66 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
         client_id: klant!.id, contract_id: basis.contract_id || null, description: basis.titel || null, invoice_date: basis.datum,
         payment_term_days: termijn, factuur_type: basis.type, klant_referentie: basis.klant_referentie || null,
         prestatie_van: basis.prestatie_van || null, prestatie_tot: basis.prestatie_tot || null,
-        periode: basis.prestatie_van ? basis.prestatie_van.slice(0, 7) : basis.datum.slice(0, 7),
+        periode: basis.prestatie_van ? basis.prestatie_van.slice(0, 7) : eigenPeriode.current ?? basis.datum.slice(0, 7),
         mededeling: mededeling || null, note: notitie || null, regels,
         terugkerende_omzet: basis.terugkerende_omzet ?? (basis.type === 'terugkerend' || !!recurringMaand),
       }
-      let id: string | null = null
-      if (bewerken) {
-        const r = await fetch(`/api/admin/invoices/${invoiceId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...kop, samengevoegde_regels: samengevoegd.current }) })
+      // Viel het antwoord van een vorige poging weg, dan staat het item er misschien al zoals het toen was.
+      const inhoud = JSON.stringify({ ...kop, eind_maand: basis.eind_maand })
+      const intussenAangepast = vorigePoging.current !== null && vorigePoging.current !== inhoud
+      vorigePoging.current ??= inhoud
+      const pasAan = async (itemId: string) => {
+        geladen.current = [...geladen.current, ...regels]
+        const r = await fetch(`/api/admin/invoices/${itemId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...kop, samengevoegde_regels: samengevoegd.current, ...(invoiceId ? { geladen_regels: geladen.current, al_vertrokken: !!vertrokken } : {}) }) })
         const j = await r.json(); if (!r.ok) throw new Error(j.error)
+      }
+      const zonderKost = geenKost && !kosten.some((k) => k.omschrijving.trim())
+      let id: string
+      if (invoiceId) {
+        await pasAan(invoiceId)
         id = invoiceId
-      } else if (basis.type === 'terugkerend' && !recurringMaand) {
+      } else if (nieuweReeks) {
         // Een maandelijkse reeks: elke maand verschijnt apart, met haar eigen status.
         const r = await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-          action: 'recurring', client_id: klant!.id, contract_id: kop.contract_id, start_month: basis.datum.slice(0, 7), end_month: basis.eind_maand || null,
+          action: 'recurring', aanmaak_sleutel: aanmaakSleutel.current, client_id: klant!.id, contract_id: kop.contract_id, start_month: basis.datum.slice(0, 7), end_month: basis.eind_maand || null,
           description: kop.description, amount_excl: totalen.excl, vat_pct: totalen.perBtw.length === 1 ? totalen.perBtw[0].pct : btw,
-          invoice_day: factuurdagVan(basis.datum), payment_term_days: termijn, mededeling: kop.mededeling, klant_referentie: kop.klant_referentie,
-          lines: regels.map((x) => ({ artikel: x.artikel, omschrijving: x.omschrijving || x.artikel, aantal: x.aantal, eenheid: x.eenheid, prijs_excl: x.prijs_excl, btw_pct: x.btw_pct, korting_pct: x.korting_pct, korting_eur: x.korting_eur, is_extra: x.is_extra, classificatie: x.classificatie, dienst: x.dienst ?? null })),
+          invoice_day: factuurdagVan(basis.datum), payment_term_days: termijn, mededeling: kop.mededeling, note: kop.note, klant_referentie: kop.klant_referentie,
+          lines: reeksLijnen(regels),
         }) })
         const j = await r.json(); if (!r.ok) throw new Error(j.error)
         // Interne kost van de reeks: geen = voor de hele reeks bevestigd; anders dezelfde kost bij elke maand.
-        const reeksFouten: string[] = []
-        const reeksId = String(j.id ?? '')
-        if (reeksId) {
-          if (geenKost && !kosten.some((k) => k.omschrijving.trim())) {
-            const rr = await fetch('/api/admin/invoices/kosten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'geen_directe_kosten', recurring_id: reeksId, maand: basis.datum.slice(0, 7), bevestigd: true }) })
-            if (!rr.ok) reeksFouten.push('geen interne kost')
-          } else {
-            for (const maand of reeksMaanden(basis.datum.slice(0, 7), basis.eind_maand || null)) {
-              for (const k of kosten.filter((x) => x.omschrijving.trim())) {
-                const rr = await fetch('/api/admin/invoices/kosten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'kost_toevoegen', recurring_id: reeksId, maand, omschrijving: k.omschrijving, kostprijs_excl: k.bedrag, leverancier: k.leverancier || null }) })
-                if (!rr.ok && !reeksFouten.includes(`kost “${k.omschrijving}”`)) reeksFouten.push(`kost “${k.omschrijving}”`)
-              }
-            }
-          }
+        const reeksId = String(j.id), reeksFouten = new Set<string>(j.warning ? [String(j.warning)] : [])
+        if (zonderKost) {
+          if (!(await stuurKost({ action: 'geen_directe_kosten', recurring_id: reeksId, maand: basis.datum.slice(0, 7), bevestigd: true }))) reeksFouten.add('geen interne kost')
+        } else {
+          for (const maand of reeksMaanden(basis.datum.slice(0, 7), basis.eind_maand || null)) for (const f of await bewaarKosten({ recurring_id: reeksId, maand })) reeksFouten.add(f)
         }
-        if (reeksFouten.length) toast.warning(`Reeks opgeslagen, maar niet gelukt: ${reeksFouten.join(', ')}.`)
+        // Koos je de bijlage voor je er een reeks van maakte, dan heeft ze nog geen factuur om bij te horen.
+        for (const f of bijlagen) reeksFouten.add(`bijlage “${f.name}” (voeg ze toe bij de factuur van een maand)`)
+        if (j.al_opgeslagen && intussenAangepast) reeksFouten.add('wat je na de vorige poging aanpaste (dat kan bij Terugkerende facturatie bewerken)')
+        if (reeksFouten.size) toast.warning(`Reeks opgeslagen, maar niet gelukt: ${[...reeksFouten].join(', ')}.`)
         else toast.success('Terugkerende facturatie opgeslagen — elke maand verschijnt apart in “Te factureren”.')
         onSaved?.(null); onClose(); return
       } else {
         const r = await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'aanmaken', aanmaak_sleutel: aanmaakSleutel.current, ...kop, ...(recurringMaand ? { recurring_maand: { recurring_id: recurringMaand.recurring_id, maand: recurringMaand.maand } } : {}) }) })
         const j = await r.json(); if (!r.ok) throw new Error(j.error)
+        if (j.warning) toast.warning(j.warning)
         id = String(j.id)
+        if (j.al_opgeslagen && intussenAangepast) await pasAan(id)
       }
-      // Interne kosten (niet op de factuur) en bijlagen hangen aan het item.
-      const fouten: string[] = []
-      for (const k of kosten.filter((x) => x.omschrijving.trim())) {
-        const r = await fetch('/api/admin/invoices/kosten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'kost_toevoegen', invoice_id: id, omschrijving: k.omschrijving, kostprijs_excl: k.bedrag, leverancier: k.leverancier || null, datum: basis.datum }) })
-        if (!r.ok) fouten.push(`kost “${k.omschrijving}”`)
-      }
-      if (!bewerken && geenKost && !kosten.some((k) => k.omschrijving.trim()) && id) {
-        const r = await fetch('/api/admin/invoices/kosten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'geen_directe_kosten', invoice_id: id, bevestigd: true }) })
-        if (!r.ok) fouten.push('geen interne kost')
-      }
+      const fouten = await bewaarKosten({ invoice_id: id })
+      if (!bewerken && zonderKost && !(await stuurKost({ action: 'geen_directe_kosten', invoice_id: id, bevestigd: true }))) fouten.push('geen interne kost')
       for (const f of bijlagen) {
-        const fd = new FormData(); fd.append('file', f); fd.append('invoice_id', id!)
-        const r = await fetch('/api/admin/invoices/bijlagen', { method: 'POST', body: fd })
-        if (!r.ok) fouten.push(`bijlage “${f.name}”`)
+        try { await laadOpViaLink('/api/admin/invoices/bijlagen', f, { maxMb: 15, velden: { invoice_id: id } }) }
+        catch (e) { fouten.push(`bijlage “${f.name}”${e instanceof Error && !(e instanceof TypeError) ? ` (${e.message.replace(/\.$/, '')})` : ''}`) }
       }
       if (fouten.length) toast.warning(`Item opgeslagen, maar niet gelukt: ${fouten.join(', ')}.`)
       else toast.success(bewerken ? 'Item opgeslagen.' : 'Opgeslagen als te factureren.')
       onSaved?.(id, basis.datum); onClose()
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt. Er is niets bewaard; je invoer staat er nog.') } finally { setBezig(false); opslaanBezig.current = false }
+    } catch (e) {
+      // fetch gooit een TypeError als de verbinding wegvalt.
+      toast.error(e instanceof TypeError ? 'De verbinding viel weg. Klik nog eens op opslaan: wat al bewaard is, komt er niet dubbel bij.' : e instanceof Error ? e.message : 'Opslaan mislukt. Er is niets bewaard; je invoer staat er nog.')
+    } finally { setBezig(false); opslaanBezig.current = false }
   }
 
   const titel = bewerken ? 'Facturatie-item aanpassen' : recurringMaand ? `Eigen artikelen voor ${recurringMaand.maand}` : 'Nieuw facturatie-item'
@@ -272,15 +325,21 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
-          {laden ? <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div> : (
+          {laden ? <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div> : laadFout ? (
+            <div className="py-16 text-center text-sm text-gray-600 space-y-3">
+              <p>Dit item kon niet geladen worden. {laadFout}</p>
+              <button type="button" onClick={() => { setLaadFout(''); setLaden(true); setPoging((n) => n + 1) }} className="btn-secondary text-sm"><RotateCcw className="h-4 w-4" />Opnieuw proberen</button>
+            </div>
+          ) : (
             <div className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6 space-y-5">
+              {vertrokken && <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900">Deze factuur is al verstuurd{vertrokken.nummer && ` als ${vertrokken.nummer}`}. Vergeet niet dezelfde wijziging in de boekhouding door te voeren.</div>}
               {stap === 0 && <StapKlant klant={klant} klanten={klanten} onKies={kiesKlant} onKlant={(k) => { setKlant(k); setKlanten((l) => (l.some((x) => x.id === k.id) ? l.map((x) => (x.id === k.id ? { id: k.id, naam: k.naam, btw: k.btw } : x)) : [...l, { id: k.id, naam: k.naam, btw: k.btw }].sort((a, b) => a.naam.localeCompare(b.naam, 'nl')))) }} vastgezet={!!recurringMaand} />}
               {stap === 1 && <StapBasis basis={basis} setBasis={setBasis} contracten={contracten.filter((c) => !klant || !c.client_id || c.client_id === klant.id)} nieuw={!bewerken && !recurringMaand} />}
               {stap === 2 && <StapArtikelen regels={regels} setRegels={setRegels} btw={btw} inst={inst} artikelen={artikelen} setArtikelen={setArtikelen} kosten={kosten} setKosten={setKosten} datum={basis.datum}
-                kostVerplicht={!bewerken} geenKost={geenKost} setGeenKost={setGeenKost} reeks={basis.type === 'terugkerend' && !recurringMaand ? { maanden: reeksMaanden(basis.datum.slice(0, 7), basis.eind_maand || null).length, open: !basis.eind_maand } : null} />}
+                kostVerplicht={!bewerken && !maandKost} maandKost={maandKost} geenKost={geenKost} setGeenKost={setGeenKost} reeks={nieuweReeks ? { maanden: reeksMaanden(basis.datum.slice(0, 7), basis.eind_maand || null).length, open: !basis.eind_maand } : null} />}
               {stap === 3 && (
                 <StapControle klant={klant} basis={basis} regels={regels} totalen={totalen} kosten={kosten} ontbrekend={ontbrekend}
-                  mededeling={mededeling} setMededeling={setMededeling} notitie={notitie} setNotitie={setNotitie} bijlagen={bijlagen} setBijlagen={setBijlagen} gaNaar={setStap} />
+                  mededeling={mededeling} setMededeling={setMededeling} notitie={notitie} setNotitie={setNotitie} bijlagen={bijlagen} setBijlagen={setBijlagen} reeks={nieuweReeks} gaNaar={setStap} />
               )}
             </div>
           )}
@@ -294,12 +353,12 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
         )}
         <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-3 flex items-center gap-2 flex-wrap">
           <div className="text-xs text-gray-600 tabular-nums mr-auto">
-            Totaal <b className="text-gray-900">{formatEuro(totalen.excl)}</b> excl. · <b className="text-gray-900">{formatEuro(totalen.incl)}</b> incl. btw
+            {!laadFout && <>Totaal <b className="text-gray-900">{formatEuro(totalen.excl)}</b> excl. · <b className="text-gray-900">{formatEuro(totalen.incl)}</b> incl. btw</>}
           </div>
           <button type="button" onClick={() => setStap((s) => Math.max(0, s - 1))} disabled={stap === 0} className="btn-secondary text-sm"><ChevronLeft className="h-4 w-4" />Vorige</button>
           {stap < STAPPEN.length - 1
-            ? <button type="button" onClick={volgende} className="btn-primary text-sm">Volgende<ChevronRight className="h-4 w-4" /></button>
-            : <button type="button" onClick={opslaan} disabled={bezig || laden} className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{bewerken ? 'Opslaan' : basis.type === 'terugkerend' && !recurringMaand ? 'Terugkerend opslaan' : 'Opslaan als te factureren'}</button>}
+            ? <button type="button" onClick={volgende} disabled={!!laadFout} className="btn-primary text-sm">Volgende<ChevronRight className="h-4 w-4" /></button>
+            : <button type="button" onClick={opslaan} disabled={bezig || laden || !!laadFout} className="btn-primary text-sm">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{bewerken ? 'Opslaan' : nieuweReeks ? 'Terugkerend opslaan' : 'Opslaan als te factureren'}</button>}
         </div>
       </div>
     </div>
@@ -439,7 +498,7 @@ function StapBasis({ basis, setBasis, contracten, nieuw }: { basis: Basis; setBa
                 className={`rounded-md px-1.5 py-1.5 text-xs font-medium disabled:opacity-40 ${basis.type === t.key ? 'bg-black text-white' : 'text-gray-700 hover:bg-white'}`}>{t.label}</button>
             ))}
           </div>
-          {basis.type === 'terugkerend' && nieuw && <p className={hint}>Er komt een maandelijkse reeks vanaf deze datum. Elke maand verschijnt apart, met eigen status; extra kosten voeg je later per maand toe.</p>}
+          {basis.type === 'terugkerend' && nieuw && <p className={hint}>Er komt een maandelijkse reeks vanaf deze datum. Elke maand verschijnt apart, met eigen status; extra kosten, een prestatieperiode of een bijlage voeg je later per maand toe.</p>}
         </div>
         {basis.type === 'terugkerend' && nieuw && (
           <div>
@@ -466,14 +525,16 @@ function StapBasis({ basis, setBasis, contracten, nieuw }: { basis: Basis; setBa
             {contracten.map((c) => <option key={c.id} value={c.id}>{c.titel} · {c.label}</option>)}
           </select>
         </div>
-        <div>
-          <label className={lbl}>Prestatieperiode <span className="text-gray-400 font-normal">— indien relevant</span></label>
-          <div className="flex items-center gap-2">
-            <input type="date" className={INP} value={basis.prestatie_van} onChange={(e) => zet('prestatie_van', e.target.value)} aria-label="Prestatieperiode van" />
-            <span className="text-gray-400">–</span>
-            <input type="date" className={INP} value={basis.prestatie_tot} onChange={(e) => zet('prestatie_tot', e.target.value)} aria-label="Prestatieperiode tot" />
+        {!(basis.type === 'terugkerend' && nieuw) && (
+          <div>
+            <label className={lbl}>Prestatieperiode <span className="text-gray-400 font-normal">— indien relevant</span></label>
+            <div className="flex items-center gap-2">
+              <input type="date" className={INP} value={basis.prestatie_van} onChange={(e) => zet('prestatie_van', e.target.value)} aria-label="Prestatieperiode van" />
+              <span className="text-gray-400">–</span>
+              <input type="date" className={INP} value={basis.prestatie_tot} onChange={(e) => zet('prestatie_tot', e.target.value)} aria-label="Prestatieperiode tot" />
+            </div>
           </div>
-        </div>
+        )}
         <div>
           <label className={lbl}>Betaaltermijn</label>
           <div className="flex items-center gap-2"><input className={INP} inputMode="numeric" value={basis.termijn} onChange={(e) => zet('termijn', e.target.value.replace(/[^0-9]/g, ''))} /><span className="text-sm text-gray-500">dagen</span></div>
@@ -492,11 +553,11 @@ function StapBasis({ basis, setBasis, contracten, nieuw }: { basis: Basis; setBa
 }
 
 // ── Stap 3: artikelen ───────────────────────────────────────────────────────
-function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, kosten, setKosten, datum, kostVerplicht, geenKost, setGeenKost, reeks }: {
+function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, kosten, setKosten, datum, kostVerplicht, maandKost, geenKost, setGeenKost, reeks }: {
   regels: FactuurRegel[]; setRegels: (r: FactuurRegel[]) => void; btw: number; inst: Instellingen; artikelen: Artikel[]; setArtikelen: (a: Artikel[]) => void
   kosten: InterneKost[]; setKosten: (k: InterneKost[]) => void; datum: string
   /** Nieuw item: kost of uitdrukkelijk "geen interne kost" is verplicht. */
-  kostVerplicht: boolean; geenKost: boolean; setGeenKost: (v: boolean) => void
+  kostVerplicht: boolean; maandKost: number; geenKost: boolean; setGeenKost: (v: boolean) => void
   /** Nieuwe reeks: bij hoeveel maanden de kost komt (null = geen reeks). */
   reeks: { maanden: number; open: boolean } | null
 }) {
@@ -595,7 +656,7 @@ function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, 
         const echte = kosten.filter((k) => k.omschrijving.trim())
         const ingevuld = echte.length > 0 && echte.every((k) => (k.bedrag ?? 0) > 0)
         const ok = !kostVerplicht || ingevuld || (geenKost && echte.length === 0)
-        const kostTotaal = echte.reduce((t, k) => t + (k.bedrag ?? 0), 0)
+        const kostTotaal = echte.reduce((t, k) => t + (k.bedrag ?? 0), maandKost)
         const omzet = berekenTotalen(regels).excl
         return (
           <div className={`rounded-xl border-2 p-4 space-y-3 ${ok ? 'border-green-200 bg-green-50/50' : 'border-amber-400 bg-amber-50'}`}>
@@ -604,6 +665,7 @@ function StapArtikelen({ regels, setRegels, btw, inst, artikelen, setArtikelen, 
                 <div className="text-sm font-semibold text-gray-900 inline-flex items-center gap-1.5"><Wallet className="h-4 w-4" />Interne kost{kostVerplicht && <span className="text-[10px] font-semibold uppercase tracking-wide rounded-full bg-gray-900 text-white px-1.5 py-0.5">verplicht</span>}</div>
                 <p className="text-[12px] text-gray-600 mt-0.5">Wat kost deze factuur ons? Bv. een contract van € 2.000 waarvoor de onderaannemer filmt en monteert voor € 1.000. Staat niet op de factuur, telt mee als kost in de maand van de factuur.</p>
                 {reeks !== null && <p className="text-[11px] text-gray-500 mt-0.5">Terugkerend: de kost komt bij elke maand van de reeks ({reeks.open ? 'zonder eindmaand: de eerste 12 maanden' : `${reeks.maanden} maanden`}). Per maand aan te passen bij het factureren.</p>}
+                {maandKost > 0 && <p className="text-[12px] font-medium text-gray-900 mt-0.5">Bij deze maand staat al {formatEuro(maandKost)} interne kost. Die gaat vanzelf mee naar deze factuur.</p>}
               </div>
             </div>
             {kosten.map((k, i) => (
@@ -731,9 +793,9 @@ function ArtikelBeheer({ artikelen, setArtikelen, onClose }: { artikelen: Artike
 }
 
 // ── Stap 4: mededeling & controle ───────────────────────────────────────────
-function StapControle({ klant, basis, regels, totalen, kosten, ontbrekend, mededeling, setMededeling, notitie, setNotitie, bijlagen, setBijlagen, gaNaar }: {
+function StapControle({ klant, basis, regels, totalen, kosten, ontbrekend, mededeling, setMededeling, notitie, setNotitie, bijlagen, setBijlagen, reeks, gaNaar }: {
   klant: KlantInfo | null; basis: Basis; regels: FactuurRegel[]; totalen: ReturnType<typeof berekenTotalen>; kosten: InterneKost[]; ontbrekend: string[]
-  mededeling: string; setMededeling: (s: string) => void; notitie: string; setNotitie: (s: string) => void; bijlagen: File[]; setBijlagen: (f: File[]) => void; gaNaar: (i: number) => void
+  mededeling: string; setMededeling: (s: string) => void; notitie: string; setNotitie: (s: string) => void; bijlagen: File[]; setBijlagen: (f: File[]) => void; reeks: boolean; gaNaar: (i: number) => void
 }) {
   const type = FACTUUR_TYPES.find((t) => t.key === basis.type)?.label
   return (
@@ -744,17 +806,19 @@ function StapControle({ klant, basis, regels, totalen, kosten, ontbrekend, meded
           <textarea rows={4} className={INP} value={mededeling} onChange={(e) => setMededeling(e.target.value)} placeholder="Tekst die op de factuur mag overnemen." />
         </div>
         <div>
-          <label className={lbl}>Interne notitie voor wie factureert <span className="text-gray-400 font-normal">— komt niet op de factuur</span></label>
+          <label className={lbl}>Interne notitie voor wie factureert <span className="text-gray-400 font-normal">— komt niet op de factuur{reeks ? ', staat bij de eerste maand' : ''}</span></label>
           <textarea rows={4} className={`${INP} bg-amber-50/50`} value={notitie} onChange={(e) => setNotitie(e.target.value)} placeholder="Info voor het team, bv. ‘klant vroeg om aparte factuur voor de kilometers’." />
         </div>
       </div>
-      <div>
-        <label className={lbl}>Bijlage <span className="text-gray-400 font-normal">— optioneel, bv. bestelbon of bewijs van een extra kost</span></label>
-        <label className="btn-secondary text-sm cursor-pointer w-fit"><Paperclip className="h-4 w-4" />Bestand kiezen<input type="file" className="hidden" multiple onChange={(e) => { setBijlagen([...bijlagen, ...Array.from(e.target.files ?? [])]); e.target.value = '' }} /></label>
-        {bijlagen.length > 0 && (
-          <ul className="mt-2 space-y-1">{bijlagen.map((f, i) => <li key={i} className="flex items-center gap-2 text-sm"><Paperclip className="h-3.5 w-3.5 text-gray-400" />{f.name}<button type="button" onClick={() => setBijlagen(bijlagen.filter((_, j) => j !== i))} className="text-red-600 text-xs underline">weg</button></li>)}</ul>
-        )}
-      </div>
+      {!reeks && (
+        <div>
+          <label className={lbl}>Bijlage <span className="text-gray-400 font-normal">— optioneel, bv. bestelbon of bewijs van een extra kost</span></label>
+          <label className="btn-secondary text-sm cursor-pointer w-fit"><Paperclip className="h-4 w-4" />Bestand kiezen<input type="file" className="hidden" multiple onChange={(e) => { setBijlagen([...bijlagen, ...Array.from(e.target.files ?? [])]); e.target.value = '' }} /></label>
+          {bijlagen.length > 0 && (
+            <ul className="mt-2 space-y-1">{bijlagen.map((f, i) => <li key={i} className="flex items-center gap-2 text-sm"><Paperclip className="h-3.5 w-3.5 text-gray-400" />{f.name}<button type="button" onClick={() => setBijlagen(bijlagen.filter((_, j) => j !== i))} className="text-red-600 text-xs underline">weg</button></li>)}</ul>
+          )}
+        </div>
+      )}
 
       <div className="rounded-xl border border-gray-200 overflow-hidden">
         <div className="bg-gray-50 px-4 py-2 text-xs font-semibold text-gray-600">Overzicht</div>

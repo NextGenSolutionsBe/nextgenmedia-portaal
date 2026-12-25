@@ -3405,7 +3405,11 @@ GRANT SELECT ON public.harrie_instellingen TO service_role;
 -- deze functie zoekt de lead (e-mail -> KBO -> algemeen adres -> bedrijfsnaam),
 -- maakt er een aan als er geen is, en past toe wat die gebeurtenis betekent.
 CREATE OR REPLACE FUNCTION public.harrie_verwerk_event()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $fn$
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
 DECLARE
   p            jsonb := coalesce(NEW.prospect, '{}'::jsonb);
   blok         jsonb := coalesce(NEW.harrie, '{}'::jsonb);
@@ -3413,11 +3417,12 @@ DECLARE
   v_kbo        text  := public.harrie_norm_kbo(p->>'kbo');
   v_naam       text  := nullif(btrim(coalesce(p->>'company', p->>'name')), '');
   v_kanaal     text  := coalesce(blok->>'kanaal', '');
+  v_leadid     uuid;
   v_lead uuid; v_bedrijf uuid; v_contact uuid; v_pipeline uuid; v_klant uuid;
-  v_nieuw boolean := false;
+  v_nieuw boolean := false; v_ander boolean := false;
   v_huidig text; v_warm boolean; v_reden text; v_labels text[];
   v_fase text; v_vooruit boolean := false; v_enkelnieuw boolean := false;
-  v_zetfase boolean := false; v_regel text;
+  v_zetfase boolean := false; v_regel text; v_gevonden_pipeline text;
   v_res text[] := ARRAY[]::text[];
 BEGIN
   SELECT pipeline_id INTO v_pipeline FROM public.harrie_instellingen WHERE id;
@@ -3429,8 +3434,18 @@ BEGIN
   END IF;
   SELECT id INTO v_klant FROM public.sales_clients ORDER BY created_at LIMIT 1;
 
-  -- Zoeken in volgorde van zekerheid.
-  IF v_email IS NOT NULL THEN
+  -- 0. Het lead-id dat Harrie zelf uit de view las. Zekerder kan niet.
+  BEGIN
+    v_leadid := nullif(btrim(p->>'leadId'), '')::uuid;
+  EXCEPTION WHEN others THEN
+    v_leadid := NULL;
+  END;
+  IF v_leadid IS NOT NULL THEN
+    SELECT l.id INTO v_lead FROM public.sales_leads l
+    WHERE l.id = v_leadid AND l.archived_at IS NULL LIMIT 1;
+  END IF;
+
+  IF v_lead IS NULL AND v_email IS NOT NULL THEN
     SELECT l.id INTO v_lead FROM public.sales_leads l
     JOIN public.sales_contacts ct ON ct.id = l.contact_id
     WHERE lower(ct.email) = v_email AND l.pipeline_id = v_pipeline AND l.archived_at IS NULL LIMIT 1;
@@ -3451,6 +3466,40 @@ BEGIN
     JOIN public.sales_companies c ON c.id = l.company_id
     WHERE c.dedupe_key = public.harrie_dedupe_key(v_naam, p->>'website')
       AND c.sales_client_id = v_klant AND l.pipeline_id = v_pipeline AND l.archived_at IS NULL LIMIT 1;
+  END IF;
+
+  -- Terugval over de pipelines heen: dezelfde vier sleutels, nu zonder het
+  -- pipelinefilter. Alleen bereikt wanneer er in de eigen pipeline echt
+  -- niets stond. Zo belandt een gebeurtenis op de lead die er al is, in
+  -- plaats van er een tweede naast te zetten.
+  IF v_lead IS NULL AND v_email IS NOT NULL THEN
+    SELECT l.id INTO v_lead FROM public.sales_leads l
+    JOIN public.sales_contacts ct ON ct.id = l.contact_id
+    WHERE lower(ct.email) = v_email AND l.archived_at IS NULL
+    ORDER BY l.created_at LIMIT 1;
+    v_ander := v_lead IS NOT NULL;
+  END IF;
+  IF v_lead IS NULL AND v_kbo IS NOT NULL THEN
+    SELECT l.id INTO v_lead FROM public.sales_leads l
+    JOIN public.sales_companies c ON c.id = l.company_id
+    WHERE public.harrie_norm_kbo(c.ondernemingsnummer) = v_kbo AND l.archived_at IS NULL
+    ORDER BY l.created_at LIMIT 1;
+    v_ander := v_lead IS NOT NULL;
+  END IF;
+  IF v_lead IS NULL AND v_email IS NOT NULL THEN
+    SELECT l.id INTO v_lead FROM public.sales_leads l
+    JOIN public.sales_companies c ON c.id = l.company_id
+    WHERE lower(c.email) = v_email AND l.archived_at IS NULL
+    ORDER BY l.created_at LIMIT 1;
+    v_ander := v_lead IS NOT NULL;
+  END IF;
+  IF v_lead IS NULL AND v_naam IS NOT NULL THEN
+    SELECT l.id INTO v_lead FROM public.sales_leads l
+    JOIN public.sales_companies c ON c.id = l.company_id
+    WHERE c.dedupe_key = public.harrie_dedupe_key(v_naam, p->>'website')
+      AND c.sales_client_id = v_klant AND l.archived_at IS NULL
+    ORDER BY l.created_at LIMIT 1;
+    v_ander := v_lead IS NOT NULL;
   END IF;
 
   IF v_lead IS NULL THEN
@@ -3480,6 +3529,11 @@ BEGIN
     RETURNING id INTO v_lead;
     v_nieuw := true;
     v_res := array_append(v_res, 'nieuwe lead aangemaakt');
+  ELSIF v_ander THEN
+    SELECT pl.name INTO v_gevonden_pipeline
+    FROM public.sales_leads l LEFT JOIN public.sales_pipelines pl ON pl.id = l.pipeline_id
+    WHERE l.id = v_lead;
+    v_res := array_append(v_res, 'gekoppeld aan bestaande lead in ' || coalesce(v_gevonden_pipeline, 'een andere pipeline'));
   ELSE
     v_res := array_append(v_res, 'gekoppeld aan bestaande lead');
   END IF;
@@ -3509,7 +3563,6 @@ BEGIN
       RETURN NEW;
   END CASE;
 
-  -- Nooit terugvallen, en een import zet een bestaande lead nooit terug.
   v_zetfase := v_fase IS NOT NULL AND v_fase <> v_huidig
     AND NOT (v_enkelnieuw AND NOT v_nieuw)
     AND NOT (v_vooruit AND public.harrie_stage_rang(v_fase) < public.harrie_stage_rang(v_huidig));
@@ -3543,7 +3596,7 @@ BEGIN
 
   NEW.resultaat := array_to_string(v_res, ', ');
   RETURN NEW;
-END $fn$;
+END $function$;
 
 DROP TRIGGER IF EXISTS trg_harrie_event ON public.harrie_events;
 CREATE TRIGGER trg_harrie_event BEFORE INSERT ON public.harrie_events
@@ -11011,6 +11064,8 @@ create index if not exists abm_notities_created_idx on public.abm_notities (crea
 
 -- Mogelijke dubbels: bedrijven met dezelfde naam, website, telefoon, e-mail of btw
 -- (enkel de server; wat in p_niet_lijst staat telt de app zelf).
+-- Opnieuw uitvoeren mag: een latere versie van deze functie geeft meer kolommen terug (zie verder).
+drop function if exists public.abm_zoek_sleutels(text[], text[], text[], text[], text[], uuid);
 create or replace function public.abm_zoek_sleutels(
   p_naam text[], p_web text[], p_tel text[], p_mail text[], p_btw text[], p_niet_lijst uuid default null
 ) returns table (
@@ -11031,6 +11086,7 @@ revoke all on function public.abm_zoek_sleutels(text[], text[], text[], text[], 
 grant execute on function public.abm_zoek_sleutels(text[], text[], text[], text[], text[], uuid) to service_role;
 
 -- Tellingen per bellijst (overzicht van de lijsten in één vraag).
+drop function if exists public.abm_lijst_tellingen(date);
 create or replace function public.abm_lijst_tellingen(p_vandaag date)
 returns table(lijst_id uuid, leads bigint, te_bellen bigint, nu_te_bellen bigint, terugbellen bigint, afspraak bigint, prullenmand bigint, gebeld bigint)
 language sql stable set search_path = public as $$
@@ -11526,3 +11582,20 @@ BEGIN
 EXCEPTION WHEN unique_violation THEN
   RAISE WARNING 'Er staan al dubbele factuurnummers: het unieke slot is niet gezet.';
 END $$;
+
+-- ── Security review, ronde 2 (25 dec 2026): één opslagactie = één maandreeks, en alle actiegroepen in het logboek ──
+-- Terugdraaien: supabase/terugdraaien/security-ronde-2-20261225.sql.
+ALTER TABLE public.recurring_invoices ADD COLUMN IF NOT EXISTS aanmaak_sleutel text;
+CREATE UNIQUE INDEX IF NOT EXISTS recurring_invoices_aanmaak_sleutel_uniek ON public.recurring_invoices (aanmaak_sleutel) WHERE aanmaak_sleutel IS NOT NULL;
+-- De keuzelijst van de filter in Instellingen → Logboek. Enkel de server.
+CREATE OR REPLACE FUNCTION public.logboek_groepen(p_verborgen text[] DEFAULT '{}')
+RETURNS text[] LANGUAGE sql STABLE SET search_path = '' AS $$
+  SELECT coalesce(array_agg(g.groep ORDER BY g.groep), '{}')
+  FROM (
+    SELECT DISTINCT split_part(l.action, '.', 1) AS groep
+    FROM public.audit_log l
+    WHERE NOT EXISTS (SELECT 1 FROM unnest(p_verborgen) v WHERE starts_with(l.action, v))
+  ) g
+$$;
+REVOKE ALL ON FUNCTION public.logboek_groepen(text[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.logboek_groepen(text[]) TO service_role;

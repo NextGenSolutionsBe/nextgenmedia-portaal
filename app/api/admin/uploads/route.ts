@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic'
  * wil dat in één lijst zien — niet per klant moeten rondklikken.
  */
 
-const MIST = /client_uploads|does not exist|schema cache/i
+const MIST = /client_uploads|does not exist|could not find/i
 const HINT = 'De tabel voor klantuploads bestaat nog niet. Draai supabase/migrations/99999999_SYNC_ALL.sql.'
 
 export async function GET(req: NextRequest) {

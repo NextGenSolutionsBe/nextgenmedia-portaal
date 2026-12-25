@@ -55,7 +55,7 @@ export function MetricoolBlok({ itemId, itemStatus }: { itemId: string; itemStat
         <span className="ml-auto flex gap-1.5">
           {(itemStatus === 'approved' || itemStatus === 'scheduled') && (
             <button type="button" onClick={() => doe({ actie: 'plan' }, 'plan')} disabled={!!bezig} className="btn-secondary !py-1 !text-xs">
-              {bezig === 'plan' ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}{ok ? 'Opnieuw nakijken' : 'Nu inplannen'}
+              {bezig === 'plan' ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}<span>{ok ? 'Opnieuw nakijken' : 'Nu inplannen'}</span>
             </button>
           )}
           {probleem && !!concepten?.length && <button type="button" onClick={() => setKiezen((x) => !x)} className="btn-secondary !py-1 !text-xs">Zelf kiezen</button>}

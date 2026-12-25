@@ -19,7 +19,7 @@ import { nieuweKaart, kaartBijwerken, dealNotitie, statusVoorDealFase, type Kaar
 type Admin = ReturnType<typeof createAdminSupabaseClient> | { from: (t: string) => any }
 type EchteAdmin = ReturnType<typeof createAdminSupabaseClient>
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const MIST = /ngs_fase|ngs_waarde|ngs_notitie_id|ngs_deal_id|does not exist|schema cache/i
+const MIST = /ngs_fase|ngs_waarde|ngs_notitie_id|ngs_deal_id|does not exist|could not find/i
 
 const DEAL_KOLOMMEN = 'id, bedrijf, contactpersoon, email, telefoon, titel, fase, waarde_eenmalig, waarde_maandelijks, looptijd_maanden, bron, verantwoordelijke, verloren_reden, created_at, client_id'
 const KAART_KOLOMMEN = 'id, status, status_bron, ngs_fase, ngs_waarde, bedrag_excl, client_id, verantwoordelijke, stop_reden, ngs_deal_id, btw_nummer'

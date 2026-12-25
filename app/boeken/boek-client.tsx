@@ -101,7 +101,7 @@ export function BoekClient() {
       {stap === 'gegevens' && start && (
         <section className="card-base space-y-3">
           <h2 className="font-medium">2. Je gegevens</h2>
-          <p className="text-sm">Gekozen: <strong className="first-letter:uppercase">{datumLang(start)} om {uur(start)}</strong> <button type="button" onClick={() => setStap('tijd')} className="underline text-xs ml-1">wijzigen</button></p>
+          <p className="text-sm">Gekozen: <strong className="first-letter:uppercase">{`${datumLang(start)} om ${uur(start)}`}</strong> <button type="button" onClick={() => setStap('tijd')} className="underline text-xs ml-1">wijzigen</button></p>
           <div><label className={lbl} htmlFor="kb-naam">Naam</label><input id="kb-naam" className={INP} value={naam} maxLength={120} autoComplete="name" onChange={(e) => setNaam(e.target.value)} aria-invalid={naamFout} /></div>
           <div>
             <label className={lbl} htmlFor="kb-email">E-mailadres</label>
@@ -135,7 +135,7 @@ export function BoekClient() {
           </dl>
           <div className="flex gap-2 justify-end">
             <button type="button" disabled={bezig} onClick={() => setStap('gegevens')} className="btn-secondary"><ArrowLeft className="h-4 w-4" />Terug</button>
-            <button type="button" disabled={bezig} onClick={boek} className="btn-primary">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Bevestig je boeking</button>
+            <button type="button" disabled={bezig} onClick={boek} className="btn-primary">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}<span>Bevestig je boeking</span></button>
           </div>
         </section>
       )}
@@ -143,11 +143,11 @@ export function BoekClient() {
       {stap === 'klaar' && res && (
         <section className="card-base space-y-3" role="status">
           <h2 className="font-medium flex items-center gap-2"><CalendarCheck className="h-5 w-5" aria-hidden />Je meeting staat vast</h2>
-          <p className="text-sm first-letter:uppercase">{datumLang(res.startsAt)} om {uur(res.startsAt)} (Belgische tijd), 30 minuten.</p>
+          <p className="text-sm first-letter:uppercase">{`${datumLang(res.startsAt)} om ${uur(res.startsAt)} (Belgische tijd), 30 minuten.`}</p>
           {res.meetUrl && <p className="text-sm">Google Meet: <a className="underline break-all" href={res.meetUrl} target="_blank" rel="noreferrer">{res.meetUrl}</a></p>}
           <p className="text-sm text-gray-600">
             {res.bevestigingVerstuurd ? <>We stuurden een bevestiging naar <strong>{email.trim().toLowerCase()}</strong>. </> : <>De bevestigingsmail kon niet verstuurd worden; we nemen zelf contact op. </>}
-            Je krijgt ook een uitnodiging van Google Agenda en de dag ervoor een korte herinnering.
+            <span>Je krijgt ook een uitnodiging van Google Agenda en de dag ervoor een korte herinnering.</span>
           </p>
           {res.beheerUrl && <p className="text-sm"><a className="underline" href={res.beheerUrl}>Verplaatsen of annuleren</a> <span className="text-gray-500">(deze link staat ook in je mail)</span></p>}
         </section>

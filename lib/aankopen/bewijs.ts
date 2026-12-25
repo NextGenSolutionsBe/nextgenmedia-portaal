@@ -4,6 +4,7 @@ import path from 'path'
 import { createHash, randomUUID } from 'crypto'
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from 'pdf-lib'
 import { founderName } from '@/lib/founders'
+import { tekstWinAnsi } from '@/lib/pdf-tekst'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { BEVESTIGD } from './status'
@@ -78,8 +79,8 @@ function wrap(font: PDFFont, tekst: string, size: number, breedte: number): stri
   return regels.length ? regels : ['']
 }
 
-/** Tekens buiten WinAnsi (bv. emoji) vervangen, anders weigert de standaardfont. */
-const veilig = (s: string) => s.replace(/[^\x20-\x7E -ÿ€–—‘’“”…]/g, '?')
+/** Tekens buiten WinAnsi (bv. emoji) vervangen, anders weigert de standaardfont. De alinea's blijven. */
+const veilig = (s: string) => s.split(/\r?\n/).map(tekstWinAnsi).join('\n')
 
 export async function maakBewijsPdf(p: AankoopVolledig, goedkeuringen: Goedkeuring[], certificateNo: string, certificateId: string): Promise<Uint8Array> {
   // Huisstijl uit Instellingen → Documenten en branding. Enkel documenten die

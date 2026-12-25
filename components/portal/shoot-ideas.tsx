@@ -78,7 +78,7 @@ export function ShootIdeas({ shootId, initialIdeas }: { shootId: string; initial
           <input type="file" className="text-xs" onChange={e => setFile(e.target.files?.[0] ?? null)} />
           {error && <div className="text-xs text-red-600">{error}</div>}
           <div className="flex gap-2">
-            <button onClick={submit} disabled={loading} className="btn-primary text-sm">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Versturen</button>
+            <button onClick={submit} disabled={loading} className="btn-primary text-sm">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}<span>Versturen</span></button>
             <button onClick={() => { setAdding(false); setError(null) }} className="btn-secondary text-sm">Annuleer</button>
           </div>
         </div>

@@ -48,7 +48,7 @@ const origineel = M._load
 M._load = function (req: string, parent: unknown, isMain: boolean) {
   if (req === 'server-only') return {}
   if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: nepAdmin }
-  if (req === '@/lib/opdrachten-notities') return { voegNotitieToe: async (_a: any, kaart: string, tekst: string) => { notities.push({ kaart, tekst }); return null } }
+  if (req === '@/lib/opdrachten-notities') return { voegNotitieToe: async (_a: any, kaart: string, tekst: string) => { notities.push({ kaart, tekst }); return { id: 'n' } } } // bewaard; null = niet bewaard
   if (req === '@/lib/instellingen/laden') return { leesInstellingen: async () => ({ werking: {} }) }
   if (req === '@/lib/leads/google-sheets-server') return {}
   return origineel.call(this, req, parent, isMain)

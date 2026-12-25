@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
-import { createAdminSupabaseClient, getStaffRow } from '@/lib/supabase/server'
+import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { netteBedrijven } from '@/lib/team/rollen'
+import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { laadSjablonen } from '@/lib/team/rollen-server'
 import { controleerInstructie, nieuweVersieNodig, geldtVoor, leesbaarVoor, type Werkinstructie } from '@/lib/team/werkinstructies'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 // soort (fase 7): 'afspraken' = de vaste pagina met gedragsafspraken en rolverdeling.
@@ -21,11 +22,11 @@ const magBeheren = (p: { isAdmin: boolean; rol: string }) => p.isAdmin || p.rol 
 /** Bedrijven en rolsjabloon van wie kijkt: daaraan zie je welke instructies voor hem gelden. */
 async function lezerVan(admin: ReturnType<typeof createAdminSupabaseClient>, p: { isAdmin: boolean; userId: string }) {
   if (p.isAdmin) return { isAdmin: true, bedrijven: [], sjabloon: null }
-  const [staff, { data: sj }] = await Promise.all([
-    getStaffRow(p.userId),
+  const [vast, { data: sj }] = await Promise.all([
+    vastVoor(p.userId), // kan het niet gelezen worden, dan een fout en nooit "alle bedrijven"
     admin.from('staff_members').select('rol_sjabloon').eq('auth_user_id', p.userId).maybeSingle(),
   ])
-  return { isAdmin: false, bedrijven: netteBedrijven(staff?.bedrijven ?? []), sjabloon: (sj as { rol_sjabloon: string | null } | null)?.rol_sjabloon ?? null }
+  return { isAdmin: false, bedrijven: vast ? [vast] : [], sjabloon: (sj as { rol_sjabloon: string | null } | null)?.rol_sjabloon ?? null }
 }
 
 /** Kent de databank de kolommen van een concept nog niet? Bij een andere fout nooit zonder die kolommen lezen: dan lijkt een concept gepubliceerd. */
@@ -74,17 +75,19 @@ export async function GET(req: NextRequest) {
       const r = await lees(VELDEN, true)
       return zonderConcept(r.error) ? lees(VELDEN_OUD, false) : r
     })()
-    const [{ data: rijen, error }, { data: mijn }, { data: diensten }, sjablonen] = await Promise.all([
+    const [{ data: rijen, error }, mijn, { data: diensten }, sjablonen] = await Promise.all([
       instructies,
       admin.from('werkinstructie_gelezen').select('instructie_id, versie').eq('auth_user_id', p.userId),
       admin.from('diensten_catalogus').select('slug, naam, bedrijf').eq('actief', true).order('volgorde', { ascending: true }),
       laadSjablonen(admin, true),
     ])
+    // "Nog niet beschikbaar" is enkel een tabel die er nog niet is; een hapering is een fout, dan kan je opnieuw proberen.
+    stopBijLeesfout({ error }, mijn)
     if (error) return NextResponse.json({ instructies: [], gelezen: {}, magBeheren: beheer, diensten: [], sjablonen: [], fout: 'Werkinstructies zijn nog niet beschikbaar.' })
     const lijst = ((rijen ?? []) as unknown as Werkinstructie[]).filter((i) => beheer || (!i.concept && geldtVoor(i, ik)))
     const gelezen: Record<string, number[]> = {}
     const inLijst = new Set(lijst.map((i) => i.id))
-    for (const g of (mijn ?? []) as { instructie_id: string; versie: number }[]) if (inLijst.has(g.instructie_id)) (gelezen[g.instructie_id] ??= []).push(g.versie)
+    for (const g of (mijn.data ?? []) as { instructie_id: string; versie: number }[]) if (inLijst.has(g.instructie_id)) (gelezen[g.instructie_id] ??= []).push(g.versie)
 
     // Voor beheerders: wie de huidige versie las.
     let lezers: Record<string, { naam: string; op: string }[]> = {}

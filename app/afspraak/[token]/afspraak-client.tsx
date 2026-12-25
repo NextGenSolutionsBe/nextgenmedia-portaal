@@ -91,7 +91,7 @@ export function AfspraakClient({ token }: { token: string }) {
       ) : a?.status === 'bevestigd' ? (
         <section className="card-base space-y-2" role="status">
           <h2 className="font-medium flex items-center gap-2"><CalendarCheck className="h-5 w-5" aria-hidden />Je afspraak staat vast</h2>
-          <p className="text-sm first-letter:uppercase">{moment(a.starts_at)} (Belgische tijd), {stand.duur} minuten.</p>
+          <p className="text-sm first-letter:uppercase">{`${moment(a.starts_at)} (Belgische tijd), ${stand.duur} minuten.`}</p>
           {a.meet_url && <p className="text-sm">Google Meet: <a className="underline break-all" href={a.meet_url} target="_blank" rel="noreferrer">{a.meet_url}</a></p>}
           <p className="text-sm text-gray-600">De uitnodiging met de link zit in je mailbox. Past het toch niet? Antwoord gewoon op die mail.</p>
         </section>
@@ -105,7 +105,7 @@ export function AfspraakClient({ token }: { token: string }) {
         )
       ) : stap === 'tijd' ? (
         <section className="card-base space-y-3">
-          {a?.status === 'afgewezen' && <p className="text-sm rounded-lg bg-gray-50 p-3">{moment(a.starts_at).replace(/^./, (c) => c.toUpperCase())} lukte helaas niet. Kies gerust een ander moment.</p>}
+          {a?.status === 'afgewezen' && <p className="text-sm rounded-lg bg-gray-50 p-3">{`${moment(a.starts_at).replace(/^./, (c) => c.toUpperCase())} lukte helaas niet. Kies gerust een ander moment.`}</p>}
           <h2 className="font-medium">1. Kies een moment</h2>
           <p className="text-xs text-gray-500">Werkdagen tussen 9:00 en 17:00, in Belgische tijd. {wie === 'we' ? 'We bevestigen' : `${wie} bevestigt`} je aanvraag zo snel mogelijk.</p>
           {stand.laadFout && (
@@ -133,7 +133,7 @@ export function AfspraakClient({ token }: { token: string }) {
           <div className="hidden" aria-hidden><label>Website<input tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} /></label></div>
           <div className="flex gap-2 justify-end">
             <button type="button" disabled={bezig} onClick={() => setStap('tijd')} className="btn-secondary"><ArrowLeft className="h-4 w-4" />Terug</button>
-            <button type="button" disabled={bezig || !gegevensOk} onClick={vraag} className="btn-primary">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Afspraak aanvragen</button>
+            <button type="button" disabled={bezig || !gegevensOk} onClick={vraag} className="btn-primary">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}<span>Afspraak aanvragen</span></button>
           </div>
         </section>
       ) : null}

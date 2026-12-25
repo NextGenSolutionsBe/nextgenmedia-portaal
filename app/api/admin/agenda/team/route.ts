@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import type { Actie } from '@/lib/instellingen/model'
@@ -61,7 +62,7 @@ export async function GET(req: NextRequest) {
     }
     return fout('Onbekende vraag')
   } catch (e) {
-    return fout(e instanceof Error ? e.message : 'Er ging iets mis')
+    return fout(safeMessage(e, 'agenda.team'))
   }
 }
 
@@ -148,11 +149,15 @@ export async function POST(req: NextRequest) {
       if (persoon !== k.persoonId && !k.isAdmin) return fout('Je kan enkel je eigen beschikbaarheid aanpassen.', 403)
       const r = controleerBeschikbaarheid(b.dagen)
       if (!r.ok) return fout(r.fout)
-      await admin.from('ag_beschikbaarheid').delete().eq('persoon_id', persoon)
+      // Eerst bewaren, dan pas de andere dagen weg: lukt het bewaren niet, dan blijft alles zoals het was.
       if (r.dagen.length) {
-        const { error } = await admin.from('ag_beschikbaarheid').insert(r.dagen.map((d) => ({ ...d, persoon_id: persoon, updated_at: nu })))
+        const { error } = await admin.from('ag_beschikbaarheid').upsert(r.dagen.map((d) => ({ ...d, persoon_id: persoon, updated_at: nu })), { onConflict: 'persoon_id,weekdag' })
         if (error) throw new Error(error.message)
       }
+      let weg = admin.from('ag_beschikbaarheid').delete().eq('persoon_id', persoon)
+      if (r.dagen.length) weg = weg.not('weekdag', 'in', `(${r.dagen.map((d) => d.weekdag).join(',')})`)
+      const { error: wegFout } = await weg
+      if (wegFout) throw new Error(wegFout.message)
       return NextResponse.json({ ok: true })
     }
     if (actie === 'ical.nieuw') {
@@ -186,6 +191,6 @@ export async function POST(req: NextRequest) {
     }
     return fout('Onbekende actie')
   } catch (e) {
-    return fout(e instanceof Error ? e.message : 'Er ging iets mis')
+    return fout(safeMessage(e, 'agenda.team'))
   }
 }

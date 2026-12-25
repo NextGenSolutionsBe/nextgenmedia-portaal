@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { logAudit } from '@/lib/audit'
 import { maandBereik, maandenTekst, tel, type Deadline, type Tellingen } from './deadline-model'
 import { logContentActiviteit } from './kalender-beheer-server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Goedkeuringsdeadlines (server). Eén plek voor het lezen en tellen, en voor de
@@ -62,7 +63,8 @@ export async function leesDeadlines(admin: SupabaseClient, opts: { clientId?: st
   let q = admin.from('content_goedkeuring_deadlines').select('*').order('deadline', { ascending: true })
   if (opts.clientId) q = q.eq('client_id', opts.clientId)
   if (opts.alleenOpen) q = q.eq('status', 'open')
-  const { data } = await q
+  const { data, error } = await q
+  stopBijLeesfout({ error }) // anders leest het team "nog geen deadlines" terwijl ze er staan
   const rijen = (data ?? []) as Deadline[]
   if (!rijen.length) return []
   const klantIds = [...new Set(rijen.map((r) => r.client_id))]

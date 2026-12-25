@@ -18,6 +18,7 @@ import { leesInstellingen } from '@/lib/instellingen/laden'
 import { agLijstUit } from '@/lib/agenda/lijst-koppeling'
 import type { ShootRollen, ShootSamen } from '@/lib/werking/uitvoering'
 import { moetVersturen, verstuurStand, type OpenPersoon } from './verstuurd'
+import { rijOfFout } from '@/lib/leesfout'
 
 /**
  * Shoot planner, de serverkant (regels in ./model.ts). Een shoot is een rij in
@@ -418,12 +419,12 @@ export async function vindLink(admin: Admin, token: string): Promise<LinkInfo | 
   const hash = tokenHash(token)
   let res = await admin.from('shoot_links').select('id, shoot_id, email, naam, verloopt_op, bevestigd_op, bevestigd_moment').eq('token_hash', hash).maybeSingle()
   if (ontbreektKolom(res.error)) res = await admin.from('shoot_links').select('id, shoot_id, email, naam, verloopt_op').eq('token_hash', hash).maybeSingle()
-  const l = res.data
+  const l = rijOfFout<{ id: string; shoot_id: string; email: string | null; naam: string | null; verloopt_op: string; bevestigd_op?: string | null; bevestigd_moment?: string | null } | null>(res)
   if (!l || new Date(l.verloopt_op).getTime() < Date.now()) return null
   try {
     const s = await laadShoot(admin, l.shoot_id)
     return { linkId: l.id, email: l.email ?? null, naam: l.naam ?? null, bevestigd_op: l.bevestigd_op ?? null, bevestigd_moment: l.bevestigd_moment ?? null, shoot: s }
-  } catch { return null }
+  } catch (e) { if (e instanceof ShootFout && e.status < 500) return null; throw e }
 }
 
 export async function markeerGeopend(admin: Admin, linkId: string): Promise<void> {

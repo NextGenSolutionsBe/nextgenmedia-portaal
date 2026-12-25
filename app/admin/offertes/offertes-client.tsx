@@ -16,6 +16,8 @@ import { BrandingTraject } from '@/components/admin/branding-traject'
 import { brandingUitInhoud } from '@/lib/offerte-presets'
 import { leesInhoud } from '@/lib/offerte-fiche'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
+import { LaadFout } from '@/components/ui/laad-fout'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 type Rij = Offerte & { link: string }
 type Filter = 'alles' | 'opvolgen' | 'open' | 'geaccepteerd' | 'concept' | 'gesloten'
@@ -48,6 +50,7 @@ export function OffertesClient({ tabStart, focus, alleBedrijven = false }: { tab
 
 function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBedrijven: boolean }) {
   const [rijen, setRijen] = useState<Rij[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [filter, setFilter] = useState<Filter>('alles')
   const [zoek, setZoek] = useState('')
   const [mail, setMail] = useState<Rij | null>(null)
@@ -57,22 +60,31 @@ function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBed
   const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
   const [klant, setKlant] = useState<KlantOptie | null>(null)
 
+  const beurt = useRef(0)
+  const geladen = useRef<string | null>(null)
   const laad = useCallback(async () => {
+    const nr = ++beurt.current
     // Snel laden: meteen wat dit tabblad de vorige keer zag, daarna vers.
     const url = alleBedrijven ? '/api/admin/offertes?bedrijf=alle' : '/api/admin/offertes'
     const eerder = uitGeheugen<{ offertes: Rij[] }>(url)
-    if (eerder) setRijen(eerder.offertes)
+    if (eerder) { geladen.current = url; setRijen(eerder.offertes) }
     try {
       const { ok, data } = await haalJson<{ offertes: Rij[]; error?: string }>(url)
+      if (nr !== beurt.current) return
       if (!ok) throw new Error(data.error || 'Er ging iets mis')
-      setRijen(data.offertes)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); if (!eerder) setRijen([]) }
+      geladen.current = url; setRijen(data.offertes); setMislukt(false)
+    } catch (e) {
+      if (nr !== beurt.current) return
+      toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true)
+      // De andere lijst (alle bedrijven of één) laden lukte niet: dan niet de vorige laten staan alsof ze het is.
+      if (geladen.current !== url) setRijen(null)
+    }
   }, [alleBedrijven])
   useEffect(() => { void laad() }, [laad])
   useEffect(() => {
     if (focus && rijen?.length) document.getElementById(`offerte-${focus}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }, [focus, rijen])
-  useEffect(() => { fetch('/api/admin/clients-list').then((r) => r.json()).then((j) => setKlanten(j.clients ?? [])).catch(() => setKlanten([])) }, [])
+  useEffect(() => { void haalKlanten().then(setKlanten) }, [])
 
   const nu = new Date()
   const vandaag = nu.toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
@@ -130,7 +142,7 @@ function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBed
         </div>
       </div>
 
-      {rijen === null ? <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+      {rijen === null ? (mislukt ? <LaadFout opnieuw={laad} /> : <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>)
         : zichtbaar.length === 0 ? <div className="card-base text-center py-10 text-sm text-gray-500">{rijen.length ? 'Niets met deze filter.' : 'Nog geen offertes. Kies hierboven een klant en klik op "Offerte opmaken".'}</div>
         : (
           <ul className="space-y-2">
@@ -245,9 +257,10 @@ function AanvaardDialoog({ offerte, onSluit, onKlaar }: { offerte: Rij; onSluit:
 
 function Sjablonen() {
   const [lijst, setLijst] = useState<Sjabloon[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [nieuw, setNieuw] = useState(false)
   const laad = useCallback(async () => {
-    try { setLijst((await api<{ sjablonen: Sjabloon[] }>('/api/admin/offertes/sjablonen')).sjablonen) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setLijst([]) }
+    try { setLijst((await api<{ sjablonen: Sjabloon[] }>('/api/admin/offertes/sjablonen')).sjablonen); setMislukt(false) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [])
   useEffect(() => { void laad() }, [laad])
 
@@ -258,7 +271,7 @@ function Sjablonen() {
         <button type="button" onClick={() => setNieuw(true)} className="btn-primary text-sm"><Plus className="h-4 w-4" />Nieuw sjabloon</button>
       </div>
       {nieuw && <SjabloonForm onKlaar={() => { setNieuw(false); void laad() }} onAnnuleer={() => setNieuw(false)} />}
-      {lijst === null ? <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+      {lijst === null ? (mislukt ? <LaadFout opnieuw={laad} /> : <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>)
         : lijst.length === 0 ? <div className="card-base text-center py-10 text-sm text-gray-500">Nog geen sjablonen.</div>
         : <ul className="space-y-2">{lijst.map((s) => <SjabloonRij key={s.id} s={s} onGewijzigd={() => void laad()} />)}</ul>}
     </div>

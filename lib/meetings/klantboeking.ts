@@ -164,10 +164,11 @@ type VoorMail = {
 }
 
 /**
- * Zoals de genodigde de meeting in een mail of agendabestand krijgt. De publieke pagina is van
- * iedereen, en het e-mailadres kan van iemand anders zijn: wat de boeker zelf intikte (bedrijf en
- * onderwerp) gaat dus nooit mee in een mail in onze naam, en van de naam enkel de voornaam. In de app
- * en in onze agenda blijft alles staan; wat het team zelf aanpaste, gaat wel mee.
+ * Zoals de genodigde de meeting in een mail, een agendabestand of zijn Google Agenda krijgt. De publieke
+ * pagina is van iedereen, en het e-mailadres kan van iemand anders zijn: wat de boeker zelf intikte (bedrijf
+ * en onderwerp) gaat dus nooit mee in onze naam, en van de naam enkel de voornaam. In de app blijft alles
+ * staan. In Google delen wij en de genodigde één afspraak, dus daar staat het niet; wat het team zelf
+ * aanpaste, gaat wel mee.
  */
 export function voorGenodigde<T extends VoorMail>(m: T): T {
   if (m.bron !== 'klantboeking' || !m.beheer_token_hash) return m

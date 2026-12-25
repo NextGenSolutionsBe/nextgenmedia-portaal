@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, CalendarDays, Sparkles, Eye, Clock, CheckCir
 import { toast } from 'sonner'
 import { formatDate } from '@/lib/utils'
 import { postJson, patchJson } from '@/lib/api-client'
+import { maandVerder } from '@/lib/maand-verder'
 
 export type CalBlog = {
   id: string; titel: string; slug: string; content: string | null
@@ -44,10 +45,8 @@ export function BlogCalendar({ events, blogs, accounts, initialAccount }: { even
   }, [filtered])
 
   const move = (dir: number) => {
-    const d = new Date(cursor)
-    if (view === 'week') d.setDate(d.getDate() + dir * 7)
-    else d.setMonth(d.getMonth() + dir)
-    setCursor(d)
+    if (view === 'week') { const d = new Date(cursor); d.setDate(d.getDate() + dir * 7); setCursor(d) }
+    else setCursor(maandVerder(cursor, dir))
   }
 
   const openEvent = (e: CalEvent) => { if (e.blogId) { const b = blogById.get(e.blogId); if (b) setOpen(b) } }

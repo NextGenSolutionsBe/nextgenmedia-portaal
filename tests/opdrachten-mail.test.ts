@@ -7,11 +7,11 @@ let n = 0
 const test = (naam: string, fn: () => void) => { fn(); n++; console.log(`  ✓ ${naam}`) }
 console.log('\nOpvolgmail projectkaart\n')
 
-const basis: ProjectMailInfo = { contact: 'Vincent Peters', klant: 'PeppedUp', onderwerp: 'sociale media', afzender: 'Bram', merkNaam: 'NextGenMedia', contract: null, offerte: null, meeting: null, status: null }
+const basis: ProjectMailInfo = { contact: 'Lander Proef', klant: 'Bakkerij Proef', onderwerp: 'sociale media', afzender: 'Bram', merkNaam: 'NextGenMedia', contract: null, offerte: null, meeting: null, status: null }
 
 test('voornaam en aanhef', () => {
-  assert.equal(voornaamVan('vincent peters'), 'Vincent')
-  assert.equal(voornaamVan('info@pepmints.eu'), null)
+  assert.equal(voornaamVan('lander proef'), 'Lander')
+  assert.equal(voornaamVan('info@bakkerij.test'), null)
   assert.equal(voornaamVan(null), null)
   const zonder = projectMailVoorstellen({ ...basis, contact: null })
   assert.ok(zonder[0].tekst.startsWith('Hallo,'))
@@ -22,7 +22,7 @@ test('zonder contract of offerte: even polsen, samen zitten en eigen mail', () =
   assert.deepEqual(l.map((v) => v.id), ['opvolging', 'samenzitten', 'eigen'])
   assert.equal(standaardVoorstel(basis), 'opvolging')
   const o = l[0]
-  assert.ok(o.tekst.startsWith('Dag Vincent,'))
+  assert.ok(o.tekst.startsWith('Dag Lander,'))
   assert.match(o.tekst, /hoe het staat met sociale media/)
   assert.match(o.tekst, /Groeten,\nBram\nNextGenMedia$/)
   assert.equal(o.knop, null)

@@ -47,6 +47,8 @@ export type FactuurInvoer = {
   lijnen: Lijn[]
   kosten: Kost[]
   geenDirecteKostenBevestigd: boolean
+  /** Het bedrag waar de lijnen bij horen, als dat niet de omzet is: de lijnen van een reeks geven het bedrag van de reeks, ook als deze maand een eigen bedrag heeft. */
+  lijnen_bedrag?: number
 }
 
 export type LijnBerekend = Lijn & {
@@ -160,6 +162,7 @@ export function berekenKostenWinst(f: FactuurInvoer): FactuurKostenWinst {
   const omzetExcl = n(f.omzet_excl)
   const btw = f.omzet_incl !== null && f.omzet_incl !== undefined ? n(f.omzet_incl) - omzetExcl : omzetExcl * n(f.btw_pct) / 100
   const omzetIncl = omzetExcl + btw
+  const lijnenBedrag = f.lijnen_bedrag ?? omzetExcl
   const actief = f.kosten.filter((k) => k.status === 'actief')
   const waarschuwingen: string[] = []
 
@@ -193,12 +196,12 @@ export function berekenKostenWinst(f: FactuurInvoer): FactuurKostenWinst {
   if (vermoedelijk && actief.length === 0 && !f.geenDirecteKostenBevestigd) waarschuwingen.push(`Omschrijving lijkt op ${vermoedelijk.toLowerCase()} — er is nog geen kostprijs gekoppeld.`)
   if (directeKosten > omzetExcl && omzetExcl > 0) waarschuwingen.push(`De directe kosten (${rond2(directeKosten)}) zijn hoger dan de verkoopwaarde (${rond2(omzetExcl)}).`)
   if (dubbels.length) waarschuwingen.push(`Mogelijk dubbel gekoppeld: ${dubbels.join(', ')}.`)
-  if (lijnenTotaal !== null && Math.abs(lijnenTotaal - omzetExcl) > 0.005) waarschuwingen.push(`De lijnen tellen op tot ${rond2(lijnenTotaal)}, de factuur staat op ${rond2(omzetExcl)}.`)
+  if (lijnenTotaal !== null && Math.abs(lijnenTotaal - lijnenBedrag) > 0.005) waarschuwingen.push(`De lijnen tellen op tot ${rond2(lijnenTotaal)}, de factuur staat op ${rond2(lijnenBedrag)}.`)
   if (f.geenDirecteKostenBevestigd && actief.length > 0) waarschuwingen.push('Er is bevestigd dat er geen directe kosten zijn, maar er hangen wél kosten aan deze factuur.')
   for (const l of perLijn) if (l.winst < 0) waarschuwingen.push(`Negatieve marge op lijn "${l.omschrijving}" (${rond2(l.winst)}).`)
 
   const controle = (directeKosten > omzetExcl && omzetExcl > 0) || dubbels.length > 0
-    || (lijnenTotaal !== null && Math.abs(lijnenTotaal - omzetExcl) > 0.005)
+    || (lijnenTotaal !== null && Math.abs(lijnenTotaal - lijnenBedrag) > 0.005)
     || (!!vermoedelijk && actief.length === 0 && !f.geenDirecteKostenBevestigd)
     || (f.geenDirecteKostenBevestigd && actief.length > 0)
   if (controle) status = 'controle_vereist'

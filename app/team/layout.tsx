@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation'
 import { Toaster } from 'sonner'
 import { leesTeamLid } from '@/lib/personeel/server'
-import { getStaffRow, getUserRole } from '@/lib/supabase/server'
+import { getSessionUser, getStaffRow, getUserRole } from '@/lib/supabase/server'
 import { TeamShell } from './team-shell'
 
 export const dynamic = 'force-dynamic'
@@ -13,7 +13,8 @@ export const dynamic = 'force-dynamic'
  */
 export default async function TeamLayout({ children }: { children: React.ReactNode }) {
   const lid = await leesTeamLid()
-  if (!lid) redirect('/login?reden=geen_toegang')
+  // Sessie weg (elders uitgelogd, nieuw wachtwoord): gewoon inloggen, zonder "geen toegang".
+  if (!lid) redirect((await getSessionUser()) ? '/login?reden=geen_toegang' : '/login')
   // Werknemers met portaaltoegang (bv. content) houden een knop terug naar het portaal.
   const staff = (await getStaffRow(lid.auth_user_id)) as { active?: boolean } | null
   const portaal = (!!staff && staff.active !== false) || (await getUserRole(lid.auth_user_id)) === 'admin'

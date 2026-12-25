@@ -6,6 +6,7 @@ import { Plus, X, Loader2, Pencil, Trash2, Sparkles, FileText } from 'lucide-rea
 import { PLACEHOLDERS } from '@/lib/email-render'
 import { toast } from 'sonner'
 import { Bevestig } from '@/app/admin/instellingen/ui'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 // Soorten zoals gebruikt door MailComposer/SendMailButton (context.kind) en de standaardtemplates.
 const KINDS: { value: string; label: string }[] = [
@@ -25,6 +26,7 @@ type Template = { id: string; name: string; subject: string; body: string; kind:
 export function TemplatesManager() {
   const [templates, setTemplates] = useState<Template[]>([])
   const [loading, setLoading] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [editing, setEditing] = useState<Template | null>(null)
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -35,8 +37,9 @@ export function TemplatesManager() {
     try {
       const res = await fetch('/api/admin/email/templates')
       const j = await res.json()
+      setMislukt(!res.ok)
       if (res.ok) setTemplates((j.templates ?? []) as Template[])
-    } catch { /* stil */ } finally { setLoading(false) }
+    } catch { setMislukt(true) } finally { setLoading(false) }
   }, [])
 
   useEffect(() => { load() }, [load])
@@ -87,7 +90,7 @@ export function TemplatesManager() {
 
       {loading ? (
         <div className="card-base text-center text-gray-400 py-8"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
-      ) : templates.length === 0 ? (
+      ) : mislukt && templates.length === 0 ? <LaadFout opnieuw={load} /> : templates.length === 0 ? (
         <div className="card-base text-center text-gray-400 py-10">
           <FileText className="h-8 w-8 mx-auto mb-3 opacity-30" />
           <p className="text-sm">Nog geen templates. Klik "Standaardtemplates" om de voorbeelden toe te voegen.</p>

@@ -4,6 +4,8 @@ import type { Dispatch, SetStateAction } from 'react'
 import type { WerkingInstellingen } from '@/lib/werking/instellingen'
 import { type UitvoeringInstellingen, type ShootSamen } from '@/lib/werking/uitvoering'
 import { Groep, Veld, Getal, INP } from './ui'
+import { maandVerder } from '@/lib/maand-verder'
+import { GetalInvoer } from '@/components/ui/getal-invoer'
 
 /**
  * Instellingen → Werking, versie 3 fase 6b: wie shoot (en tot wanneer samen
@@ -28,7 +30,7 @@ export function GroepUitvoering({ v, setV, uit, namen }: { v: WerkingInstellinge
       {namen.map((n) => <option key={n} value={n}>{n}</option>)}
     </>
   )
-  const tweeMaanden = () => { const d = new Date(); d.setMonth(d.getMonth() + 2); return d.toISOString().slice(0, 10) }
+  const tweeMaanden = () => maandVerder(new Date(), 2).toLocaleDateString('sv-SE')
 
   return (
     <>
@@ -66,8 +68,8 @@ export function GroepUitvoering({ v, setV, uit, namen }: { v: WerkingInstellinge
           <Getal label="Melding vanaf" eenheid="%" value={u.onderhoud.melding_pct} min={1} max={100} onChange={(n) => zetO({ melding_pct: n })} hint="Van de uren van die maand, in het belletje." />
           <Veld label="Extra uur" hint="Nog te beslissen. Leeg = de klantapp toont geen prijs.">
             <div className="relative">
-              <input type="number" className={INP} disabled={uit} value={u.onderhoud.extra_uur_prijs ?? ''} placeholder="Nog niet ingevuld" min={0}
-                onChange={(e) => zetO({ extra_uur_prijs: e.target.value === '' ? null : Number(e.target.value) })} />
+              <GetalInvoer className={INP} disabled={uit} waarde={u.onderhoud.extra_uur_prijs ?? null} leeg={NaN} placeholder="Nog niet ingevuld" min={0}
+                onWaarde={(n) => zetO({ extra_uur_prijs: Number.isFinite(n) ? n : null })} />
               <span className="absolute right-3 top-2 text-xs text-gray-400">€ excl. btw</span>
             </div>
           </Veld>

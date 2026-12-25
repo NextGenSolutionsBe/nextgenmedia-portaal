@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { FolderPlus, Loader2, X, Trash2, Folder } from 'lucide-react'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 /**
  * Submappen maken (en weghalen) in de map van een klant. Weghalen verwijdert
@@ -16,7 +17,7 @@ export function MappenBeheer({ clientId, mappen }: { clientId: string; mappen: {
   const [beschrijving, setBeschrijving] = useState('')
   const [bezig, setBezig] = useState<string | null>(null)
 
-  const maak = async () => {
+  const maak = useEenTegelijk(async () => {
     if (!naam.trim()) { toast.error('Geef de map een naam.'); return }
     setBezig('maak')
     try {
@@ -27,7 +28,7 @@ export function MappenBeheer({ clientId, mappen }: { clientId: string; mappen: {
       setNaam(''); setBeschrijving('')
       router.refresh()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
-  }
+  })
   const weg = async (m: { id: string; naam: string }) => {
     if (!confirm(`Map "${m.naam}" weghalen? De bestanden blijven, ze komen bij de losse bestanden.`)) return
     setBezig(m.id)

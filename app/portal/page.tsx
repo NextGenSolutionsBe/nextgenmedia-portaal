@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation'
 import { formatDate, SERVICE_LABELS, daysUntil } from '@/lib/utils'
 import Link from 'next/link'
 import { Calendar, FileText, Globe, Clock, ArrowRight } from 'lucide-react'
-import { resolvePortalSession, sessionCan } from '@/lib/portal-auth'
+import { naarLogin, resolvePortalSession, sessionCan } from '@/lib/portal-auth'
 import { getLang } from '@/lib/i18n-server'
 import { t } from '@/lib/i18n'
 import { goedkeuringenVoorKlant } from '@/lib/content/goedkeuring-deadlines'
@@ -24,7 +24,7 @@ import { projectFaseLabel } from '@/lib/ngs/levering'
 
 export default async function PortalDashboard() {
   const session = await resolvePortalSession()
-  if (!session || !session.active) redirect('/login')
+  if (!session || !session.active) redirect(await naarLogin(session))
   const clientId = session.clientId
   const lang = await getLang()
 
@@ -80,7 +80,8 @@ export default async function PortalDashboard() {
 
   // Contentkalender: enkel tonen als de rol van de klant hem opent ("Geen toegang" = nergens),
   // en de vraag om goed te keuren enkel aan wie mag goedkeuren.
-  const kalender = services.some((s) => s.service_slug === 'social-media') ? await kalenderRechtenVoorSessie(admin, session) : null
+  // Even niet te lezen: dan deze keer geen kalender op het dashboard, de rest staat er gewoon.
+  const kalender = services.some((s) => s.service_slug === 'social-media') ? await kalenderRechtenVoorSessie(admin, session).catch(() => null) : null
   const hasSocial = !!kalender?.bekijken
   const magGoedkeuren = !!kalender && kanGoedkeuren(kalender)
   const pendingScripts = magGoedkeuren ? (pendingScriptsCount ?? 0) : 0

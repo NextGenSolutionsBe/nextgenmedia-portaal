@@ -6,6 +6,7 @@ import { klantRijen, feedbackRijen, ideeMaanden, type KlantRij } from '@/lib/con
 import { focusRing } from './bouwstenen'
 import type { CpData, Doe, Notitie } from './types'
 import { MAANDEN, maandNaam } from './types'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 /**
  * Feedback mondeling en Ideeën & concepten (11 dec 2026): per klant een eigen kaart,
@@ -49,13 +50,13 @@ function Regel({ n, doe, kanSchrijven, label, weg }: { n: Notitie; doe: Doe; kan
   const [bewerk, setBewerk] = useState(false)
   const [tekst, setTekst] = useState(n.tekst)
   const [bezig, setBezig] = useState(false)
-  const bewaar = async () => {
+  const bewaar = useEenTegelijk(async () => {
     if (!tekst.trim()) return
     setBezig(true)
     const r = await doe('notitie.wijzig', { id: n.id, tekst }, { melding: 'Aangepast.' })
     setBezig(false)
     if (r) setBewerk(false)
-  }
+  })
   return (
     <li className="py-2.5 flex items-start gap-2">
       <div className="min-w-0 flex-1">
@@ -97,13 +98,13 @@ function KlantKaart({ rij, notities, doe, kanSchrijven, licht, plaatshouder, nie
   const [tekst, setTekst] = useState('')
   const [bezig, setBezig] = useState(false)
   const veld = useRef<HTMLTextAreaElement>(null)
-  const bewaar = async () => {
+  const bewaar = useEenTegelijk(async () => {
     if (!tekst.trim() || bezig) return
     setBezig(true)
     const r = await doe('notitie.maak', nieuw(tekst), { melding: `Bewaard bij ${rij.naam}.` })
     setBezig(false)
     if (r) { setTekst(''); veld.current?.focus() }
-  }
+  })
   return (
     <section id={`klant-${rij.clientId}`} className={`${KAART} p-4 scroll-mt-24 transition-shadow ${licht ? 'ring-2 ring-cp-ink' : ''}`}>
       <div className="flex items-baseline gap-2">

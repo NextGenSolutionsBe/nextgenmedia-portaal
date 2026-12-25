@@ -9,6 +9,7 @@ import { sessieStatus, sessieIdUitToken, tweedeStapActie, klantStapActie, vreemd
 import { isAuthStoring, isTijdelijkeAuthFout, verdoktPad, volgVernieuwing } from '@/lib/supabase/auth-fout'
 import { padVanAnderBedrijf } from '@/lib/bedrijven/api-bedrijf'
 import { vastBedrijf } from '@/lib/team/rollen'
+import { WIE_FOUT, WIE_HEADER } from '@/lib/snel-laden-regels'
 // Bewust uit admin-client.ts en NIET uit server.ts: die laatste gebruikt
 // React's cache(), en dat bestaat niet in de edge-runtime waar deze middleware
 // draait. Zie de toelichting in lib/supabase/admin-client.ts.
@@ -63,7 +64,10 @@ const HDR_TWEEDE_STAP = 'x-ngm-2fa'
 // "<gebruiker>:<bedrijf of geen>" voor een werknemer: aan welk bedrijf hij vastzit. Zo leest geen enkele
 // controle per record dat nog eens op (lib/bedrijven/weergave.ts), en kan zo'n lezing ook niet mislukken.
 const HDR_VAST = 'x-ngm-vast'
-const ONZE_HEADERS = [HDR_USER, HDR_ROLE, HDR_MODULES, HDR_NAAM, HDR_TWEEDE_STAP, HDR_VAST]
+// Op welke pagina van de klantapp iemand komt: zo kan de omlijsting (app/portal/layout.tsx) doorsturen
+// vóór er iets getekend is. De pagina zelf controleert het recht nog altijd.
+const HDR_PAD = 'x-ngm-pad'
+const ONZE_HEADERS = [HDR_USER, HDR_ROLE, HDR_MODULES, HDR_NAAM, HDR_TWEEDE_STAP, HDR_VAST, HDR_PAD]
 /** Op een 503 van hieronder: de vraag bereikte de route niet, opnieuw sturen is veilig. */
 const HDR_HERKANSBAAR = 'x-ngm-herkansbaar'
 
@@ -265,6 +269,7 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
     for (const h of ONZE_HEADERS) headers.delete(h)
     if (tweedeStapVoor) headers.set(HDR_TWEEDE_STAP, tweedeStapVoor)
     if (vastVoorHeader) headers.set(HDR_VAST, vastVoorHeader)
+    if (request.nextUrl.pathname.startsWith('/portal')) headers.set(HDR_PAD, `${request.nextUrl.pathname}${request.nextUrl.search}`.slice(0, 300))
     if (identiteit) {
       headers.set(HDR_USER, identiteit.userId)
       headers.set(HDR_ROLE, identiteit.role)
@@ -442,6 +447,12 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
     // Naar de startpagina: die kiest per rol het juiste portaal (admin, portaal,
     // Kantoor). Rechtstreeks naar /admin sturen zette niet-admins in een lus.
     return NextResponse.redirect(new URL(user ? '/' : '/login', request.url))
+  }
+
+  // Een tabblad dat iemand anders opende, schrijft nooit onder de naam van wie er nu ingelogd is (WIE_HEADER).
+  if (user && (path.startsWith('/api/admin/') || path.startsWith('/api/portal/')) && request.method !== 'GET' && request.method !== 'HEAD') {
+    const geopendVoor = request.headers.get(WIE_HEADER)
+    if (geopendVoor && geopendVoor !== user.id) return NextResponse.json({ error: WIE_FOUT, code: 'andere_gebruiker' }, { status: 403 })
   }
 
   // Admin-API's: werknemers centraal per module afschermen (de route-guards
@@ -727,11 +738,13 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
         }
       }
     } else {
-      return NextResponse.redirect(new URL('/login', request.url))
+      // Ingelogd, maar dit is niet zijn omgeving (bv. een klant met een link naar /admin): de startpagina kiest de juiste.
+      // Naar /login sturen liet wie net inlogde via zo'n link op een draaiende knop zitten.
+      return NextResponse.redirect(new URL('/', request.url))
     }
   }
   if (path.startsWith('/portal') && role !== 'client') {
-    return NextResponse.redirect(new URL('/login', request.url))
+    return NextResponse.redirect(new URL('/', request.url))
   }
 
   // Klantportaal: tweestapsverificatie is vrijwillig. Wie zelf een app activeerde,

@@ -3,7 +3,8 @@ import { leesGetal } from '@/lib/getal'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { isFactuurType } from '@/lib/facturatie/item-model'
 import { safeMessage } from '@/lib/api-error'
-import { isDienst } from '@/lib/omzet/diensten'
+import { stopBijLeesfout } from '@/lib/leesfout'
+import { dienstVanRegel } from '@/lib/omzet/diensten'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
@@ -12,13 +13,13 @@ import {
   maandIsGefactureerd, recurringActiveInMonth, termijnOfStandaard, INVOICE_STATUSES, INVOICE_DAYS, DEFAULT_VAT, type RevenueEntry, type RecurringInvoice,
 } from '@/lib/invoices'
 import { removeAutoSetterInvoices } from '@/lib/sales/setter-invoices'
-import { normaliseerRegels, berekenTotalen, regelUitBedrag } from '@/lib/facturen/regels'
+import { normaliseerRegels, berekenTotalen, regelUitBedrag, regelZonderNaam } from '@/lib/facturen/regels'
 import { kostenPerFactuur, logKost, type FactuurRef } from '@/lib/facturen/kosten-data'
 import { stelClassificatieVoor, type KostenStatus, type Classificatie } from '@/lib/facturen/kosten-winst'
-import { stopRecurring, zetMaandStatus, werkToekomstigeMaandenBij } from '@/lib/facturatie/recurring'
+import { stopRecurring, zetMaandStatus } from '@/lib/facturatie/recurring'
+import { uitgegevenNummer } from '@/lib/facturatie/factuurnummer-server'
 import { requestMeta } from '@/lib/audit'
 import { magIk } from '@/lib/instellingen/laden'
-import { zetReeksLijnen } from '@/lib/facturatie/reeks-server'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
 import { klantenVoor, magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
@@ -41,7 +42,8 @@ async function linkOrCreateForecast(admin: Admin, p: {
   description: string | null; recurring: boolean; start_month?: string; end_month?: string | null
 }): Promise<string | null> {
   try {
-    const { data: entries } = await admin.from('revenue_entries').select('*')
+    const { data: entries, error } = await admin.from('revenue_entries').select('*')
+    stopBijLeesfout({ error })
     const match = ((entries ?? []) as RevenueEntry[]).find((e) => {
       if ((e.client_id ?? null) !== (p.client_id ?? null)) return false
       if ((e.service_slug ?? null) !== (p.service_slug ?? null)) return false
@@ -86,16 +88,18 @@ async function slaLijnenOp(admin: Admin, ref: FactuurRef, lijnen: unknown, actor
   const txt = (v: unknown): string | null => { const t = String(v ?? '').trim(); return t || null }
   let volgnr = 0
   for (const raw of lijnen as LijnInvoer[]) {
-    const omschrijving = txt(raw.omschrijving); if (!omschrijving) continue
+    const omschrijving = txt(raw.omschrijving) ?? txt(raw.artikel); if (!omschrijving) continue
     volgnr++
+    // De prijs op de cent (kilometers op vier decimalen), zoals ze overal gelezen wordt.
+    const prijs = normaliseerRegels([raw])[0].prijs_excl
     const classificatie: Classificatie = ['dienst', 'doorgerekende_kost', 'gemengd'].includes(String(raw.classificatie)) ? (raw.classificatie as Classificatie) : 'dienst'
     try {
       const { data: l, error } = await admin.from('invoice_lines').insert({
         invoice_id: ref.invoice_id ?? null, recurring_id: ref.recurring_id ?? null, volgnr, omschrijving,
-        aantal: num(raw.aantal) ?? 1, prijs_excl: num(raw.prijs_excl) ?? 0, btw_pct: num(raw.btw_pct) ?? DEFAULT_VAT, classificatie, opmerking: txt(raw.opmerking),
+        aantal: num(raw.aantal) ?? 1, prijs_excl: prijs, btw_pct: num(raw.btw_pct) ?? DEFAULT_VAT, classificatie, opmerking: txt(raw.opmerking),
         artikel: txt(raw.artikel) ?? omschrijving.slice(0, 120), eenheid: txt(raw.eenheid) ?? 'stuk',
         korting_pct: Math.min(100, Math.max(0, num(raw.korting_pct) ?? 0)), korting_eur: Math.max(0, num(raw.korting_eur) ?? 0), is_extra: raw.is_extra === true,
-        service_slug: isDienst(raw.dienst ?? raw.service_slug) ? String(raw.dienst ?? raw.service_slug) : null,
+        service_slug: dienstVanRegel(raw),
       }).select('id').single()
       if (error || !l) continue
       const kostprijs = num(raw.kostprijs_excl)
@@ -109,10 +113,13 @@ async function slaLijnenOp(admin: Admin, ref: FactuurRef, lijnen: unknown, actor
         }).select('id').single()
         costId = (k?.id as string | undefined) ?? null
       }
-      await logKost(admin, { ref, line_id: l.id as string, cost_id: costId, actie: 'lijn_toevoegen', nieuw: { omschrijving, classificatie, prijs_excl: num(raw.prijs_excl), kostprijs_excl: kostprijs }, effect_winst: kostprijs !== null ? -kostprijs : null, actor_user_id: actor.id, actor_email: actor.email ?? null, reden: 'bij het opmaken van de factuur' })
+      await logKost(admin, { ref, line_id: l.id as string, cost_id: costId, actie: 'lijn_toevoegen', nieuw: { omschrijving, classificatie, prijs_excl: prijs, kostprijs_excl: kostprijs }, effect_winst: kostprijs !== null ? -kostprijs : null, actor_user_id: actor.id, actor_email: actor.email ?? null, reden: 'bij het opmaken van de factuur' })
     } catch { /* best-effort */ }
   }
 }
+
+/** De sleutel van één opslagactie in het scherm, of null als er geen geldige meekwam. */
+const aanmaakSleutelVan = (v: unknown): string | null => (typeof v === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(v) ? `aanmaak:${v}` : null)
 
 async function safeInsertId(admin: Admin, table: string, row: Record<string, unknown>): Promise<string> {
   const r: Record<string, unknown> = { ...row }
@@ -327,6 +334,7 @@ async function postHandler(req: NextRequest) {
       if (!invoiceDate) return NextResponse.json({ error: 'Geplande factuurdatum vereist' }, { status: 400 })
       if (!b.client_id) return NextResponse.json({ error: 'Selecteer een klant voor deze factuur.' }, { status: 400 })
       const btw = b.vat_pct != null ? Number(b.vat_pct) : DEFAULT_VAT
+      if (regelZonderNaam(b.regels)) return NextResponse.json({ error: 'Geef elk artikel een naam.' }, { status: 400 })
       let regels = normaliseerRegels(b.regels, btw)
       if (regels.length === 0 && excl > 0) regels = [regelUitBedrag(String(b.description || 'Factuur'), excl, btw)]
       if (regels.length === 0) return NextResponse.json({ error: 'Voeg minstens één artikel toe.' }, { status: 400 })
@@ -334,31 +342,49 @@ async function postHandler(req: NextRequest) {
       // Een item met ontbrekende prijs mag bewaard worden (het staat dan op
       // "gegevens ontbreken" en wordt niet ongemerkt afgewerkt); negatief niet.
       if (t.excl < 0) return NextResponse.json({ error: 'Het totaal kan niet negatief zijn.' }, { status: 400 })
+      // Dezelfde opslagactie (dubbelklik, netwerk dat opnieuw probeert) wordt nooit twee keer verwerkt.
+      const aanmaakSleutel = aanmaakSleutelVan(b.aanmaak_sleutel)
+      const alFactuur = async () => {
+        if (!aanmaakSleutel) return null
+        const { data, error } = await admin.from('invoices').select('id, invoice_date, status').eq('voorstel_sleutel', aanmaakSleutel).maybeSingle()
+        stopBijLeesfout({ error })
+        return data ? NextResponse.json({ id: data.id, invoice_date: data.invoice_date, status: data.status, al_opgeslagen: true }) : null
+      }
+      const al = await alFactuur()
+      if (al) return al
       // Eén moment van een terugkerende facturatie met eigen artikelen: wordt
       // een eigen item, gekoppeld aan die maand. Nooit twee keer.
       const recMaand = b.recurring_maand && typeof b.recurring_maand === 'object' ? b.recurring_maand as { recurring_id?: string; maand?: string } : null
+      // Wat de reeks over de factuur weet en het venster niet meestuurt: bedrijf, dienst en wie ze verstuurt.
+      let reeks: Record<string, unknown> | null = null
       if (recMaand) {
         if (!recMaand.recurring_id || !/^\d{4}-\d{2}$/.test(String(recMaand.maand ?? ''))) return NextResponse.json({ error: 'Onbekende maand van de terugkerende facturatie.' }, { status: 400 })
-        const { data: bestaand } = await admin.from('recurring_invoice_months').select('invoice_id, status').eq('recurring_id', recMaand.recurring_id).eq('month', recMaand.maand).maybeSingle()
+        const gelezen = await Promise.all([
+          admin.from('recurring_invoice_months').select('invoice_id, status').eq('recurring_id', recMaand.recurring_id).eq('month', recMaand.maand).maybeSingle(),
+          admin.from('recurring_invoices').select('*').eq('id', recMaand.recurring_id).maybeSingle(),
+        ])
+        stopBijLeesfout(...gelezen)
+        const bestaand = gelezen[0].data
+        reeks = gelezen[1].data
         if (bestaand?.invoice_id) return NextResponse.json({ error: 'Voor deze maand bestaat al een eigen item. Open dat item om het aan te passen.' }, { status: 409 })
-        if (bestaand && ['verstuurd', 'betaald'].includes(String(bestaand.status))) return NextResponse.json({ error: 'Deze maand is al gefactureerd.' }, { status: 409 })
+        if (normalizeInvoiceStatus(bestaand?.status) === 'verstuurd') return NextResponse.json({ error: 'Deze maand is al gefactureerd.' }, { status: 409 })
+        const vertrokken = await uitgegevenNummer(admin, [`rec:${recMaand.recurring_id}:${recMaand.maand}`])
+        if (vertrokken) return NextResponse.json({ error: `Deze maand vertrok al als ${vertrokken}. Markeer ze als gefactureerd.` }, { status: 409 })
       }
       let contractBedrijf: string | null = null
       if (b.contract_id) { const { data: c } = await admin.from('contracts').select('id, bedrijf').eq('id', String(b.contract_id)).maybeSingle(); if (!c) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 400 }); contractBedrijf = (c as { bedrijf?: string | null }).bedrijf ?? null }
-      // Dezelfde opslagactie (dubbelklik, netwerk dat opnieuw probeert) wordt nooit twee keer verwerkt.
-      const aanmaakSleutel = typeof b.aanmaak_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.aanmaak_sleutel) ? `aanmaak:${b.aanmaak_sleutel}` : null
-      if (aanmaakSleutel) {
-        const { data: al } = await admin.from('invoices').select('id, invoice_date, status').eq('voorstel_sleutel', aanmaakSleutel).maybeSingle()
-        if (al) return NextResponse.json({ id: al.id, invoice_date: al.invoice_date, status: al.status, al_opgeslagen: true })
-      }
       const month = invoiceDate.slice(0, 7)
       // Zonder eigen termijn: die van het bedrijf (factuur of contract), anders de algemene uit Instellingen (nieuwe werking fase 5).
       const termijn = b.payment_term_days != null && Number.isFinite(Number(b.payment_term_days)) ? Math.max(0, Math.round(Number(b.payment_term_days)))
-        : await betaaltermijnVan(admin, typeof b.bedrijf === 'string' && b.bedrijf ? b.bedrijf : contractBedrijf)
+        : await betaaltermijnVan(admin, typeof b.bedrijf === 'string' && b.bedrijf ? b.bedrijf : contractBedrijf ?? (reeks?.bedrijf as string | null | undefined) ?? null)
       const vervaldatum = typeof b.due_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.due_date) ? b.due_date : (() => { const d = new Date(invoiceDate + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + termijn); return d.toISOString().slice(0, 10) })()
       const revenueId = b.revenue_id || await linkOrCreateForecast(admin, { client_id: b.client_id || null, service_slug: b.service_slug || null, month, amount_excl: t.excl, description: b.description || null, recurring: false })
-      const id = await safeInsertId(admin, 'invoices', {
-        client_id: b.client_id, service_slug: b.service_slug || null, invoice_month: month, invoice_date: invoiceDate, periode: b.periode || month,
+      let id: string
+      try { id = await safeInsertId(admin, 'invoices', {
+        client_id: b.client_id, service_slug: b.service_slug || reeks?.service_slug || null, invoice_month: month, invoice_date: invoiceDate,
+        // Een maand van een reeks gaat over die maand, ook als ze op de laatste dag van de maand ervoor staat.
+        periode: recMaand && !b.prestatie_van ? recMaand.maand : b.periode || month,
+        ...(reeks ? { bedrijf: reeks.bedrijf ?? null, dienst: reeks.dienst ?? null, verantwoordelijke: reeks.verantwoordelijke ?? null } : {}),
         description: b.description || regels[0].omschrijving, amount_excl: t.excl, vat_pct: t.perBtw.length === 1 ? t.perBtw[0].pct : btw, amount_incl: t.incl,
         status: 'te_versturen', revenue_id: revenueId, created_by: actor.id, contract_id: b.contract_id || null,
         contract_bedrag_excl: t.contractueel.excl, currency: 'EUR', due_date: vervaldatum, payment_term_days: termijn, reference: b.reference || null, note: b.note || null,
@@ -370,14 +396,12 @@ async function postHandler(req: NextRequest) {
         prestatie_van: /^\d{4}-\d{2}-\d{2}$/.test(String(b.prestatie_van ?? '')) ? b.prestatie_van : null,
         prestatie_tot: /^\d{4}-\d{2}-\d{2}$/.test(String(b.prestatie_tot ?? '')) ? b.prestatie_tot : null,
         voorstel_sleutel: aanmaakSleutel,
-      }).catch(async (e: unknown) => {
-        // Unieke sleutel al gebruikt = dezelfde opslagactie liep al: geef dat item terug.
-        if (aanmaakSleutel && /duplicate key|unique/i.test(e instanceof Error ? e.message : '')) {
-          const { data: al } = await admin.from('invoices').select('id').eq('voorstel_sleutel', aanmaakSleutel).maybeSingle()
-          if (al) return String(al.id)
-        }
+      }) } catch (e) {
+        // Unieke sleutel al gebruikt = dezelfde opslagactie liep al: dat verzoek bewaart de regels, dit geeft enkel het item terug.
+        const net = /duplicate key|unique/i.test(e instanceof Error ? e.message : '') ? await alFactuur() : null
+        if (net) return net
         throw e
-      })
+      }
       const { error: le } = await admin.from('invoice_lines').insert(regels.map((r) => ({
         invoice_id: id, volgnr: r.volgnr, omschrijving: r.omschrijving, artikel: r.artikel, aantal: r.aantal, eenheid: r.eenheid,
         prijs_excl: r.prijs_excl, btw_pct: r.btw_pct, korting_pct: r.korting_pct, korting_eur: r.korting_eur ?? 0, is_extra: r.is_extra, classificatie: r.classificatie, opmerking: r.opmerking ?? null,
@@ -385,12 +409,23 @@ async function postHandler(req: NextRequest) {
       })))
       // Geen half opgeslagen factuur achterlaten: zonder regels → terugdraaien en een duidelijke fout.
       if (le) { await admin.from('invoices').delete().eq('id', id); throw new Error(`De factuurregels konden niet bewaard worden (${le.message}). Er is niets opgeslagen.`) }
+      let warning: string | null = null
       if (recMaand) {
         // De maand wijst voortaan naar dit item (de planner toont dan enkel het item);
         // kosten die al op die maand gelogd waren, verhuizen mee.
-        const { error: me } = await admin.from('recurring_invoice_months').upsert({ recurring_id: recMaand.recurring_id, month: recMaand.maand, status: 'te_versturen', invoice_id: id, billing_date: invoiceDate }, { onConflict: 'recurring_id,month' })
-        if (me) { await admin.from('invoices').delete().eq('id', id); throw new Error(me.message) }
-        try { await admin.from('invoice_costs').update({ invoice_id: id }).eq('recurring_id', recMaand.recurring_id).eq('maand', recMaand.maand).is('invoice_id', null) } catch { /* kostenlaag optioneel */ }
+        // Maakte iemand intussen zelf een item voor deze maand of is ze net gefactureerd, dan blijft dat staan: anders telt ze twee keer.
+        const maandRij = { status: 'te_versturen', invoice_id: id, billing_date: invoiceDate }
+        const { data: vrij, error: ue } = await admin.from('recurring_invoice_months').update(maandRij).eq('recurring_id', recMaand.recurring_id).eq('month', recMaand.maand)
+          .is('invoice_id', null).not('status', 'in', '(verstuurd,gefactureerd,betaald)').select('id')
+        const { error: ie } = ue || vrij?.length ? { error: ue } : await admin.from('recurring_invoice_months').insert({ recurring_id: recMaand.recurring_id, month: recMaand.maand, ...maandRij })
+        if (ie) {
+          await admin.from('invoices').delete().eq('id', id)
+          if (ie.code === '23505') return NextResponse.json({ error: 'Deze maand is intussen al gefactureerd of heeft al een eigen item. Open ze opnieuw.' }, { status: 409 })
+          throw new Error(ie.message)
+        }
+        // Een kost hangt aan een factuur óf aan een maand van een reeks, en haar lijn was die van de reeks: nu aan de hele factuur.
+        const { error: ke } = await admin.from('invoice_costs').update({ invoice_id: id, recurring_id: null, maand: null, line_id: null }).eq('recurring_id', recMaand.recurring_id).eq('maand', recMaand.maand)
+        if (ke) warning = 'De interne kosten van deze maand konden niet mee naar deze factuur. Vul ze bij de factuur opnieuw in.'
       }
       try { await admin.from('invoice_wijzigingen').insert({ invoice_id: id, actie: 'aangemaakt', veld: null, oud: null, nieuw: `${regels.length} regel(s), € ${t.excl.toFixed(2)} excl. btw`, actor_email: actor.email ?? null }) } catch { /* */ }
       try {
@@ -398,7 +433,7 @@ async function postHandler(req: NextRequest) {
         if (b.client_id) revalidatePath(`/admin/clients/${b.client_id}`)
         if (b.contract_id) revalidatePath(`/admin/contracts/${b.contract_id}`)
       } catch { }
-      return NextResponse.json({ id, revenue_id: revenueId, invoice_date: invoiceDate, status: 'te_versturen' })
+      return NextResponse.json({ id, revenue_id: revenueId, invoice_date: invoiceDate, status: 'te_versturen', warning })
     }
 
     // Recurring factuur-definitie
@@ -408,24 +443,53 @@ async function postHandler(req: NextRequest) {
       const end = b.end_month ? String(b.end_month).slice(0, 7) : null
       if (end !== null && !/^\d{4}-\d{2}$/.test(end)) return NextResponse.json({ error: 'Kies de laatste maand uit de lijst (formaat JJJJ-MM).' }, { status: 400 })
       if (end !== null && end < start) return NextResponse.json({ error: 'De laatste maand ligt vóór de eerste maand.' }, { status: 400 })
+      // De artikelen komen op elke factuur van de reeks: samen moeten ze het bedrag per maand geven.
+      const lijnen = Array.isArray(b.lines) ? b.lines : []
+      if (regelZonderNaam(lijnen)) return NextResponse.json({ error: 'Geef elk artikel een naam.' }, { status: 400 })
+      const artikelen = normaliseerRegels(lijnen, vat), som = berekenTotalen(artikelen).excl
+      const naam = b.description || artikelen[0]?.omschrijving || null
+      // Een eenheidsprijs wordt op de cent bewaard: enkel een groter verschil dan die afronding is een ander bedrag.
+      const afronding = artikelen.reduce((n, r) => n + 0.01 + r.aantal * 0.005, 0)
+      if (lijnen.length > 0 && Math.abs(som - excl) > afronding) return NextResponse.json({ error: `De artikelen tellen op tot € ${som.toFixed(2)}, maar het bedrag per maand is € ${excl.toFixed(2)}. Kijk de aantallen, prijzen en kortingen na.` }, { status: 400 })
+      const perMaand = lijnen.length > 0 ? som : excl
+      // Dezelfde opslagactie (dubbelklik, een verbinding die wegviel) maakt nooit een tweede reeks.
+      const sleutel = aanmaakSleutelVan(b.aanmaak_sleutel)
+      const alReeks = async () => {
+        if (!sleutel) return null
+        const { data, error } = await admin.from('recurring_invoices').select('id, revenue_id').eq('aanmaak_sleutel', sleutel).maybeSingle()
+        stopBijLeesfout({ error })
+        return data ? NextResponse.json({ id: data.id, revenue_id: data.revenue_id ?? null, al_opgeslagen: true }) : null
+      }
+      const al = await alReeks()
+      if (al) return al
       const invoiceDay = INVOICE_DAYS.includes(b.invoice_day) ? b.invoice_day : 'last'
-      const revenueId = b.revenue_id || await linkOrCreateForecast(admin, { client_id: b.client_id || null, service_slug: b.service_slug || null, month: start, amount_excl: excl, description: b.description || null, recurring: true, start_month: start, end_month: end })
-      const id = await safeInsertId(admin, 'recurring_invoices', {
+      const revenueId = b.revenue_id || await linkOrCreateForecast(admin, { client_id: b.client_id || null, service_slug: b.service_slug || null, month: start, amount_excl: perMaand, description: naam, recurring: true, start_month: start, end_month: end })
+      let id: string
+      try { id = await safeInsertId(admin, 'recurring_invoices', {
         client_id: b.client_id || null, service_slug: b.service_slug || null,
-        start_month: start, end_month: end, description: b.description || null,
-        amount_excl: excl, vat_pct: vat, amount_incl: inclFromExcl(excl, vat),
+        start_month: start, end_month: end, description: naam,
+        amount_excl: perMaand, vat_pct: vat, amount_incl: inclFromExcl(perMaand, vat),
         active: b.active !== false, revenue_id: revenueId, invoice_day: invoiceDay, created_by: actor.id,
         contract_id: b.contract_id || null, verantwoordelijke: b.verantwoordelijke ? String(b.verantwoordelijke).slice(0, 120) : null,
         payment_term_days: b.payment_term_days === undefined || b.payment_term_days === null || b.payment_term_days === '' ? null : termijnOfStandaard(b.payment_term_days),
         mededeling: b.mededeling ? String(b.mededeling).slice(0, 4000) : null,
         klant_referentie: b.klant_referentie ? String(b.klant_referentie).trim().slice(0, 200) : null,
-      })
+        aanmaak_sleutel: sleutel,
+      }) } catch (e) {
+        // Net door een tweede verzoek met dezelfde sleutel aangemaakt.
+        const net = await alReeks()
+        if (net) return net
+        throw e
+      }
       await slaLijnenOp(admin, { recurring_id: id, maand: start }, b.lines, actor)
+      // Een interne notitie hoort bij een maand: ze staat bij de eerste.
+      const notitie = typeof b.note === 'string' ? b.note.trim().slice(0, 4000) : ''
+      const { error: nf } = notitie ? await admin.from('recurring_invoice_months').upsert({ recurring_id: id, month: start, status: 'te_versturen', note: notitie }, { onConflict: 'recurring_id,month' }) : { error: null }
       try {
         revalidatePath('/admin/invoices'); revalidatePath('/admin/revenue/omzet'); revalidatePath('/admin/revenue')
         if (b.client_id) revalidatePath(`/admin/clients/${b.client_id}`)
       } catch { }
-      return NextResponse.json({ id, revenue_id: revenueId })
+      return NextResponse.json({ id, revenue_id: revenueId, warning: nf ? 'interne notitie' : null })
     }
 
     // Status zetten (werkt voor beide types; recurring per maand)
@@ -438,8 +502,9 @@ async function postHandler(req: NextRequest) {
       if (b.kind === 'recurring') {
         if (!b.source_id || !b.month) return NextResponse.json({ error: 'source_id en month vereist' }, { status: 400 })
         const month = String(b.month).slice(0, 7)
-        const [{ data: rij }, zien] = await Promise.all([admin.from('recurring_invoice_months').select('status, invoice_id').eq('recurring_id', b.source_id).eq('month', month).maybeSingle(), magRijZien(actor.id, 'recurring_invoices', String(b.source_id))])
+        const [{ data: rij, error: leesFout }, zien] = await Promise.all([admin.from('recurring_invoice_months').select('status, invoice_id').eq('recurring_id', b.source_id).eq('month', month).maybeSingle(), magRijZien(actor.id, 'recurring_invoices', String(b.source_id))])
         if (!zien) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
+        stopBijLeesfout({ error: leesFout })
         if (rij?.invoice_id) return NextResponse.json({ error: 'Deze maand heeft een eigen factuur. Open die factuur.' }, { status: 409 })
         if (status === 'geannuleerd' && normalizeInvoiceStatus(rij?.status) === 'verstuurd') return nietAnnuleren
         // Centrale helper: legt bij 'verstuurd' bedrag + factuurdatum vast als momentopname.
@@ -469,65 +534,9 @@ async function postHandler(req: NextRequest) {
   }
 }
 
-// PATCH { kind, id, ...velden } — eenmalige factuur of recurring-definitie bewerken/koppelen
-async function patchHandler(req: NextRequest) {
-  try {
-    const actor = await requireStaff()
-    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const b = await req.json()
-    if (!b.id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
-    const admin = createAdminSupabaseClient()
-    const table = b.kind === 'recurring' ? 'recurring_invoices' : 'invoices'
-    const [zien, fout] = await Promise.all([magRijZien(actor.id, table, String(b.id)), koppelFout(actor.id, { client_id: b.client_id })])
-    if (!zien) return NextResponse.json({ error: b.kind === 'recurring' ? 'Terugkerende facturatie niet gevonden' : 'Factuur niet gevonden' }, { status: 404 })
-    if (fout) return fout
-
-    const patch: Record<string, unknown> = {}
-    if (b.client_id !== undefined) patch.client_id = b.client_id || null
-    if (b.service_slug !== undefined) patch.service_slug = b.service_slug || null
-    if (b.description !== undefined) patch.description = b.description || null
-    if (b.revenue_id !== undefined) patch.revenue_id = b.revenue_id || null
-    if (b.kind === 'recurring') {
-      if (b.start_month !== undefined) patch.start_month = String(b.start_month).slice(0, 7)
-      if (b.end_month !== undefined) {
-        const e = b.end_month ? String(b.end_month).slice(0, 7) : null
-        if (e !== null && !/^\d{4}-\d{2}$/.test(e)) return NextResponse.json({ error: 'Kies de laatste maand uit de lijst (formaat JJJJ-MM).' }, { status: 400 })
-        patch.end_month = e
-      }
-      if (b.active !== undefined) patch.active = !!b.active
-      if (b.invoice_day !== undefined) patch.invoice_day = INVOICE_DAYS.includes(b.invoice_day) ? b.invoice_day : 'last'
-    } else {
-      if (b.invoice_date !== undefined) {
-        patch.invoice_date = b.invoice_date || null
-        // De maand volgt de datum, anders staat de factuur in het verkeerde maandoverzicht.
-        if (/^\d{4}-\d{2}-\d{2}/.test(String(b.invoice_date ?? ''))) patch.invoice_month = String(b.invoice_date).slice(0, 7)
-      }
-    }
-    if (b.amount_excl !== undefined || b.vat_pct !== undefined) {
-      const { data: cur } = await admin.from(table).select('amount_excl, vat_pct').eq('id', b.id).maybeSingle()
-      const excl = b.amount_excl !== undefined ? Number(b.amount_excl) : Number(cur?.amount_excl ?? 0)
-      const vat = b.vat_pct !== undefined ? Number(b.vat_pct) : Number(cur?.vat_pct ?? DEFAULT_VAT)
-      patch.amount_excl = excl; patch.vat_pct = vat; patch.amount_incl = inclFromExcl(excl, vat)
-      // De artikelen van een reeks komen op de factuur: die gaan mee.
-      if (b.kind === 'recurring' && cur) {
-        const uitleg = await zetReeksLijnen(admin, String(b.id), cur, { excl, btw: vat })
-        if (uitleg) return NextResponse.json({ error: uitleg }, { status: 409 })
-      }
-    }
-    if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
-    const { error } = await admin.from(table).update(patch).eq('id', b.id)
-    if (error) throw new Error(error.message)
-    // Terugkerend: enkel toekomstige, nog niet uitgevoerde maanden volgen de
-    // wijziging (historiek heeft haar eigen momentopname).
-    let maanden: { bijgewerkt: number; fouten: string[] } | null = null
-    if (b.kind === 'recurring' && (b.invoice_day !== undefined || b.amount_excl !== undefined || b.vat_pct !== undefined || b.description !== undefined || b.client_id !== undefined)) {
-      maanden = await werkToekomstigeMaandenBij(admin, b.id)
-    }
-    try { revalidatePath('/admin/invoices'); revalidatePath('/admin/invoices/planner') } catch { }
-    return NextResponse.json({ ok: true, maanden })
-  } catch (err) {
-    return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
-  }
+// Aanpassen loopt via de factuur of de reeks zelf: daar zitten de rechten, het logboek en de controle of ze al vertrok.
+async function patchHandler() {
+  return NextResponse.json({ error: 'Pas een factuur aan via de factuur zelf (PATCH /api/admin/invoices/<id>) en een reeks via /api/admin/invoices/recurring/<id>.' }, { status: 400 })
 }
 
 // DELETE ?kind=&id=
@@ -557,5 +566,5 @@ async function deleteHandler(req: NextRequest) {
 
 // Na elke wijziging volgen de taken "Factuur sturen" in de agenda (op de achtergrond).
 export const POST = metFactuurTaken(postHandler)
-export const PATCH = metFactuurTaken(patchHandler)
+export const PATCH = patchHandler
 export const DELETE = metFactuurTaken(deleteHandler)

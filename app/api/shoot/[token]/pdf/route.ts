@@ -8,9 +8,9 @@ export const dynamic = 'force-dynamic'
 /** Het shootplan als pdf, enkel met de persoonlijke link uit de mail (eigen controle: token, niet verlopen). */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
-  const l = await vindLink(createAdminSupabaseClient(), token).catch(() => null)
-  if (!l) return NextResponse.json({ error: 'Deze link werkt niet meer.' }, { status: 404 })
   try {
+    const l = await vindLink(createAdminSupabaseClient(), token)
+    if (!l) return NextResponse.json({ error: 'Deze link werkt niet meer.' }, { status: 404 })
     const deel = req.nextUrl.searchParams.get('deel') === 'scripts' ? 'scripts' : 'alles'
     const pdf = await maakShootplanPdf(l.shoot, { deel })
     return new NextResponse(Buffer.from(pdf), {

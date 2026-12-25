@@ -1,6 +1,8 @@
 import 'server-only'
-import { billingDateFor, recurringActiveInMonth, inclFromExcl, shiftYM, type RecurringInvoice } from '@/lib/invoices'
+import { billingDateFor, recurringActiveInMonth, inclFromExcl, normalizeInvoiceStatus, shiftYM, type RecurringInvoice } from '@/lib/invoices'
 import { logAudit } from '@/lib/audit'
+import { reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { vandaagBrussel, ymVan } from './planner-model'
 
 /**
@@ -37,12 +39,16 @@ export type MaandStatusResultaat = { ok: true; taskId: null; warning: string | n
 /**
  * Status van één maand van een terugkerende facturatie. Bij 'verstuurd' wordt
  * het bedrag en de factuurdatum van dat moment vastgelegd (momentopname), zodat
- * een latere wijziging van de definitie de historiek niet meer raakt.
+ * een latere wijziging van de definitie de historiek niet meer raakt. Lukt een lezing
+ * niet, dan leggen we niets vast: de maand kan een eigen bedrag of datum hebben.
  */
 export async function zetMaandStatus(admin: Admin, recurringId: string, month: string, status: string, actor: Actor): Promise<MaandStatusResultaat> {
-  const { data: rec } = await admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle()
-  const r = rec as RecurringInvoice | null
-  const { data: bestaand } = await admin.from('recurring_invoice_months').select('*').eq('recurring_id', recurringId).eq('month', month).maybeSingle()
+  const [reeks, eigen] = await Promise.all([
+    admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle(),
+    admin.from('recurring_invoice_months').select('*').eq('recurring_id', recurringId).eq('month', month).maybeSingle(),
+  ])
+  stopBijLeesfout(reeks, eigen)
+  const r = reeks.data as RecurringInvoice | null, bestaand = eigen.data
   const datum = bestaand?.billing_date ?? (r ? billingDateFor(month, r.invoice_day) : null)
   const rij: Record<string, unknown> = { recurring_id: recurringId, month, status }
   if (status === 'verstuurd' && r) {
@@ -54,12 +60,6 @@ export async function zetMaandStatus(admin: Admin, recurringId: string, month: s
   await upsertMaand(admin, rij)
   void actor
   return { ok: true, taskId: null, warning: null }
-}
-
-/** Definitie gewijzigd: er is geen externe taak meer om bij te werken. Blijft bestaan voor de aanroepers. */
-export async function werkToekomstigeMaandenBij(_admin: Admin, _recurringId: string): Promise<{ bijgewerkt: number; fouten: string[] }> {
-  void _admin; void _recurringId
-  return { bijgewerkt: 0, fouten: [] }
 }
 
 export type StopResultaat = {
@@ -84,16 +84,21 @@ export async function stopRecurring(admin: Admin, recurringId: string, actor: Ac
   if (!r) throw new Error('Terugkerende facturatie niet gevonden.')
   const vandaag = vandaagBrussel()
   const vandaagYM = ymVan(vandaag)
-  const { data: rijen } = await admin.from('recurring_invoice_months').select('*').eq('recurring_id', recurringId)
+  const { data: rijen, error: maandFout } = await admin.from('recurring_invoice_months').select('*').eq('recurring_id', recurringId)
+  // Zonder de maanden zou de reeks stoppen vóór wat al gefactureerd is.
+  if (maandFout) throw new Error(maandFout.message)
   type Rij = { month: string; status: string | null; invoice_id: string | null; billing_date: string | null }
   const maanden = (rijen ?? []) as Rij[]
 
-  const uitgevoerd = maanden.filter((m) => m.status === 'verstuurd' || m.status === 'betaald' || !!m.invoice_id).map((m) => m.month).sort()
+  const uitgevoerd = maanden.filter((m) => normalizeInvoiceStatus(m.status) === 'verstuurd' || !!m.invoice_id).map((m) => m.month).sort()
   const laatsteUitgevoerd = uitgevoerd.length ? uitgevoerd[uitgevoerd.length - 1] : null
   const start = (r.start_month ?? '').slice(0, 7)
   const eindmaand = laatsteUitgevoerd ?? shiftYM(start || vandaagYM, -1)
+  // Een maand die de klant al kreeg, valt niet weg omdat niemand ze markeerde.
+  const vertrokken = await reeksMaandVertrokken(admin, recurringId, (m) => m > eindmaand)
+  if (vertrokken) throw new Error(vertrokken)
 
-  const teAnnuleren = maanden.filter((m) => m.month > eindmaand && m.status !== 'verstuurd' && m.status !== 'betaald' && m.status !== 'geannuleerd' && !m.invoice_id)
+  const teAnnuleren = maanden.filter((m) => m.month > eindmaand && normalizeInvoiceStatus(m.status) !== 'verstuurd' && m.status !== 'geannuleerd' && !m.invoice_id)
   const geannuleerd: string[] = []
   for (const m of teAnnuleren) {
     await upsertMaand(admin, {
@@ -154,7 +159,10 @@ export async function verwijderMaand(admin: Admin, recurringId: string, maand: s
   const { data: rec } = await admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle()
   const r = rec as RecurringInvoice | null
   if (!r) throw new Error('Terugkerende facturatie niet gevonden.')
-  const { data: rij } = await admin.from('recurring_invoice_months').select('status, invoice_id, billing_date').eq('recurring_id', recurringId).eq('month', maand).maybeSingle()
+  const { data: rij, error: leesFout } = await admin.from('recurring_invoice_months').select('status, invoice_id, billing_date').eq('recurring_id', recurringId).eq('month', maand).maybeSingle()
+  stopBijLeesfout({ error: leesFout }) // haar eigen datum blijft bewaard
+  const vertrokken = await reeksMaandVertrokken(admin, recurringId, (m) => m === maand)
+  if (vertrokken) throw new Error(vertrokken)
   await upsertMaand(admin, {
     recurring_id: recurringId, month: maand, status: 'geannuleerd', verwijderd_op: new Date().toISOString(), verwijderd_door: actor.email ?? null,
     billing_date: rij?.billing_date ?? billingDateFor(maand, r.invoice_day),
@@ -177,10 +185,13 @@ export async function stopVanaf(admin: Admin, recurringId: string, maand: string
   const { data: rec } = await admin.from('recurring_invoices').select('*').eq('id', recurringId).maybeSingle()
   const r = rec as (RecurringInvoice & { revenue_id?: string | null }) | null
   if (!r) throw new Error('Terugkerende facturatie niet gevonden.')
-  const { data: rijen } = await admin.from('recurring_invoice_months').select('month, status, invoice_id, billing_date').eq('recurring_id', recurringId)
+  const { data: rijen, error: maandFout } = await admin.from('recurring_invoice_months').select('month, status, invoice_id, billing_date').eq('recurring_id', recurringId)
+  if (maandFout) throw new Error(maandFout.message)
+  const vertrokken = await reeksMaandVertrokken(admin, recurringId, (m) => m >= maand)
+  if (vertrokken) throw new Error(vertrokken)
   type Rij = { month: string; status: string | null; invoice_id: string | null; billing_date: string | null }
   const maanden = (rijen ?? []) as Rij[]
-  const uitgevoerdNa = maanden.filter((m) => m.month >= maand && (m.status === 'verstuurd' || m.status === 'betaald')).map((m) => m.month).sort()
+  const uitgevoerdNa = maanden.filter((m) => m.month >= maand && normalizeInvoiceStatus(m.status) === 'verstuurd').map((m) => m.month).sort()
   const vorige = shiftYM(maand, -1)
   const eindmaand = uitgevoerdNa.length ? uitgevoerdNa[uitgevoerdNa.length - 1] : vorige
   // Niet-gefactureerde maanden vanaf `maand` t.e.m. de nieuwe einde: als verwijderd markeren.

@@ -4,6 +4,7 @@ import { headers } from 'next/headers'
 import { createClient as createSupabaseJs } from '@supabase/supabase-js'
 import type { User } from '@supabase/supabase-js'
 import { createAdminSupabaseClient, createClient } from '@/lib/supabase/server'
+import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
 import { rateLimit, rateLimitKijk, telPoging, reserveerPoging, geefPogingVrij } from '@/lib/rate-limit'
 import { twoFactorRequired } from '@/lib/two-factor'
 import { leesSleutel } from './geheimen'
@@ -207,6 +208,8 @@ export async function wachtwoordKlopt(email: string | null | undefined, wachtwoo
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   })
   const { data, error } = await c.auth.signInWithPassword({ email, password: wachtwoord })
+  // Een storing zegt niets over het wachtwoord: dan is dit een fout, geen foute poging.
+  if (isTijdelijkeAuthFout(error)) throw new Error('Je wachtwoord kan nu even niet nagekeken worden. Probeer het zo opnieuw.')
   if (error || !data.session) return false
   await c.auth.signOut({ scope: 'local' }).catch(() => {})
   return true
@@ -281,10 +284,34 @@ export async function wachtwoordMetLimiet(userId: string, email: string | null |
   return klopt ? 'ok' : 'fout'
 }
 
-/** Een login kreeg een ander e-mailadres: wie er met het vorige nog in zit, moet eruit (een nieuw wachtwoord doet dat al bij Supabase). Geeft een waarschuwing als dat niet lukte. */
+/**
+ * Een login kreeg een ander e-mailadres: wie er met het vorige nog in zit, moet eruit (een nieuw wachtwoord doet dat al
+ * bij Supabase), ook uit zijn Claude-connectors en een lopende Remote control. Het adres staat er dan al: lukt iets
+ * niet, dan geeft dit enkel een waarschuwing.
+ */
 export async function uitloggenNaNieuwAdres(userId: string): Promise<string | undefined> {
-  if (await trekAlleSessiesIn(userId).catch(() => false)) return undefined
-  return 'Het e-mailadres is aangepast, maar wie nog ingelogd is kon niet uitgelogd worden. Stel ook een nieuw wachtwoord in, dat logt iedereen uit.'
+  const [sessies, connectors, remote] = await Promise.all(
+    [trekAlleSessiesIn(userId), trekConnectorsIn(userId), stopRemoteVan(userId)].map((p) => p.catch(() => false)))
+  const mis = [
+    sessies ? null : 'wie nog ingelogd is kon niet uitgelogd worden. Stel ook een nieuw wachtwoord in, dat logt iedereen uit.',
+    // Een nieuw wachtwoord raakt een connector niet, de tweestapsverificatie resetten wel. Enkel een hoofdbeheerder kan er een hebben.
+    connectors ? null : 'de Claude-connectors intrekken lukte niet. Heeft dit account er een, reset dan ook de tweestapsverificatie: dat koppelt hem los.',
+    remote ? null : 'een lopende Remote control stoppen lukte niet. Loopt er nog een, zet Remote control dan uit op die laptop.',
+  ].filter(Boolean)
+  return mis.length ? `Het e-mailadres is aangepast, maar ${mis.join(' En ')}` : undefined
+}
+
+/** De Claude-connectors van een gebruiker intrekken. false = niet gelukt. */
+async function trekConnectorsIn(userId: string): Promise<boolean> {
+  const { error } = await createAdminSupabaseClient().from('mcp_oauth_tokens').update({ revoked_at: new Date().toISOString() }).eq('user_id', userId).is('revoked_at', null)
+  if (error) console.error('[sessies] connectors intrekken mislukt:', error.message)
+  return !error
+}
+
+/** Remote control pas hier laden: deze module zit in elke guard. */
+async function stopRemoteVan(userId: string): Promise<boolean> {
+  const { stopSessiesVan } = await import('@/lib/remote/server')
+  return stopSessiesVan(createAdminSupabaseClient(), userId)
 }
 
 /** Alle sessies van een gebruiker intrekken: 2FA-markeringen én aanmeldsessies (refresh-tokens). false = niet (helemaal) gelukt. */

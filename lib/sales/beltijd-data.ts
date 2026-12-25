@@ -16,7 +16,7 @@ export const BELTIJD_KOLOMMEN = 'id, medewerker_id, medewerker_email, start_op, 
 export const BELTIJD_MIGRATIE_NODIG = 'Beltijd loggen werkt zodra de databankmigratie (22 sep 2026) gedraaid is.'
 
 export function isBeltijdTabelFout(msg: string | null | undefined): boolean {
-  return /sales_beltijd|does not exist|schema cache|relation|PGRST205|PGRST204/i.test(msg ?? '')
+  return /sales_beltijd|does not exist|could not find|relation|PGRST205|PGRST204/i.test(msg ?? '')
 }
 
 /** Sessies die starten in [van, tot), optioneel voor één medewerker. null = tabel ontbreekt. */

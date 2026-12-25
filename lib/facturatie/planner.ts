@@ -5,7 +5,7 @@ import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { WACHT_LABEL, type WachtOp } from '@/lib/branding/model'
-import { bepaalStatus, ymVan, momentSleutel, magVerplaatsen, verwachtOp, urenMaandVan, OPEN_STATUSSEN, type Moment, type Herkomst } from './planner-model'
+import { bepaalStatus, dagBrussel, ymVan, momentSleutel, magVerplaatsen, verwachtOp, urenMaandVan, OPEN_STATUSSEN, type Moment, type Herkomst } from './planner-model'
 
 /**
  * De ENIGE plek die facturatiemomenten samenstelt. Kalender, lijst en de
@@ -25,7 +25,8 @@ type Admin = { from: (t: string) => any }
 type Klant = { id: string; company_name: string | null; btw_nummer: string | null; email: string | null }
 
 const svc = (s: string | null) => (s ? (SERVICE_LABELS[s] ?? s) : null)
-const dagVan = (v: unknown): string | null => (v ? String(v).slice(0, 10) : null)
+/** De Belgische dag: wat om 00.30 u. vertrok, is van die dag en niet van de dag ervoor. */
+const dagVan = dagBrussel
 
 function maandenTussen(van: string, tot: string): string[] {
   const uit: string[] = []
@@ -40,9 +41,11 @@ function maandenTussen(van: string, tot: string): string[] {
 /**
  * `makers`: wie de factuur of reeks aanmaakte (op bronId), enkel voor de server.
  * Lukt een lezing niet, dan een fout: met een halve lijst zouden facturen stil verdwijnen
- * (en de agenda zou hun taken afvinken).
+ * (en de agenda zou hun taken afvinken). Enkel de contracten mogen ontbreken: het scherm toont dan
+ * de facturen zonder titel. Met `streng` (de agenda) zijn ook die nodig: zonder hun status lijkt een
+ * factuur van een niet getekend contract te factureren.
  */
-export async function laadMomenten(admin: Admin, van: string, tot: string, vandaag: string): Promise<{ momenten: Moment[]; klanten: { id: string; company_name: string }[]; verantwoordelijke: string; makers: Map<string, string | null> }> {
+export async function laadMomenten(admin: Admin, van: string, tot: string, vandaag: string, opties: { streng?: boolean } = {}): Promise<{ momenten: Moment[]; klanten: { id: string; company_name: string }[]; verantwoordelijke: string; makers: Map<string, string | null> }> {
   const maanden = maandenTussen(van, tot)
   type Rij = Record<string, unknown>
   const [inst, klantRijen, facturen, recurring, maandRijen, { data: termijnen }] = await Promise.all([
@@ -81,7 +84,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       if (!contractIds.size) return
       try {
         for (const c of await rijenBijIds<{ id: string; title: string | null; status: string | null }>([...contractIds], (ids, a, b) => admin.from('contracts').select('id, title, status').in('id', ids).order('id').range(a, b))) { contractTitel.set(c.id, c.title ?? ''); contractStatus.set(c.id, c.status ?? null) }
-      } catch { /* geen titels */ }
+      } catch (e) { if (opties.streng) throw e /* anders: geen titels */ }
     })(),
     (async () => {
       if (!wamIds.length) return

@@ -8,6 +8,7 @@
  */
 
 import { bronRichting } from '@/lib/sales/bronnen'
+import { leesGetal } from '@/lib/getal'
 
 // ── Projectfases ─────────────────────────────────────────────────────────────
 
@@ -246,8 +247,8 @@ export function controleerCare(b: Record<string, unknown>): { ok: true; care: Om
   const naam = String(b.naam ?? '').trim().slice(0, 160)
   if (!naam) return { ok: false, fout: 'Welke automatisatie of welk systeem?' }
   const status = CARE_STATUSSEN.find((s) => s.key === b.status)?.key ?? 'actief'
-  const bedrag = b.maandbedrag === null || b.maandbedrag === undefined || String(b.maandbedrag).trim() === '' ? null : Number(String(b.maandbedrag).replace(',', '.'))
-  if (bedrag !== null && (!Number.isFinite(bedrag) || bedrag < 0)) return { ok: false, fout: 'Het maandbedrag is geen geldig bedrag.' }
+  const bedrag = String(b.maandbedrag ?? '').trim() ? leesGetal(b.maandbedrag) ?? NaN : null
+  if (bedrag !== null && !(bedrag >= 0)) return { ok: false, fout: 'Het maandbedrag is geen geldig bedrag.' }
   const elke = b.controle_elke_dagen === null || b.controle_elke_dagen === undefined || String(b.controle_elke_dagen).trim() === '' ? null : Math.round(Number(b.controle_elke_dagen))
   if (elke !== null && (!Number.isFinite(elke) || elke < 1 || elke > 366)) return { ok: false, fout: 'Controle om de hoeveel dagen: tussen 1 en 366.' }
   const dag = typeof b.laatste_controle === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.laatste_controle) ? b.laatste_controle : null

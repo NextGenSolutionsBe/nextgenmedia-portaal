@@ -309,6 +309,14 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
     </div>
   )
 
+  // Nog niets gelezen en het lukt niet: geen € 0,00 en geen lege lijst, dat zou niet kloppen.
+  if (fout && !data) return (
+    <div role="alert" className="card-base text-sm text-red-700 bg-red-50 border-red-100 flex items-center justify-between gap-3 flex-wrap">
+      <span>Laden mislukt: {fout}</span>
+      <button type="button" onClick={ververs} className="btn-secondary text-xs">Opnieuw proberen</button>
+    </div>
+  )
+
   return (
     <div className="space-y-4">
       {/* ── Bovenaan: het maandelijkse omzetdoel van de geselecteerde maand + acties ── */}
@@ -439,15 +447,21 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
       {/* ── Lijst ── */}
       {weergave === 'lijst' && (
         <div className="card-base p-0 overflow-hidden">
-          {/* Telefoon: kaarten */}
-          <div className="md:hidden divide-y divide-gray-100">
+          {/* Telefoon en tablet: kaarten */}
+          <div className="xl:hidden divide-y divide-gray-100">
             {lijst.length === 0 && <LeegLijst tab={tab} onNieuw={() => setWizard({ datum: vandaag })} />}
+            {/* Tablet: sorteren zoals in de koppen van de tabel. */}
+            {lijst.length > 1 && (
+              <div className="hidden md:flex items-center gap-4 px-3 py-2 bg-gray-50 text-[11px] text-gray-500">
+                {([['datum', 'Gepland'], ['klant', 'Klant'], ['bedrag', 'Excl. btw'], ['status', 'Status']] as const).map(([veld, label]) => <SorteerKnop key={veld} veld={veld} sortering={sortering} onClick={sorteerOp}>{label}</SorteerKnop>)}
+              </div>
+            )}
             {lijst.map((m) => { const gef = tabVan(m) === 'gefactureerd'; const grijs = !tabVan(m); return (
               <div key={m.id} className={`flex items-stretch ${gef ? 'bg-[#f1f7f3] text-gray-900 shadow-[inset_3px_0_0_#166534]' : grijs ? 'bg-gray-50 text-gray-500' : gekozenIds.includes(m.id) ? 'bg-gray-100' : 'bg-white'}`}>
                 {kanKiezen(m) && <label className="pl-3 flex items-center cursor-pointer"><input type="checkbox" className="h-4 w-4" checked={gekozenIds.includes(m.id)} onChange={(e) => kies(m, e.target.checked)} aria-label={`${m.klant} aanduiden om samen te voegen`} /></label>}
                 <button type="button" onClick={() => bekijk(m)} className="flex-1 min-w-0 text-left px-3 py-3 space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0"><div className="font-semibold text-sm truncate"><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} /></div><div className="text-xs truncate text-gray-600">{m.project ?? m.dienst ?? m.omschrijving ?? '—'}</div>{m.uren && <div className="text-[10.5px] font-semibold text-blue-900">{urenTekst(m.uren, m.datum)}</div>}{m.klant_referentie && <div className="text-[10.5px] font-semibold text-amber-800">Bestelbon {m.klant_referentie}</div>}</div>
+                    <div className="min-w-0"><div className="font-semibold text-sm truncate"><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} /></div><div className="text-xs truncate text-gray-600">{m.project ?? m.dienst ?? m.omschrijving ?? '—'}{m.extern_nr && <span className="hidden md:inline text-gray-500"> · nr {m.extern_nr}</span>}</div>{(m.project ?? m.dienst) && m.omschrijving && <div className="hidden md:block text-xs truncate text-gray-600">{m.omschrijving}</div>}{m.uren && <div className="text-[10.5px] font-semibold text-blue-900">{urenTekst(m.uren, m.datum)}</div>}{m.klant_referentie && <div className="text-[10.5px] font-semibold text-amber-800">Bestelbon {m.klant_referentie}</div>}</div>
                     <div className="font-bold tabular-nums text-sm shrink-0">{euro2(m.bedrag_excl)}</div>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap text-[11px]"><StatusBadge status={m.status} klein /><span>{datumNlKort(m.datum)}</span>{m.terugkerend && <Repeat className="h-3 w-3" aria-label="terugkerend" />}{!m.volledig && !gef && <span className="text-amber-700">gegevens ontbreken</span>}</div>
@@ -459,8 +473,8 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
             ) })}
           </div>
           {/* Desktop: compacte tabel, geen horizontaal scrollen */}
-          <table className="hidden md:table w-full text-sm table-fixed">
-            <colgroup><col className="w-[36px]" /><col className="w-[118px]" /><col className="w-[20%]" /><col className="w-[18%]" /><col /><col className="w-[118px]" /><col className="w-[178px]" /><col className="w-[176px]" /></colgroup>
+          <table className="hidden xl:table w-full text-sm table-fixed">
+            <colgroup><col className="w-[36px]" /><col className="w-[112px]" /><col className="w-[17%] 2xl:w-[20%]" /><col className="w-[15%] 2xl:w-[18%]" /><col /><col className="w-[112px] 2xl:w-[118px]" /><col className="w-[172px] 2xl:w-[178px]" /><col className="w-[118px] 2xl:w-[176px]" /></colgroup>
             <thead>
               <tr className="text-left text-[11px] text-gray-500 bg-gray-50 border-b border-gray-100">
                 <th className="pl-3 py-2 font-medium"><span className="sr-only">Aanduiden om samen te voegen</span></th>
@@ -492,7 +506,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
                   <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{euro2(m.bedrag_excl)}</td>
                   <td className="px-3 py-2.5"><StatusBadge status={m.status} /></td>
                   <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium border-gray-200 text-gray-700 bg-white"><Eye className="h-3.5 w-3.5" />Bekijken</span>
+                    <span className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium border-gray-200 text-gray-700 bg-white" title="Bekijken"><Eye className="h-3.5 w-3.5" /><span className="hidden 2xl:inline">Bekijken</span></span>
                     {kanKm(m) && (
                       <button type="button" onClick={(e) => { e.stopPropagation(); setKmVoor(m) }} title="Kilometers toevoegen" aria-label={`Kilometers toevoegen voor ${m.klant}`}
                         className="ml-1 inline-flex items-center justify-center h-7 w-8 rounded-md border align-middle border-gray-200 bg-white text-gray-800 hover:border-gray-900 hover:bg-gray-50"><AutoPlus /></button>
@@ -656,12 +670,12 @@ function LeegLijst({ tab, onNieuw }: { tab: Tab; onNieuw: () => void }) {
 }
 
 function Kop({ veld, sortering, onClick, children, rechts }: { veld: Sortering['veld']; sortering: Sortering | null; onClick: (v: Sortering['veld']) => void; children: React.ReactNode; rechts?: boolean }) {
+  return <th className={`px-3 py-2 font-medium ${rechts ? 'text-right' : ''}`}><SorteerKnop veld={veld} sortering={sortering} onClick={onClick}>{children}</SorteerKnop></th>
+}
+
+function SorteerKnop({ veld, sortering, onClick, children }: { veld: Sortering['veld']; sortering: Sortering | null; onClick: (v: Sortering['veld']) => void; children: React.ReactNode }) {
   const actief = sortering?.veld === veld
-  return (
-    <th className={`px-3 py-2 font-medium ${rechts ? 'text-right' : ''}`}>
-      <button type="button" onClick={() => onClick(veld)} className={`inline-flex items-center gap-1 ${actief ? 'text-black' : ''}`}>{children}<ArrowUpDown className={`h-3 w-3 ${actief ? '' : 'opacity-40'}`} /></button>
-    </th>
-  )
+  return <button type="button" onClick={() => onClick(veld)} className={`inline-flex items-center gap-1 ${actief ? 'text-black' : ''}`}>{children}<ArrowUpDown className={`h-3 w-3 ${actief ? '' : 'opacity-40'}`} /></button>
 }
 
 /** Een autootje met een plusteken: kilometers toevoegen aan de factuur. */

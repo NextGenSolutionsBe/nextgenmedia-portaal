@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Check, Clock, Flag, HelpCircle, ListChecks, Loader2, ArrowUpRight } from 'lucide-react'
 import { GROEPEN, type MijnTaak } from '@/lib/agenda/mijn-taken'
 import { actie, api, focusRing } from './gedeeld'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 /**
  * Mijn taken (2 dec 2026): het dashboard van een medewerker. Alle open taken waar
@@ -42,7 +43,7 @@ export function MijnTakenBlok({ begin }: { begin: MijnTaak[] }) {
       })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Afvinken mislukt') } finally { setBezig(null) }
   }
-  const stuurNodig = async (t: MijnTaak) => {
+  const stuurNodig = useEenTegelijk(async (t: MijnTaak) => {
     if (!nodig.trim()) return
     setBezig(t.id)
     try {
@@ -51,7 +52,7 @@ export function MijnTakenBlok({ begin }: { begin: MijnTaak[] }) {
       setNodig(''); setNodigVoor(null)
       toast.success(t.van ? `${t.van.split(' ')[0]} krijgt een melding.` : 'Bewaard in de taak.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
-  }
+  })
 
   const teLaat = lijst.filter((t) => t.groep === 'telaat').length
   return (

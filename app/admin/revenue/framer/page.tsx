@@ -2,7 +2,7 @@
 
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
-import { leesGetal } from '@/lib/getal'
+import { GEEN_BEDRAG, GEEN_PCT, isGeenBedrag, leesGetal } from '@/lib/getal'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Plus, Loader2, Trash2, Pencil, X, ExternalLink, CalendarClock, AlertTriangle, Globe,
@@ -97,6 +97,8 @@ export default function FramerPage() {
 
   const bewaar = async () => {
     if (!form) return
+    if (isGeenBedrag(form.bedrag_excl)) { setFout(GEEN_BEDRAG); return }
+    if (isGeenBedrag(form.vat_pct)) { setFout(GEEN_PCT); return }
     setBezig(true); setFout(null)
     try {
       const r = await fetch('/api/admin/framer-sites', {

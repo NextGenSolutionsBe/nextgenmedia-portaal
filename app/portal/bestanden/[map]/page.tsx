@@ -8,6 +8,7 @@ import { requirePortalView, sessionCan } from '@/lib/portal-auth'
 import { BUCKET, LOSSE_BESTANDEN } from '@/lib/client-uploads'
 import { Uploader, type Bestaand } from '../uploader'
 import { laadMapKeuzes } from '../data'
+import { rijOfFout } from '@/lib/leesfout'
 
 /**
  * Eén map — of de verzamelplek voor bestanden zonder map ("los").
@@ -28,11 +29,11 @@ export default async function PortalMapPage({ params }: { params: Promise<{ map:
   if (!isLos) {
     // De filter op client_id is de beveiliging: zonder dat opent een gegokt id
     // de map van een andere klant.
-    const { data } = await admin
+    const data = rijOfFout(await admin
       .from('client_upload_folders')
       .select('id, naam, beschrijving')
       .eq('id', map).eq('client_id', session.clientId)
-      .maybeSingle()
+      .maybeSingle())
     if (!data) notFound()
     naam = data.naam
     beschrijving = data.beschrijving
@@ -47,7 +48,7 @@ export default async function PortalMapPage({ params }: { params: Promise<{ map:
   vraag = isLos ? vraag.is('map_id', null) : vraag.eq('map_id', map)
 
   const { data, error } = await vraag
-  if (error && !/map_id|does not exist|schema cache/i.test(error.message)) throw new Error(error.message)
+  if (error && !/map_id|does not exist|could not find/i.test(error.message)) throw new Error(error.message)
 
   const rijen = (data ?? []) as Record<string, unknown>[]
   // Eén oproep voor alle links; per foto tekenen betekende één HTTP-verzoek per

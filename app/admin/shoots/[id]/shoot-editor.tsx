@@ -27,6 +27,7 @@ import {
   LEEG_PLAN, SHOOT_STATUSSEN, STATUS_INFO, nieuwId, nogAanTeVullen, normaliseerPlan, shootNaam, voegVoorstelSamen, volgendTijdstip,
   type Betrokkene, type ProgrammaPunt, type ShootLocatie, type ShootPlan, type ShootStatus,
 } from '@/lib/shoots/model'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 type Bestand = { pad: string; naam: string; type: string }
 type Verzonden = { email: string | null; naam: string | null; op: string; geopend_op: string | null; bevestigd_op?: string | null; bevestiging?: 'open' | 'bevestigd' | 'gewijzigd' }
@@ -111,7 +112,7 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   // ?versturen=1: na het laden meteen het venster, zolang er iemand is die het nog niet kreeg.
   const versturenGedaan = useRef(false)
   useEffect(() => {
-    fetch('/api/admin/clients-list', { cache: 'no-store' }).then((r) => r.json()).then((j) => setKlanten(j.clients ?? [])).catch(() => setKlanten([]))
+    void haalKlanten().then(setKlanten)
     fetch('/api/admin/shoots?team=1', { cache: 'no-store' }).then((r) => r.json()).then((j) => { setTeam(j.team ?? []); setPloeg(j.ploeg ?? null) }).catch(() => setTeam([]))
   }, [])
 

@@ -1,11 +1,13 @@
 import { naAgendaStatus } from '@/lib/fiscaal/server'
 import { waitUntil } from '@vercel/functions'
 import { NextRequest, NextResponse } from 'next/server'
+import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import type { Actie } from '@/lib/instellingen/model'
 import { controleerItem, isUuid, isKleur, vandaag, enkelBedrijfPerKlant, type Item } from '@/lib/agenda/model'
 import { rateLimit } from '@/lib/rate-limit'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { inspreekPrompt, leesInspreekVoorstel, type InspreekContext } from '@/lib/agenda/inspreken'
 import { mijnDeadlines } from '@/lib/agenda/deadlines-server'
 import { metReistijd, berekenReistijden } from '@/lib/agenda/reistijd-server'
@@ -18,7 +20,7 @@ import { MAX_VERPLAATS } from '@/lib/agenda/dag-afsluiten'
 import { schoonDocJson, vulDocAan, BEELD_PAD, BEELD_TYPES, MAX_BEELD, type DocNode } from '@/lib/agenda/doc-opmaak'
 import { MAX_BIJLAGE_MB, VERBODEN_BESTAND, leesLink, linkTitel } from '@/lib/agenda/bijlagen'
 import { klantenVoor } from '@/lib/bedrijven/afscherming-server'
-import { lijstVoor } from '@/lib/agenda/app-taken-server'
+import { heropenKoppeling, lijstVoor } from '@/lib/agenda/app-taken-server'
 import { gaatNaarPrive, mappenOnder, nieuweLeden, redenContainerNiet } from '@/lib/agenda/container-recht'
 import { vinkShootAf, zetShootTeam, zetShootLijst, ShootFout } from '@/lib/shoots/server'
 import { kaartVanItem, kaartenOmTeKoppelen, koppelItemAanKaart } from '@/lib/agenda/pipeline-server'
@@ -57,6 +59,8 @@ async function toegang(actie: Actie): Promise<Ctx | NextResponse> {
   return { admin, k, persoon }
 }
 const fout = (msg: string, status = 400) => NextResponse.json({ error: msg }, { status })
+/** Schrijven waar "gelukt" van afhangt: weigert de databank, dan is dat een fout voor wie klikte en geen stil "ok". */
+const bewaard = async (q: PromiseLike<{ error: { message: string } | null }>) => { const { error } = await q; if (error) throw new Error(error.message) }
 const nu = () => new Date().toISOString()
 const isIso = (v: string | null): v is string => !!v && Number.isFinite(Date.parse(v))
 
@@ -105,7 +109,7 @@ export async function GET(req: NextRequest) {
     }
     return fout('Onbekende vraag')
   } catch (e) {
-    return fout(e instanceof Error ? e.message : 'Er ging iets mis', 500)
+    return fout(safeMessage(e, 'agenda.GET'), 500)
   }
 }
 
@@ -438,7 +442,7 @@ export async function POST(req: NextRequest) {
     }
     return fout('Onbekende actie')
   } catch (e) {
-    const m = e instanceof Error ? e.message : 'Er ging iets mis'
+    const m = safeMessage(e, `agenda.${actie}`)
     return fout(m, m.startsWith('Conflict:') ? 409 : 400)
   }
 }
@@ -541,18 +545,35 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     // onderaan bij, dan komt dat ook onder de opmaak; anders geldt de nieuwe tekst.
     if ('beschrijving' in velden && !('beschrijving_json' in velden)) {
       const { data: oud, error: e0 } = await admin.from('ag_items').select('beschrijving, beschrijving_json').eq('id', bestaand.id).maybeSingle()
+      // Niet gelezen = niets bewaren: anders staat de nieuwe tekst niet in de opmaak, en die toont het taakvenster.
+      if (e0 && !/beschrijving_json/.test(e0.message)) throw new Error('De taak kon niet gelezen worden. Probeer het opnieuw.')
       const r = oud as { beschrijving: string | null; beschrijving_json: DocNode | null } | null
-      if (!e0 && r?.beschrijving_json) velden.beschrijving_json = vulDocAan(r.beschrijving_json, r.beschrijving, velden.beschrijving as string | null)
+      if (r?.beschrijving_json) velden.beschrijving_json = vulDocAan(r.beschrijving_json, r.beschrijving, velden.beschrijving as string | null)
+    }
+    // De beschrijving bewaart vanzelf terwijl je typt. Staat er intussen een andere tekst dan het venster kent (een collega,
+    // "Nog nodig", de app zelf), dan overschrijven we die niet. Een andere datum of status is geen conflict.
+    let gelezen: string | null = null
+    if (Array.isArray(b.beschrijving_gezien) && 'beschrijving_json' in velden) {
+      const nuTekst = rijOfFout<{ beschrijving: string | null; updated_at: string } | null>(await admin.from('ag_items').select('beschrijving, updated_at').eq('id', bestaand.id).maybeSingle())
+      if (!nuTekst) throw new Error('Dit item bestaat niet meer.')
+      const kaal = (x: unknown) => String(x ?? '').trim()
+      if (![...b.beschrijving_gezien.slice(0, 5), velden.beschrijving].some((x) => kaal(x) === kaal(nuTekst.beschrijving))) throw new Error('Conflict: iemand anders paste deze beschrijving intussen aan.')
+      gelezen = nuTekst.updated_at
     }
     // Eerst wie erop staat: lukt dat niet, dan is er niets bewaard en probeer je gewoon opnieuw.
     if (toegewezen) await zetToegewezen(admin, bestaand.id, toegewezen)
     const wijziging = { ...velden, in_app_gewijzigd_op: nu(), updated_at: nu() }
-    let { data: upd, error } = await admin.from('ag_items').update(wijziging).eq('id', bestaand.id).select('updated_at').single()
-    if (error && /beschrijving_json/.test(error.message)) { delete (wijziging as Record<string, unknown>).beschrijving_json; ({ data: upd, error } = await admin.from('ag_items').update(wijziging).eq('id', bestaand.id).select('updated_at').single()) }
+    const schrijf = () => { const q = admin.from('ag_items').update(wijziging).eq('id', bestaand.id); return (gelezen ? q.eq('updated_at', gelezen) : q).select('updated_at').single() }
+    let { data: upd, error } = await schrijf()
+    if (error && /beschrijving_json/.test(error.message)) { delete (wijziging as Record<string, unknown>).beschrijving_json; ({ data: upd, error } = await schrijf()) }
     if (error) throw new Error(error.message)
     // Boekhouding & Fiscaal (20 dec 2026): afgevinkt of terug open in de agenda = de fiscale status volgt.
-    if ('status' in velden && velden.status !== bestaand.status) await naAgendaStatus(admin, bestaand.id, velden.status === 'klaar', k.naam).catch((e) => console.error('[agenda:fiscaal]', e))
-    return { ok: true, id: bestaand.id, versie: upd?.updated_at ?? null }
+    // Terug open = ook weer open op de pipelinekaart, bij de deal en in Taken.
+    if ('status' in velden && velden.status !== bestaand.status) await Promise.all([
+      naAgendaStatus(admin, bestaand.id, velden.status === 'klaar', k.naam).catch((e) => console.error('[agenda:fiscaal]', e)),
+      velden.status === 'klaar' ? null : heropenKoppeling(admin, bestaand.id).catch((e) => console.error('[agenda:heropenen]', e)),
+    ])
+    return { ok: true, id: bestaand.id, versie: upd?.updated_at ?? null, ...('beschrijving' in velden ? { beschrijving: velden.beschrijving } : {}) }
   }
   if (actie === 'item.dupliceer') {
     // Een kopie van de taak (6 dec 2026): zelfde titel, beschrijving, datums, lijst, klant, labels,
@@ -577,21 +598,25 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
       if (error || !data) throw new Error(error?.message ?? 'Dupliceren mislukt')
       return data.id as string
     }
-    const nieuwId = await voeg(kopieVan(o, { parent_id: o.parent_id ?? null }))
-    const [{ data: tw }, { data: subs }, bijl, { data: docs }] = await Promise.all([
+    const gelezen = await Promise.all([
       admin.from('ag_toegewezen').select('persoon_id').eq('item_id', r.id),
       admin.from('ag_items').select('*').eq('parent_id', r.id).is('verwijderd_op', null).neq('status', 'klaar').order('created_at').limit(100),
       admin.from('ag_bijlagen').select('*').eq('item_id', r.id).is('verwijderd_op', null),
       admin.from('ag_docs').select('titel, inhoud, inhoud_json, space_id, map_id, lijst_id, prive, kijkers, eigenaar_id, clickup_parent_id').eq('item_id', r.id).is('verwijderd_op', null),
     ])
+    stopBijLeesfout(...gelezen)
+    const [{ data: tw }, { data: subs }, bijl, { data: docs }] = gelezen
+    const nieuwId = await voeg(kopieVan(o, { parent_id: o.parent_id ?? null }))
+    // Loopt het kopiëren halfweg mis, dan gaat de halve kopie naar de prullenbak en hoor je het.
+    const halveKopieWeg = (e: unknown) => admin.from('ag_items').update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq('id', nieuwId).then(() => { throw e })
     const wie = ((tw ?? []) as { persoon_id: string }[]).map((x) => x.persoon_id)
-    if (wie.length) await admin.from('ag_toegewezen').insert(wie.map((p) => ({ item_id: nieuwId, persoon_id: p })))
+    if (wie.length) await bewaard(admin.from('ag_toegewezen').insert(wie.map((p) => ({ item_id: nieuwId, persoon_id: p })))).catch(halveKopieWeg)
     // Bestanden en links: dezelfde bestanden in de opslag (weghalen haalt enkel de rij weg, nooit het bestand).
     const bijlagen = ((bijl.data ?? []) as Record<string, unknown>[]).map(({ id: _i, item_id: _t, created_at: _c, verwijderd_op: _v, verwijderd_door: _d, ...x }) => { void _i; void _t; void _c; void _v; void _d; return { ...x, item_id: nieuwId } })
-    if (bijlagen.length) await admin.from('ag_bijlagen').insert(bijlagen)
+    if (bijlagen.length) await bewaard(admin.from('ag_bijlagen').insert(bijlagen)).catch(halveKopieWeg)
     const nieuweDocs = ((docs ?? []) as (DocPlek & Record<string, unknown>)[]).filter((d) => !d.prive || docZichtbaar(d, z))
       .map(({ clickup_parent_id: _p, ...d }) => ({ ...d, item_id: nieuwId, eigenaar_id: k.persoonId, bijgewerkt_door: k.naam }))
-    if (nieuweDocs.length) await admin.from('ag_docs').insert(nieuweDocs)
+    if (nieuweDocs.length) await bewaard(admin.from('ag_docs').insert(nieuweDocs)).catch(halveKopieWeg)
     let subtaken = 0
     // Enkel wat je zelf mag zien: een privé subtaak of doc van een collega gaat niet mee in jouw kopie.
     const mijnSubs = new Set((await metToegewezen(admin, (subs ?? []) as unknown as RuwItem[], z)).map((s) => s.id))
@@ -611,8 +636,10 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     const r = await zichtbaarItem(admin, z, b.id)
     const tekst = String(b.tekst ?? '').replace(/\s+\n/g, '\n').trim().slice(0, 1000)
     if (!tekst) throw new Error('Schrijf wat je nog nodig hebt.')
-    const { data: oud } = await admin.from('ag_items').select('beschrijving, beschrijving_json, velden').eq('id', r.id).maybeSingle()
-    const o = (oud ?? {}) as { beschrijving?: string | null; beschrijving_json?: DocNode | null; velden?: Record<string, unknown> | null }
+    const { data: oud, error: leesFout } = await admin.from('ag_items').select('beschrijving, beschrijving_json, velden').eq('id', r.id).maybeSingle()
+    // Niet gelezen = niets schrijven: anders bleef van de beschrijving en de velden enkel deze regel over.
+    if (leesFout || !oud) throw new Error('De taak kon niet gelezen worden. Probeer het opnieuw.')
+    const o = oud as { beschrijving?: string | null; beschrijving_json?: DocNode | null; velden?: Record<string, unknown> | null }
     const beschrijving = nodigErbij(o.beschrijving ?? null, tekst, k.naam)
     const patch: Record<string, unknown> = { beschrijving, velden: { ...(o.velden ?? {}), nodig: { tekst, door: k.naam, op: nu() } }, in_app_gewijzigd_op: nu(), updated_at: nu() }
     if (o.beschrijving_json) patch.beschrijving_json = vulDocAan(o.beschrijving_json, o.beschrijving ?? null, beschrijving)
@@ -623,12 +650,12 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
   }
   if (actie === 'item.verwijder') {
     const r = await zichtbaarItem(admin, z, b.id)
-    await admin.from('ag_items').update({ verwijderd_op: nu(), verwijderd_door: k.naam, in_app_gewijzigd_op: nu() }).eq('id', r.id)
+    await bewaard(admin.from('ag_items').update({ verwijderd_op: nu(), verwijderd_door: k.naam, in_app_gewijzigd_op: nu() }).eq('id', r.id))
     return { ok: true }
   }
   if (actie === 'item.herstel') {
     const r = await zichtbaarItem(admin, z, b.id, true)
-    await admin.from('ag_items').update({ verwijderd_op: null, verwijderd_door: null, in_app_gewijzigd_op: nu() }).eq('id', r.id)
+    await bewaard(admin.from('ag_items').update({ verwijderd_op: null, verwijderd_door: null, in_app_gewijzigd_op: nu() }).eq('id', r.id))
     return { ok: true }
   }
   throw new Error('Onbekende actie')
@@ -723,32 +750,32 @@ async function containerActie(c: Ctx, actie: string, b: Record<string, unknown>)
       upd.space_id = spaceId; upd.plaats_vast = true
       // Alles eronder volgt naar de nieuwe space.
       const sub = [...onder].filter((x) => x !== id)
-      if (sub.length) await admin.from('ag_mappen').update({ space_id: spaceId, plaats_vast: true }).in('id', sub)
-      await admin.from('ag_lijsten').update({ space_id: spaceId, plaats_vast: true }).in('map_id', [...onder])
+      if (sub.length) await bewaard(admin.from('ag_mappen').update({ space_id: spaceId, plaats_vast: true }).in('id', sub))
+      await bewaard(admin.from('ag_lijsten').update({ space_id: spaceId, plaats_vast: true }).in('map_id', [...onder]))
     }
     const { error: fw } = await admin.from(TABEL[soort]).update(upd).eq('id', id)
     if (fw) throw new Error(fw.message)
     if (wie?.anders) {
       await zetLeden(id, wie.leden)
       // In de app privé (of niet meer) gezet: de ClickUp-import laat dat voortaan staan.
-      await admin.from(TABEL[soort]).update({ leden_vast: true }).eq('id', id)
+      await bewaard(admin.from(TABEL[soort]).update({ leden_vast: true }).eq('id', id))
     }
     return { ok: true }
   }
   if (actie === 'container.verwijder') {
-    await admin.from(TABEL[soort]).update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq('id', id)
+    await bewaard(admin.from(TABEL[soort]).update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq('id', id))
     return { ok: true }
   }
   if (actie === 'container.herstel') {
-    await admin.from(TABEL[soort]).update({ verwijderd_op: null, verwijderd_door: null }).eq('id', id)
+    await bewaard(admin.from(TABEL[soort]).update({ verwijderd_op: null, verwijderd_door: null }).eq('id', id))
     // De bovenliggende map en space mee terug, anders blijft het onzichtbaar.
     const lijst = soort === 'lijst' ? z.lijsten.find((l) => l.id === id) : null
     const map = soort === 'map' ? z.mappen.find((m) => m.id === id) : lijst?.map_id ? z.mappen.find((m) => m.id === lijst.map_id) : null
     const ouders: string[] = []
     for (let m = map, i = 0; m && i < 6; m = m.parent_id ? z.mappen.find((x) => x.id === m!.parent_id) : undefined, i++) ouders.push(m.id)
-    if (ouders.length) await admin.from('ag_mappen').update({ verwijderd_op: null, verwijderd_door: null }).in('id', ouders)
+    if (ouders.length) await bewaard(admin.from('ag_mappen').update({ verwijderd_op: null, verwijderd_door: null }).in('id', ouders))
     const spaceId = lijst?.space_id ?? map?.space_id
-    if (spaceId) await admin.from('ag_spaces').update({ verwijderd_op: null, verwijderd_door: null }).eq('id', spaceId)
+    if (spaceId) await bewaard(admin.from('ag_spaces').update({ verwijderd_op: null, verwijderd_door: null }).eq('id', spaceId))
     return { ok: true }
   }
   throw new Error('Onbekende actie')
@@ -828,8 +855,8 @@ async function docActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     if (error || !data?.token) throw new Error(error?.message ?? 'Uploadlink maken mislukt')
     return { ok: true, pad: `docs/${naam}`, token: data.token, bucket: BIJLAGE_BUCKET, src: `/api/admin/agenda?docbeeld=${naam}` }
   }
-  if (actie === 'doc.verwijder') { await admin.from('ag_docs').update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq('id', d.id); return { ok: true } }
-  if (actie === 'doc.herstel') { await admin.from('ag_docs').update({ verwijderd_op: null, verwijderd_door: null }).eq('id', d.id); return { ok: true } }
+  if (actie === 'doc.verwijder') { await bewaard(admin.from('ag_docs').update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq('id', d.id)); return { ok: true } }
+  if (actie === 'doc.herstel') { await bewaard(admin.from('ag_docs').update({ verwijderd_op: null, verwijderd_door: null }).eq('id', d.id)); return { ok: true } }
   throw new Error('Onbekende actie')
 }
 
@@ -850,13 +877,14 @@ async function instellingActie(c: Ctx, actie: string, b: Record<string, unknown>
   }
   if (actie === 'label.verwijder') {
     if (!isUuid(b.id)) throw new Error('Onbekend label')
-    await admin.from('ag_labels').delete().eq('id', b.id)
+    await bewaard(admin.from('ag_labels').delete().eq('id', b.id))
     return { ok: true }
   }
   if (actie === 'klantkleur') {
     if (!isUuid(b.client_id)) throw new Error('Onbekende klant')
-    if (isKleur(b.kleur)) await admin.from('ag_klant_kleuren').upsert({ client_id: b.client_id, kleur: b.kleur }, { onConflict: 'client_id' })
-    else await admin.from('ag_klant_kleuren').delete().eq('client_id', b.client_id)
+    await bewaard(isKleur(b.kleur)
+      ? admin.from('ag_klant_kleuren').upsert({ client_id: b.client_id, kleur: b.kleur }, { onConflict: 'client_id' })
+      : admin.from('ag_klant_kleuren').delete().eq('client_id', b.client_id))
     return { ok: true }
   }
   throw new Error('Onbekende actie')
@@ -887,7 +915,7 @@ async function clickupActie(c: Ctx, actie: string, b: Record<string, unknown>) {
   }
   if (actie === 'clickup.ontkoppel') {
     // Het token gaat weg; wat al overgenomen is, blijft staan.
-    await admin.from('ag_clickup_bronnen').update({ actief: false, token: null }).eq('sleutel', `persoon:${k.persoonId}`)
+    await bewaard(admin.from('ag_clickup_bronnen').update({ actief: false, token: null }).eq('sleutel', `persoon:${k.persoonId}`))
     return { ok: true }
   }
   if (actie === 'clickup.nu' && CLICKUP_UIT) {
@@ -910,15 +938,15 @@ async function mailActie(c: Ctx, actie: string, b: Record<string, unknown>) {
   if (!v) throw new Error('Dit voorstel bestaat niet meer.')
   if (actie === 'mail.negeer' || actie === 'mail.terug') {
     const status = actie === 'mail.negeer' ? 'genegeerd' : 'voorstel'
-    await admin.from('ag_mail_voorstellen').update({ status, beslist_door: actie === 'mail.negeer' ? k.naam : null, beslist_op: actie === 'mail.negeer' ? nu() : null }).eq('id', v.id)
+    await bewaard(admin.from('ag_mail_voorstellen').update({ status, beslist_door: actie === 'mail.negeer' ? k.naam : null, beslist_op: actie === 'mail.negeer' ? nu() : null }).eq('id', v.id))
     return { ok: true }
   }
   // Inplannen: voorwaardelijk op de status, zodat twee klikken één item geven.
   if (v.status !== 'voorstel') throw new Error('Dit voorstel werd al behandeld.')
   const z = await laadZicht(admin, k)
   if (v.geannuleerd) {
-    if (v.vervangt_item_id) await admin.from('ag_items').update({ verwijderd_op: nu(), verwijderd_door: k.naam, in_app_gewijzigd_op: nu() }).eq('id', v.vervangt_item_id)
-    await admin.from('ag_mail_voorstellen').update({ status: 'ingepland', beslist_door: k.naam, beslist_op: nu(), item_id: v.vervangt_item_id }).eq('id', v.id).eq('status', 'voorstel')
+    if (v.vervangt_item_id) await bewaard(admin.from('ag_items').update({ verwijderd_op: nu(), verwijderd_door: k.naam, in_app_gewijzigd_op: nu() }).eq('id', v.vervangt_item_id))
+    await bewaard(admin.from('ag_mail_voorstellen').update({ status: 'ingepland', beslist_door: k.naam, beslist_op: nu(), item_id: v.vervangt_item_id }).eq('id', v.id).eq('status', 'voorstel'))
     return { ok: true }
   }
   const invoer = {
@@ -933,21 +961,29 @@ async function mailActie(c: Ctx, actie: string, b: Record<string, unknown>) {
   if (typeof velden.lijst_id === 'string' && !z.zichtbaar.lijsten.has(velden.lijst_id)) throw new Error('Die lijst bestaat niet of je kan ze niet zien.')
   const { data: claim } = await admin.from('ag_mail_voorstellen').update({ status: 'ingepland', beslist_door: k.naam, beslist_op: nu() }).eq('id', v.id).eq('status', 'voorstel').select('id')
   if (!claim?.length) throw new Error('Dit voorstel werd al behandeld.')
+  // Lukt het niet, dan staat het voorstel weer open: je kan gewoon opnieuw klikken.
+  const terug = async (e: unknown) => {
+    await admin.from('ag_mail_voorstellen').update({ status: 'voorstel', beslist_door: null, beslist_op: null }).eq('id', v.id)
+    throw e
+  }
   let itemId: string | null = null
   let extra: { waarschuwing?: string } = {}
-  if (v.vervangt_item_id) {
-    const { data: oud } = await admin.from('ag_items').select('id').eq('id', v.vervangt_item_id).maybeSingle()
+  if (v.vervangt_item_id) try {
+    const oud = rijOfFout<{ id: string; status: string } | null>(await admin.from('ag_items').select('id, status').eq('id', v.vervangt_item_id).maybeSingle())
     if (oud) {
-      await admin.from('ag_items').update({ titel: velden.titel, start_op: velden.start_op, eind_op: velden.eind_op, locatie: velden.locatie, meet_url: velden.meet_url, verwijderd_op: null, in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', oud.id)
+      // Was ze al afgevinkt en ligt het nieuwe moment nog voor ons, dan staat ze weer open: anders zie je ze die dag niet in de kalender.
+      const weerOpen = oud.status === 'klaar' && Date.parse(String(velden.eind_op ?? velden.start_op)) > Date.now()
+      await bewaard(admin.from('ag_items').update({
+        titel: velden.titel, start_op: velden.start_op, eind_op: velden.eind_op, locatie: velden.locatie, meet_url: velden.meet_url, verwijderd_op: null, in_app_gewijzigd_op: nu(), updated_at: nu(),
+        ...(weerOpen ? { status: 'open', afgerond_op: null, afgerond_door: null } : {}),
+      }).eq('id', oud.id))
+      if (weerOpen) await heropenKoppeling(admin, oud.id).catch((e) => console.error('[agenda:heropenen]', e))
       itemId = oud.id
     }
-  }
+  } catch (e) { await terug(e) }
   if (!itemId) {
     const { data, error } = await admin.from('ag_items').insert({ ...velden, labels: velden.labels ?? [], eigenaar_id: k.persoonId, gemaakt_door: k.naam, in_app_gewijzigd_op: nu() }).select('id').single()
-    if (error || !data) {
-      await admin.from('ag_mail_voorstellen').update({ status: 'voorstel', beslist_door: null, beslist_op: null }).eq('id', v.id)
-      throw new Error(error?.message ?? 'Inplannen mislukt')
-    }
+    if (error || !data) { await terug(new Error(error?.message ?? 'Inplannen mislukt')); throw error }
     itemId = data.id
     extra = await wijsNieuweToe(admin, data.id, toegewezen ?? [k.persoonId])
   }
@@ -1031,7 +1067,7 @@ async function bijlageActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     if (!bl) throw new Error('Deze bijlage bestaat niet meer.')
     await zichtbaarItem(admin, z, bl.item_id)
     // Uit de taak, het bestand zelf blijft bewaard.
-    await admin.from('ag_bijlagen').update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq('id', bl.id)
+    await bewaard(admin.from('ag_bijlagen').update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq('id', bl.id))
     return { ok: true }
   }
   throw new Error('Onbekende actie')
@@ -1129,18 +1165,18 @@ async function bestandActie(c: Ctx, actie: string, b: Record<string, unknown>) {
       upd.naam = n
     }
     if (b.soort !== undefined || b.id !== undefined) Object.assign(upd, plekVan(b.soort, b.id, z))
-    await admin.from('ag_bestanden').update(upd).eq('id', f.id)
+    await bewaard(admin.from('ag_bestanden').update(upd).eq('id', f.id))
     return { ok: true, vorige: { soort: f.lijst_id ? 'lijst' : f.map_id ? 'map' : 'space', id: f.lijst_id ?? f.map_id ?? f.space_id } }
   }
   if (actie === 'bestand.verwijder') {
     // Uit de map; het bestand zelf blijft bewaard (terug te zetten in de prullenbak).
     const f = await zichtbaarBestand(admin, z, b.bestand_id)
-    await admin.from('ag_bestanden').update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq('id', f.id)
+    await bewaard(admin.from('ag_bestanden').update({ verwijderd_op: nu(), verwijderd_door: k.naam }).eq('id', f.id))
     return { ok: true }
   }
   if (actie === 'bestand.herstel') {
     const f = await zichtbaarBestand(admin, z, b.bestand_id, true)
-    await admin.from('ag_bestanden').update({ verwijderd_op: null, verwijderd_door: null }).eq('id', f.id)
+    await bewaard(admin.from('ag_bestanden').update({ verwijderd_op: null, verwijderd_door: null }).eq('id', f.id))
     return { ok: true }
   }
   throw new Error('Onbekende actie')

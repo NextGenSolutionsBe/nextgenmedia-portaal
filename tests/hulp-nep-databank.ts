@@ -38,6 +38,8 @@ export function nepDatabank(tabellen: Record<string, Rij[]>, opties: { fout?: (v
       not: (k: string) => { filters.push((r) => r[k] != null); return q },
       lt: (k: string, w: any) => { filters.push((r) => r[k] != null && r[k] < w); return q },
       gte: (k: string, w: any) => { filters.push((r) => r[k] != null && r[k] >= w); return q },
+      /** Enkel zonder jokers, zoals ilikeExact in lib/supabase/filters: hoofdletters tellen niet. */
+      ilike: (k: string, w: string) => { const zonder = w.replace(/\\([%_\\])/g, '$1').toLowerCase(); filters.push((r) => String(r[k] ?? '').toLowerCase() === zonder); return q },
       or: () => q,
       order: (kolom: string, o?: { ascending?: boolean }) => { volgorde.push({ kolom, op: o?.ascending !== false }); return q },
       range: (a: number, b: number) => { van = a; tot = b; return q },

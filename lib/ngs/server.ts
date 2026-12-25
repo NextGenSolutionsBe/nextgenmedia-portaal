@@ -22,7 +22,7 @@ export class NgsFout extends Error {
   constructor(message: string, public status = 400) { super(message) }
 }
 
-const MIST = /ngs_|does not exist|schema cache/i
+const MIST = /ngs_|does not exist|could not find/i
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const vandaagBrussel = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const eur = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
@@ -133,7 +133,7 @@ export async function maakDeal(admin: Admin, b: Record<string, unknown>, door: s
   }
   let { data, error } = await admin.from('ngs_deals').insert({ ...v.waarde, ...p.patch, ...extra, created_by: door }).select('*').single()
   // Vóór de migratie: zonder de nieuwe kolommen (gezet_door, beslisser, rapport).
-  if (error && /column|schema cache/i.test(error.message) && !Object.keys(extra).length) {
+  if (error && /column|could not find/i.test(error.message) && !Object.keys(extra).length) {
     const { gezet_door: _g, ...zonder } = v.waarde
     void _g
     ;({ data, error } = await admin.from('ngs_deals').insert({ ...zonder, ...p.patch, created_by: door }).select('*').single())
@@ -151,7 +151,7 @@ export async function wijzigDeal(admin: Admin, id: string, b: Record<string, unk
   const v = controleerDeal(b)
   if (!v.ok) throw new NgsFout(v.fout)
   let { error } = await admin.from('ngs_deals').update({ ...v.waarde, updated_at: new Date().toISOString() }).eq('id', id)
-  if (error && /gezet_door|schema cache/i.test(error.message)) {
+  if (error && /gezet_door|could not find/i.test(error.message)) {
     const { gezet_door: _g, ...zonder } = v.waarde
     void _g
     ;({ error } = await admin.from('ngs_deals').update({ ...zonder, updated_at: new Date().toISOString() }).eq('id', id))
@@ -206,7 +206,7 @@ export async function verplaatsDeal(admin: Admin, id: string, b: Record<string, 
   }
   let r = await admin.from('ngs_deals').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
   // Vóór de migratie: zonder de nieuwe kolommen (enkel als er geen audit nodig is).
-  if (r.error && /column|schema cache/i.test(r.error.message) && v.patch.fase !== 'audit') r = await admin.from('ngs_deals').update({ ...v.patch, updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
+  if (r.error && /column|could not find/i.test(r.error.message) && v.patch.fase !== 'audit') r = await admin.from('ngs_deals').update({ ...v.patch, updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
   if (r.error) throw new Error(r.error.message)
   const nieuw = naarDeal(r.data as Record<string, unknown>)
   if (nieuw.fase === 'won') extra = ` (${eur(dealWaarde(nieuw))})`
@@ -218,9 +218,11 @@ export async function verplaatsDeal(admin: Admin, id: string, b: Record<string, 
     // De audit wordt vooraf gefactureerd (fase 5): bij Te factureren, versturen doet een mens.
     try {
       const { maakAuditFactuur } = await import('./facturatie-server')
-      await maakAuditFactuur(admin, id, door)
+      // Lukt het niet, dan meteen nog één keer (de sleutel maakt dat er nooit twee komen).
+      await maakAuditFactuur(admin, id, door).catch(() => maakAuditFactuur(admin, id, door))
     } catch (e) {
-      waarschuwing = [waarschuwing, `De auditfactuur kon niet klaargezet worden (${e instanceof Error ? e.message : 'onbekende fout'}). Maak ze met de hand bij Facturen.`].filter(Boolean).join(' ')
+      console.error('[ngs:auditfactuur]', e)
+      waarschuwing = [waarschuwing, `De auditfactuur kon niet klaargezet worden. Zet de deal terug op ${faseLabel('opvolgen')} en dan weer op ${faseLabel('audit')}, dan maakt de app ze.`].filter(Boolean).join(' ')
     }
   }
   return { deal: nieuw, waarschuwing }
@@ -232,7 +234,7 @@ export async function zetBeslisser(admin: Admin, id: string, b: Record<string, u
   const c = controleerBeslisser(b)
   if (!c.ok) throw new NgsFout(c.fout)
   const { error } = await admin.from('ngs_deals').update({ ...c.waarde, updated_at: new Date().toISOString() }).eq('id', id)
-  if (error) throw new Error(/beslist|schema cache/i.test(error.message) ? 'Wie beslist bewaren kan pas na de update van de databank.' : error.message)
+  if (error) throw new Error(/beslist|could not find/i.test(error.message) ? 'Wie beslist bewaren kan pas na de update van de databank.' : error.message)
   const nu = c.waarde.beslist_alleen ? 'beslist alleen' : `beslist mee: ${c.waarde.beslisser_naam} (${c.waarde.beslisser_functie})`
   const was = oud.beslist_alleen === null || oud.beslist_alleen === undefined ? null : oud.beslist_alleen ? 'beslist alleen' : `beslist mee: ${oud.beslisser_naam} (${oud.beslisser_functie})`
   if (nu !== was) await systeem(admin, id, `Wie beslist: ${oud.contactpersoon ? `${oud.contactpersoon} ` : ''}${nu}`, door)
@@ -278,13 +280,16 @@ export async function auditStap(admin: Admin, id: string, stap: unknown, aan: un
   await systeem(admin, id, `${aan === true ? 'Afgevinkt' : 'Weer open'}: ${titel}`, door)
 }
 
-/** De contracten van de klant van de deal, om het getekende voorstel te kiezen. */
-export async function contractenVoorDeal(admin: Admin, id: string): Promise<{ id: string; titel: string; getekend: string | null; bedrijf: string | null }[]> {
+type DealContract = { id: string; title: string | null; signed_at: string | null; bedrijf: string | null; created_by: string | null }
+
+/** De contracten van de klant van de deal, om het getekende voorstel te kiezen. `zichtbaar` = wat deze gebruiker ook mag kiezen. */
+export async function contractenVoorDeal(admin: Admin, id: string, zichtbaar: (c: DealContract) => boolean): Promise<{ id: string; titel: string; getekend: string | null; bedrijf: string | null }[]> {
   const d = await leesDeal(admin, id)
   const of = [`ngs_deal_id.eq.${id}`]
   if (d.client_id) of.push(`client_id.eq.${d.client_id}`)
-  const { data } = await admin.from('contracts').select('id, title, signed_at, bedrijf, created_at').or(of.join(',')).order('created_at', { ascending: false }).limit(50)
-  return ((data ?? []) as { id: string; title: string | null; signed_at: string | null; bedrijf: string | null }[]).map((c) => ({ id: c.id, titel: c.title ?? 'Contract', getekend: c.signed_at, bedrijf: c.bedrijf }))
+  const { data, error } = await admin.from('contracts').select('id, title, signed_at, bedrijf, created_by, created_at').or(of.join(',')).order('created_at', { ascending: false }).limit(50)
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as DealContract[]).filter(zichtbaar).map((c) => ({ id: c.id, titel: c.title ?? 'Contract', getekend: c.signed_at, bedrijf: c.bedrijf }))
 }
 
 /** Verwijderen = uit de pipeline en de cijfers (de rij blijft bewaard, voor de zekerheid). */

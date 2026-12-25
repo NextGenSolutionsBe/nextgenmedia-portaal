@@ -84,8 +84,9 @@ export async function maakClickupTaak(
 ): Promise<string | null> {
   try {
     const persoon = await persoonVoorAgenda(assigneeId)
+    const omschrijving = taakOmschrijving(g, pipeline?.name ?? '')
     await maakAppTaak(adminDb(), {
-      bron_ref: ref(g.apptId), soort: 'meeting', titel: taakNaam(g), beschrijving: taakOmschrijving(g, pipeline?.name ?? ''),
+      bron_ref: ref(g.apptId), soort: 'meeting', titel: taakNaam(g), beschrijving: omschrijving, velden: { app_tekst: omschrijving },
       start_op: new Date(g.startMs).toISOString(), eind_op: new Date(g.endMs).toISOString(),
       lijst: pipeline?.key === 'nextgensolutions' ? 'nextgensolutions' : 'nextgenmedia',
       toegewezen: persoon ? [persoon] : [], gemaakt_door: g.setterEmail, meet_url: g.meetUrl, locatie: g.adres,

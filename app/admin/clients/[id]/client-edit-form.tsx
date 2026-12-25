@@ -1,11 +1,13 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, Edit2, Save, X, BadgeCheck } from 'lucide-react'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 import type { BtwGegevens } from '@/lib/btw-register'
+import { itemVerschil } from '@/lib/content/item-verschil'
+import { GEEN_BEDRAG, getalAlsInvoer, isGeenBedrag, leesGetal } from '@/lib/getal'
 
 const ALL_SERVICES = [
   { slug: 'social-media', label: 'Social Media Management' },
@@ -75,32 +77,42 @@ export function ClientEditForm({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const [form, setForm] = useState({
-    company_name: client.company_name,
-    contact_name: client.contact_name ?? '',
-    niche: client.niche ?? '',
-    website_url: client.website_url ?? '',
-    customer_since: client.customer_since ? client.customer_since.slice(0, 10) : '',
-    btw_nummer: client.btw_nummer ?? '',
-    adres_straat: client.adres_straat ?? '',
-    adres_postcode: client.adres_postcode ?? '',
-    adres_gemeente: client.adres_gemeente ?? '',
-    adres_land: client.adres_land ?? '',
-    facturatie_email: client.facturatie_email ?? '',
-    sales_verantwoordelijke: client.sales_verantwoordelijke ?? '',
-    appointment_setter: client.appointment_setter ?? '',
+  /** Wat er nu bewaard is, zoals dit formulier het toont. */
+  const stand = () => ({
+    form: {
+      company_name: client.company_name,
+      contact_name: client.contact_name ?? '',
+      niche: client.niche ?? '',
+      website_url: client.website_url ?? '',
+      customer_since: client.customer_since ? client.customer_since.slice(0, 10) : '',
+      btw_nummer: client.btw_nummer ?? '',
+      adres_straat: client.adres_straat ?? '',
+      adres_postcode: client.adres_postcode ?? '',
+      adres_gemeente: client.adres_gemeente ?? '',
+      adres_land: client.adres_land ?? '',
+      facturatie_email: client.facturatie_email ?? '',
+      sales_verantwoordelijke: client.sales_verantwoordelijke ?? '',
+      appointment_setter: client.appointment_setter ?? '',
+    },
+    services: initialServices,
+    posts: String(socialConfig.posts ?? 0), reels: String(socialConfig.reels ?? 0), stories: String(socialConfig.stories ?? 0),
+    platforms: socialConfig.channels ?? [], adsBudget: getalAlsInvoer(adsConfig.budget), contracten: serviceContracts,
   })
+  // Wat er stond toen je begon. Enkel wat je zelf veranderde gaat mee bij het opslaan: wat intussen elders ingevuld
+  // werd (btw-nummer in Facturen, een dienst na een aanvaarde offerte) blijft staan.
+  const [begin, setBegin] = useState(stand)
 
-  const [services, setServices] = useState<string[]>(initialServices)
-  const [posts, setPosts] = useState(String(socialConfig.posts ?? 0))
-  const [reels, setReels] = useState(String(socialConfig.reels ?? 0))
-  const [stories, setStories] = useState(String(socialConfig.stories ?? 0))
-  const [platforms, setPlatforms] = useState<string[]>(socialConfig.channels ?? [])
-  // Onderhoud beheer je in de Website-kaart; hier geven we de bestaande waarde ongewijzigd door.
+  const [form, setForm] = useState(begin.form)
+  const [services, setServices] = useState<string[]>(begin.services)
+  const [posts, setPosts] = useState(begin.posts)
+  const [reels, setReels] = useState(begin.reels)
+  const [stories, setStories] = useState(begin.stories)
+  const [platforms, setPlatforms] = useState<string[]>(begin.platforms)
+  // Onderhoud beheer je in de Website-kaart; hier bepaalt het enkel of een website een contractduur heeft.
   const maintenanceIncluded = webdesignConfig.maintenance_included ?? false
-  const [adsBudget, setAdsBudget] = useState(String(adsConfig.budget ?? ''))
+  const [adsBudget, setAdsBudget] = useState(begin.adsBudget)
 
-  const [serviceConfig, setServiceConfig] = useState<Record<string, ServiceCfg>>(serviceContracts)
+  const [serviceConfig, setServiceConfig] = useState<Record<string, ServiceCfg>>(begin.contracten)
 
   const hasSocial = services.includes('social-media')
   const hasAds = services.includes('ads')
@@ -125,37 +137,56 @@ export function ClientEditForm({
   const togglePlatform = (slug: string) =>
     setPlatforms(prev => prev.includes(slug) ? prev.filter(s => s !== slug) : [...prev, slug])
 
+  /** Enkel wat je zelf veranderde sinds je begon. */
+  const wijzigingen = () => {
+    const service_configs: Record<string, Partial<ServiceCfg>> = {}
+    for (const slug of services) {
+      const cfg = getServiceCfg(slug)
+      const orig = begin.contracten[slug]
+      // Een exacte startdatum uit een getekend contract blijft ongemoeid als je er niet aan komt.
+      if (orig && orig.start_month === cfg.start_month && (!toontDuur(slug) || orig.contract_months === cfg.contract_months)) continue
+      if (!orig && begin.services.includes(slug) && !serviceConfig[slug]) continue
+      service_configs[slug] = toontDuur(slug) ? cfg : { start_month: cfg.start_month }
+    }
+    const anders = (a: string[], b: string[]) => [...a].sort().join() !== [...b].sort().join()
+    return {
+      ...itemVerschil(begin.form, form).patch,
+      ...(posts !== begin.posts ? { posts_per_month: parseInt(posts) || 0 } : {}),
+      ...(reels !== begin.reels ? { reels_per_month: parseInt(reels) || 0 } : {}),
+      ...(stories !== begin.stories ? { stories_per_month: parseInt(stories) || 0 } : {}),
+      ...(anders(platforms, begin.platforms) ? { platforms } : {}),
+      ...(adsBudget !== begin.adsBudget ? { ads_budget: leesGetal(adsBudget) } : {}),
+      ...(anders(services, begin.services) ? { services } : {}),
+      ...(Object.keys(service_configs).length ? { service_configs } : {}),
+    }
+  }
+
+  /** De klant zoals de pagina ze had toen je bewaarde: zolang de pagina niet vernieuwd is, staat in het formulier al wat nieuwer is. */
+  const bijBewaren = useRef<typeof client | null>(null)
+  /** Openen met wat er nu bewaard is; wat je al veranderde en nog niet bewaarde, blijft staan. */
+  const openen = () => {
+    if (Object.keys(wijzigingen()).length === 0 && client !== bijBewaren.current) {
+      const nu = stand()
+      setBegin(nu); setForm(nu.form); setServices(nu.services); setPosts(nu.posts); setReels(nu.reels); setStories(nu.stories)
+      setPlatforms(nu.platforms); setAdsBudget(nu.adsBudget); setServiceConfig(nu.contracten)
+    }
+    setEditing(true)
+  }
+
   const handleSave = async () => {
+    if (hasAds && isGeenBedrag(adsBudget)) { setError(GEEN_BEDRAG); return }
     setLoading(true)
     setError(null)
     try {
-      const service_configs: Record<string, Partial<ServiceCfg>> = {}
-      for (const slug of services) {
-        const cfg = getServiceCfg(slug)
-        const orig = serviceContracts[slug]
-        // Enkel doorsturen wat gewijzigd is (of nieuw): zo blijft een exacte
-        // startdatum uit een getekend contract ongemoeid als je er niet aan komt.
-        if (orig && orig.start_month === cfg.start_month && (!toontDuur(slug) || orig.contract_months === cfg.contract_months)) continue
-        service_configs[slug] = toontDuur(slug) ? cfg : { start_month: cfg.start_month }
-      }
       const res = await fetch(`/api/admin/clients/${client.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...form,
-          btw_nummer: form.btw_nummer,
-          services,
-          posts_per_month: parseInt(posts) || 0,
-          reels_per_month: parseInt(reels) || 0,
-          stories_per_month: parseInt(stories) || 0,
-          platforms,
-          webdesign_maintenance_included: maintenanceIncluded,
-          ads_budget: adsBudget ? parseFloat(adsBudget) : null,
-          service_configs,
-        }),
+        body: JSON.stringify({ ...wijzigingen(), services, services_bij_openen: begin.services }),
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error ?? 'Mislukt')
+      setBegin({ form, services, posts, reels, stories, platforms, adsBudget, contracten: serviceConfig })
+      bijBewaren.current = client
       setEditing(false)
       router.refresh()
     } catch (err) {
@@ -173,7 +204,7 @@ export function ClientEditForm({
 
   if (!editing) {
     return (
-      <button onClick={() => setEditing(true)} className="btn-secondary w-full">
+      <button onClick={openen} className="btn-secondary w-full">
         <Edit2 className="h-4 w-4" />
         Klant & diensten bewerken
       </button>
@@ -398,7 +429,7 @@ export function ClientEditForm({
           <h3 className="text-xs font-semibold text-gray-400 mb-3">Advertising</h3>
           <div>
             <label className={lbl}>Maandelijks budget (€)</label>
-            <input type="number" min="0" className={inp} value={adsBudget} onChange={e => setAdsBudget(e.target.value)} placeholder="500" />
+            <input type="text" inputMode="decimal" autoComplete="off" className={inp} value={adsBudget} onChange={e => setAdsBudget(e.target.value)} placeholder="500" />
           </div>
         </div>
       )}

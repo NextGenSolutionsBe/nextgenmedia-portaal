@@ -1,13 +1,11 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { DATUM_HOOGTE, controleerZone, type OnsZone } from './tegenhandtekening'
 import { FIELD_FONT_PT, baselineFromTopPct } from '@/lib/contract-render'
+import { tekstWinAnsi } from '@/lib/pdf-tekst'
 import { onsVelden } from './ons-velden'
 
 /** Onze ingevulde velden (datum, naam, btw-nummer …), zoals de klant de hare: zelfde plek en grootte. */
 export type OnsInvulling = { velden: { label: string; type: string; page_number: number; x: number; y: number; wie?: unknown }[]; waarden: Record<string, string> }
-
-/** Onleesbare tekens (buiten WinAnsi) vervangen, anders weigert de standaardfont. */
-const veilig = (s: string) => s.replace(/[^\x20-\x7E -ÿ]/g, '?')
 
 /**
  * Onze handtekening op een kopie van het PDF zetten, als één blok: bovenaan
@@ -33,7 +31,7 @@ export async function stempelTegenhandtekening(bron: Uint8Array, png: Uint8Array
 
   // Datum en uur, gecentreerd onderaan in hetzelfde blok.
   const font = await pdf.embedFont(StandardFonts.Helvetica)
-  const tekst = veilig(datum)
+  const tekst = tekstWinAnsi(datum)
   let grootte = 8
   while (grootte > 5 && font.widthOfTextAtSize(tekst, grootte) > zone.w) grootte -= 0.5
   const tw = font.widthOfTextAtSize(tekst, grootte)
@@ -41,7 +39,7 @@ export async function stempelTegenhandtekening(bron: Uint8Array, png: Uint8Array
 
   // Onze velden: exact dezelfde rekenwijze als die van de klant in /api/sign (x vanaf links, baseline uit de top).
   for (const f of invulling ? onsVelden(invulling.velden) : []) {
-    const waarde = veilig(String(invulling!.waarden[f.label] ?? '')).slice(0, 200)
+    const waarde = tekstWinAnsi(String(invulling!.waarden[f.label] ?? '')).slice(0, 200)
     if (!waarde) continue
     const p = paginas[Math.max(0, Math.min(paginas.length - 1, (Number(f.page_number) || 1) - 1))]
     const { width: pw, height: ph } = p.getSize()

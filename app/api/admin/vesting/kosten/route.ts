@@ -18,11 +18,26 @@ type Admin = ReturnType<typeof createAdminSupabaseClient>
  * berekend wordt. De som staat ook in `vesting_contracten.uitgesloten_kosten`,
  * zodat de bestaande berekening en export ongewijzigd werken.
  */
-async function zetSom(admin: Admin, contractId: string) {
-  const { data } = await admin.from('vesting_kosten').select('bedrag').eq('vesting_contract_id', contractId)
-  const som = somKosten(((data ?? []) as { bedrag: unknown }[]).map((r) => ({ bedrag: Number(r.bedrag) || 0 })))
-  await admin.from('vesting_contracten').update({ uitgesloten_kosten: som, updated_at: new Date().toISOString() }).eq('id', contractId)
-  return som
+type Lijn = { id: string; bedrag: number }
+
+/** De kostenlijnen van een contract. Lukt dat niet, dan een fout: we lezen ze altijd vóór we iets bewaren. */
+async function lijnenVan(admin: Admin, contractId: string): Promise<Lijn[]> {
+  const { data, error } = await admin.from('vesting_kosten').select('id, bedrag').eq('vesting_contract_id', contractId)
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as { id: string; bedrag: unknown }[]).map((r) => ({ id: r.id, bedrag: Number(r.bedrag) || 0 }))
+}
+
+/**
+ * De som opnieuw op het contract zetten, na het bewaren. Lukt het herlezen dan niet, dan rekenen we met `nu`
+ * (wat er vooraf stond plus de wijziging): nooit stil € 0, want dan staat Marco's deel te hoog. De lijn zelf is al
+ * bewaard, dus geen fout maar een waarschuwing: anders voegt iemand dezelfde kost nog eens toe.
+ */
+async function zetSom(admin: Admin, contractId: string, nu: Lijn[]): Promise<{ som: number; waarschuwing?: string }> {
+  const som = somKosten(await lijnenVan(admin, contractId).catch(() => nu))
+  const zet = () => admin.from('vesting_contracten').update({ uitgesloten_kosten: som, updated_at: new Date().toISOString() }).eq('id', contractId)
+  const { error } = await zet()
+  if (error && (await zet()).error) return { som, waarschuwing: 'Bewaard, maar het totaal op het contract is nog niet bijgewerkt. Pas de kost over een minuut nog eens aan.' }
+  return { som }
 }
 
 async function postMetAkkoord(req: NextRequest) {
@@ -40,10 +55,11 @@ async function postMetAkkoord(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const { data: contract } = await admin.from('vesting_contracten').select('id, klant, nr').eq('id', contractId).maybeSingle()
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 404 })
+    const voor = await lijnenVan(admin, contractId)
     const bewijs = invoer ? bewijsKolommen(await verwerkBewijs(admin, invoer)) : {}
     const { data: rij, error } = await admin.from('vesting_kosten').insert({ vesting_contract_id: contractId, ...c.lijn, ...bewijs, created_by_email: actor.email ?? null }).select('id').single()
     if (error) throw new Error(error.message)
-    const som = await zetSom(admin, contractId)
+    const { som, waarschuwing } = await zetSom(admin, contractId, [...voor, { id: (rij as { id: string }).id, bedrag: c.lijn.bedrag }])
     const meta = requestMeta(req)
     await logAudit({
       action: 'vesting.kost_toegevoegd', entityType: 'vesting_contract', entityId: contractId,
@@ -51,7 +67,7 @@ async function postMetAkkoord(req: NextRequest) {
       actorUserId: actor.id, actorEmail: actor.email ?? null, actorRole: 'admin', ip: meta.ip, userAgent: meta.userAgent,
     })
     revalidatePath('/admin/vesting')
-    return NextResponse.json({ ok: true, id: (rij as { id: string }).id, som })
+    return NextResponse.json({ ok: true, id: (rij as { id: string }).id, som, waarschuwing })
   } catch (e) {
     if (e instanceof BewijsFout) return NextResponse.json({ error: e.message }, { status: 400 })
     return NextResponse.json({ error: safeMessage(e, 'Bewaren mislukt') }, { status: 500 })
@@ -68,9 +84,10 @@ async function deleteMetAkkoord(req: NextRequest) {
     const { data: lijn } = await admin.from('vesting_kosten').select('id, vesting_contract_id, soort, bedrag').eq('id', id).maybeSingle()
     if (!lijn) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
     const l = lijn as { vesting_contract_id: string; soort: string; bedrag: number }
+    const voor = await lijnenVan(admin, l.vesting_contract_id)
     const { error } = await admin.from('vesting_kosten').delete().eq('id', id)
     if (error) throw new Error(error.message)
-    const som = await zetSom(admin, l.vesting_contract_id)
+    const { som, waarschuwing } = await zetSom(admin, l.vesting_contract_id, voor.filter((x) => x.id !== id))
     const meta = requestMeta(req)
     await logAudit({
       action: 'vesting.kost_verwijderd', entityType: 'vesting_contract', entityId: l.vesting_contract_id,
@@ -78,7 +95,7 @@ async function deleteMetAkkoord(req: NextRequest) {
       actorUserId: actor.id, actorEmail: actor.email ?? null, actorRole: 'admin', ip: meta.ip, userAgent: meta.userAgent,
     })
     revalidatePath('/admin/vesting')
-    return NextResponse.json({ ok: true, som })
+    return NextResponse.json({ ok: true, som, waarschuwing })
   } catch (e) {
     return NextResponse.json({ error: safeMessage(e, 'Verwijderen mislukt') }, { status: 500 })
   }
@@ -107,9 +124,10 @@ async function patchMetAkkoord(req: NextRequest) {
       if (!invoer) return NextResponse.json({ error: 'Ongeldig document.' }, { status: 400 })
       extra = bewijsKolommen(await verwerkBewijs(admin, invoer))
     }
+    const voor = await lijnenVan(admin, o.vesting_contract_id)
     const { error } = await admin.from('vesting_kosten').update({ ...c.lijn, ...extra, updated_at: new Date().toISOString() }).eq('id', id)
     if (error) throw new Error(error.message)
-    const som = await zetSom(admin, o.vesting_contract_id)
+    const { som, waarschuwing } = await zetSom(admin, o.vesting_contract_id, voor.map((x) => (x.id === id ? { id, bedrag: c.lijn.bedrag } : x)))
     const meta = requestMeta(req)
     await logAudit({
       action: 'vesting.kost_aangepast', entityType: 'vesting_contract', entityId: o.vesting_contract_id,
@@ -117,7 +135,7 @@ async function patchMetAkkoord(req: NextRequest) {
       actorUserId: actor.id, actorEmail: actor.email ?? null, actorRole: 'admin', ip: meta.ip, userAgent: meta.userAgent,
     })
     revalidatePath('/admin/vesting')
-    return NextResponse.json({ ok: true, som })
+    return NextResponse.json({ ok: true, som, waarschuwing })
   } catch (e) {
     if (e instanceof BewijsFout) return NextResponse.json({ error: e.message }, { status: 400 })
     return NextResponse.json({ error: safeMessage(e, 'Bewaren mislukt') }, { status: 500 })

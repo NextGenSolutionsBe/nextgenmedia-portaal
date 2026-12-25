@@ -154,7 +154,7 @@ test('belletje: elke soort melding heeft een module of is enkel voor zaakvoerder
 test('mijn taken en het belletje: ook met meer dan 1000 toewijzingen valt een open taak niet weg', async () => {
   const taak = { id: 'open', titel: 'Bellen', soort: 'taak', status: 'open', gemaakt_door: 'Jan', created_at: '2027-01-05T10:00:00Z', 'ag_toegewezen.persoon_id': 'p-ik' }
   tabellen = {
-    ag_toegewezen: [...Array.from({ length: 1200 }, (_, i) => ({ item_id: `oud${i}`, persoon_id: 'p-ik' })), { item_id: 'open', persoon_id: 'p-ik' }],
+    ag_toegewezen: [...Array.from({ length: 1200 }, (_, i) => ({ item_id: `oud${i}`, persoon_id: 'p-ik', 'ag_items.soort': 'taak', 'ag_items.status': 'klaar' })), { item_id: 'open', persoon_id: 'p-ik', 'ag_items.soort': 'taak', 'ag_items.status': 'open', ag_items: taak }],
     ag_items: [taak],
   }
   const db = { from: vraag } as never

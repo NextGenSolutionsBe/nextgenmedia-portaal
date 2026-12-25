@@ -201,6 +201,8 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
                     const bronId = nieuw.slice(4)
                     setLijst((l) => l.map((x) => (x.id === huidig.id ? { ...x, id: nieuw, bron: 'invoice', bronId, invoice_id: bronId } : x)))
                     setKmOk((s) => new Set([...s, nieuw]))
+                    // Een nummer dat je al typte, gaat mee naar het eigen item van deze maand.
+                    setExtern((x) => (huidig.id in x ? { ...x, [nieuw]: x[huidig.id] } : x))
                   } else {
                     setCache((c) => { const n = { ...c }; delete n[huidig.id]; return n })
                   }

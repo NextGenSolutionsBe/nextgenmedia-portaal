@@ -18,8 +18,7 @@ export const metadata: Metadata = {
  * buiten wat nodig is.
  */
 export default async function PubliekFormulierPagina({ params }: { params: { token: string } }) {
-  let pub: Awaited<ReturnType<typeof laadPubliekeLink>>
-  try { pub = await laadPubliekeLink(params.token) } catch { pub = { status: 'onbekend' } }
+  const pub = await laadPubliekeLink(params.token)
 
   return (
     <div className="min-h-screen flex flex-col">

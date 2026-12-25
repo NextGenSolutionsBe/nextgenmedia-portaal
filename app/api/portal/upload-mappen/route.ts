@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
  * bestanden te staan.
  */
 
-const MIST = /client_upload_folders|map_id|does not exist|schema cache/i
+const MIST = /client_upload_folders|map_id|does not exist|could not find/i
 const HINT = 'Mappen zijn nog niet beschikbaar. Draai supabase/migrations/99999999_SYNC_ALL.sql.'
 
 export async function GET() {
