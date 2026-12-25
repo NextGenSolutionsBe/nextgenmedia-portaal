@@ -114,6 +114,8 @@ export type PlanFactuur = {
   maand: string
   /** Factuurdatum (JJJJ-MM-DD), als die gekend is. */
   datum: string | null
+  /** JJJJ-MM waarin de btw hoort: de maand van de datum op de factuur zelf. Leeg = `maand`. */
+  btwMaand?: string
   client_id: string | null
   /** Klantnaam zoals ingevuld (zelf ingevoerd); anders via client_id. */
   klant: string | null

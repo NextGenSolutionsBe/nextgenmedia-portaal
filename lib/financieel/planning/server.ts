@@ -6,6 +6,7 @@ import { leesFiscaal, bewaarInstellingen } from '@/lib/fiscaal/server'
 import { boekjaren, leesInstellingen, aanslagjaarVan, vennootschapsbijdrageDag, vennootschapsbijdrageVrijAangevraagd, BV_OPRICHTING, type Boekjaar, type Instellingen } from '@/lib/fiscaal/model'
 import { leesActorNamen } from '@/lib/actor-namen'
 import { stopBijLeesfout } from '@/lib/leesfout'
+import { alleRijen } from '@/lib/alle-rijen'
 import { shiftYM } from '@/lib/invoices'
 import { paramsVoor } from './belgie'
 import { leesPlan, bewaarbaar, type MaandBasis, type PlanInstellingen, type Vbijdrage } from './model'
@@ -14,6 +15,8 @@ import { budgetVan } from '@/lib/vennoot-uitgaven'
 import { vennootBudgetKosten, uitgavenInKosten, type VennootBudgetMaand } from './vennoten'
 import { kostenVanMaand, teltVoorBv, handNaarFactuur, leesHandFactuur, sorteerFacturen, isPotentieel, type PlanFactuur, type HandFactuurRij, type PotentieelContract } from './detail'
 import { maakPlan, postenVoorContract, type ContractVelden } from '@/lib/facturatie/contract-plan'
+import { contractStand } from '@/lib/facturen/contract-stand'
+import { factuurDag } from '@/lib/facturen/export'
 
 /**
  * Databanklaag van de financiële planning. Alles komt uit wat er al is: de
@@ -113,13 +116,19 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     const sleutel = r.bron === 'invoice' ? r.id : `${r.id}|${r.reeksMaand ?? r.maand}`
     const extra = r.bron === 'invoice' ? bv.facturen.get(r.id) : bv.maanden.get(sleutel)
     const peppol = r.bron === 'invoice' ? bv.peppolFactuur.has(r.id) : bv.peppolMaand.has(sleutel)
+    // Zoals in Facturen: van een contract dat nog niet getekend is (of niet doorging), is er nog niets te factureren. Wat
+    // verstuurd is, staat al bij Potentiële opdrachten.
+    if (!r.gefactureerd && bv.wachtOpContract.has(r.id)) continue
     if (!teltVoorBv({ gefactureerd: r.gefactureerd, peppol, verstuurd_op: extra?.sent_at ?? null }, bv.start)) {
       uitgesloten.aantal += 1; uitgesloten.bedrag += r.bedrag
       continue
     }
+    // De datum op de factuur zelf: de dag waarop ze vertrok. In dat kwartaal hoort ook haar btw.
+    const datum = r.gefactureerd && extra?.datum ? factuurDag(extra.sent_at, extra.datum) : extra?.datum ?? null
+    const btwMaand = r.gefactureerd && datum && inMaanden(datum.slice(0, 7)) ? datum.slice(0, 7) : r.maand
     uitApp.push({
       bron: r.bron, via: !r.gefactureerd ? 'open' : peppol ? 'peppol' : 'app', id: r.id, maand: r.maand,
-      datum: extra?.datum ?? null, client_id: r.client_id, klant: null, contract: bv.contractVan.get(r.id) ?? null, omschrijving: r.omschrijving,
+      datum, btwMaand, client_id: r.client_id, klant: null, contract: bv.contractVan.get(r.id) ?? null, omschrijving: r.omschrijving,
       nummer: r.nummer ?? extra?.nummer ?? null, bedrag: r.bedrag, btw: r.btw, gefactureerd: r.gefactureerd,
     })
   }
@@ -152,7 +161,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     return {
       maand,
       omzetGefactureerd: som(gef, (f) => f.bedrag) + kantoorOmzet[maand], omzetTeFactureren: som(open, (f) => f.bedrag),
-      btwGefactureerd: som(gef, (f) => f.btw), btwTeFactureren: som(open, (f) => f.btw),
+      btwGefactureerd: som(facturen.filter((f) => f.gefactureerd && (f.btwMaand ?? f.maand) === maand), (f) => f.btw), btwTeFactureren: som(open, (f) => f.btw),
       interneKosten: 0,
       vasteKosten: k.vast, eenmaligeKosten: k.eenmalig,
       andereKosten: 0,
@@ -200,6 +209,8 @@ type BvBronnen = {
   hand: HandFactuurRij[]
   /** Titel van het contract per factuur-id of reeks-id. */
   contractVan: Map<string, string>
+  /** Facturen en reeksen van een contract dat nog niet getekend is of niet doorging: nog niet te factureren. */
+  wachtOpContract: Set<string>
 }
 
 /**
@@ -209,43 +220,44 @@ type BvBronnen = {
  */
 async function laadBvBronnen(boekjaar: Boekjaar): Promise<BvBronnen> {
   const admin = createAdminSupabaseClient()
-  const [peppol, inv, rec, hand] = await Promise.all([
-    admin.from('factuur_peppol').select('invoice_id, recurring_id, maand, verstuurd_op').eq('status', 'verstuurd'),
-    admin.from('invoices').select('id, sent_at, invoice_date, extern_factuurnummer, contract_id').in('invoice_month', boekjaar.maanden),
+  type Verstuurd = { sent_at: string | null; extern_factuurnummer: string | null }
+  // Zonder deze lezingen staan er verkeerde cijfers: dan liever "Deze pagina kon niet laden".
+  const [pRijen, inv, rec, reeksen, contracten, hand] = await Promise.all([
+    alleRijen<{ invoice_id: string | null; recurring_id: string | null; maand: string | null; verstuurd_op: string | null }>((a, b) => admin.from('factuur_peppol')
+      .select('id, invoice_id, recurring_id, maand, verstuurd_op').eq('status', 'verstuurd').order('id').range(a, b)),
+    alleRijen<Verstuurd & { id: string; invoice_date: string | null; contract_id: string | null; voorstel_sleutel: string | null }>((a, b) => admin.from('invoices')
+      .select('id, sent_at, invoice_date, extern_factuurnummer, contract_id, voorstel_sleutel').in('invoice_month', boekjaar.maanden).order('id').range(a, b)),
     // Ook wat uit een andere maand komt maar in dit boekjaar gefactureerd wordt (de maand van oktober op 30 september).
-    admin.from('recurring_invoice_months').select('recurring_id, month, sent_at, billing_date, extern_factuurnummer')
-      .or(`and(month.gte.${boekjaar.maanden[0]},month.lte.${shiftYM(boekjaar.maanden[boekjaar.maanden.length - 1], 1)}),and(billing_date.gte.${boekjaar.start},billing_date.lte.${boekjaar.einde})`),
+    alleRijen<Verstuurd & { recurring_id: string; month: string; billing_date: string | null }>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, sent_at, billing_date, extern_factuurnummer')
+      .or(`and(month.gte.${boekjaar.maanden[0]},month.lte.${shiftYM(boekjaar.maanden[boekjaar.maanden.length - 1], 1)}),and(billing_date.gte.${boekjaar.start},billing_date.lte.${boekjaar.einde})`).order('id').range(a, b)),
+    alleRijen<{ id: string; contract_id: string }>((a, b) => admin.from('recurring_invoices').select('id, contract_id').not('contract_id', 'is', null).order('id').range(a, b)),
+    alleRijen<{ id: string; title: string | null; status: string | null }>((a, b) => admin.from('contracts').select('id, title, status').order('id').range(a, b)),
     admin.from('financiele_planning_facturen').select('id, factuurnummer, factuurdatum, klant, omschrijving, bedrag_excl, btw_pct')
       .is('verwijderd_op', null).gte('factuurdatum', boekjaar.start).lte('factuurdatum', boekjaar.einde),
   ])
-  // Zonder deze lezingen staan er verkeerde cijfers: dan liever "Deze pagina kon niet laden".
-  stopBijLeesfout(peppol, inv, rec)
   if (hand.error && !/does not exist|could not find/i.test(hand.error.message)) throw new Error(hand.error.message)
-  // Bij welk contract hoort elke factuur en reeks (enkel om de titel te tonen).
-  const invRijen = (inv.data ?? []) as { id: string; contract_id?: string | null }[]
-  const reeksIds = Array.from(new Set(((rec.data ?? []) as { recurring_id: string }[]).map((r) => r.recurring_id)))
-  const { data: reeksen } = reeksIds.length ? await admin.from('recurring_invoices').select('id, contract_id').in('id', reeksIds) : { data: [] }
-  const contractVanItem = new Map<string, string>()
-  for (const r of invRijen) if (r.contract_id) contractVanItem.set(r.id, r.contract_id)
-  for (const r of (reeksen ?? []) as { id: string; contract_id: string | null }[]) if (r.contract_id) contractVanItem.set(r.id, r.contract_id)
-  const cIds = Array.from(new Set(contractVanItem.values()))
-  const { data: cRijen } = cIds.length ? await admin.from('contracts').select('id, title').in('id', cIds) : { data: [] }
-  const titel = new Map(((cRijen ?? []) as { id: string; title: string | null }[]).map((c) => [c.id, c.title ?? '']))
-  const contractVan = new Map(Array.from(contractVanItem.entries()).map(([k, v]) => [k, titel.get(v) ?? '']).filter(([, t]) => !!t) as [string, string][])
+  // Bij welk contract hoort elke factuur en reeks: de titel om te tonen, en of er al te factureren valt.
+  const contract = new Map(contracten.map((c) => [c.id, c]))
+  const contractVan = new Map<string, string>()
+  const wachtOpContract = new Set<string>()
+  for (const r of [...inv, ...reeksen.map((x) => ({ ...x, voorstel_sleutel: null }))]) {
+    const c = r.contract_id ? contract.get(r.contract_id) : undefined
+    if (!c) continue
+    if (c.title) contractVan.set(r.id, c.title)
+    // Gewerkte uren zijn werk dat al gedaan is: die tellen ook als het contract nog niet getekend is.
+    if (contractStand(c.status) !== 'vrij' && !r.voorstel_sleutel?.startsWith('uren:')) wachtOpContract.add(r.id)
+  }
 
-  const pRijen = (peppol.data ?? []) as { invoice_id: string | null; recurring_id: string | null; maand: string | null; verstuurd_op: string | null }[]
   const momenten = pRijen.map((r) => r.verstuurd_op).filter((v): v is string => !!v).sort((a, b) => Date.parse(a) - Date.parse(b))
   return {
     start: momenten[0] ?? null,
     peppolFactuur: new Set(pRijen.filter((r) => r.invoice_id).map((r) => r.invoice_id!)),
     peppolMaand: new Set(pRijen.filter((r) => r.recurring_id && r.maand).map((r) => `${r.recurring_id}|${r.maand}`)),
-    facturen: new Map(((inv.data ?? []) as { id: string; sent_at: string | null; invoice_date: string | null; extern_factuurnummer: string | null }[])
-      .map((r) => [r.id, { sent_at: r.sent_at, datum: r.invoice_date, nummer: r.extern_factuurnummer }])),
-    maanden: new Map(((rec.data ?? []) as { recurring_id: string; month: string; sent_at: string | null; billing_date: string | null; extern_factuurnummer: string | null }[])
-      .map((r) => [`${r.recurring_id}|${r.month}`, { sent_at: r.sent_at, datum: r.billing_date, nummer: r.extern_factuurnummer }])),
+    facturen: new Map(inv.map((r) => [r.id, { sent_at: r.sent_at, datum: r.invoice_date, nummer: r.extern_factuurnummer }])),
+    maanden: new Map(rec.map((r) => [`${r.recurring_id}|${r.month}`, { sent_at: r.sent_at, datum: r.billing_date, nummer: r.extern_factuurnummer }])),
     // Bestaat de tabel nog niet (vóór de migratie), dan gewoon geen zelf ingevoerde facturen.
     hand: hand.error ? [] : ((hand.data ?? []) as HandFactuurRij[]).map((h) => ({ ...h, bedrag_excl: Number(h.bedrag_excl), btw_pct: Number(h.btw_pct) })),
-    contractVan,
+    contractVan, wachtOpContract,
   }
 }
 
