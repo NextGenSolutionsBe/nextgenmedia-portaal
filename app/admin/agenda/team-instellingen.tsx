@@ -13,10 +13,12 @@ import { teamActie } from './reeks'
 export function BeschikbaarheidTab({ boom }: { boom: BoomData }) {
   const [wie, setWie] = useState(boom.ik)
   const [lijst, setLijst] = useState<Beschikbaarheid[] | null>(null)
+  // Niet geladen = geen formulier: bewaren zou de dagen wissen die er niet in staan.
+  const [fout, setFout] = useState<string | null>(null)
   const [rijen, setRijen] = useState<{ van: string; tot: string }[]>([])
   const [kies, setKies] = useState(false)
   const [bezig, setBezig] = useState(false)
-  useEffect(() => { api<{ beschikbaarheid: Beschikbaarheid[] }>('/api/admin/agenda/team?beschikbaarheid=1').then((j) => setLijst(j.beschikbaarheid)).catch(() => setLijst([])) }, [])
+  useEffect(() => { api<{ beschikbaarheid: Beschikbaarheid[] }>('/api/admin/agenda/team?beschikbaarheid=1').then((j) => setLijst(j.beschikbaarheid)).catch((e) => setFout(e instanceof Error ? e.message : 'Laden mislukt')) }, [])
   useEffect(() => {
     if (!lijst) return
     setRijen(Array.from({ length: 7 }, (_, n) => { const b = lijst.find((x) => x.persoon_id === wie && x.weekdag === n + 1); return { van: b?.van ?? '', tot: b?.tot ?? '' } }))
@@ -40,7 +42,7 @@ export function BeschikbaarheidTab({ boom }: { boom: BoomData }) {
           <Popover open={kies} onSluit={() => setKies(false)}><PersonenLijst personen={boom.personen} eerst={boom.zaakvoerders} ik={boom.ik} gekozen={[wie]} onWissel={(p) => { setWie(p); setKies(false) }} /></Popover>
         </div>
       )}
-      {!lijst ? <div className="py-6 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div> : (
+      {fout ? <p className="text-sm text-red-700">{fout}</p> : !lijst ? <div className="py-6 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div> : (
         <>
           <ul className="rounded-xl border border-gray-100 divide-y divide-gray-100">
             {rijen.map((r, n) => (
@@ -68,7 +70,9 @@ export function AbonnementTab() {
   const [links, setLinks] = useState<{ team: boolean; created_at: string; laatst_gebruikt_op: string | null }[] | null>(null)
   const [nieuw, setNieuw] = useState<{ team: boolean; url: string } | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
-  const laad = () => api<{ links: typeof links }>('/api/admin/agenda/team?ical=1').then((j) => setLinks(j.links ?? [])).catch(() => setLinks([]))
+  // Niet geladen = geen knop "Link maken": die maakt een link die je hier niet ziet ongeldig.
+  const [fout, setFout] = useState<string | null>(null)
+  const laad = () => api<{ links: typeof links }>('/api/admin/agenda/team?ical=1').then((j) => setLinks(j.links ?? [])).catch((e) => setFout(e instanceof Error ? e.message : 'Laden mislukt'))
   useEffect(() => { void laad() }, [])
   const maak = async (team: boolean) => {
     setBezig(team ? 'team' : 'mijn')
@@ -101,7 +105,7 @@ export function AbonnementTab() {
   return (
     <div className="space-y-3">
       <p className="text-sm text-gray-600">Abonneer je agenda-app op deze link (in Google Agenda: Andere agenda&apos;s → Via URL). Enkel lezen. Wie de link heeft, ziet de titels: deel hem niet. Een nieuwe link maakt de vorige ongeldig.</p>
-      {!links ? <div className="py-6 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div> : <>{rij(false)}{rij(true)}</>}
+      {links ? <>{rij(false)}{rij(true)}</> : fout ? <p className="text-sm text-red-700">{fout}</p> : <div className="py-6 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
     </div>
   )
 }

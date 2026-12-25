@@ -2,6 +2,7 @@ import 'server-only'
 import { bedrijfVanKaart, kolomInfo, kolomVan, projectNaam } from '@/lib/opdrachten-kanban'
 import { voegNotitieToe, type Auteur } from '@/lib/opdrachten-notities'
 import { appTaakUrl } from '@/lib/agenda/app-taken-server'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { koppelRegel, koppelSleutel, taakDag, zoekKaarten, type PipelineBedrijf, type PipelineKaart } from './pipeline'
 
 /**
@@ -48,21 +49,20 @@ function naarKaart(k: KaartRij, namen: Map<string, string>): PipelineKaart {
   return { id: k.id, naam: projectNaam(klant, k.diensten, k.titel), fase: kolomInfo(kolomVan(k.status)).label, bedrijf: takBedrijf(k), verantwoordelijke: k.verantwoordelijke ?? null }
 }
 
-/** De kaart waar deze agendataak bij hoort, of null. */
+/** De kaart waar deze agendataak bij hoort, of null. Lukt het lezen niet, dan een fout: "geen kaart" gaf een tweede. */
 export async function kaartVanItem(admin: Admin, itemId: string): Promise<PipelineKaart | null> {
-  const { data, error } = await admin.from('opdracht_taken').select('opdracht_id').eq('ag_item_id', itemId).order('created_at', { ascending: false }).limit(1)
-  if (error) return null
-  const opdrachtId = ((data ?? []) as { opdracht_id: string }[])[0]?.opdracht_id
+  const data = rijOfFout<{ opdracht_id: string }[] | null>(await admin.from('opdracht_taken').select('opdracht_id').eq('ag_item_id', itemId).order('created_at', { ascending: false }).limit(1))
+  const opdrachtId = data?.[0]?.opdracht_id
   if (!opdrachtId) return null
   const [kaart] = await leesKaarten(admin, (q) => q.eq('id', opdrachtId), 1)
   if (!kaart) return null
   return naarKaart(kaart, await klantNamen(admin, [kaart.client_id ?? '']))
 }
 
-/** Eén kaart op id, met naam en fase (voor een meeting die aan een kaart hangt). */
+/** Eén kaart op id, met naam en fase (voor een meeting die aan een kaart hangt). Ook hier: niet gelezen is een fout, niet "geen kaart". */
 export async function kaartVanId(admin: Admin, opdrachtId: string | null | undefined): Promise<PipelineKaart | null> {
   if (!opdrachtId) return null
-  const [kaart] = await leesKaarten(admin, (q) => q.eq('id', opdrachtId), 1).catch(() => [] as KaartRij[])
+  const [kaart] = await leesKaarten(admin, (q) => q.eq('id', opdrachtId), 1)
   if (!kaart) return null
   return naarKaart(kaart, await klantNamen(admin, [kaart.client_id ?? '']))
 }
@@ -75,7 +75,7 @@ export async function kaartVanId(admin: Admin, opdrachtId: string | null | undef
 export async function meldMeetingOpKaart(admin: Admin, p: { kaartId: string; vorige: string | null; titel: string; startsAt: string; door: Auteur }): Promise<void> {
   const wanneer = new Date(p.startsAt).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   const titel = p.titel.trim().slice(0, 200) || 'Meeting'
-  const naar = await kaartVanId(admin, p.kaartId)
+  const naar = await kaartVanId(admin, p.kaartId).catch(() => null)
   await Promise.all([
     voegNotitieToe(admin, p.kaartId, `Meeting uit de agenda: ${titel}, ${wanneer}`, 'systeem', p.door),
     admin.from('opdrachten').update({ updated_at: nu() }).eq('id', p.kaartId),
@@ -100,12 +100,14 @@ export type KoppelUitkomst = { kaart: PipelineKaart; herhaald: boolean; verhuisd
 
 /** De agendataak wordt een taak van de kaart. Twee keer = één koppeling. */
 export async function koppelItemAanKaart(admin: Admin, p: { itemId: string; opdrachtId: string; door: Auteur }): Promise<KoppelUitkomst> {
-  const [{ data: itemRij }, kaarten, { data: wieRijen }, { data: bestaande }] = await Promise.all([
+  const [{ data: itemRij, error: itemFout }, kaarten, { data: wieRijen }, { data: bestaande, error: alFout }] = await Promise.all([
     admin.from('ag_items').select('id, titel, soort, status, afgerond_op, deadline_op, start_op, client_id, verwijderd_op').eq('id', p.itemId).maybeSingle(),
     leesKaarten(admin, (q) => q.eq('id', p.opdrachtId), 1),
     admin.from('ag_toegewezen').select('persoon_id, ag_personen ( id, naam )').eq('item_id', p.itemId),
     admin.from('opdracht_taken').select('id, opdracht_id').eq('ag_item_id', p.itemId).order('created_at', { ascending: false }).limit(1),
   ])
+  // Niet gelezen of ze al aan een kaart hangt: dan niets doen, anders hangt ze straks aan twee kaarten.
+  stopBijLeesfout({ error: itemFout }, { error: alFout })
   const item = itemRij as { id: string; titel: string; soort: string | null; status: string; afgerond_op: string | null; deadline_op: string | null; start_op: string | null; client_id: string | null; verwijderd_op: string | null } | null
   if (!item || item.verwijderd_op) throw new Error('Deze taak bestaat niet meer.')
   const kaart = kaarten[0]

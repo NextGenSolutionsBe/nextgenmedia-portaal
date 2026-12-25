@@ -746,7 +746,7 @@ function InfoVenster({ item, onSluit }: { item: KalenderItem; onSluit: () => voi
 
 // ── Verplaatsen na slepen: bevestigen, dan dezelfde afspraak bijwerken ──────
 
-function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, items, onSluit, onKlaar }: {
+export function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, items, onSluit, onKlaar }: {
   item: KalenderItem; start: number; eind: number; segmenten: Interval[]; beschikbaar: boolean; items: KalenderItem[]; onSluit: () => void; onKlaar: () => void
 }) {
   const [bezig, setBezig] = useState(false)
@@ -764,11 +764,13 @@ function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, items, on
   async function bevestig() {
     setBezig(true); setFout(null)
     try {
+      // Verplaatst in de app, maar lukte Google, de mail of de herinnering niet: dat zeggen in plaats van dat alles bijgewerkt is.
+      let probleem: string | null | undefined
       if (verkoop) {
-        await api('/api/admin/sales/appointments', { method: 'PATCH', body: JSON.stringify({ id: item.id, startsAt: start, endsAt: eind }) })
+        probleem = (await api<{ waarschuwing?: string | null }>('/api/admin/sales/appointments', { method: 'PATCH', body: JSON.stringify({ id: item.id, startsAt: start, endsAt: eind }) })).waarschuwing
       } else {
         const tz = item.tijdzone || STANDAARD_TIJDZONE
-        await api(`/api/admin/meetings/${item.id}`, {
+        const { meeting: m, googleFout, herinneringFout } = await api<{ meeting: Meeting; googleFout?: string | null; herinneringFout?: string | null }>(`/api/admin/meetings/${item.id}`, {
           method: 'PATCH',
           body: JSON.stringify({
             actie: 'wijzig', dag: dag(nieuw, tz), uur: uur(nieuw, tz), duur_minuten: Math.round((eind - start) / MIN), tijdzone: tz,
@@ -776,8 +778,12 @@ function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, items, on
             controleer_vrij: true, toch_conflict: conflicten.length > 0,
           }),
         })
+        probleem = googleFout ? googleFout
+          : m.uitnodiging_via === 'app' && m.uitnodiging_fout ? `Verplaatst, maar de mail naar de genodigden is niet vertrokken: ${m.uitnodiging_fout}`
+            : herinneringFout ? `Verplaatst, maar de herinnering is niet opnieuw gepland: ${herinneringFout}` : null
       }
-      toast.success('Verplaatst. Google Agenda, de agenda van de app, de uitnodiging en de herinneringen zijn bijgewerkt.')
+      if (probleem) toast.warning(probleem, { duration: 12000 })
+      else toast.success('Verplaatst. Google Agenda, de agenda van de app, de uitnodiging en de herinneringen zijn bijgewerkt.')
       onKlaar()
     } catch (e) {
       const data = (e as { data?: { conflict?: boolean; conflicten?: { titel: string; start: string; eind: string }[] } }).data

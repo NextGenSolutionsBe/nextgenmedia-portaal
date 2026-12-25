@@ -206,7 +206,7 @@ const LEZERS: Record<AkkoordSoort, (c: Ctx) => Promise<AkkoordItem[]>> = { uitga
 export async function verzamelAkkoorden(admin: Admin, soorten: readonly AkkoordSoort[]): Promise<{ items: AkkoordItem[]; gelukt: AkkoordSoort[]; mislukt: AkkoordSoort[] }> {
   const [{ data: inst, error }, personen] = await Promise.all([
     admin.from('app_settings').select('value').eq('key', VENNOTEN_SLEUTEL).maybeSingle(),
-    appPersonen(admin),
+    appPersonen(admin).catch(() => []),
   ])
   // Zonder de personen of de koppeling van de vennoten zou er voor niemand iets wachten: dan blijft alles zoals het is.
   if (error || !personen.length) return { items: [], gelukt: [], mislukt: [...soorten] }
@@ -228,7 +228,9 @@ export async function syncAkkoordTaken(admin: Admin, soorten: readonly AkkoordSo
   const telling: AkkoordTelling = { gemaakt: 0, bijgewerkt: 0, afgevinkt: 0, heropend: 0, mislukt: [] }
   // Uit te zetten zonder nieuwe versie: app_settings `akkoord_taken` = { "aan": false }. Zonder rij staat het aan.
   if (!opties.proef) {
-    const { data: inst } = await admin.from('app_settings').select('value').eq('key', 'akkoord_taken').maybeSingle()
+    const { data: inst, error } = await admin.from('app_settings').select('value').eq('key', 'akkoord_taken').maybeSingle()
+    // Kan de schakelaar niet gelezen worden, dan deze ronde niets: ze kan uit staan.
+    if (error) return { ...telling, mislukt: [...soorten] }
     if ((inst as { value?: { aan?: unknown } } | null)?.value?.aan === false) return telling
   }
   const vandaag = vandaagBrussel()

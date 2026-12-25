@@ -58,12 +58,14 @@ export function WeekPlannen({ boom, onSluit, onVernieuw }: { boom: BoomData; onS
     const terug = { id: r.i.id, start_op: r.i.start_op, eind_op: r.i.eind_op, heel_dag: r.i.heel_dag, deadline_op: r.i.deadline_op }
     setBezig(r.i.id)
     try {
-      await actie({ actie: 'item.verplaats', wijzigingen: [{ id: r.i.id, ...nieuw }] })
+      const res = await actie<{ verplaatst: number }>({ actie: 'item.verplaats', wijzigingen: [{ id: r.i.id, ...nieuw }] })
+      // Wat niet lukte, slaat de server over: de taak staat dan nog op haar oude dag.
+      if (!res.verplaatst) throw new Error('Verplaatsen lukte niet. Probeer het opnieuw.')
       const bijgewerkt = { ...r.i, ...nieuw }
       setRijen((l) => l?.map((x) => (x.i.id === r.i.id ? { i: bijgewerkt, soort: 'week' } : x)) ?? null)
       setWeekItems((l) => [...(l ?? []).filter((x) => x.id !== r.i.id), bijgewerkt])
       onVernieuw()
-      toast.success(`${r.i.titel} → ${kortDag(d)}`, { action: { label: 'Ongedaan maken', onClick: () => { actie({ actie: 'item.verplaats', wijzigingen: [terug] }).then(() => { onVernieuw(); void laad() }).catch(() => toast.error('Terugzetten mislukt')) } } })
+      toast.success(`${r.i.titel} → ${kortDag(d)}`, { action: { label: 'Ongedaan maken', onClick: () => { actie<{ verplaatst: number }>({ actie: 'item.verplaats', wijzigingen: [terug] }).then((t) => { if (!t.verplaatst) throw new Error(); onVernieuw(); void laad() }).catch(() => toast.error('Terugzetten mislukt')) } } })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt') } finally { setBezig(null) }
   }
 

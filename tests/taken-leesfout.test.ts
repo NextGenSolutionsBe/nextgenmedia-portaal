@@ -128,6 +128,19 @@ test('akkoorden: enkel de contracten waar alleen wij tekenen niet gelezen, of ni
   assert.equal(t.status, 'klaar')
 })
 
+test('akkoorden: kan de schakelaar niet gelezen worden, dan gebeurt er deze ronde niets (ze kan uit staan)', async () => {
+  const db = await volleWereld()
+  db.tabellen.app_settings.push({ key: 'akkoord_taken', value: { aan: false } })
+  let n = 0
+  db.fout = (t, s) => (t === 'app_settings' && s === 'select' && ++n === 1 ? FOUTEN[0] : undefined)
+  assert.deepEqual((await syncAkkoordTaken(db as never, ['bibliotheek'])).mislukt, ['bibliotheek'])
+  assert.deepEqual([n, db.tabellen.ag_items], [1, []])
+  db.fout = null
+  assert.deepEqual([(await syncAkkoordTaken(db as never, ['bibliotheek'])).mislukt, db.tabellen.ag_items], [[], []])
+  db.tabellen.app_settings.pop()
+  assert.equal((await syncAkkoordTaken(db as never, ['bibliotheek'])).gemaakt, 1)
+})
+
 test('een tabel die nog niet bestaat (vóór een migratie) telt als leeg, een andere fout nooit', async () => {
   assert.doesNotThrow(() => stopBijLeesfout({ error: null }, {}, { error: { message: 'relation "public.x" does not exist' } }, { error: { message: "Could not find the table 'public.x' in the schema cache" } }, { error: { message: "Could not find the 'y' column of 'x' in the schema cache" } }))
   for (const message of FOUTEN) assert.throws(() => stopBijLeesfout({ error: null }, { error: { message } }), { message })
@@ -173,6 +186,21 @@ test('facturen: niemand uit het team of geen facturen gelezen, dan blijven de ta
   db.fout = null
   assert.deepEqual(await syncFactuurTaken(db as never), nul)
   assert.deepEqual([BRAM, MARCO, CHIARA].map((p) => db.tabellen.ag_toegewezen.filter((r) => r.persoon_id === p).length), [2, 0, 0])
+})
+
+test('facturen: lukt de taak van één dag niet, dan komen de andere dagen er wel, en de volgende ronde maakt ze volledig', async () => {
+  const db = wereld({
+    invoices: [30, 31].map((n) => ({ id: U(n), client_id: KLANT, invoice_date: dag(n - 25), status: 'te_versturen', amount_excl: 100, vat_pct: 21, amount_incl: 121, description: 'Dienst', kind: 'client' })),
+    recurring_invoices: [], recurring_invoice_months: [], contracts: [],
+  })
+  const staan = () => db.tabellen.ag_items.filter((t) => !t.verwijderd_op).map((t) => `${t.bron_ref.split(':')[1]} ${wieOp(db, t.id).join()}`).sort()
+  // De eerste taak krijgt haar persoon niet, ook niet bij de tweede poging.
+  let keer = 0
+  db.fout = (t, s) => (t === 'ag_toegewezen' && s === 'insert' && keer++ < 2 ? FOUTEN[0] : undefined)
+  assert.equal((await stil(() => syncFactuurTaken(db as never))).gemaakt, 1)
+  assert.deepEqual(staan(), [`${dag(6)} Bram`])
+  assert.equal((await syncFactuurTaken(db as never)).gemaakt, 1)
+  assert.deepEqual(staan(), [`${dag(5)} Bram`, `${dag(6)} Bram`])
 })
 
 test('aankopen: kon de app even niet lezen wie goedkeurt, dan krijgt niemand een taak die hem niet gevraagd is', async () => {

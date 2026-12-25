@@ -421,7 +421,7 @@ export async function POST(req: NextRequest) {
     })
 
     // Herinneringsmail 24 uur vooraf (Meeting Inplanner). Best-effort: werpt nooit.
-    await afspraakHerinneringBijwerken(admin, appt.id as string)
+    if (!(await afspraakHerinneringBijwerken(admin, appt.id as string))) waarschuwingen.push('De herinneringsmail kon niet gepland worden. Plan ze in de Meeting Inplanner.')
 
     return NextResponse.json({
       ok: true, id: appt.id, meetUrl,
@@ -751,7 +751,7 @@ export async function PATCH(req: NextRequest) {
     })
 
     // Verplaatst of andere genodigde: de herinnering volgt (best-effort).
-    await afspraakHerinneringBijwerken(admin, id)
+    if (!(await afspraakHerinneringBijwerken(admin, id))) waarschuwingen.push('De herinneringsmail kon niet bijgewerkt worden. Kijk ze na in de Meeting Inplanner.')
 
     return NextResponse.json({
       ok: true, reminderNote,

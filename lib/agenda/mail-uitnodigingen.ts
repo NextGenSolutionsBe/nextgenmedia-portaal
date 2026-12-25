@@ -153,10 +153,12 @@ export async function bewaar(admin: Admin, mb: string, mail: { message_id: strin
     uid = reeksSleutel(ev, ((eerder ?? []) as { start_op: string | null }[]).map((r) => r.start_op))
   }
   if (uid) {
-    const { data: vorige, error: leesFout } = await admin.from('ag_mail_voorstellen').select('id, status, item_id, start_op, eind_op, geannuleerd').eq('ics_uid', uid).order('ontvangen_op', { ascending: false }).limit(1)
+    const { data: vorige, error: leesFout } = await admin.from('ag_mail_voorstellen').select('id, status, item_id, start_op, eind_op, geannuleerd, ontvangen_op').eq('ics_uid', uid).order('ontvangen_op', { ascending: false }).limit(1)
     if (leesFout) throw new Error(leesFout.message) // anders lijkt een verplaatste of geannuleerde meeting nieuw
-    const v = (vorige ?? [])[0] as { id: string; status: string; item_id: string | null; start_op: string | null; eind_op: string | null; geannuleerd: boolean } | undefined
+    const v = (vorige ?? [])[0] as { id: string; status: string; item_id: string | null; start_op: string | null; eind_op: string | null; geannuleerd: boolean; ontvangen_op: string | null } | undefined
     if (v) {
+      // Een oudere mail dan die van het voorstel (opnieuw gelezen, of ze kwam ook in een andere mailbox toe): de nieuwere geldt.
+      if (v.ontvangen_op && Date.parse(mail.ontvangen) < Date.parse(v.ontvangen_op)) return false
       const ms = (x: string | null) => (x ? Date.parse(x) : null)
       const zelfde = ms(v.start_op) === ms(ev.start_op) && ms(v.eind_op) === ms(ev.eind_op) && v.geannuleerd === ev.geannuleerd
       if (zelfde) return false

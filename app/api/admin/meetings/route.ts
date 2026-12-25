@@ -219,7 +219,9 @@ export async function POST(req: NextRequest) {
 
     // Herhaalde aanvraag na herladen (nieuwe sleutel)? Eerst kijken of ze al bestaat.
     if (b.toch_inplannen !== true) {
-      const { data: zelfdeStart } = await admin.from('klant_meetings').select('*').eq('status', 'ingepland').eq('starts_at', w.startsAt)
+      const { data: zelfdeStart, error: leesFout } = await admin.from('klant_meetings').select('*').eq('status', 'ingepland').eq('starts_at', w.startsAt)
+      // Niet gelezen of ze er al staat: nog niets inplannen, anders krijgen de genodigden misschien een tweede uitnodiging.
+      if (leesFout) throw new Error(leesFout.message)
       const dubbel = ((zelfdeStart ?? []) as MeetingRij[]).find((m) => lijktOp(m, w))
       if (dubbel) return NextResponse.json({ error: 'Deze meeting staat al ingepland (zelfde titel, tijd en genodigde).', bestaand: dubbel }, { status: 409 })
     }
@@ -292,8 +294,9 @@ export async function POST(req: NextRequest) {
       if (m.google_status !== 'ok') {
         const reden = m.google_fout ?? 'onbekende fout'
         if (staat === 'nee') {
-          await admin.from('klant_meetings').delete().eq('id', m.id)
-          return NextResponse.json({ error: `De meeting is niet ingepland: ${reden} Er is geen uitnodiging verstuurd.` }, { status: 502 })
+          const { error: blijft } = await admin.from('klant_meetings').delete().eq('id', m.id)
+          // Kon de rij niet weg, dan staat ze nog bij Komend: dan geldt de melding hieronder.
+          if (!blijft) return NextResponse.json({ error: `De meeting is niet ingepland: ${reden} Er is geen uitnodiging verstuurd.` }, { status: 502 })
         }
         return NextResponse.json({
           error: `Onduidelijk of Google de afspraak aanmaakte (${reden}). De meeting staat bij Komend met "Agenda mislukt"; probeer daar opnieuw. Er komt nooit een tweede afspraak.`,

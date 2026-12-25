@@ -36,7 +36,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       return NextResponse.json({ ok: true, uitkomst: res.uitkomst })
     }
     if (b.actie === 'herinnering_plannen') {
-      await afspraakHerinneringBijwerken(admin, params.id)
+      if (!(await afspraakHerinneringBijwerken(admin, params.id))) return NextResponse.json({ error: 'De herinnering kon niet gepland worden. Probeer het opnieuw.' }, { status: 500 })
       return NextResponse.json({ ok: true })
     }
     return NextResponse.json({ error: 'Onbekende actie' }, { status: 400 })

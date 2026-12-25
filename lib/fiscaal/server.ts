@@ -251,7 +251,7 @@ const datumVelden = (sp: ReturnType<typeof spiegelVan>): ItemPatch =>
 export async function zetAgenda(admin: Admin, taken: FiscaleTaak[]): Promise<number> {
   const plek = await zorgVoorSpace(admin)
   if (!plek) return 0
-  const personen = await appPersonen(admin)
+  const personen = await appPersonen(admin).catch(() => [])
   // Zonder personen zou elke taak bij niemand komen te staan. Dan verandert er niets, de volgende ronde leest opnieuw.
   if (!personen.length) throw new Error('De personen konden niet gelezen worden.')
   const persoonVan = (naam: string | null) => (naam ? kiesPersoon(personen, { naam }) : null)
@@ -473,6 +473,6 @@ export async function actueleSleutels(admin: Admin): Promise<string[]> {
 }
 
 export async function personenNamen(admin: Admin): Promise<string[]> {
-  const p = await appPersonen(admin)
+  const p = await appPersonen(admin).catch(() => [])
   return p.map((x) => x.naam)
 }

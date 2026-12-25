@@ -2,6 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { alleRijen } from '@/lib/agenda/server'
 import { stelLabelVoor, labelInvoerVoor, klantNamenVoorLabels } from '@/lib/agenda/label-voorstel'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 type Admin = SupabaseClient
 
@@ -12,7 +13,7 @@ type Admin = SupabaseClient
  * en voorbeelden tonen, niets schrijven.
  */
 export async function labelAlleTaken(admin: Admin, opts: { proef?: boolean } = {}) {
-  const [items, { data: labels }, { data: lijsten }, { data: mappen }, { data: spaces }, { data: klanten }, { data: personen }] = await Promise.all([
+  const [items, ...rest] = await Promise.all([
     alleRijen<{ id: string; titel: string; soort: 'taak' | 'meeting'; lijst_id: string | null; labels: string[] | null }>((a, b) =>
       admin.from('ag_items').select('id, titel, soort, lijst_id, labels').is('verwijderd_op', null).order('id').range(a, b), 50_000),
     admin.from('ag_labels').select('id, naam, categorie'),
@@ -22,6 +23,9 @@ export async function labelAlleTaken(admin: Admin, opts: { proef?: boolean } = {
     admin.from('clients').select('company_name').is('archived_at', null).limit(3000),
     admin.from('ag_personen').select('naam, actief'),
   ])
+  // Kan er iets niet gelezen worden, dan niets doen: een verkeerd label blijft op de taak staan.
+  stopBijLeesfout(...rest)
+  const [labels, lijsten, mappen, spaces, klanten, personen] = rest.map((r) => r.data)
   const lb = (labels ?? []) as { id: string; naam: string; categorie: boolean }[]
   const categorie = new Set(lb.filter((l) => l.categorie).map((l) => l.id))
   const idVan = new Map(lb.filter((l) => l.categorie).map((l) => [l.naam.toLowerCase(), l.id]))

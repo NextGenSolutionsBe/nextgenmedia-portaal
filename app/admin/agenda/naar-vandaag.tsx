@@ -48,8 +48,12 @@ export function NaarVandaag({ boom, onVernieuw, gsm = false }: { boom: BoomData;
         action: {
           label: 'Ongedaan maken',
           onClick: async () => {
-            try { await actie<Resultaat>({ actie: 'item.verplaats', wijzigingen: terug }); toast.success('Teruggezet.'); onVernieuw() }
-            catch (e) { toast.error(e instanceof Error ? e.message : 'Terugzetten mislukt') }
+            try {
+              const { overgeslagen: n } = await actie<Resultaat>({ actie: 'item.verplaats', wijzigingen: terug })
+              if (n) toast.error(`${taken(n)} ${n === 1 ? 'kon' : 'konden'} niet teruggezet worden.`)
+              else toast.success('Teruggezet.')
+              onVernieuw()
+            } catch (e) { toast.error(e instanceof Error ? e.message : 'Terugzetten mislukt') }
           },
         },
       })

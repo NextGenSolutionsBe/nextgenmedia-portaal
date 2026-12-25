@@ -1112,7 +1112,8 @@ export async function zorgVoorTerugbelTaken(admin: Admin, max = 25): Promise<{ g
     .order('opvolgen_op').limit(max)
   const rijen = (data ?? []) as { id: string }[]
   if (!rijen.length) return { gemaakt: 0, mislukt: 0 }
-  const personen = await appPersonen(admin as never).catch(() => [] as AppPersoon[])
+  // Niet te lezen = deze ronde niets: een taak die bij niemand staat, zet een volgende ronde niet meer recht.
+  const personen = await appPersonen(admin as never)
   let gemaakt = 0, mislukt = 0
   for (const { id } of rijen) {
     try {

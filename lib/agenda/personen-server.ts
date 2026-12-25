@@ -1,6 +1,7 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { naamSleutel, type Persoon } from '@/lib/agenda/model'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 type Admin = SupabaseClient
 
@@ -15,6 +16,8 @@ export async function zorgVoorPersonen(admin: Admin): Promise<Persoon[]> {
     admin.from('staff_members').select('auth_user_id, name, voornaam, achternaam, email, active, verwijderd_at'),
     admin.from('ag_personen').select('id, user_id, clickup_id, naam, email, kleur, actief'),
   ])
+  // Niet gelezen wie er al is: dan niemand toevoegen, anders staat iemand die al in de agenda stond er twee keer in.
+  stopBijLeesfout(bestaand)
   const personen = (bestaand.data ?? []) as Persoon[] & { clickup_id?: number | null }[]
   const metUser = new Map(personen.filter((p) => p.user_id).map((p) => [p.user_id!, p]))
 

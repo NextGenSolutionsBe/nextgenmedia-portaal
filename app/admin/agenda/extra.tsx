@@ -602,7 +602,9 @@ export function InstellingenPaneel({ boom, onSluit, onVernieuw, startTab, onOpen
       </div>
       {tab === 'labels' && <Labels boom={boom} onVernieuw={onVernieuw} />}
       {tab === 'klanten' && <KlantKleuren boom={boom} onVernieuw={onVernieuw} />}
-      {tab === 'delen' && <Delen boom={boom} onVernieuw={onVernieuw} />}
+      {/* Elke keuze bewaart de hele lijst: niet geladen = niets aan te tikken. */}
+      {tab === 'delen' && (boom.deelIkMet ? <Delen boom={boom} deelt={boom.deelIkMet} onVernieuw={onVernieuw} />
+        : <p className="text-sm text-red-700">Met wie je deelt kon niet geladen worden. Herlaad de pagina en probeer het opnieuw.</p>)}
       {tab === 'beschikbaarheid' && <BeschikbaarheidTab boom={boom} />}
       {tab === 'abonnement' && <AbonnementTab />}
     </Modal>
@@ -661,13 +663,13 @@ function KlantKleuren({ boom, onVernieuw }: { boom: BoomData; onVernieuw: () => 
   )
 }
 
-function Delen({ boom, onVernieuw }: { boom: BoomData; onVernieuw: () => void }) {
-  const [gekozen, setGekozen] = useState<string[]>(boom.deelIkMet)
+function Delen({ boom, deelt, onVernieuw }: { boom: BoomData; deelt: string[]; onVernieuw: () => void }) {
+  const [gekozen, setGekozen] = useState<string[]>(deelt)
   const [bezig, setBezig] = useState(false)
   const collega = boom.personen.filter((p) => p.actief && p.user_id && p.id !== boom.ik)
   const bewaar = async (nieuw: string[]) => {
     setGekozen(nieuw); setBezig(true)
-    try { await actie({ actie: 'delen', kijkers: nieuw }); onVernieuw() } catch { toast.error('Bewaren mislukt'); setGekozen(boom.deelIkMet) } finally { setBezig(false) }
+    try { await actie({ actie: 'delen', kijkers: nieuw }); onVernieuw() } catch { toast.error('Bewaren mislukt'); setGekozen(deelt) } finally { setBezig(false) }
   }
   const zie = boom.zieIkVan.map((id) => boom.personen.find((p) => p.id === id)?.naam).filter(Boolean)
   return (
