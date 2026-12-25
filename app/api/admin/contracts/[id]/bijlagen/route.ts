@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { logContractEvent } from '@/lib/contract-audit'
 import { veiligeBestandsnaam } from '@/lib/personeel/invoer'
@@ -33,8 +34,10 @@ const eigenPad = (pad: unknown, contractId: string): pad is string => padOnder(p
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await requireStaff()
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magRijZien(actor.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig contract' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const bijlage = req.nextUrl.searchParams.get('bijlage')
@@ -58,6 +61,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magRijZien(actor.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig contract' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const { data: contract } = await admin.from('contracts').select('id, client_id').eq('id', id).maybeSingle()
@@ -114,6 +118,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magRijZien(actor.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     const bijlage = req.nextUrl.searchParams.get('bijlage') ?? ''
     if (!UUID.test(id) || !UUID.test(bijlage)) return NextResponse.json({ error: 'Ongeldige bijlage' }, { status: 400 })
     const admin = createAdminSupabaseClient()

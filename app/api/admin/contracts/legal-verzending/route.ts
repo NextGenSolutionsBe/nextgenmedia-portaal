@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
+import { mijnContractIds } from '@/lib/contracten/zicht-server'
 import { sendEmail, baseUrl } from '@/lib/email'
 import { laatsteArchief, ARCHIEF_BUCKET } from '@/lib/contract-archief'
 import { documentBestandsnaam } from '@/lib/contract-archief-model'
 import { logAudit, requestMeta } from '@/lib/audit'
 import {
-  onderwerpVan, tekstVan, teVersturen, alVerstuurd, ontvangerVan, samenvatting,
+  LEGAL_VERZENDING_STANDAARD, onderwerpVan, tekstVan, teVersturen, alVerstuurd, ontvangerVan, samenvatting,
   type ContractInfo, type VerzendRij,
 } from '@/lib/contracten/legal-verzending'
 
@@ -35,14 +36,15 @@ const LINK_GELDIG = 7 * 24 * 3600
 
 type ContractRij = ContractInfo & { signed_pdf_path: string | null; pdf_path: string | null }
 
-async function laadContracten(admin: ReturnType<typeof createAdminSupabaseClient>): Promise<ContractRij[]> {
+async function laadContracten(admin: ReturnType<typeof createAdminSupabaseClient>, userId: string): Promise<ContractRij[]> {
+  const mijn = await mijnContractIds(userId)
   const { data, error } = await admin
     .from('contracts')
     .select('id, title, status, contract_type, signed_at, start_date, end_date, pdf_path, signed_pdf_path, client_id, created_at')
     .order('created_at', { ascending: true })
     .limit(2000)
   if (error) throw new Error(error.message)
-  const rijen = (data ?? []) as Record<string, unknown>[]
+  const rijen = ((data ?? []) as Record<string, unknown>[]).filter((r) => !mijn || mijn.has(String(r.id)))
   const klantIds = [...new Set(rijen.map((r) => r.client_id).filter(Boolean) as string[])]
   const namen = new Map<string, string>()
   if (klantIds.length) {
@@ -129,10 +131,11 @@ async function verstuurEen(
 /** GET — alle contracten met hun verzendstatus en het overzicht. */
 export async function GET(req: NextRequest) {
   try {
-    if (!(await magIk('contracts', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await magIk('contracts', 'bekijken')
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const ontvanger = ontvangerVan(new URL(req.url).searchParams.get('ontvanger'))
     const admin = createAdminSupabaseClient()
-    const [contracten, verzendingen] = await Promise.all([laadContracten(admin), laadVerzendingen(admin, ontvanger)])
+    const [contracten, verzendingen] = await Promise.all([laadContracten(admin, ik.userId), laadVerzendingen(admin, ontvanger)])
 
     // Welke contracten hebben een certificaat klaarliggen?
     const { data: arch } = await admin.from('contract_archief').select('contract_id').limit(5000)
@@ -163,8 +166,10 @@ export async function POST(req: NextRequest) {
     if (!actor) return NextResponse.json({ error: 'Je hebt geen recht om contracten te versturen.' }, { status: 403 })
     const b = (await req.json().catch(() => ({}))) as { action?: string; id?: string; ontvanger?: string; max?: number }
     const ontvanger = ontvangerVan(b.ontvanger)
+    // Hier vertrekken alle contracten met hun certificaat: een ander adres dan Legal kiest enkel een zaakvoerder.
+    if (!actor.isAdmin && ontvanger !== LEGAL_VERZENDING_STANDAARD) return NextResponse.json({ error: `Enkel een zaakvoerder kan naar een ander adres dan ${LEGAL_VERZENDING_STANDAARD} versturen.` }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const [contracten, verzendingen] = await Promise.all([laadContracten(admin), laadVerzendingen(admin, ontvanger)])
+    const [contracten, verzendingen] = await Promise.all([laadContracten(admin, actor.userId), laadVerzendingen(admin, ontvanger)])
     const per = new Map(verzendingen.map((r) => [r.contract_id, r]))
 
     let ronde: ContractRij[]

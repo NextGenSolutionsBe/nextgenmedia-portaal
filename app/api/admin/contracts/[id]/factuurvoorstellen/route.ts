@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { inclFromExcl } from '@/lib/invoices'
@@ -83,9 +84,11 @@ async function laad(admin: Admin, id: string) {
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await magIk('contracts', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const actor = await magIk('contracts', 'bekijken')
+    if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
+    if (!(await magRijZien(actor.userId, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     return NextResponse.json(await laad(createAdminSupabaseClient(), id))
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
@@ -98,6 +101,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const actor = await magIk('contracts', 'aanpassen')
     if (!actor) return NextResponse.json({ error: 'Je hebt geen recht om facturen aan een contract toe te voegen.' }, { status: 403 })
+    if (!(await magRijZien(actor.userId, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient() as unknown as Admin
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const { data: c } = await admin.from('contracts').select('id, title, client_id, service_slug, pdf_path, bedrijf').eq('id', id).maybeSingle()

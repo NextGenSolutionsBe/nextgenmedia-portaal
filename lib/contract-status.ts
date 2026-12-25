@@ -91,6 +91,23 @@ export function isNietDoorgegaan(status: string | null | undefined): boolean {
   return k === 'geannuleerd' || k === 'niet_geaccepteerd' || k === 'vervangen'
 }
 
+/**
+ * Voor een voorwaardelijke update naar "verzonden" (`.not('status', 'in', …)`): een contract dat intussen
+ * getekend werd of niet doorging, blijft zoals het is, ook als dat net gebeurde.
+ */
+export const NIET_NAAR_VERZONDEN = '(signed,getekend,cancelled,canceled,geannuleerd,niet_geaccepteerd,declined,vervangen,replaced,template)'
+
+/**
+ * Mag de klant dit contract in de klantapp zien? Een template nooit. Staat het nog klaar, verliep het of
+ * ging het niet door, dan enkel als het ooit verstuurd, geopend of getekend werd: anders ziet hij ons interne concept.
+ */
+export function zichtbaarInKlantapp(c: { status?: string | null; sent_at?: string | null; klant_geopend_op?: string | null; signed_at?: string | null }): boolean {
+  const k = canonicalStatus(c.status)
+  if (k === 'template') return false
+  if (k === 'verzonden' || k === 'geopend' || k === 'ingevuld' || k === 'getekend') return true
+  return !!c.sent_at || !!c.klant_geopend_op || !!c.signed_at
+}
+
 /** Opvolging/reminders: bepaalt of een contract aandacht vereist (geen automail). */
 export type FollowUp = { needs: boolean; level: 'none' | 'warn' | 'urgent'; reason: string }
 

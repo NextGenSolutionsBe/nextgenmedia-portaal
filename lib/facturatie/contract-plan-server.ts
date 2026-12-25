@@ -112,6 +112,9 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
     return { status: 'onvolledig', ontbreekt: plan.ontbreekt, opmerkingen: plan.opmerkingen }
   }
 
+  // Het lezen van de pdf duurt een tijd: voegde iemand intussen zelf facturen toe, dan niet nog eens.
+  const intussen = await bestaandeFacturatie(admin, contractId)
+  if (intussen > 0) return { status: 'al_gepland', aantal: intussen }
   const ids = await bewaarFacturen(admin, contract, c.client_id, plan.facturen, {
     ...opties, note: 'Automatisch gepland uit het getekende contract. Kijk titel, omschrijving en bedrag na voor je factureert.', bron: 'Automatisch gepland uit het getekende contract',
   })

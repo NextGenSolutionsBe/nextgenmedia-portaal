@@ -1,13 +1,18 @@
 export const dynamic = 'force-dynamic'
 
-import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
+import { klantenVoor, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { TemplatesClient } from './templates-client'
 
 async function getData() {
   const admin = createAdminSupabaseClient()
-  const [{ data: templates }, { data: clients }] = await Promise.all([
+  const user = await getSessionUser()
+  const vast = await vastVoor(user?.id)
+  const [{ data: templates }, { data: clients }, mijn] = await Promise.all([
     admin.from('contract_templates').select('*').order('created_at', { ascending: false }),
     admin.from('clients').select('id, company_name, contact_name, email, archived_at').order('company_name'),
+    // Wie aan één bedrijf vastzit, kiest enkel uit de klanten van dat bedrijf.
+    vast && user ? klantenVoor(user.id, vast) : null,
   ])
   const list = (templates ?? []).map((t) => ({
     id: t.id,
@@ -18,7 +23,7 @@ async function getData() {
     field_count: Array.isArray(t.detected_fields) ? t.detected_fields.length : 0,
     created_at: t.created_at,
   }))
-  return { templates: list, clients: clients ?? [] }
+  return { templates: list, clients: (clients ?? []).filter((k) => !mijn || mijn.has(k.id)) }
 }
 
 export default async function ContractTemplatesPage() {

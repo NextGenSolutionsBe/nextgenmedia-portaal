@@ -1,7 +1,8 @@
 export const dynamic = 'force-dynamic'
 
 import { notFound } from 'next/navigation'
-import { createAdminSupabaseClient, trySignedUrl } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser, trySignedUrl } from '@/lib/supabase/server'
+import { klantenVoor, magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { formatDate } from '@/lib/utils'
 import Link from 'next/link'
 import { ChevronLeft, CheckCircle2, ExternalLink, Settings2, PenLine } from 'lucide-react'
@@ -106,8 +107,13 @@ function sindsLaatstePdf<E extends { event_type?: string }>(events: E[]): E[] {
 }
 
 export default async function ContractDetailPage({ params }: { params: { id: string } }) {
-  const data = await getContract(params.id)
+  const user = await getSessionUser()
+  if (!(await magRijZien(user?.id, 'contracts', params.id))) notFound()
+  const vast = await vastVoor(user?.id)
+  const [data, mijnKlanten] = await Promise.all([getContract(params.id), vast && user ? klantenVoor(user.id, vast) : null])
   if (!data) notFound()
+  // Wie aan één bedrijf vastzit, kiest enkel uit de klanten van dat bedrijf (en de klant van dit contract).
+  const klantenLijst = mijnKlanten ? data.klantenLijst.filter((k) => mijnKlanten.has(k.id) || k.id === data.clientId) : data.klantenLijst
 
   const { contract: c, clientName, clientId, clientBtw, signatures, events, pdfUrl, signedPdfUrl, archief, verantwoordelijke } = data
   const style = statusInfo(c.status)
@@ -152,7 +158,7 @@ export default async function ContractDetailPage({ params }: { params: { id: str
           )}
         </div>
         <div className="flex items-center gap-2 flex-wrap shrink-0">
-          <ContractGegevens contractId={c.id} isSigned={!!isSigned} klanten={data.klantenLijst}
+          <ContractGegevens contractId={c.id} isSigned={!!isSigned} klanten={klantenLijst}
             begin={{ title: c.title, client_id: c.client_id ?? null, service_slug: c.service_slug ?? null, signer_name: c.signer_name ?? null, signer_email: c.signer_email ?? null, duration_type: c.duration_type ?? null }} />
           {!isSigned && !nietDoorgegaan && !enkelOns && (
             <ContractMailButton bedrijf={(c as { bedrijf?: string | null }).bedrijf ?? null}

@@ -1,7 +1,10 @@
 import { safeMessage } from '@/lib/api-error'
 import { controleerZone, zoneKolommen } from '@/lib/contracten/tegenhandtekening'
+import { klantZone } from '@/lib/contracten/klant-zone'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
+import { canonicalStatus } from '@/lib/contract-status'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -14,20 +17,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!user) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
     const { data: roleData } = await supabase.from('user_roles').select('role').eq('user_id', user.id).maybeSingle()
     if (roleData?.role !== 'admin' && !(await isActiveStaff(user.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const body = await req.json()
-    const { sig_page, sig_x_pct, sig_y_pct, sig_width, sig_height } = body
     // Ook de zone voor onze eigen handtekening (NextGenMedia tekent na de klant).
     const ons = body.ons ? zoneKolommen(controleerZone(body.ons)) : {}
 
     const admin = createAdminSupabaseClient()
-    const basis = {
-      sig_page: Math.max(1, Number(sig_page) || 1),
-      sig_x_pct: Math.max(0, Math.min(95, Number(sig_x_pct) || 5)),
-      sig_y_pct: Math.max(0, Math.min(95, Number(sig_y_pct) || 75)),
-      sig_width: Math.max(50, Number(sig_width) || 200),
-      sig_height: Math.max(30, Number(sig_height) || 60),
-    }
+    const { data: contract } = await admin.from('contracts').select('status').eq('id', id).maybeSingle()
+    if (canonicalStatus(contract?.status) === 'getekend') return NextResponse.json({ error: 'Dit contract is al getekend. De velden en handtekeningzones kunnen niet meer veranderen.' }, { status: 409 })
+    const basis = klantZone(body)
     let { error } = await admin.from('contracts').update({ ...basis, ...ons }).eq('id', id)
     // Vóór de migratie: zonder de kolommen voor onze handtekening.
     if (error && /ons_sig/.test(error.message)) ({ error } = await admin.from('contracts').update(basis).eq('id', id))

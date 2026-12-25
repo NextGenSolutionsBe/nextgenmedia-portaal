@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { logContractEvent } from '@/lib/contract-audit'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { looptijdVan, valideerWijziging, LOOPTIJD_INFO } from '@/lib/contracten/looptijd'
@@ -24,6 +25,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const actor = await magIk('contracts', 'aanpassen')
     if (!actor) return NextResponse.json({ error: 'Je hebt geen recht om contracten aan te passen.' }, { status: 403 })
+    if (!(await magRijZien(actor.userId, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const v = valideerWijziging(await req.json().catch(() => ({})))
     if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 })
