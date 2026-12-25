@@ -4,6 +4,7 @@ import { simpleParser } from 'mailparser'
 import { kolomInfo, kolomVan, dienstInfo, isBedrijf, normaliseerDiensten, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { vandaagISO } from '@/lib/opdrachten'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
+import { inBlokken } from '@/lib/alle-rijen'
 import { rijOfFout } from '@/lib/leesfout'
 import { isWeigering } from '@/lib/rij-per-rij'
 import { mailboxen, mapPaden, veiligeFout } from './mailboxen'
@@ -119,14 +120,17 @@ async function scanMailbox(admin: Admin, mb: ReturnType<typeof mailboxen>[number
       // Al beoordeeld, al een open voorstel van die afzender, of hetzelfde gesprek al beslist? Dan niet opnieuw.
       const kandidaten = [...perUid.values()].filter((x): x is Kandidaat => !!x)
       const bekend = new Set<string>(), openVan = new Set<string>(), gesprek = new Set<string>()
-      if (kandidaten.length) {
-        // Niet te lezen: anders kwam wat er al staat of al beslist is, nog eens als voorstel.
-        const { data: al, error: alFout } = await admin.from('mail_projecten').select('message_id').in('message_id', kandidaten.map((x) => x.message_id))
-        if (alFout) throw new Error(alFout.message)
+      // Per 25: na een tijd zonder lezen zijn het er honderden, en zo'n lijst past niet in één vraag.
+      // Niet te lezen is een fout: anders kwam wat er al staat of al beslist is, nog eens als voorstel.
+      for (const blok of inBlokken(kandidaten.map((x) => x.message_id), 25)) {
+        const { data: al, error } = await admin.from('mail_projecten').select('message_id').in('message_id', blok)
+        if (error) throw new Error(error.message)
         for (const x of (al ?? []) as { message_id: string }[]) bekend.add(x.message_id)
-        const vanaf = new Date(Date.now() - 60 * 86_400_000).toISOString()
-        const { data: rec, error: recFout } = await admin.from('mail_projecten').select('van, onderwerp_sleutel, status').in('van', [...new Set(kandidaten.map((x) => x.van))]).gte('ontvangen_op', vanaf)
-        if (recFout) throw new Error(recFout.message)
+      }
+      const vanaf = new Date(Date.now() - 60 * 86_400_000).toISOString()
+      for (const blok of inBlokken([...new Set(kandidaten.map((x) => x.van))], 25)) {
+        const { data: rec, error } = await admin.from('mail_projecten').select('van, onderwerp_sleutel, status').in('van', blok).gte('ontvangen_op', vanaf)
+        if (error) throw new Error(error.message)
         for (const x of (rec ?? []) as { van: string; onderwerp_sleutel: string | null; status: string }[]) {
           if (x.status === 'voorstel') openVan.add(x.van)
           gesprek.add(`${x.van}|${x.onderwerp_sleutel ?? ''}`)

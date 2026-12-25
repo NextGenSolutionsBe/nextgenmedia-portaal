@@ -244,7 +244,7 @@ export async function trekIn(admin: Admin, id: string, door: string | null): Pro
 export async function verwijderOfferte(admin: Admin, id: string, door: string | null): Promise<{ titel: string; klant: string | null; status: string }> {
   const o = await leesOfferte(admin, id)
   if (!o) throw new OfferteFout('Offerte niet gevonden.', 404)
-  // Eerst de taak: is die niet te lezen, dan verdwijnt er nog niets.
+  // Eerst de taak: is die niet te lezen of niet af te vinken, dan verdwijnt er nog niets.
   await sluitTakenVanOfferte(admin, id)
   const { error } = await admin.from('offertes').delete().eq('id', id)
   if (error) throw new Error(error.message)

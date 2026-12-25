@@ -8,7 +8,7 @@ import { test, beforeEach } from 'node:test'
 const adres = (naam: string, domein: string) => [naam, domein].join('@')
 const BUS = adres('info', 'eigen.test')
 
-type Mail = { uid: number; onderwerp: string; groot?: boolean; onleesbaar?: boolean; verbreekt?: boolean }
+type Mail = { uid: number; onderwerp: string; id?: string; groot?: boolean; onleesbaar?: boolean; verbreekt?: boolean }
 const staat = { mails: [] as Mail[], aanmelden: true, opgehaald: [] as number[], luistert: false }
 
 class FakeImap {
@@ -27,7 +27,7 @@ class FakeImap {
       yield {
         uid: m.uid, size: m.groot ? 40_000_000 : 1000, headers: Buffer.from(''),
         bodyStructure: { type: 'multipart/mixed', childNodes: [{ type: 'text/calendar' }] },
-        envelope: { from: [{ address: adres(`klant${m.uid}`, 'prospect.test') }], to: [{ address: BUS }], subject: m.onderwerp, date: new Date(), messageId: `<${m.uid}>` },
+        envelope: { from: [{ address: adres(`klant${m.uid}`, 'prospect.test') }], to: [{ address: BUS }], subject: m.onderwerp, date: new Date(), messageId: m.id ?? `<${m.uid}>` },
       }
     }
   }
@@ -60,12 +60,14 @@ const scan = new Map<string, Record<string, unknown>>()
 /** Wat de databank nu weigert, bv. 'lees mail_projecten', en de voorstellen die ze wel bewaarde. */
 const stuk = new Map<string, { code?: string; message: string }>()
 const voorstellen: unknown[] = []
-/** Net genoeg databank: elke lezing is leeg, behalve de bladwijzer; upsert voegt samen zoals Postgres. */
+/** Net genoeg databank: elke lezing is leeg, behalve de bladwijzer; upsert voegt samen zoals Postgres. Een te lange lijst lukt niet (die staat in het adres). */
 function admin() {
   const from = (tabel: string) => {
     const q: Record<string, unknown> = {}
-    const fout = () => stuk.get(`lees ${tabel}`) ?? null
-    for (const m of ['select', 'eq', 'in', 'gte', 'not', 'is', 'neq', 'order', 'limit', 'update']) q[m] = () => q
+    let teLang = false
+    const fout = () => stuk.get(`lees ${tabel}`) ?? (teLang ? { message: 'TypeError: fetch failed' } : null)
+    for (const m of ['select', 'eq', 'gte', 'not', 'is', 'neq', 'order', 'limit', 'update']) q[m] = () => q
+    q.in = (_kolom: string, lijst: unknown[]) => { teLang ||= encodeURIComponent(lijst.join()).length > 16_000; return q }
     q.insert = async (rij: unknown) => { const error = stuk.get(`bewaar ${tabel}`) ?? null; if (!error) voorstellen.push(rij); return { data: null, error } }
     q.maybeSingle = async () => ({ data: fout() ? null : scan.get(tabel) ?? null, error: fout() })
     q.upsert = async (rij: Record<string, unknown>) => { scan.set(tabel, { ...(scan.get(tabel) ?? {}), ...rij }); return { error: null } }
@@ -133,6 +135,16 @@ test('weigert de databank dat ene voorstel zelf, dan leest de app gewoon verder'
   stuk.set('bewaar mail_projecten', { message: 'value too long for type character varying(500)', code: '22001' })
   assert.equal((await projecten())[0].fout, null)
   assert.equal(scan.get('mail_project_scan')!.laatste_uid, 11)
+})
+
+test('staan er na een tijd zonder lezen honderden mails, dan leest de app ze ronde per ronde bij', async () => {
+  scan.set('mail_project_scan', { mailbox: BUS, uidvalidity: 7, laatste_uid: 10 })
+  // Zo lang zijn de id's van Outlook.
+  staat.mails = Array.from({ length: 250 }, (_, i) => ({ uid: 11 + i, onderwerp: `Vraag ${i}`, id: `<${adres(String(i).padStart(40, 'A'), 'db9pr04mb8234.eurprd04.prod.outlook.test')}>` }))
+  for (const tot of [55, 100]) {
+    assert.equal((await projecten())[0].fout, null)
+    assert.equal(scan.get('mail_project_scan')!.laatste_uid, tot)
+  }
 })
 
 test('zijn de kaarten van de Pipeline niet te lezen, dan stelt de app deze ronde niets voor', async () => {

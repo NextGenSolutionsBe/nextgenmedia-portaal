@@ -20,7 +20,7 @@ const { kaartVoorOfferte, naOfferteAkkoord } = require('../lib/opdrachten-offert
 const { maakKaartUitMail } = require('../lib/mail-opvolging/projecten-server') as typeof import('../lib/mail-opvolging/projecten-server')
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
-const [KLANT, KAART, ANDERE, CONTRACT, OFFERTE, VOORSTEL, DEAL] = [1, 11, 12, 21, 31, 41, 51].map(id)
+const [KLANT, KAART, ANDERE, CONTRACT, OFFERTE, VOORSTEL, DEAL, FACTUUR] = [1, 11, 12, 21, 31, 41, 51, 61].map(id)
 const BTW = 'BE0123456749', ANDER_BTW = 'BE0987654394'
 
 const kaart = (extra: Rij = {}): Rij => ({
@@ -132,6 +132,40 @@ test('een kaart terugzetten terwijl het contract niet te lezen is: het bord schu
   heel()
   await pipeline.GET()
   assert.equal(vind().status, 'voorstel_voorgelegd')
+})
+
+/** Een kaart waarvan alles gefactureerd is: met een contract, of met enkel een losse factuur en een bevestigde offerte. */
+const gefactureerd = (los: boolean, extra: Rij) => {
+  stand.db = basis()
+  stand.db.contracts[0].contract_waarde_excl = 1000
+  stand.db.invoices = [{ id: FACTUUR, status: 'gefactureerd', amount_excl: 1000, contract_id: los ? null : CONTRACT }]
+  stand.db.opdrachten = [kaart({ contract_id: los ? null : CONTRACT, invoice_id: los ? FACTUUR : null, ...extra })]
+  if (los) Object.assign(stand.db.offertes[0], { status: 'geaccepteerd', opdracht_id: KAART })
+}
+for (const los of [false, true]) test(`alles gefactureerd (${los ? 'losse factuur' : 'contract'}) en bewust teruggezet: welke lezing van het bord ook mislukt, de kaart blijft staan`, async () => {
+  // Eerst zonder storing (dan weten we hoeveel lezingen er zijn), daarna mislukt er telkens één.
+  for (let keer = 0, lezingen = 0; keer <= lezingen; keer++) {
+    gefactureerd(los, { status: 'voorstel_voorgelegd', auto_status: 'afgerond' })
+    let n = 0
+    stand.faal = (m) => m === 'select' && ++n === keer
+    await pipeline.GET()
+    if (!keer) lezingen = n
+    assert.equal(vind().status, 'voorstel_voorgelegd', `lezing ${keer}`)
+  }
+  // Een kaart die nog niet verschoof, gaat zonder storing gewoon naar Afgerond.
+  heel()
+  gefactureerd(los, { status: 'bezig' })
+  await pipeline.GET()
+  assert.equal(vind().status, 'afgerond')
+})
+
+test('een afgeronde kaart met een losse factuur terug openzetten terwijl die factuur niet te lezen is: ze blijft open', async () => {
+  gefactureerd(true, { status: 'afgerond', auto_status: 'afgerond' })
+  stuk('select', 'invoices')
+  assert.equal((await zet({ status: 'bezig' })).status, 200)
+  heel()
+  await pipeline.GET()
+  assert.equal(vind().status, 'bezig')
 })
 
 for (const [wat, modus] of [['te lezen', 'select'], ['te koppelen', 'update']]) test(`contract: is de kaart van de klant niet ${wat}, dan komt er geen tweede kaart`, async () => {

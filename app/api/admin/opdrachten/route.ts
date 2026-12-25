@@ -66,19 +66,20 @@ async function auteurVan(actor: { id: string; email?: string | null }): Promise<
 /**
  * Hoeveel er al gefactureerd is per opdracht: met contract via de aflettering
  * van dat contract (alle facturen en maandfacturen), anders via de gekoppelde
- * facturen tegenover het bedrag van de opdracht. `streng`: lukt het lezen niet, dan een fout.
+ * facturen tegenover het bedrag van de opdracht. Is de aflettering niet te lezen, dan staat de kaart er niet bij.
  */
-async function laadFacturatie(admin: Admin, rijen: Rij[], koppelingen: Map<string, Koppelingen>, streng = false): Promise<Map<string, Facturatie>> {
+async function laadFacturatie(admin: Admin, rijen: Rij[], koppelingen: Map<string, Koppelingen>): Promise<Map<string, Facturatie>> {
   const contractIds = [...new Set(rijen.map((r) => r.contract_id).filter(Boolean))] as string[]
   let afl = new Map<string, { effectiefCent: number | null; gefactureerdCent: number }>()
   if (contractIds.length) {
     try {
       const m = await laadAflettering(admin, contractIds)
       afl = new Map([...m.entries()].map(([id, a]) => [id, { effectiefCent: a.aflettering.effectiefCent, gefactureerdCent: a.aflettering.gefactureerdCent }]))
-    } catch (e) { if (streng) throw e; console.warn('[opdrachten] aflettering laden mislukt:', e instanceof Error ? e.message : e) }
+    } catch (e) { console.warn('[opdrachten] aflettering laden mislukt:', e instanceof Error ? e.message : e) }
   }
   const uit = new Map<string, Facturatie>()
   for (const r of rijen) {
+    if (r.contract_id && !afl.has(r.contract_id)) continue
     const bedragExcl = r.bedrag_excl === null || r.bedrag_excl === undefined ? null : Number(r.bedrag_excl)
     uit.set(r.id, facturatieVan({
       contractId: r.contract_id ?? null,
@@ -196,6 +197,10 @@ async function laadKoppelingen(admin: Admin, rijen: Rij[]): Promise<Map<string, 
   }
   return uit
 }
+
+/** Is alles gelezen waar de status van een kaart uit volgt: het contract met zijn aflettering, of zonder contract de gekoppelde factuur? */
+const isGelezen = (r: Rij, k: Koppelingen | null | undefined, f: Facturatie | null | undefined): boolean =>
+  r.contract_id ? !!k?.contract && !!f : !r.invoice_id || !!k?.facturen.some((x) => x.id === r.invoice_id)
 
 // GET — alle opdrachten met klantnaam, koppelingen en (automatisch bijgewerkte) status.
 /** Contracten voor de kaarten, met de datum waarop de klant opende (vóór de migratie zonder). */
@@ -360,9 +365,8 @@ export async function GET() {
       const f = facturatie.get(o.id) ?? null
       const afgeleid = automatischeStatus(k, f, offerteVan.get(o.id)?.status)
       let status = o.status
-      // Een contract dat nu niet te lezen is, is niet "geen contract": dan schuift de kaart niet.
-      const contractBekend = !o.contract_id || !!k?.contract
-      if (nieuweKolommen && contractBekend && magAutomatischNaar(o.status, afgeleid, o.auto_status)) {
+      // Niet te lezen is niet "geen contract" of "nog niet gefactureerd": dan schuift de kaart niet.
+      if (nieuweKolommen && isGelezen(o, k, f) && magAutomatischNaar(o.status, afgeleid, o.auto_status)) {
         const patch: Record<string, unknown> = { status: afgeleid, status_bron: 'automatisch', auto_status: afgeleid, status_gewijzigd_op: nu, updated_at: nu }
         if (afgeleid === 'afgerond') patch.afgerond_op = nu
         // Voorwaardelijk op de status die we lazen: twee schermen tegelijk
@@ -784,8 +788,8 @@ export async function PATCH(req: NextRequest) {
         const { data: rij } = await admin.from('opdrachten').select(KOLOMMEN_FLOW).eq('id', id).maybeSingle()
         if (rij) {
           const k = await laadKoppelingen(admin, [rij as Rij])
-          if ((rij as Rij).contract_id && !k.get(id)?.contract) throw new Error('contract niet te lezen')
-          const f = await laadFacturatie(admin, [rij as Rij], k, true)
+          const f = await laadFacturatie(admin, [rij as Rij], k)
+          if (!isGelezen(rij as Rij, k.get(id), f.get(id))) throw new Error('contract of factuur niet te lezen')
           const akkoord = await admin.from('offertes').select('id').eq('opdracht_id', id).eq('status', 'geaccepteerd').limit(1)
           stopBijLeesfout(akkoord)
           const afgeleid = automatischeStatus(k.get(id) ?? null, f.get(id) ?? null, (akkoord.data ?? []).length ? 'geaccepteerd' : null)
