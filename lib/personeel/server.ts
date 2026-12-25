@@ -9,7 +9,7 @@ import { normaliseerTarief, periodeKost, type Tarief, type Werkstuk } from './ko
 import { besluitBoeking, bronSleutel, boekdatum, kostNaam, type ActuelePost } from './kostenposten'
 import { dagBrussel, gewerkteMinuten, type Pauze } from './tijd'
 import { ilikeExact } from '@/lib/ilike'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { tweedeStapVoltooid } from '@/lib/twofa/server'
 import { enigeOpEmail, magOpEmailKoppelen } from './koppel-regels'
 import { normaliseerMeldingInstellingen, type MeldingEvent, type MeldingInstellingen } from './model'
@@ -150,16 +150,9 @@ export async function audit(admin: Admin, r: {
 
 // ── Tarieven en kosten ───────────────────────────────────────────────────────
 
+/** Alle tariefversies. Een leesfout is een fout: zonder tarief lijkt een uur niets te kosten, en wie tarieven wijzigt vertrekt nooit van een lege lijst. */
 export async function laadTarieven(admin: Admin, personeelId: string): Promise<Tarief[]> {
-  const { data } = await admin.from('personeel_tarieven').select('*').eq('personeel_id', personeelId).order('geldig_vanaf', { ascending: true })
-  return ((data ?? []) as Record<string, unknown>[]).map(normaliseerTarief)
-}
-
-/** Zoals laadTarieven, maar een leesfout is een fout: wie tarieven wijzigt, mag nooit van een lege lijst vertrekken. */
-export async function laadTarievenStrikt(admin: Admin, personeelId: string): Promise<Tarief[]> {
-  const { data, error } = await admin.from('personeel_tarieven').select('*').eq('personeel_id', personeelId).order('geldig_vanaf', { ascending: true })
-  if (error) throw new Error(error.message)
-  return ((data ?? []) as Record<string, unknown>[]).map(normaliseerTarief)
+  return (await lijstOfFout<Record<string, unknown>>(admin.from('personeel_tarieven').select('*').eq('personeel_id', personeelId).order('geldig_vanaf', { ascending: true }))).map(normaliseerTarief)
 }
 
 /**
@@ -220,12 +213,12 @@ export async function goedgekeurdeWerkstukken(admin: Admin, personeelId: string,
   const van = `${periode}-01`
   const tot = boekdatum(periode)
   // Ruim ophalen (een dag rond de grenzen), daarna exact op Brusselse dag filteren.
-  const { data } = await admin.from('personeel_sessies').select('id, start_at, eind_at, pauzes, status, kost_bedrag, client_id, project')
+  const sessies = await lijstOfFout<SessieRij>(admin.from('personeel_sessies').select('id, start_at, eind_at, pauzes, status, kost_bedrag, client_id, project')
     .eq('personeel_id', personeelId).eq('status', 'goedgekeurd')
-    .gte('start_at', `${van}T00:00:00Z`).lte('start_at', `${tot}T23:59:59Z`)
+    .gte('start_at', `${van}T00:00:00Z`).lte('start_at', `${tot}T23:59:59Z`))
   const werk: Werkstuk[] = []
   const ids: string[] = []
-  for (const s of (data ?? []) as SessieRij[]) {
+  for (const s of sessies) {
     const dag = dagBrussel(s.start_at)
     if (dag.slice(0, 7) !== periode) continue
     ids.push(s.id)

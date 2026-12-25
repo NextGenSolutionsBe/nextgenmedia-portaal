@@ -21,6 +21,7 @@ import { sendEmail } from '@/lib/email'
 import { valideerFacturatie } from '@/lib/instellingen/valideer'
 import { STANDAARD_FACTURATIE } from '@/lib/instellingen/model'
 import { isZelfdeItem } from '@/lib/facturen/nummer-vertrokken'
+import { rijOfFout } from '@/lib/leesfout'
 import { isGekoppeld, recommandMeldadressen } from '@/lib/facturen/peppol-server'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
@@ -36,8 +37,8 @@ const VELDEN = 'id, nummer, item_id, kanaal, adres, status, pogingen, fout, vers
 
 /** Het verkoopadres uit de instellingen ('' = niet doorsturen). */
 export async function clearfactsVerkoopAdres(admin: Admin): Promise<string> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', 'facturatie').maybeSingle()
-  const v = (data as { value?: unknown } | null)?.value
+  // Niet te lezen is een fout: anders ging er een kopie naar het standaardadres, ook als doorsturen uit staat.
+  const v = rijOfFout(await admin.from('app_settings').select('value').eq('key', 'facturatie').maybeSingle())?.value
   if (!v) return STANDAARD_FACTURATIE.clearfacts_verkoop
   const f = valideerFacturatie(v)
   return f.ok ? f.waarde.clearfacts_verkoop : STANDAARD_FACTURATIE.clearfacts_verkoop
@@ -86,7 +87,8 @@ export async function naarClearfacts(admin: Admin, o: {
 }): Promise<ClearfactsUitkomst> {
   const nummer = o.nummer.trim()
   if (!nummer) return { ok: false, fout: 'De factuur heeft geen nummer.' }
-  const adres = await clearfactsVerkoopAdres(admin)
+  const adres = await clearfactsVerkoopAdres(admin).catch(() => null)
+  if (adres === null) return { ok: false, fout: 'De kopie naar Clearfacts is niet vertrokken: de instellingen konden niet gelezen worden. Probeer het opnieuw.', rij: null }
   if (!adres) return { ok: true, rij: null, overgeslagen: 'Geen verkoopadres van Clearfacts ingesteld.' }
   if (o.kanaal === 'peppol') {
     const al = await recommandStuurtAl(adres)

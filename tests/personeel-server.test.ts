@@ -210,7 +210,7 @@ test('melding enkel per mail: dezelfde herinnering vertrekt één keer', async (
 
 test('tarief: mislukt het toevoegen, dan loopt het vorige gewoon door', async () => {
   db = { personeel_tarieven: [{ id: 't1', personeel_id: 'd1', geldig_vanaf: '2026-01-01', geldig_tot: null }] }
-  const bestaand = await P.laadTarievenStrikt(admin(), 'd1')
+  const bestaand = await P.laadTarieven(admin(), 'd1')
   const af = [{ id: 't1', geldig_tot: '2026-12-31' }], rij = { personeel_id: 'd1', geldig_vanaf: '2027-01-01' }
   faal = ['insert:personeel_tarieven']
   await assert.rejects(P.voegTariefToe(admin(), bestaand, af, rij))
@@ -218,7 +218,7 @@ test('tarief: mislukt het toevoegen, dan loopt het vorige gewoon door', async ()
   assert.ok((await P.voegTariefToe(admin(), bestaand, af, rij)).id)
   assert.equal(db.personeel_tarieven[0].geldig_tot, '2026-12-31')
   faal = ['select:personeel_tarieven']
-  await assert.rejects(P.laadTarievenStrikt(admin(), 'd1'))
+  await assert.rejects(P.laadTarieven(admin(), 'd1'))
 })
 
 test('tarief weghalen: niet kunnen tellen = niet weghalen', async () => {

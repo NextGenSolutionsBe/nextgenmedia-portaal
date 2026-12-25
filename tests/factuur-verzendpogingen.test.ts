@@ -139,6 +139,18 @@ test('zonder Peppol gaat de pdf ook naar Clearfacts; kon die kopie niet klaargez
     await Promise.all(achtergrond)
     assert.deepEqual([u.status, u.body.ok, u.body.clearfacts_mislukt, db.factuur_links.map((r) => r.status), db.factuur_clearfacts ?? [], mails.length], [200, true, true, ['verstuurd'], [], 1])
   } finally { bank.from = vraag }
+  // Is de instelling even niet te lezen, dan gaat er niets naar het standaardadres: doorsturen kan uit staan.
+  schoon()
+  bank.from = (t) => {
+    const q = vraag(t) as unknown as { select: (k: string) => { eq: (k: string, v: string) => unknown } }
+    if (t !== 'app_settings') return q
+    return { ...q, select: (k: string) => { const s = q.select(k); return { ...s, eq: (kol: string, v: string) => (v === 'facturatie' ? { maybeSingle: async () => ({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }) } : s.eq(kol, v)) } } }
+  }
+  try {
+    const u = await stuur()
+    await Promise.all(achtergrond)
+    assert.deepEqual([u.status, u.body.clearfacts_mislukt, db.factuur_clearfacts ?? [], mails.length], [200, true, [], 1])
+  } finally { bank.from = vraag }
   // Staat ze wel klaar maar vertrok ze niet, dan probeert de planner het opnieuw en toont het venster dat zelf.
   schoon()
   antwoord = { get ok() { return mails.length < 2 }, error: 'druk' }

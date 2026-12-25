@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
-import { eisFinancieel, laadTarievenStrikt, voegTariefToe, verwijderTarief, audit } from '@/lib/personeel/server'
+import { eisFinancieel, laadTarieven, voegTariefToe, verwijderTarief, audit } from '@/lib/personeel/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { controleerTarief, planTariefwijziging, normaliseerTarief, isKostSoort, type KostLijn } from '@/lib/personeel/kost'
 import { tekst, dagOf, getal, isUuid } from '@/lib/personeel/invoer'
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     const fout = controleerTarief(kandidaat)
     if (fout) return NextResponse.json({ error: fout }, { status: 400 })
-    const bestaand = await laadTarievenStrikt(g.admin, id)
+    const bestaand = await laadTarieven(g.admin, id)
     const plan = planTariefwijziging(bestaand, kandidaat.geldig_vanaf)
     if (!plan.ok) return NextResponse.json({ error: plan.fout }, { status: 409 })
     const data = await voegTariefToe(g.admin, bestaand, plan.afsluiten, { personeel_id: id, ...kandidaat, opmerking: tekst(b.opmerking, 500), created_by: g.persoon.email })
@@ -51,7 +51,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (!isUuid(id) || !isUuid(tid)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisFinancieel(); if (!g.ok) return g.response
     if (!(await magIk('personeel', 'verwijderen'))) return NextResponse.json({ error: 'Je mag tarieven niet verwijderen.' }, { status: 403 })
-    const bestaand = await laadTarievenStrikt(g.admin, id)
+    const bestaand = await laadTarieven(g.admin, id)
     const laatste = bestaand[bestaand.length - 1]
     if (!laatste || laatste.id !== tid) return NextResponse.json({ error: 'Enkel de meest recente tariefversie kan verwijderd worden.' }, { status: 409 })
     const weg = await verwijderTarief(g.admin, laatste.id, bestaand[bestaand.length - 2]?.id ?? null)
