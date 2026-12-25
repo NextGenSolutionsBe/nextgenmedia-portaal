@@ -5,7 +5,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { alleRijen } from '@/lib/alle-rijen'
 import { vastBedrijfVan } from './weergave'
 import { MEDIA, SOLUTIONS } from './model'
-import { rijVanVast, meetingVanVast } from './afscherming'
+import { rijVanVast, meetingVanVast, netteId } from './afscherming'
 
 /**
  * Wie aan één bedrijf vastzit (staff_members.bedrijven, 2 dec 2026) ziet enkel
@@ -18,8 +18,9 @@ import { rijVanVast, meetingVanVast } from './afscherming'
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 type Vast = typeof MEDIA | typeof SOLUTIONS
 
+/** Lukt het lezen niet, dan een fout: nooit "geen beperking". */
 export const vastVoor = cache(async (userId?: string | null): Promise<Vast | null> => {
-  const v = await vastBedrijfVan(userId).catch(() => null)
+  const v = await vastBedrijfVan(userId)
   return v === MEDIA || v === SOLUTIONS ? v : null
 })
 
@@ -71,8 +72,9 @@ export const klantenVoor = cache(async (userId: string, vast: Vast): Promise<Set
 export async function magKlantZien(userId: string | null | undefined, clientId: string | null | undefined): Promise<boolean> {
   const vast = await vastVoor(userId)
   if (!vast) return true
-  if (!clientId || !userId) return false
-  return (await klantenVoor(userId, vast)).has(clientId)
+  const id = netteId(clientId)
+  if (!id || !userId) return false
+  return (await klantenVoor(userId, vast)).has(id)
 }
 
 /**
@@ -83,8 +85,11 @@ export async function magKlantZien(userId: string | null | undefined, clientId: 
 export async function magKlantKoppelen(userId: string | null | undefined, clientId: string | null | undefined): Promise<boolean> {
   const vast = await vastVoor(userId)
   if (!vast || !clientId) return true
+  // De databank aanvaardt een id ook in hoofdletters; hier zou zo'n id bij geen enkel bedrijf lijken te horen.
+  const id = netteId(clientId)
+  if (!id) return false
   const [mijn, andere] = await Promise.all([klantenVanBedrijf(vast), klantenVanBedrijf(vast === MEDIA ? SOLUTIONS : MEDIA)])
-  return mijn.has(clientId) || !andere.has(clientId)
+  return mijn.has(id) || !andere.has(id)
 }
 
 const MAKER: Record<string, string> = { contracts: 'created_by', offertes: 'merk, created_by', invoices: 'created_by', recurring_invoices: 'created_by', shoot_briefings: 'created_by', opleveringen: 'aangemaakt_door' }
@@ -118,13 +123,14 @@ export async function andersBedrijfFout(userId: string | null | undefined, bedri
 /**
  * Mag deze gebruiker deze pipelinekaart zien? Zelfde regel als de Pipeline
  * (bedrijfVanKaart: merk, bedrijfsveld, diensten). Een kaart die niet bestaat: ja (de route
- * zegt dan zelf dat ze niet bestaat).
+ * zegt dan zelf dat ze niet bestaat). Lukt het lezen niet: nee.
  */
 export async function magKaartZien(userId: string | null | undefined, opdrachtId: string | null | undefined): Promise<boolean> {
   const vast = await vastVoor(userId)
   if (!vast || !opdrachtId) return true
   const { bedrijfVanKaart } = await import('@/lib/opdrachten-kanban')
-  const { data } = await createAdminSupabaseClient().from('opdrachten').select('merk, bedrijf, diensten').eq('id', opdrachtId).maybeSingle()
+  const { data, error } = await createAdminSupabaseClient().from('opdrachten').select('merk, bedrijf, diensten').eq('id', opdrachtId).maybeSingle()
+  if (error) return false
   if (!data) return true
   return bedrijfVanKaart(data as { merk: string | null; bedrijf: string | null; diensten: string[] | null }) === vast
 }

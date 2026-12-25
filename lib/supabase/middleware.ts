@@ -59,7 +59,10 @@ const HDR_NAAM = 'x-ngm-naam'
 // "De tweede stap is voor deze gebruiker in orde" — gelezen door de route-guards
 // (lib/twofa/server.ts), zodat die het niet nog eens in de databank opzoeken.
 const HDR_TWEEDE_STAP = 'x-ngm-2fa'
-const ONZE_HEADERS = [HDR_USER, HDR_ROLE, HDR_MODULES, HDR_NAAM, HDR_TWEEDE_STAP]
+// "<gebruiker>:<bedrijf of geen>" voor een werknemer: aan welk bedrijf hij vastzit. Zo leest geen enkele
+// controle per record dat nog eens op (lib/bedrijven/weergave.ts), en kan zo'n lezing ook niet mislukken.
+const HDR_VAST = 'x-ngm-vast'
+const ONZE_HEADERS = [HDR_USER, HDR_ROLE, HDR_MODULES, HDR_NAAM, HDR_TWEEDE_STAP, HDR_VAST]
 /** Op een 503 van hieronder: de vraag bereikte de route niet, opnieuw sturen is veilig. */
 const HDR_HERKANSBAAR = 'x-ngm-herkansbaar'
 
@@ -252,6 +255,8 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
   }
   /** Gebruiker wiens tweede stap hier vastgesteld werd (→ header voor de guards). */
   let tweedeStapVoor: string | null = null
+  /** Het vaste bedrijf van deze werknemer (→ header voor de controles per record). */
+  let vastVoorHeader: string | null = null
 
   /**
    * De enige manier waarop een verzoek deze middleware levend verlaat.
@@ -266,6 +271,7 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
     const headers = new Headers(request.headers)
     for (const h of ONZE_HEADERS) headers.delete(h)
     if (tweedeStapVoor) headers.set(HDR_TWEEDE_STAP, tweedeStapVoor)
+    if (vastVoorHeader) headers.set(HDR_VAST, vastVoorHeader)
     if (identiteit) {
       headers.set(HDR_USER, identiteit.userId)
       headers.set(HDR_ROLE, identiteit.role)
@@ -515,6 +521,7 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
     }
     if (isStaffApiDenied(path)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const vast = vastBedrijf(staff!.bedrijven)
+    vastVoorHeader = `${user.id}:${vast ?? 'geen'}`
     if (padVanAnderBedrijf(path, vast)) return NextResponse.json({ error: 'Dit hoort bij het andere bedrijf.' }, { status: 403 })
     if (STAFF_API_WHITELIST.some((p) => path === p || path.startsWith(p + '?'))) return doorgeven()
     const perms = Array.isArray(staff!.permissions) ? (staff!.permissions as string[]) : []
@@ -601,12 +608,15 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
   // mogelijk (nog) geen 'employee', waardoor de rol-rij kan ontbreken; een
   // actieve staff-rij maakt de gebruiker sowieso werknemer. Enkel opzoeken als
   // de rol geen bekende non-employee is (bespaart een query voor admin/klant/partner).
-  let staff: { active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null } | null = null
+  let staff: { active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null; bedrijven?: unknown } | null = null
   if (role !== 'admin' && role !== 'client' && role !== 'freelancer') {
     const staffLezing = await leesStaff(db, user.id)
     if (!staffLezing.ok) return databankOnbereikbaar(path, 'medewerker')
-    staff = staffLezing.data as { active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null } | null
-    if (staff && staff.active !== false) role = 'employee'
+    staff = staffLezing.data as { active?: boolean; permissions?: string[]; name?: string | null; rol?: string | null; bedrijven?: unknown } | null
+    if (staff && staff.active !== false) {
+      role = 'employee'
+      vastVoorHeader = `${user.id}:${vastBedrijf(staff.bedrijven) ?? 'geen'}`
+    }
   }
 
   // Interne accounts (admin + werknemer): tweestapsverificatie verplicht, ook
