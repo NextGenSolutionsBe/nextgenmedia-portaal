@@ -130,7 +130,7 @@ export type BoekingInvoer = { naam?: unknown; email?: unknown; bedrijf?: unknown
 export type GeldigeBoeking = { naam: string; email: string; bedrijf: string | null; reden: string | null; startsAt: string; endsAt: string }
 
 export function valideerBoeking(b: BoekingInvoer, nu: Date): { ok: true; waarde: GeldigeBoeking } | { ok: false; fout: string } {
-  const naam = String(b.naam ?? '').trim().slice(0, 120)
+  const naam = String(b.naam ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
   if (naam.length < 2) return { ok: false, fout: 'Vul je naam in.' }
   const email = String(b.email ?? '').trim().toLowerCase()
   if (!isEmail(email)) return { ok: false, fout: 'Vul een geldig e-mailadres in.' }
@@ -138,13 +138,31 @@ export function valideerBoeking(b: BoekingInvoer, nu: Date): { ok: true; waarde:
   const reden = redenNietBoekbaar(start, nu)
   if (reden) return { ok: false, fout: reden }
   const startsAt = new Date(start).toISOString()
-  const bedrijf = String(b.bedrijf ?? '').trim().slice(0, 160) || null
+  const bedrijf = String(b.bedrijf ?? '').replace(/\s+/g, ' ').trim().slice(0, 160) || null
   const waarom = String(b.reden ?? '').trim().slice(0, 1000) || null
   return { ok: true, waarde: { naam, email, bedrijf, reden: waarom, startsAt, endsAt: new Date(new Date(startsAt).getTime() + KB_DUUR_MIN * 60000).toISOString() } }
 }
 
 /** Titel van de agenda-uitnodiging: herkenbaar voor beide kanten. */
 export const kbTitel = (b: { naam: string; bedrijf: string | null }) => `${KB_TITEL} (${b.bedrijf || b.naam})`
+
+/** Een link in de naam: geen mens, en die naam staat in de aanhef van de mail. */
+export const linkInNaam = (naam: string): boolean => /:\/\/|www\./i.test(naam)
+
+/**
+ * Zoals de genodigde de meeting in een mail of agendabestand krijgt. De publieke pagina is van
+ * iedereen, en het e-mailadres kan van iemand anders zijn: wat de boeker zelf intikte (bedrijf en
+ * onderwerp) gaat dus nooit mee in een mail in onze naam. In de app en in onze agenda blijft het staan;
+ * wat het team zelf aanpaste, gaat wel mee.
+ */
+export function voorGenodigde<T extends { titel: string; beschrijving: string | null; bron?: string | null; beheer_token_hash?: string | null; boeker_reden?: string | null }>(m: T): T {
+  if (m.bron !== 'klantboeking' || !m.beheer_token_hash) return m
+  return {
+    ...m,
+    titel: m.titel.startsWith(`${KB_TITEL} (`) ? KB_TITEL : m.titel,
+    beschrijving: m.beschrijving === (m.boeker_reden ?? null) ? null : m.beschrijving,
+  }
+}
 
 /** Bevestigingsmail na boeken of verplaatsen. Enkel gegevens van deze boeking. */
 export function bevestigingsMail(b: {

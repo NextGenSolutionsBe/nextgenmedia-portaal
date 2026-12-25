@@ -5,8 +5,10 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { plannerRechten } from '@/lib/meetings/rechten'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 import { pastBijFilter } from '@/lib/bedrijven/model'
-import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
+import { vastVoor, klantenVoor, magKlantKoppelen, magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import { meetingVanVast } from '@/lib/bedrijven/afscherming'
+import { bedrijfVanKaart } from '@/lib/opdrachten-kanban'
+import { rijenBijIds } from '@/lib/alle-rijen'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { clickupTaakIdUit } from '@/lib/clickup'
@@ -78,13 +80,13 @@ export async function GET(req: NextRequest) {
       const [{ data: alleKlanten }, { data: alleContacten }, { data: alleProjecten }, { data: agendas }, { data: pipes }] = await Promise.all([
         admin.from('clients').select('id, company_name, contact_name, email, adres_straat, adres_postcode, adres_gemeente, adres_land').is('archived_at', null).order('company_name').limit(2000),
         admin.from('client_users').select('client_id, name, email').eq('active', true).limit(5000),
-        admin.from('opdrachten').select('id, titel, client_id, klant_vrij, status, bedrijf').order('created_at', { ascending: false }).limit(500),
+        admin.from('opdrachten').select('id, titel, client_id, klant_vrij, status, merk, bedrijf, diensten').order('created_at', { ascending: false }).limit(500),
         admin.from('sales_calendar_connections').select('id, name, status, active, provider, signature_email').eq('active', true).order('name'),
         admin.from('sales_pipelines').select('key, default_calendar_id'),
       ])
       const klanten = mijnKlanten ? (alleKlanten ?? []).filter((k) => mijnKlanten.has((k as { id: string }).id)) : alleKlanten
       const contacten = mijnKlanten ? (alleContacten ?? []).filter((k) => mijnKlanten.has((k as { client_id: string }).client_id)) : alleContacten
-      const projecten = vast ? (alleProjecten ?? []).filter((p) => (p as { bedrijf: string | null }).bedrijf === vast) : alleProjecten
+      const projecten = vast ? (alleProjecten ?? []).filter((p) => bedrijfVanKaart(p as Parameters<typeof bedrijfVanKaart>[0]) === vast) : alleProjecten
       const ngm = ((pipes ?? []) as { key: string; default_calendar_id: string | null }[]).find((p) => p.key === 'nextgenmedia')
       return NextResponse.json({
         // Adres uit het dossier, om een meeting op locatie snel in te vullen.
@@ -110,26 +112,36 @@ export async function GET(req: NextRequest) {
     }
 
     // Wie enkel Verkoop heeft, ziet de klantboekingen en de verkoopafspraken.
-    let q = admin.from('klant_meetings').select('*').order('starts_at', { ascending: true }).limit(1000)
+    // De databank geeft er hoogstens 1000: dan de nieuwste (wat nog komt), en daarna terug op volgorde.
+    let q = admin.from('klant_meetings').select('*').order('starts_at', { ascending: false }).limit(1000)
     if (!r.meetings.bekijken) q = q.eq('bron', 'klantboeking')
     const { data, error } = await q
     if (error) throw new Error(error.message)
     // De weergave Alles / Media / Solutions (versie 3): enkel meetings van het gekozen bedrijf (Algemeen en zonder bedrijf: overal).
     const [weergave, vast] = await Promise.all([leesBedrijfFilter(user.id).catch(() => 'alles' as const), vastVoor(user.id)])
     // Vast aan één bedrijf (2 dec 2026): enkel meetings van dat bedrijf, of die hij plande of waar hij zelf bij is.
-    const meetings = ((data ?? []) as (MeetingRij & { bedrijf?: string | null; organisator_email?: string | null })[])
+    const meetings = ((data ?? []) as (MeetingRij & { bedrijf?: string | null; organisator_email?: string | null })[]).reverse()
       .filter((m) => vast ? meetingVanVast(vast, { id: user.id, email: persoon.email }, m) : pastBijFilter(weergave, m.bedrijf ?? null))
     const herinneringen: Record<string, HerinneringRij> = {}
     if (meetings.length) {
-      const { data: h } = await admin.from('klant_meeting_herinneringen').select('*')
-        .in('meeting_id', meetings.map((m) => m.id)).order('created_at', { ascending: true })
-      for (const x of (h ?? []) as HerinneringRij[]) if (x.meeting_id) herinneringen[x.meeting_id] = x // laatste wint
+      const h = await rijenBijIds<HerinneringRij>(meetings.map((m) => m.id), (blok, a, z) => admin.from('klant_meeting_herinneringen').select('*')
+        .in('meeting_id', blok).order('created_at', { ascending: true }).order('id').range(a, z))
+      for (const x of h) if (x.meeting_id) herinneringen[x.meeting_id] = x // laatste wint
     }
     const afspraken = r.verkoop.bekijken ? await verkoopAfspraken(admin) : []
     return NextResponse.json({ meetings: meetings.map((m) => ({ ...m, herinnering: herinneringen[m.id] ?? null })), afspraken })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err, 'meetings.GET') }, { status: 500 })
   }
+}
+
+/** Een nazorgcall vanuit Levering: de klant van dat Solutions-project mag altijd, ook als hij verder enkel bij Media staat. */
+async function klantVanWorkflow(admin: ReturnType<typeof createAdminSupabaseClient>, workflowId: unknown, clientId: string): Promise<boolean> {
+  if (!UUID.test(String(workflowId ?? ''))) return false
+  const { data: wf } = await admin.from('ngs_workflows').select('project_id').eq('id', String(workflowId)).maybeSingle()
+  if (!wf?.project_id) return false
+  const { data: p } = await admin.from('ngs_projecten').select('client_id').eq('id', wf.project_id).maybeSingle()
+  return p?.client_id === clientId
 }
 
 export async function POST(req: NextRequest) {
@@ -161,7 +173,7 @@ export async function POST(req: NextRequest) {
     if (b.client_id) {
       if (!UUID.test(String(b.client_id))) return NextResponse.json({ error: 'Ongeldige klant.' }, { status: 400 })
       const { data: klant } = await admin.from('clients').select('id, company_name, contact_name').eq('id', String(b.client_id)).maybeSingle()
-      if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
+      if (!klant || !(await magKlantKoppelen(user.id, klant.id) || await klantVanWorkflow(admin, b.ngs_workflow_id, klant.id))) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
       clientId = klant.id
       klantNaam = klant.company_name || klant.contact_name || klantNaam
     }
@@ -169,7 +181,7 @@ export async function POST(req: NextRequest) {
     if (b.project_id) {
       if (!UUID.test(String(b.project_id))) return NextResponse.json({ error: 'Ongeldig project.' }, { status: 400 })
       const { data: project } = await admin.from('opdrachten').select('id').eq('id', String(b.project_id)).maybeSingle()
-      if (!project) return NextResponse.json({ error: 'Project niet gevonden.' }, { status: 404 })
+      if (!project || !(await magKaartZien(user.id, project.id))) return NextResponse.json({ error: 'Project niet gevonden.' }, { status: 404 })
       projectId = project.id
     }
     // Vervolgafspraak van een deal van NextGenSolutions (nieuwe werking, 28 nov 2026).
@@ -177,7 +189,7 @@ export async function POST(req: NextRequest) {
     if (b.ngs_deal_id) {
       if (!UUID.test(String(b.ngs_deal_id))) return NextResponse.json({ error: 'Ongeldige deal.' }, { status: 400 })
       const { data: deal } = await admin.from('ngs_deals').select('id').eq('id', String(b.ngs_deal_id)).is('verwijderd_op', null).maybeSingle()
-      if (!deal) return NextResponse.json({ error: 'Deal niet gevonden.' }, { status: 404 })
+      if (!deal || (await vastVoor(user.id)) === 'nextgenmedia') return NextResponse.json({ error: 'Deal niet gevonden.' }, { status: 404 })
       ngsDealId = deal.id
     }
     // Nazorgcall van een workflow van NextGenSolutions (nieuwe werking fase 4).
@@ -185,7 +197,7 @@ export async function POST(req: NextRequest) {
     if (b.ngs_workflow_id) {
       if (!UUID.test(String(b.ngs_workflow_id))) return NextResponse.json({ error: 'Ongeldige workflow.' }, { status: 400 })
       const { data: wf } = await admin.from('ngs_workflows').select('id').eq('id', String(b.ngs_workflow_id)).is('verwijderd_op', null).maybeSingle()
-      if (!wf) return NextResponse.json({ error: 'Workflow niet gevonden.' }, { status: 404 })
+      if (!wf || (await vastVoor(user.id)) === 'nextgenmedia') return NextResponse.json({ error: 'Workflow niet gevonden.' }, { status: 404 })
       ngsWorkflowId = wf.id
     }
     let clickupItemId: string | null = null
@@ -345,8 +357,9 @@ async function verkoopAfspraken(admin: ReturnType<typeof createAdminSupabaseClie
   }[]
   const herinneringen: Record<string, HerinneringRij> = {}
   if (rijen.length) {
-    const { data: h } = await admin.from('klant_meeting_herinneringen').select('*').in('afspraak_id', rijen.map((a) => a.id)).order('created_at', { ascending: true })
-    for (const x of (h ?? []) as (HerinneringRij & { afspraak_id: string })[]) herinneringen[x.afspraak_id] = x
+    const h = await rijenBijIds<HerinneringRij & { afspraak_id: string }>(rijen.map((r) => r.id), (blok, a, z) => admin.from('klant_meeting_herinneringen').select('*')
+      .in('afspraak_id', blok).order('created_at', { ascending: true }).order('id').range(a, z))
+    for (const x of h) herinneringen[x.afspraak_id] = x
   }
   return rijen.map((a) => ({
     id: a.id, starts_at: a.starts_at, ends_at: a.ends_at, status: a.status, titel: a.titel, attendee_email: a.attendee_email,

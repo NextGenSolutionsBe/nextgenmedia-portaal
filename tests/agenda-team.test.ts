@@ -47,7 +47,7 @@ test('iCal: met uur, hele dag, afgevinkt niet, tekens netjes', () => {
     item({ id: 'b', titel: 'Hele dag', start_op: zoneNaarIso('2026-12-01', '04:00'), eind_op: zoneNaarIso('2026-12-02', '04:00'), heel_dag: true }),
     item({ id: 'c', titel: 'Klaar', status: 'klaar', start_op: zoneNaarIso('2026-12-01', '09:00'), eind_op: zoneNaarIso('2026-12-01', '10:00') }),
   ], { naam: 'Test', appUrl: 'https://app.example', nu: new Date('2026-11-27T10:00:00Z') })
-  assert.match(ics, /SUMMARY:Klant\\, bellen\; nu/)
+  assert.match(ics, /SUMMARY:Klant\\, bellen\\; nu/)
   assert.match(ics, /DTSTART:20261130T080000Z/)
   assert.match(ics, /DTSTART;VALUE=DATE:20261201\r\nDTEND;VALUE=DATE:20261203/)
   assert.ok(!ics.includes('SUMMARY:Klaar'))

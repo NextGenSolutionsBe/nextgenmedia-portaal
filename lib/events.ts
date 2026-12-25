@@ -329,7 +329,9 @@ export function googleOmschrijving(e: Pick<KlantEvent, 'samenvatting' | 'soort' 
 // ── Agendabestand (.ics) ─────────────────────────────────────────────────────
 
 const icsTijd = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
-const icsTekst = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1')
+// Ook een losse \r is voor sommige agenda's een nieuwe regel: die mag geen eigen veld kunnen beginnen.
+// eslint-disable-next-line no-control-regex
+const icsTekst = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r\n?|\n/g, '\\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/([,;])/g, '\\$1')
 /** Regels langer dan 75 tekens vouwen (RFC 5545). */
 function vouw(regel: string): string {
   const delen: string[] = []

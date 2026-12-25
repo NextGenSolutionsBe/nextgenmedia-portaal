@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { plannerRechten } from '@/lib/meetings/rechten'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
+import { vastVoor, magKlantZien, magMeetingZien } from '@/lib/bedrijven/afscherming-server'
+import { leesMeeting } from '@/lib/meetings/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import {
@@ -15,6 +17,7 @@ export const maxDuration = 60
 /**
  * Het sparrapport (werking versie 3, fase 6b). Onder de Meeting Inplanner:
  * wie meetings mag zien, ziet de rapporten; wie meetings mag aanpassen, maakt ze.
+ * Wie aan één bedrijf vastzit: enkel bij meetings en klanten die hij ook elders ziet.
  *  GET ?meeting=<id>  → de sessie, haar rapport (of null) en wie van ons een stap kan doen
  *  GET ?klant=<id>    → de sparsessies van een klant met de stand van hun rapport (klantfiche)
  *  GET ?mail=<id>     → voorstel voor de mail (enkel een voorstel; versturen = MailComposer)
@@ -30,6 +33,20 @@ async function wie(user: { email?: string | null }) {
   return ident?.naam || user.email || null
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Zelfde regel als de Meeting Inplanner (en de klantfiche voor een klant). Een rapport volgt zijn meeting. */
+async function magHier(admin: ReturnType<typeof createAdminSupabaseClient>, ik: { id: string; email?: string | null }, wat: 'meeting' | 'klant' | 'rapport', id: unknown): Promise<boolean> {
+  if (!(await vastVoor(ik.id))) return true
+  if (wat === 'klant') return magKlantZien(ik.id, String(id ?? ''))
+  const rapport = wat === 'rapport' ? await leesRapport(admin, id) : null
+  if (rapport && !rapport.meeting_id) return magKlantZien(ik.id, rapport.client_id)
+  const meetingId = String((rapport ? rapport.meeting_id : id) ?? '')
+  const m = UUID.test(meetingId) ? await leesMeeting(admin, meetingId) : null
+  return !!m && magMeetingZien(ik, m)
+}
+const NIET_GEVONDEN = () => NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
+
 export async function GET(req: NextRequest) {
   const user = await requireStaff()
   if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -38,6 +55,10 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
   try {
     const admin = createAdminSupabaseClient()
+    // Zelfde volgorde als hieronder: nakijken wat we ook echt teruggeven.
+    const wat = sp.get('meeting') ? 'meeting' : sp.get('klant') ? 'klant' : 'rapport'
+    const id = sp.get('meeting') || sp.get('klant') || sp.get('mail') || sp.get('pdf')
+    if (id && !(await magHier(admin, { id: user.id, email: r.persoon?.email }, wat, id))) return NIET_GEVONDEN()
     if (sp.get('meeting')) return NextResponse.json({ ...(await rapportVoorMeeting(admin, String(sp.get('meeting')), user.id)), magAanpassen: r.meetings.aanpassen })
     if (sp.get('klant')) return NextResponse.json({ ...(await sparsessiesVanKlant(admin, String(sp.get('klant')))), magAanpassen: r.meetings.aanpassen })
     if (sp.get('mail')) return NextResponse.json(await mailVoorstel(admin, sp.get('mail'), await wie(user)))
@@ -55,6 +76,9 @@ export async function PATCH(req: NextRequest) {
   const actie = String(b.actie ?? '')
   try {
     const admin = createAdminSupabaseClient()
+    // Dezelfde sleutel als de actie zelf gebruikt, zodat een extra veld in de vraag niets opent.
+    const opMeeting = actie === 'soort' || actie === 'voorstel' || actie === 'bewaar'
+    if (!(await magHier(admin, { id: user.id, email: r.persoon?.email }, opMeeting ? 'meeting' : 'rapport', opMeeting ? b.meeting : b.rapport))) return NIET_GEVONDEN()
     const door = await wie(user)
     const { ip, userAgent } = requestMeta(req)
     const audit = (action: string, id: string, metadata: Record<string, unknown> = {}) => logAudit({

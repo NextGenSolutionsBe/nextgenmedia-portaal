@@ -64,7 +64,9 @@ export function agendaOmschrijving(s: AgendaShoot, link: string | null): string 
 
 const icsTijd = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
 const icsDag = (dag: string) => dag.replace(/-/g, '')
-const icsTekst = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1')
+// Ook een losse \r is voor sommige agenda's een nieuwe regel: die mag geen eigen veld kunnen beginnen.
+// eslint-disable-next-line no-control-regex
+const icsTekst = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r\n?|\n/g, '\\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/([,;])/g, '\\$1')
 const icsParam = (s: string) => `"${s.replace(/["<>\r\n;:,]/g, ' ').replace(/\s+/g, ' ').trim()}"`
 
 /** Eén vaste id per shoot: opnieuw versturen of downloaden werkt dezelfde afspraak bij, nooit een tweede. */

@@ -115,7 +115,11 @@ export async function DELETE(_req: NextRequest, { params }: { params: { id: stri
     await admin.from('klant_event_inschrijvingen').delete().eq('event_id', e.id)
     const { error } = await admin.from('klant_events').delete().eq('id', e.id)
     if (error) throw new Error(error.message)
-    if (e.cover_pad) await verwijderMarketingBestand(admin, e.cover_pad).catch(() => null)
+    // Een gedupliceerd event gebruikt dezelfde coverfoto: enkel weg als geen ander event ze nog toont.
+    if (e.cover_pad) {
+      const { count, error: telFout } = await admin.from('klant_events').select('id', { count: 'exact', head: true }).eq('cover_pad', e.cover_pad)
+      if (!telFout && count === 0) await verwijderMarketingBestand(admin, e.cover_pad).catch(() => null)
+    }
     await logAudit({ action: 'event.verwijderd', entityType: 'klant_event', entityId: e.id, actorUserId: persoon.userId, actorEmail: persoon.email, summary: e.titel }).catch(() => null)
     return NextResponse.json({ ok: true })
   } catch (err) { return NextResponse.json({ error: safeMessage(err, 'events.id.DELETE') }, { status: 500 }) }
