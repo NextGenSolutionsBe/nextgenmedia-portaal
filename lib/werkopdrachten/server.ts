@@ -436,7 +436,11 @@ export async function archiveer(admin: Admin, id: string, weg: boolean, door: Do
 async function zetMijnStatus(admin: Admin, ik: MensRij, antwoord: { status: Persoon['status']; reden: string | null }): Promise<boolean> {
   const { data, error } = await admin.from('werkopdracht_mensen').update({ ...antwoord, beslist_op: nu() }).eq('id', ik.id).eq('status', 'aangeboden').select('id')
   if (error) throw new Error(error.message)
-  return !!data?.length
+  if (data?.length) return true
+  // Al hetzelfde antwoord = een tweede klik. Iets anders: niets bewaard, dus zeg dat ook.
+  const nuStatus = (await leesMensen(admin, ik.werkopdracht_id)).find((m) => m.id === ik.id)?.status
+  if (nuStatus !== antwoord.status) throw new Error('Iemand anders wijzigde deze opdracht net. Herlaad de pagina.')
+  return false
 }
 
 export async function beslis(admin: Admin, id: string, keuze: 'accepteren' | 'weigeren', reden: unknown, door: Door & { soort: 'medewerker' }) {
@@ -595,6 +599,8 @@ export async function taak(admin: Admin, woId: string, b: Record<string, unknown
 export async function uren(admin: Admin, woId: string, b: Record<string, unknown>, door: Door) {
   const actie = String(b.uren_actie ?? 'noteer')
   if (actie === 'verwijder') {
+    // Na de goedkeuring liggen de uren vast; het team kan nog altijd een foute regel weghalen.
+    if (door.soort === 'medewerker' && (await zichtbaarVoor(admin, woId, door.personeelId)).wo.status === 'afgerond') throw new Error('Deze opdracht is afgesloten.')
     const { data } = await admin.from('werkopdracht_uren').select('id, personeel_id, created_at').eq('id', String(b.uur_id ?? '')).eq('werkopdracht_id', woId).is('verwijderd_op', null).maybeSingle()
     const u = data as { id: string; personeel_id: string; created_at: string } | null
     if (!u) throw new Error('Niet gevonden.')
@@ -725,6 +731,7 @@ export async function update(admin: Admin, woId: string, b: Record<string, unkno
   if (door.soort === 'medewerker') {
     const z = await zichtbaarVoor(admin, woId, door.personeelId)
     if (z.ik.status !== 'geaccepteerd') throw new Error('Accepteer de opdracht eerst.')
+    if (z.wo.status === 'afgerond' || z.wo.status === 'geannuleerd') throw new Error('Deze opdracht is afgesloten.')
     wo = z.wo
   } else wo = await leesWo(admin, woId)
   const mensenVoorMelding = async () => (await leesMensen(admin, woId)).filter((m) => m.status === 'geaccepteerd').map((m) => m.personeel_id)

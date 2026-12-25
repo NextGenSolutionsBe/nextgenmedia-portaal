@@ -60,8 +60,8 @@ test('Care-monitoring: geen interne adressen, ook niet met een punt achteraan of
 })
 
 test('welk recht een knop nodig heeft', () => {
-  for (const a of ['nieuw', 'notitie', 'story.nieuw', 'wf.nieuw', 'taak.nieuw', 'tijd.weg']) assert.equal(rechtVoorActie(a), 'toevoegen', a)
-  for (const a of ['wijzig', 'verplaats', 'wf.fase', 'care.factuur', 'heropen', 'afronden', undefined]) assert.equal(rechtVoorActie(a), 'aanpassen', String(a))
+  for (const a of ['nieuw', 'notitie', 'story.nieuw', 'wf.nieuw', 'taak.nieuw', 'tijd.weg', 'bijlage.upload', 'bijlage.bewaar', 'bijlage.link']) assert.equal(rechtVoorActie(a), 'toevoegen', a)
+  for (const a of ['wijzig', 'verplaats', 'wf.fase', 'care.factuur', 'heropen', 'afronden', 'zet', 'klaar', undefined]) assert.equal(rechtVoorActie(a), 'aanpassen', String(a))
   for (const a of ['verwijder', 'archiveer', 'project.archiveer', 'bijlage.weg', 'workflow.weg', 'care.uren_weg', 'wf.call_weg']) assert.equal(rechtVoorActie(a), 'verwijderen', a)
 })
 

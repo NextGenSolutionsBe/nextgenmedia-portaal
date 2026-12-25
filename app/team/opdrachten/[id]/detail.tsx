@@ -139,7 +139,7 @@ export function MijnOpdracht({ id }: { id: string }) {
       {geaccepteerd && (
         <section className="card-base space-y-3">
           <h2 className="font-semibold">Mijn uren</h2>
-          <Uren woId={id} api={API} uren={d.uren} taken={d.taken} mensen={mensen} team={false} ikId={ik.personeel_id} magNoteren={magWerken} geschat={wo.geschatte_uren} onVeranderd={laad} />
+          <Uren woId={id} api={API} uren={d.uren} taken={d.taken} mensen={mensen} team={false} ikId={ik.personeel_id} magNoteren={magWerken} magWeghalen={wo.status !== 'afgerond'} geschat={wo.geschatte_uren} onVeranderd={laad} />
         </section>
       )}
 

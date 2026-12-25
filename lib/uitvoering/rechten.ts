@@ -1,7 +1,7 @@
 import type { Actie } from '@/lib/instellingen/model'
 
 /**
- * Projecten, de deals en Levering sturen alles met POST; de middleware vraagt daarvoor enkel het
+ * De Pipeline, Projecten, de deals en Levering sturen alles met POST; de middleware vraagt daarvoor enkel het
  * recht "toevoegen". Hier staat welk recht een knop echt nodig heeft (Instellingen → rechten).
  */
 const TOEVOEGEN = new Set([

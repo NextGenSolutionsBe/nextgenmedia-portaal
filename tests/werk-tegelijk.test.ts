@@ -101,6 +101,42 @@ test('twee keer accepteren = één regel in de tijdlijn', async () => {
   assert.equal((db.werkopdracht_events ?? []).filter((e) => e.soort === 'geaccepteerd').length, 0)
 })
 
+test('accepteren en weigeren tegelijk: wie te laat is krijgt een fout, geen stil "gelukt"', async () => {
+  Object.assign(wo(), { status: 'aangeboden' })
+  db.werkopdracht_mensen[0].status = 'aangeboden'
+  tussendoor.set('werkopdracht_mensen', () => { db.werkopdracht_mensen[0].status = 'geaccepteerd' })
+  await assert.rejects((await server()).beslis(admin, ID, 'weigeren', 'Geen tijd deze week', ik), /Herlaad/)
+  assert.equal(db.werkopdracht_mensen[0].status, 'geaccepteerd')
+  // Ondertussen van de opdracht gehaald: ook geen "gelukt".
+  db.werkopdracht_mensen[0].status = 'aangeboden'
+  tussendoor.set('werkopdracht_mensen', () => { db.werkopdracht_mensen.length = 0 })
+  await assert.rejects((await server()).beslis(admin, ID, 'accepteren', null, ik), /Herlaad/)
+  assert.equal((db.werkopdracht_events ?? []).length, 0)
+})
+
+test('na de goedkeuring haalt de medewerker geen update of uren meer weg, het team wel', async () => {
+  const UUR = '44444444-4444-4444-8444-444444444444'
+  const { update, uren } = await server()
+  const begin = () => {
+    db.werkopdracht_updates = [{ id: UPD, werkopdracht_id: ID, van: 'medewerker', personeel_id: 'p1', tekst: 'Eerste versie', links: [], feedback: null, reacties: [], updated_at: 't0', verwijderd_op: null }]
+    db.werkopdracht_uren = [{ id: UUR, werkopdracht_id: ID, personeel_id: 'p1', created_at: new Date().toISOString(), verwijderd_op: null }]
+  }
+  const updateWeg = (wie: never) => update(admin, ID, { update_actie: 'verwijder', update_id: UPD }, wie)
+  const uurWeg = (wie: never) => uren(admin, ID, { uren_actie: 'verwijder', uur_id: UUR }, wie)
+  begin()
+  wo().status = 'afgerond'
+  for (const a of ['verwijder', 'feedback', 'reactie']) await assert.rejects(update(admin, ID, { update_actie: a, update_id: UPD, tekst: 'Nog iets' }, ik), /afgesloten/)
+  await assert.rejects(uurWeg(ik), /afgesloten/)
+  assert.equal(db.werkopdracht_updates[0].verwijderd_op, null)
+  assert.equal(db.werkopdracht_uren[0].verwijderd_op, null)
+  await updateWeg(team); await uurWeg(team)
+  assert.ok(db.werkopdracht_updates[0].verwijderd_op && db.werkopdracht_uren[0].verwijderd_op)
+  begin()
+  wo().status = 'opgeleverd'
+  await updateWeg(ik); await uurWeg(ik)
+  assert.ok(db.werkopdracht_updates[0].verwijderd_op && db.werkopdracht_uren[0].verwijderd_op)
+})
+
 test('Care-factuur: twee klikken tegelijk = één maandreeks, een weggehaalde reeks mag opnieuw', async () => {
   const { careActie } = await import('../lib/ngs/care-server')
   db.ngs_care = [{ id: CARE, naam: 'Website', client_id: 'k1', pakket: 'basis', reeks_id: null, status: 'actief' }]

@@ -60,8 +60,8 @@ export function Fases({ woId, api, fases, taken, team, onVeranderd }: { woId: st
  * Uren: de medewerker noteert zelf (datum, hoe lang, wat), het team ziet het
  * totaal per persoon tegenover de schatting en kan een foute regel weghalen.
  */
-export function Uren({ woId, api, uren, taken, mensen, team, ikId, magNoteren, geschat, onVeranderd }: {
-  woId: string; api: Api; uren: Uur[]; taken: Taak[]; mensen: Mens[]; team: boolean; ikId?: string; magNoteren: boolean; geschat: number | null; onVeranderd: () => void
+export function Uren({ woId, api, uren, taken, mensen, team, ikId, magNoteren, magWeghalen = true, geschat, onVeranderd }: {
+  woId: string; api: Api; uren: Uur[]; taken: Taak[]; mensen: Mens[]; team: boolean; ikId?: string; magNoteren: boolean; magWeghalen?: boolean; geschat: number | null; onVeranderd: () => void
 }) {
   const [datum, setDatum] = useState(vandaagIso())
   const [tijd, setTijd] = useState('')
@@ -130,7 +130,7 @@ export function Uren({ woId, api, uren, taken, mensen, team, ikId, magNoteren, g
                 <span className="font-medium">{duur(u.minuten)}</span> <span className="text-gray-600">{u.wat}</span>
                 <div className="text-[11px] text-gray-400">{datumKort(u.datum)}{u.taak_id ? ` · ${taken.find((t) => t.id === u.taak_id)?.titel ?? ''}` : ''}</div>
               </div>
-              {(team || u.personeel_id === ikId) && <button type="button" className="p-1 text-gray-300 hover:text-red-600" title="Weghalen" onClick={() => void weg(u)}><Trash2 className="h-3.5 w-3.5" /></button>}
+              {(team || (u.personeel_id === ikId && magWeghalen)) && <button type="button" className="p-1 text-gray-300 hover:text-red-600" title="Weghalen" onClick={() => void weg(u)}><Trash2 className="h-3.5 w-3.5" /></button>}
             </li>
           ))}
         </ul>

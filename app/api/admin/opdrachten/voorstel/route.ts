@@ -5,6 +5,7 @@ import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { bedrijfVanKaart } from '@/lib/opdrachten-kanban'
 import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import { UitvoeringFout } from '@/lib/uitvoering/server'
+import { weigerActie } from '@/lib/uitvoering/rechten-server'
 import {
   leesVoorstel, zetVoorstel, voorstelKlaar, werkVan, uploadLink, bewaarBestand, bewaarLink, haalBijlageWeg, bijlageAdres,
 } from '@/lib/uitvoering/werk-server'
@@ -64,6 +65,8 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
+    const geenRecht = await weigerActie(['opdrachten'], b.actie)
+    if (geenRecht) return geenRecht
     const admin = createAdminSupabaseClient()
     const door = (await leesAdminIdentiteit().catch(() => null))?.naam || user.email || null
     const k = await kaart(admin, b.opdracht_id)
