@@ -6,6 +6,7 @@
 import { tabellen, nepDb, google, resend, dbStoring, agendaKlaarzetten } from './hulp-meetings-nep'
 import assert from 'node:assert/strict'
 import React from 'react'
+import { NextRequest } from 'next/server'
 import { stapGoogle, meldWijzigingKlantboeking, planHerinnering, verstuurHerinnering, leesMeeting, bewaarMeeting, bouwHerinnering, type MeetingRij, type HerinneringRij } from '../lib/meetings/server'
 import { berekenVrijeSlots, boekKlantmeeting, verplaatsKlantboeking, annuleerViaLink, controleerTeamlidKeuze, BoekingFout } from '../lib/meetings/klantboeking-server'
 import { valideerBoeking, voorGenodigde, linkInNaam, KB_TITEL } from '../lib/meetings/klantboeking'
@@ -13,7 +14,7 @@ import { bouwUitnodigingIcs, verzendSleutel } from '../lib/meetings/uitnodiging'
 import { bouwShootIcs } from '../lib/shoots/agenda'
 import { icalFeed } from '../lib/agenda/ical-feed'
 import { syncGasten } from '../lib/events-server'
-import { dag, zoneNaarIso, googleEventId } from '../lib/meetings/model'
+import { dag, zoneNaarIso, googleEventId, valideerMeeting } from '../lib/meetings/model'
 
 let n = 0
 const test = async (naam: string, fn: () => Promise<void> | void) => { await fn(); n++; console.log(`  ✓ ${naam}`) }
@@ -43,6 +44,7 @@ agendaKlaarzetten()
 
 // Google even stuk voor wijzigingen, of iets doen net vóór de wijziging aankomt.
 let patchFout = false
+let leesFout = false
 let bijPatch: (() => void) | null = null
 const echteNep = globalThis.fetch
 globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
@@ -50,6 +52,7 @@ globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
     if (bijPatch) { const f = bijPatch; bijPatch = null; f() }
     if (patchFout) return new Response(JSON.stringify({ error: { message: 'Backend Error' } }), { status: 400, headers: { 'content-type': 'application/json' } })
   }
+  if (leesFout && String(input).includes('googleapis.com')) return new Response(JSON.stringify({ error: { message: 'Backend Error' } }), { status: 400, headers: { 'content-type': 'application/json' } })
   return echteNep(input, init)
 }) as typeof fetch
 
@@ -71,7 +74,23 @@ function meeting(extra: Partial<MeetingRij> = {}): MeetingRij {
 const verplaats = async (m: MeetingRij, start: string) => stapGoogle(db, await bewaarMeeting(db, m.id, { starts_at: start, ends_at: uurLater(start) }), { bijwerken: true })
 const herinner = async (m: MeetingRij): Promise<string> => verstuurHerinnering(db, (await planHerinnering(db, m)) as HerinneringRij)
 const bijlage = (mail: Record<string, unknown>) => Buffer.from(String((mail.attachments as { content: string }[])[0].content), 'base64').toString('utf8')
-const klantapp = (clientId: string) => ({ clientId, bedrijf: 'Bakkerij Test', doorEmail: adres('ann'), extraDeelnemers: undefined })
+const klantapp = (clientId: string, extra: Record<string, unknown> = {}) => ({ clientId, bedrijf: 'Bakkerij Test', doorEmail: adres('ann'), extraDeelnemers: undefined, ...extra })
+
+// De nep-databank telt niet mee; hier wel, zoals PostgREST met count: exact, en met een getal als id.
+async function metTeller(fn: () => Promise<void>) {
+  const van = nepDb.from
+  let nr = 0
+  nepDb.from = ((t: string) => {
+    const q = van(t) as unknown as { select: (k?: string, o?: { head?: boolean }) => unknown; insert: (d: object) => unknown; then: (ok: (v: unknown) => unknown, nok?: (e: unknown) => unknown) => unknown }
+    if (t !== 'rate_limit_hits') return q
+    const select = q.select.bind(q), insert = q.insert.bind(q), dan = q.then.bind(q)
+    q.insert = (d) => insert({ id: ++nr, ...d })
+    q.select = (k, o) => { if (o?.head) q.then = (ok, nok) => dan((r) => ok({ ...(r as { data: unknown[] }), count: (r as { data: unknown[] }).data.length }), nok); return select(k) }
+    return q
+  }) as typeof nepDb.from
+  tabellen.rate_limit_hits = []
+  try { await fn() } finally { nepDb.from = van }
+}
 
 async function main() {
   console.log('\nMeetings, klantboekingen, shoots en events: hersteld\n')
@@ -253,7 +272,7 @@ async function main() {
     assert.doesNotMatch(`${mail.subject}${mail.text}`, /Win geld/)
     assert.equal(m.uitnodiging_status, 'in_bevestiging')
     // Kreeg de klant nog nooit iets, dan ook geen "verplaatst".
-    await meldWijzigingKlantboeking(db, { ...m, bevestiging_status: 'mislukt' } as MeetingRij, vorig)
+    await meldWijzigingKlantboeking(db, { ...m, bevestiging_status: 'mislukt', bevestiging_op: null } as MeetingRij, vorig)
     await meldWijzigingKlantboeking(db, { ...m, bron: 'intern' } as MeetingRij, vorig)
     assert.equal(resend.verstuurd.length, voor + 1)
   })
@@ -308,21 +327,113 @@ async function main() {
   })
 
   await test('16. Publiek: per e-mailadres hoogstens vijf boekingen per dag, ook als je ze annuleert', async () => {
-    // De nep-databank telt niet mee; hier wel, zoals PostgREST met count: exact.
-    const van = nepDb.from
-    nepDb.from = ((t: string) => {
-      const q = van(t) as unknown as { select: (k?: string, o?: { head?: boolean }) => unknown; then: (ok: (v: unknown) => unknown, nok?: (e: unknown) => unknown) => unknown }
-      if (t !== 'rate_limit_hits') return q
-      const select = q.select.bind(q), dan = q.then.bind(q)
-      q.select = (k, o) => { if (o?.head) q.then = (ok, nok) => dan((r) => ok({ ...(r as { data: unknown[] }), count: (r as { data: unknown[] }).data.length }), nok); return select(k) }
-      return q
-    }) as typeof nepDb.from
-    tabellen.rate_limit_hits = []
-    for (let i = 0; i < 5; i++) await annuleerViaLink(db, (await leesMeeting(db, (await publiek(slots[11 + i], { email: adres('vol') })).id))!)
-    await assert.rejects(publiek(slots[16], { email: adres('vol') }), (e: unknown) => e instanceof BoekingFout && e.status === 429)
-    assert.equal(JSON.stringify(tabellen.rate_limit_hits).includes('voorbeeld.test'), false, 'geen adressen in de teller')
-    assert.ok((await publiek(slots[16], { email: adres('nieuw') })).id)
-    nepDb.from = van
+    await metTeller(async () => {
+      for (let i = 0; i < 5; i++) await annuleerViaLink(db, (await leesMeeting(db, (await publiek(slots[11 + i], { email: adres('vol') })).id))!)
+      await assert.rejects(publiek(slots[16], { email: adres('vol') }), (e: unknown) => e instanceof BoekingFout && e.status === 429)
+      assert.equal(JSON.stringify(tabellen.rate_limit_hits).includes('voorbeeld.test'), false, 'geen adressen in de teller')
+      assert.ok((await publiek(slots[16], { email: adres('nieuw') })).id)
+    })
+  })
+
+  await test('17. Vorige poging bleef hangen en de klant kiest iets anders: niets op het oude moment of naar het oude adres', async () => {
+    const T1 = crypto.randomUUID()
+    const start = slots[20], ander = slots[21]
+    const geweigerd = (e: unknown) => e instanceof BoekingFout && e.status === 409
+    const hangt = (extra: Record<string, unknown> = {}) => meeting({
+      bron: 'klantboeking', starts_at: start, ends_at: new Date(Date.parse(start) + 30 * 60e3).toISOString(), google_status: 'fout', beheer_token_hash: crypto.randomUUID(), ...extra,
+    } as never)
+    const boek = (m: MeetingRij, invoer: Record<string, unknown>, app?: ReturnType<typeof klantapp>) =>
+      boekKlantmeeting(db, { aanvraag_sleutel: m.aanvraag_sleutel, naam: 'Ann', email: adres('ann'), start, ...invoer }, new Date(), app)
+    const voorM = resend.verstuurd.length, voorG = google.aangemaakt
+    const inApp = { client_id: KLANT_A, beheer_token_hash: null }
+    for (const [extra, invoer, app] of [
+      [{}, { start: ander }, undefined], [{}, { email: adres('anna') }, undefined],
+      [inApp, {}, klantapp(KLANT_A, { teamlidId: T1 })], [inApp, {}, klantapp(KLANT_A, { extraDeelnemers: [{ naam: 'Jan', email: adres('jan') }] })],
+    ] as [Record<string, unknown>, Record<string, unknown>, ReturnType<typeof klantapp> | undefined][]) {
+      const m = hangt(extra)
+      await assert.rejects(boek(m, invoer, app), geweigerd)
+      assert.equal((await leesMeeting(db, m.id))!.status, 'geannuleerd')
+    }
+    assert.equal(resend.verstuurd.length, voorM)
+    assert.equal(google.aangemaakt, voorG)
+    // Stond de afspraak er toch al, dan gaat ze weer weg uit Google.
+    const m = hangt()
+    google.events.set(googleEventId(m.id), { id: googleEventId(m.id), status: 'confirmed', start: { dateTime: start }, attendees: [] })
+    // Google onbereikbaar: niets beslissen, de aanvraag blijft staan.
+    leesFout = true
+    await assert.rejects(boek(m, { start: ander }), (e: unknown) => e instanceof BoekingFout && e.status === 503)
+    leesFout = false
+    assert.equal((await leesMeeting(db, m.id))!.status, 'ingepland')
+    await assert.rejects(boek(m, { start: ander }), geweigerd)
+    assert.notEqual(google.events.get(googleEventId(m.id))?.status, 'confirmed')
+    assert.equal(resend.verstuurd.length, voorM)
+    // Daarna lukt het nieuwe moment, met een nieuwe aanvraag. Zelfde keuze (andere schrijfwijze): gewoon afgewerkt.
+    assert.equal((await publiek(ander, { email: adres('anna') })).startsAt, ander)
+    const z = hangt()
+    assert.equal((await boek(z, { email: ` ${adres('ann').toUpperCase()} ` })).bevestigingVerstuurd, true)
+  })
+
+  await test('18. Publieke boeking: een zin met een adres als naam komt in geen enkele mail', async () => {
+    const zin = 'klant, uw factuur staat open. Betaal via betaal.voorbeeld.test/factuur?id=1'
+    const voor = resend.verstuurd.length
+    const r = await publiek(slots[23], { naam: zin, email: adres('doel') })
+    let m = (await leesMeeting(db, r.id))!
+    assert.equal(m.klant_ontvangers[0].naam, zin, 'bij ons blijft de volledige naam staan')
+    const vorig = { starts_at: m.starts_at, ends_at: m.ends_at }
+    m = await verplaats(m, slots[24])
+    await meldWijzigingKlantboeking(db, m, vorig)
+    const mails = resend.verstuurd.slice(voor)
+    assert.equal(mails.length, 2)
+    const h = bouwHerinnering(m, m.klant_ontvangers)
+    for (const t of [...mails.flatMap((x) => [x.text, x.html, x.subject, bijlage(x)]), h.tekst, h.html, h.onderwerp]) assert.doesNotMatch(String(t), /factuur|betaal/i)
+    assert.match(String(mails[0].text), /^Beste,\n/)
+    assert.match(h.tekst, /^Beste,\n/)
+    // Een gewone naam: de voornaam. In de klantapp en intern blijft de volledige naam.
+    const naam = (x: string, extra: object = {}) => bouwHerinnering({ ...m, ...extra }, [{ naam: x, email: adres('doel') }]).tekst.split('\n')[0]
+    assert.equal(naam('Zoë-Anne D’Hondt'), 'Beste Zoë-Anne,')
+    assert.equal(naam('Ann Test', { beheer_token_hash: null }), 'Beste Ann Test,')
+    assert.equal(naam('J. Test', { client_id: KLANT_A, klant_naam: 'Bakkerij Test' }), 'Beste Bakkerij Test,')
+  })
+
+  await test('19. Het onderwerp van de boeker blijft herkend nadat het team de meeting bewaarde', () => {
+    const m = meeting({ bron: 'klantboeking', beheer_token_hash: crypto.randomUUID() } as never)
+    for (const reden of [`${'a'.repeat(999)} b`, 'Regel een\r\nregel twee ']) {
+      const v = valideerBoeking({ naam: 'Ann', email: adres('ann'), start: slots[1], reden }, new Date())
+      assert.ok(v.ok)
+      for (const boeker of [v.waarde.reden, reden]) {
+        const na = valideerMeeting({ titel: 'X', dag: overmorgen, uur: '14:00', duur_minuten: 30, klant_ontvangers: m.klant_ontvangers, beschrijving: String(boeker).replace(/\r\n/g, '\n') })
+        assert.ok(na.ok)
+        assert.equal(voorGenodigde({ ...m, beschrijving: na.waarde.beschrijving, boeker_reden: boeker }).beschrijving, null)
+      }
+    }
+  })
+
+  await test('20. Bevestiging van de klant zijn verplaatsing mislukte: verplaatst het team daarna, dan hoort hij het', async () => {
+    const r = await publiek(slots[32], { email: adres('mia') })
+    resend.weiger = 'Te veel verzoeken'
+    let m = await verplaatsKlantboeking(db, (await leesMeeting(db, r.id))!, tokenVan(r.beheerUrl), slots[33])
+    assert.equal(m.bevestiging_status, 'mislukt')
+    const voor = resend.verstuurd.length
+    const vorig = { starts_at: m.starts_at, ends_at: m.ends_at }
+    m = await meldWijzigingKlantboeking(db, await verplaats(m, slots[36]), vorig)
+    assert.equal(resend.verstuurd.length, voor + 1)
+  })
+
+  await test('21. Beheerlink: vijf keer verplaatsen per dag, en wat niet lukte telt niet mee', async () => {
+    const { POST } = await import('../app/api/boeken/beheer/route')
+    const r = await publiek(slots[40], { email: adres('tom') })
+    const verzet = async (start: string) => (await POST(new NextRequest('https://app.voorbeeld.test/api/boeken/beheer', { method: 'POST', body: JSON.stringify({ token: tokenVan(r.beheerUrl).token, actie: 'verplaats', start }) }))).status
+    await metTeller(async () => {
+      patchFout = true
+      for (let i = 0; i < 6; i++) assert.equal(await verzet(slots[41]), 503)
+      patchFout = false
+      assert.equal(await verzet('geen moment'), 400)
+      assert.equal(await verzet(slots[40]), 200, 'zelfde moment: geen mail, telt niet')
+      for (let i = 0; i < 5; i++) assert.equal(await verzet(slots[41 + (i % 2)]), 200)
+      const voor = resend.verstuurd.length
+      assert.equal(await verzet(slots[42]), 429)
+      assert.equal(resend.verstuurd.length, voor)
+    })
   })
 
   console.log(`\n${n} tests geslaagd\n`)

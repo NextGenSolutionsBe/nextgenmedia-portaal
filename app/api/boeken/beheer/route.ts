@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { clientIp, rateLimit } from '@/lib/rate-limit'
+import { clientIp, geefPogingVrij, rateLimit, reserveerPoging } from '@/lib/rate-limit'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { perDag } from '@/lib/meetings/klantboeking'
 import {
@@ -37,10 +37,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ boeking: publiekeWeergave(x) })
     }
     if (b.actie === 'verplaats') {
-      // Elke keer verplaatsen is een mail naar het adres van de boeking.
-      const vaak = await rateLimit(`kb:verplaats:${m.id}`, { limit: 5, windowSec: 86400 })
-      if (!vaak.allowed) return NextResponse.json({ error: 'Je verplaatste deze meeting vandaag al vaak. Mail ons gerust op info@nextgenmedia.be.' }, { status: 429 })
-      const x = await verplaatsViaLink(admin, m, String(b.token), b.start)
+      // Elke keer verplaatsen is een mail naar het adres van de boeking. Wat niet lukte, telt niet mee.
+      const plek = await reserveerPoging(`kb:verplaats:${m.id}`, { limit: 5, windowSec: 86400 })
+      if (plek === null) return NextResponse.json({ error: 'Je verplaatste deze meeting vandaag al vaak. Mail ons gerust op info@nextgenmedia.be.' }, { status: 429 })
+      const x = await verplaatsViaLink(admin, m, String(b.token), b.start).catch(async (e) => { await geefPogingVrij([plek]); throw e })
+      if (x.starts_at === m.starts_at) await geefPogingVrij([plek])
       await logAudit({ action: 'klantboeking.verplaatst', entityType: 'klant_meeting', entityId: m.id, actorEmail: 'klant (beheerlink)', ip, userAgent, metadata: { naar: x.starts_at } })
       return NextResponse.json({ boeking: publiekeWeergave(x) })
     }

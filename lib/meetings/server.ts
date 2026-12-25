@@ -230,10 +230,10 @@ export async function stapGoogle(admin: Admin, m: MeetingRij, opts: { bijwerken?
 /**
  * Het team paste een klantboeking aan. Verplaatst de klant ze zelf, dan stuurt die weg een nieuwe
  * bevestiging; hier krijgt hij de wijziging zoals elke genodigde. Zijn beheerlink blijft werken.
- * Enkel als de klant al een bevestiging kreeg en de afspraak in Google staat. Een fout komt op de meeting.
+ * Enkel als de klant ooit een bevestiging kreeg (ook als een latere mislukte) en de afspraak in Google staat. Een fout komt op de meeting.
  */
 export async function meldWijzigingKlantboeking(admin: Admin, m: MeetingRij, verplaatstVan: { starts_at: string; ends_at: string } | null = null): Promise<MeetingRij> {
-  if (m.bron !== 'klantboeking' || m.status !== 'ingepland' || m.uitnodiging_via !== 'app' || m.google_status !== 'ok' || m.bevestiging_status !== 'verzonden') return m
+  if (m.bron !== 'klantboeking' || m.status !== 'ingepland' || m.uitnodiging_via !== 'app' || m.google_status !== 'ok' || !m.bevestiging_op) return m
   const r = await stuurUitnodiging(admin, m, 'update', { verplaatstVan })
   return bewaar(admin, m.id, r.ok ? { uitnodiging_fout: null, uitnodiging_op: nu(), uitnodiging_naar: r.naar } : { uitnodiging_fout: r.fout })
 }
@@ -324,10 +324,10 @@ export async function laatsteHerinnering(admin: Admin, meetingId: string): Promi
 
 /** Mail opbouwen uit de meeting zoals ze NU is: een gewijzigde titel of agenda gaat mee. */
 export function bouwHerinnering(m: MeetingRij, ontvangers: Persoon[]) {
-  m = voorGenodigde(m)
+  m = voorGenodigde({ ...m, klant_ontvangers: ontvangers })
   const mail = herinneringsMail({
     klant_naam: m.klant_naam, titel: m.titel, starts_at: m.starts_at, meet_url: wilMeet(m) ? m.meet_url : null,
-    beschrijving: m.beschrijving, organisator_naam: m.organisator_naam, organisator_email: m.organisator_email, ontvangers, tijdzone: m.tijdzone,
+    beschrijving: m.beschrijving, organisator_naam: m.organisator_naam, organisator_email: m.organisator_email, ontvangers: m.klant_ontvangers, tijdzone: m.tijdzone,
     locatie: m.vorm === 'locatie' ? m.locatie ?? null : null, afzender: m.bedrijf === 'nextgensolutions' ? 'NextGenSolutions' : 'NextGenMedia',
   })
   // Huisstijl van het bedrijf van de meeting, zoals de uitnodiging (9 dec 2026), met de handtekening van de organisator.

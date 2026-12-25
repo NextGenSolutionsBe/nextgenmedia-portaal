@@ -9,7 +9,7 @@ import { persoonVanKoppeling, agendaBezetVoor } from '@/lib/agenda/bezet-server'
 import { zelfdePersoon } from '@/lib/meetings/kalender'
 import { getOrCreateSalesOrg, loadCalendar } from '@/lib/sales/service'
 import {
-  kandidaatSlots, vrijeSlots, clickupBezet, valideerBoeking, redenNietBoekbaar, bevestigingsMail, kbTitel, teamVoorKlant, linkInNaam,
+  kandidaatSlots, vrijeSlots, clickupBezet, valideerBoeking, redenNietBoekbaar, bevestigingsMail, kbTitel, teamVoorKlant, linkInNaam, voorGenodigde,
   KB_DUUR_MIN, type Interval, type BoekingInvoer,
 } from '@/lib/meetings/klantboeking'
 import {
@@ -282,8 +282,9 @@ export async function stuurBevestiging(admin: Admin, m: MeetingRij, beheer: Behe
   const url = beheer.soort === 'link' ? beheerUrl(beheer.token) : klantappUrl()
   // Uitnodiging via de app: het agendabestand (organisator = het eigen nextgenmedia.be-adres) zit in deze bevestiging.
   const bijlage = viaApp(m) ? await uitnodigingBijlage(admin, m) : null
+  const aan = voorGenodigde(m)
   const mail = bevestigingsMail({
-    naam: ontvanger.naam || m.klant_naam, startsAt: m.starts_at, meetUrl: m.meet_url, beheerUrl: url, verplaatst,
+    naam: aan.klant_ontvangers[0].naam || aan.klant_naam, startsAt: m.starts_at, meetUrl: m.meet_url, beheerUrl: url, verplaatst,
     // Publieke pagina: wat iemand daar intikt, sturen we niet door naar een adres dat van een ander kan zijn.
     onderwerp: beheer.soort === 'klantapp' ? m.boeker_reden ?? null : null, organisator: { naam: m.organisator_naam, email: m.organisator_email },
     viaKlantapp: beheer.soort === 'klantapp', metAgendabestand: !!bijlage,
@@ -369,12 +370,22 @@ export function schoonDeelnemers(invoer: unknown, hoofd: string): Persoon[] {
 const BOEKEN_BEZIG_MS = 90_000
 const NIET_BEVESTIGD = 'Je boeking kon niet bevestigd worden. Probeer het later opnieuw of mail ons op info@nextgenmedia.be.'
 
+/** Vraagt de klant met dezelfde aanvraag iets anders dan wat we bewaarden: moment, wie de mail krijgt of met wie? */
+function andereKeuze(m: MeetingRij, invoer: BoekingInvoer, klantapp?: Klantapp): boolean {
+  const email = String(invoer.email ?? '').trim().toLowerCase()
+  const adressen = [email, ...(klantapp ? schoonDeelnemers(klantapp.extraDeelnemers, email).map((p) => p.email) : [])]
+  return Date.parse(String(invoer.start ?? '')) !== Date.parse(m.starts_at)
+    || adressen.join() !== m.klant_ontvangers.map((p) => p.email).join()
+    || (!!klantapp && String(klantapp.teamlidId || '') !== (m.teamlid_id ?? ''))
+}
+
 /**
  * Dezelfde aanvraag nog eens. Staat ze vast, dan geven we ze terug. Bleef ze hangen bij Google
  * (onduidelijke afloop), dan werken we ze nu af: nooit "geboekt" zonder afspraak. Een tweede
- * afspraak kan niet, Google kent de vaste event-id.
+ * afspraak kan niet, Google kent de vaste event-id. Koos de klant intussen een ander moment, adres of
+ * teamlid, dan gaat de hangende aanvraag stil weg en boekt hij opnieuw (409 = het scherm begint opnieuw).
  */
-async function herhaalBoeking(admin: Admin, m: MeetingRij, klantapp?: Klantapp): Promise<BoekResultaat> {
+async function herhaalBoeking(admin: Admin, m: MeetingRij, invoer: BoekingInvoer, klantapp?: Klantapp): Promise<BoekResultaat> {
   const eigen = m.bron === 'klantboeking' && (klantapp ? m.client_id === klantapp.clientId : !viaKlantapp(m))
   if (!eigen) throw new BoekingFout('Ververs de pagina en probeer opnieuw.', 409)
   if (m.status !== 'ingepland') throw new BoekingFout('Deze meeting is geannuleerd. Kies een nieuw moment.', 409)
@@ -383,6 +394,12 @@ async function herhaalBoeking(admin: Admin, m: MeetingRij, klantapp?: Klantapp):
   if (m.google_status === 'ok') return klaar(m)
   if (m.google_status === 'wacht' && Date.now() - Date.parse(m.created_at) < BOEKEN_BEZIG_MS) {
     throw new BoekingFout('We verwerken je boeking nog. Wacht even en probeer dan opnieuw.', 503)
+  }
+  if (andereKeuze(m, invoer, klantapp)) {
+    // Google nog altijd onbereikbaar: dan weten we niet of er een afspraak staat om weg te halen.
+    if (await bestaatGoogleAfspraak(admin, m) === 'onbekend') throw new BoekingFout(NIET_BEVESTIGD, 503)
+    await annuleer(admin, m, 'klant (koos opnieuw)', false)
+    throw new BoekingFout('Je vorige poging lukte niet. Kies je moment nog eens.', 409)
   }
   m = await stapGoogle(admin, m)
   if (m.google_status !== 'ok') throw new BoekingFout(NIET_BEVESTIGD, 503, m.google_fout ?? undefined)
@@ -400,7 +417,7 @@ export async function boekKlantmeeting(admin: Admin, invoer: BoekingInvoer & { a
   const sleutel = String(invoer.aanvraag_sleutel ?? '')
   if (!UUID.test(sleutel)) throw new BoekingFout('Ververs de pagina en probeer opnieuw.')
   const { data: al } = await admin.from('klant_meetings').select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
-  if (al) return herhaalBoeking(admin, al as MeetingRij, klantapp)
+  if (al) return herhaalBoeking(admin, al as MeetingRij, invoer, klantapp)
 
   const v = valideerBoeking(invoer, nu)
   if (!v.ok) throw new BoekingFout(v.fout)
@@ -450,7 +467,7 @@ export async function boekKlantmeeting(admin: Admin, invoer: BoekingInvoer & { a
   if (error) {
     if (/klant_meetings_klantslot|duplicate|unique|23505/i.test(error.message)) {
       const { data: dubbel } = await admin.from('klant_meetings').select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
-      if (dubbel) return herhaalBoeking(admin, dubbel as MeetingRij, klantapp)
+      if (dubbel) return herhaalBoeking(admin, dubbel as MeetingRij, invoer, klantapp)
       throw new BoekingFout('Dit tijdstip is net niet meer beschikbaar. Kies een ander moment.', 409)
     }
     throw new BoekingFout('Boeken lukt nu niet. Probeer het later opnieuw.', 500, error.message)
