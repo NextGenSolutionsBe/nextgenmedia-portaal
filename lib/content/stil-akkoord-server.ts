@@ -83,9 +83,8 @@ export async function stilAkkoordRonde(admin: SupabaseClient): Promise<{ klanten
     // 1. Termijnen van "Goedkeuring aanvragen" die voorbij zijn.
     for (const t of eigen) {
       if (!magStilGoedkeuren({ status: 'x', goedkeuring_deadline: t.deadline }, true, vandaag, 'x', sinds)) continue
-      const { data: geclaimd } = await admin.from('content_goedkeuring_deadlines')
-        .update({ status: 'afgerond', afgerond_op: nu, updated_at: nu }).eq('id', t.id).eq('status', 'open').select('id')
-      if (!geclaimd?.length) continue
+      const { data: nogOpen } = await admin.from('content_goedkeuring_deadlines').update({ updated_at: nu }).eq('id', t.id).eq('status', 'open').select('id')
+      if (!nogOpen?.length) continue
       let n = 0
       try {
         for (const m of t.maanden) {
@@ -94,14 +93,14 @@ export async function stilAkkoordRonde(admin: SupabaseClient): Promise<{ klanten
           if (error) throw new Error(error.message)
           n += await keurGoed(k, ((ids ?? []) as { id: string }[]).map((x) => x.id), t.deadline)
         }
+        const { error } = await admin.from('content_goedkeuring_deadlines').update({ status: 'afgerond', afgerond_op: nu, auto_goedgekeurd: n, updated_at: nu }).eq('id', t.id).eq('status', 'open')
+        if (error) throw new Error(error.message)
       } catch (e) {
-        // Niet alles gelukt: de termijn weer open, dan doet de volgende ronde de rest.
+        // Niet alles gelukt: de termijn staat nog open, dus de volgende ronde doet de rest.
         console.error('[stil-akkoord]', e)
-        await admin.from('content_goedkeuring_deadlines').update({ status: 'open', afgerond_op: null }).eq('id', t.id)
         goedgekeurd += n
         continue
       }
-      await admin.from('content_goedkeuring_deadlines').update({ auto_goedgekeurd: n }).eq('id', t.id)
       await logAudit({ action: 'content.stil_akkoord', entityType: 'client', entityId: k.id, summary: `${STIL_LABEL}: ${n} item(s) van ${maandenTekst(t.maanden)} (deadline ${t.deadline.split('-').reverse().join('/')})`, metadata: { deadline_id: t.id, maanden: t.maanden, aantal: n } })
       goedgekeurd += n; afgerond++
     }

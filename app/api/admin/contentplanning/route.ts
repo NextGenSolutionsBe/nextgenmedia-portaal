@@ -79,7 +79,7 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const ruimVan = plusDagen(van, -200)
     const maandVanaf = plusMaanden(maandVan(van), -6), maandTot = plusMaanden(maandVan(tot), 3)
-    const [inst, { data: batches }, { data: klanten }, { data: cpKlanten, error: cpFout }, { data: cycli }, { data: taken }, { data: notities }, { data: checks }, { data: fases, error: faseFout }, { data: staff }, { data: admins }, { data: bord }, { data: social }, { data: meetings }, content, { data: meetingsExtra }] = await Promise.all([
+    const [inst, { data: batches }, { data: klanten }, { data: cpKlanten, error: cpFout }, { data: cycli }, { data: taken }, { data: notities }, { data: checks }, { data: fases, error: faseFout }, { data: staff }, { data: admins }, { data: bord }, { data: social }, { data: meetings, error: meetingFout }, content, { data: meetingsExtra }] = await Promise.all([
       leesInstellingenCp(admin),
       admin.from('batches').select('*').order('sort_order').order('name'),
       admin.from('clients').select('id, company_name, batch_id, contact_name, email').is('archived_at', null).order('company_name'),
@@ -99,15 +99,16 @@ export async function GET(req: NextRequest) {
       // Reeks 3: meetings voor de volgende maand (per klant: nodig / niet nodig / ingepland).
       admin.from('cp_meeting_planning').select('*').gte('maand', maandVanaf).lte('maand', maandTot),
       // Werkwijze 1: hoe ver staat de contentkalender per klant al gepland? (enkel klant + datum)
-      alleRijen<{ client_id: string | null; planned_date: string }>((a, b) => admin.from('social_content_items').select('client_id, planned_date').gte('planned_date', `${maandVan(van)}-01`).order('id').range(a, b)).catch(() => []),
+      alleRijen<{ client_id: string | null; planned_date: string }>((a, b) => admin.from('social_content_items').select('client_id, planned_date').gte('planned_date', `${maandVan(van)}-01`).order('id').range(a, b)).catch(() => null),
       // Meetings inplannen: de extra rijen (INN · K · J). Zonder tabel: gewoon leeg.
       admin.from('cp_meeting_planning_extra').select('*').gte('maand', maandVanaf).lte('maand', maandTot),
     ])
     // De klantfiche en de reeksen bewaren wat ze hier kregen, met de wijziging erbij: een lege lezing zou wissen wat er staat.
     stopBijLeesfout({ error: cpFout }, { error: faseFout })
-    const contentMaanden: Record<string, string[]> = {}
-    for (const r of content) {
-      if (!r.client_id) continue
+    // Niet te lezen wat er al gepland staat = null: dan stelt het scherm niemand voor reeks 1 voor, in plaats van iedereen.
+    const contentMaanden: Record<string, string[]> | null = content && !meetingFout ? {} : null
+    for (const r of content ?? []) {
+      if (!r.client_id || !contentMaanden) continue
       const m = String(r.planned_date).slice(0, 7)
       const lijst = (contentMaanden[r.client_id] ??= [])
       if (!lijst.includes(m)) lijst.push(m)
