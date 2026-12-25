@@ -122,3 +122,29 @@ test('verlof en shoots: enkel wie er vrije momenten uit afleidt, krijgt een fout
   assert.deepEqual(await mislukt('shoot_briefings', 1, () => shootsInBereik(db, van, tot, leeg, leeg)), [])
   await assert.rejects(mislukt('shoot_briefings', 1, () => shootsInBereik(db, van, tot, leeg, leeg, { streng: true })), /Timed out/)
 })
+
+test('op shoot of met verlof kan een klant niets boeken, en niet te lezen = geen momenten', async () => {
+  tabellen.klant_meetings.splice(0); tabellen.shoot_briefings = []; tabellen.personeel_afwezigheid = []
+  tabellen.personeel = [{ id: BRAM, voornaam: 'Bram', achternaam: 'Test', auth_user_id: 'u-bram', clickup_user_id: 200511713, meeting_agenda_id: null, actief: true, meeting_zichtbaar: true }]
+  const dagVan = (s: string) => new Date(s).toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
+  const vrij = async () => (await berekenVrijeSlots(db, { vers: true })).slots
+  const alles = await vrij(), dag = dagVan(alles[8]), anders = alles.filter((s) => dagVan(s) !== dag), op = (l: string[]) => uren(l.filter((s) => dagVan(s) === dag))
+  assert.deepEqual(op(alles), VRIJ)
+  const shoot = (extra: object) => { tabellen.shoot_briefings = [{ id: 's1', client_id: KLANT, titel: 'Shoot', shoot_date: dag, start_time: '15:30:00', end_time: '16:30:00', status: 'gepland', betrokkenen: [{ email: adres('Organisator') }], created_by: 'u-ander', ...extra }] }
+
+  shoot({}); assert.deepEqual(op(await vrij()), ['15:00', '16:30'])
+  shoot({ start_time: null, end_time: null }); assert.deepEqual(op(await vrij()), [])
+  shoot({ betrokkenen: [], created_by: 'u-bram' }); assert.deepEqual(op(await vrij()), ['15:00', '16:30']) // zolang niemand gekozen is, is de maker erbij
+  // Geannuleerd, of een shoot van een collega: gewoon vrij.
+  shoot({ status: 'geannuleerd' }); assert.deepEqual(op(await vrij()), VRIJ)
+  shoot({ betrokkenen: [{ email: adres('collega') }] }); assert.deepEqual(op(await vrij()), VRIJ)
+  tabellen.shoot_briefings = []
+
+  const verlof = (extra: object) => { tabellen.personeel_afwezigheid = [{ id: 'v1', personeel_id: BRAM, soort: 'verlof', status: 'goedgekeurd', van: dag, tot: dag, ...extra }] }
+  verlof({}); assert.deepEqual(op(await vrij()), [])
+  assert.deepEqual((await vrij()).filter((s) => dagVan(s) !== dag), anders) // enkel die dag
+  verlof({ status: 'aangevraagd' }); assert.deepEqual(op(await vrij()), VRIJ)
+  verlof({ personeel_id: 'iemand-anders' }); assert.deepEqual(op(await vrij()), VRIJ)
+
+  for (const tabel of ['shoot_briefings', 'personeel', 'personeel_afwezigheid']) await assert.rejects(mislukt(tabel, 1, vrij), is503, tabel)
+})

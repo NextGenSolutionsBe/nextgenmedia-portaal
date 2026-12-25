@@ -1,6 +1,8 @@
 import 'server-only'
 import type { SyncTaak } from '@/lib/clickup'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { dag, plusDagen, zoneNaarIso } from '@/lib/meetings/model'
+import { shootAlsItem, TZ, type ShootRij } from './model'
 
 /**
  * Wat tijd inneemt in de Agenda van de app (versie 3, 28 nov 2026: vroeger las
@@ -66,5 +68,36 @@ export async function agendaBezetVoor(admin: Admin, persoonId: string | null, va
         ag: { id: r.id, lijst_id: r.lijst_id ?? null, clickup_lijst_id: r.clickup_lijst_id ?? null, prive: !!r.prive, eigenaar_id: r.eigenaar_id ?? null } })
     }
   }
+  return uit
+}
+
+/**
+ * Wanneer deze persoon weg is: op een shoot (op haar uren, zonder uur de hele dag) of met goedgekeurd verlof of ziekte
+ * (de hele dag). Zelfde regel als bij de aanvragen uit de bellijst. Lukt het lezen niet, dan een fout: anders lijkt een bezet
+ * moment vrij.
+ */
+export async function wegVoor(admin: Admin, persoonId: string, email: string | null | undefined, vanMs: number, totMs: number): Promise<{ start: number; end: number }[]> {
+  const van = dag(new Date(vanMs).toISOString(), TZ), tot = dag(new Date(totMs).toISOString(), TZ)
+  const begin = (d: string) => Date.parse(zoneNaarIso(d, '00:00'))
+  const p = rijOfFout<{ user_id: string | null; email: string | null } | null>(await admin.from('ag_personen').select('user_id, email').eq('id', persoonId).maybeSingle())
+  const [shoots, dossiers] = await Promise.all([
+    admin.from('shoot_briefings').select('id, client_id, titel, shoot_date, start_time, end_time, location, locaties, programma, status, betrokkenen, created_by, updated_at, wie_gekozen_op')
+      .gte('shoot_date', van).lte('shoot_date', tot).neq('status', 'geannuleerd').limit(500),
+    p?.user_id ? admin.from('personeel').select('id').eq('auth_user_id', p.user_id) : Promise.resolve({ data: [] }),
+  ])
+  stopBijLeesfout(shoots, dossiers)
+  const perEmail = new Map([email, p?.email].filter((e): e is string => !!e?.trim()).map((e) => [e.trim().toLowerCase(), persoonId]))
+  const perGebruiker = new Map(p?.user_id ? [[p.user_id, persoonId]] : [])
+  const uit: { start: number; end: number }[] = []
+  for (const r of (shoots.data ?? []) as ShootRij[]) {
+    const s = shootAlsItem(r, '', perEmail, perGebruiker)
+    if (!s.toegewezen.includes(persoonId)) continue
+    uit.push(s.start_op && s.eind_op ? { start: Date.parse(s.start_op), end: Date.parse(s.eind_op) } : { start: begin(r.shoot_date), end: begin(plusDagen(r.shoot_date, 1)) })
+  }
+  const ids = ((dossiers.data ?? []) as { id: string }[]).map((x) => x.id)
+  if (!ids.length) return uit
+  const verlof = await admin.from('personeel_afwezigheid').select('van, tot').in('personeel_id', ids).eq('status', 'goedgekeurd').lte('van', tot).gte('tot', van)
+  stopBijLeesfout(verlof)
+  for (const v of (verlof.data ?? []) as { van: string; tot: string }[]) uit.push({ start: begin(v.van), end: begin(plusDagen(v.tot, 1)) })
   return uit
 }
