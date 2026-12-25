@@ -21,7 +21,7 @@ beforeEach(() => {
 server.antwoord = ({ url, body: b }) => {
   if (url.includes('?deal=')) return structuredClone({ deal, processen, workflows, prijzen: STANDAARD_WERKING.prijzen })
   if (b.actie === 'notities') Object.assign(deal, { audit_notities: b.audit_notities, briefing_notities: b.briefing_notities })
-  if (b.actie === 'proces.wijzig') { Object.assign(processen.find((p) => p.id === b.id), { naam: b.naam, betrokkenen: b.betrokkenen }); workflows[0].prijs = 3600 }
+  if (b.actie === 'proces.wijzig') { const p = processen.find((x) => x.id === b.id); Object.assign(p, { naam: b.naam ?? p.naam, betrokkenen: b.betrokkenen ?? p.betrokkenen }); workflows[0].prijs = 3600 }
   if (b.actie === 'afronden') deal.rapport_afgerond_op = '2026-12-25T10:00:00Z'
   if (b.actie === 'workflow.wijzig') Object.assign(workflows[0], 'oplossing' in b ? { oplossing: b.oplossing, prijs: Number(b.prijs) } : { prijs: 3000 })
   return { ok: true }

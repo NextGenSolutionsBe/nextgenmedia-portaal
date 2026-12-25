@@ -2,6 +2,7 @@ import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { leesGetal } from '@/lib/getal'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import {
   leesBetrokkenen, urenPerWeek, voorstelVoor, controleerPrijs, waaromNietApart, waaromNietAfronden, workflowUren, maatVan, gemiddeldBespaard,
   type Proces, type Workflow, type Prijzen, type ProcesVoorstel,
@@ -30,9 +31,9 @@ const DEAL_KOL = 'id, bedrijf, fase, client_id, processen, auditdag_op, presenta
 
 async function leesDeal(admin: Admin, id: unknown): Promise<RapportDeal> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new RapportFout('Deal niet gevonden.', 404)
-  const { data } = await admin.from('ngs_deals').select(DEAL_KOL).eq('id', id).is('verwijderd_op', null).maybeSingle()
-  if (!data) throw new RapportFout('Deal niet gevonden.', 404)
-  return data as RapportDeal
+  const deal = rijOfFout(await admin.from('ngs_deals').select(DEAL_KOL).eq('id', id).is('verwijderd_op', null).maybeSingle())
+  if (!deal) throw new RapportFout('Deal niet gevonden.', 404)
+  return deal as RapportDeal
 }
 
 const naarProces = (r: Record<string, unknown>): Proces => ({
@@ -46,14 +47,23 @@ const naarWorkflow = (r: Record<string, unknown>): Workflow => ({
   volgorde: Number(r.volgorde ?? 0),
 })
 
+/**
+ * De processen en workflows van een rapport. Niet te lezen is geen leeg rapport: anders verdwijnen de rijen van het
+ * scherm, met wat er getypt stond, of rekent een prijs met te weinig uren. Een stap leest ze vóór ze iets bewaart.
+ */
+async function leesRijen(admin: Admin, dealId: string): Promise<Pick<Rapport, 'processen' | 'workflows'>> {
+  const [p, w] = await Promise.all([
+    admin.from('ngs_audit_processen').select('*').eq('deal_id', dealId).is('verwijderd_op', null).order('volgorde').order('created_at'),
+    admin.from('ngs_workflows').select('*').eq('deal_id', dealId).is('verwijderd_op', null).order('volgorde').order('created_at'),
+  ])
+  stopBijLeesfout(p, w)
+  return { processen: ((p.data ?? []) as Record<string, unknown>[]).map(naarProces), workflows: ((w.data ?? []) as Record<string, unknown>[]).map(naarWorkflow) }
+}
+
 export async function laadRapport(admin: Admin, dealId: unknown): Promise<Rapport> {
   const deal = await leesDeal(admin, dealId)
-  const [{ data: p }, { data: w }, inst] = await Promise.all([
-    admin.from('ngs_audit_processen').select('*').eq('deal_id', deal.id).is('verwijderd_op', null).order('volgorde').order('created_at'),
-    admin.from('ngs_workflows').select('*').eq('deal_id', deal.id).is('verwijderd_op', null).order('volgorde').order('created_at'),
-    leesInstellingen(),
-  ])
-  return { deal, processen: ((p ?? []) as Record<string, unknown>[]).map(naarProces), workflows: ((w ?? []) as Record<string, unknown>[]).map(naarWorkflow), prijzen: inst.werking.prijzen }
+  const [rijen, inst] = await Promise.all([leesRijen(admin, deal.id), leesInstellingen()])
+  return { deal, ...rijen, prijzen: inst.werking.prijzen }
 }
 
 /** De audits die lopen of net af zijn, voor wie het rapport schrijft (zonder dealwaarden). */
@@ -79,18 +89,20 @@ async function openRapport(admin: Admin, dealId: unknown): Promise<{ deal: Rappo
 }
 
 /** Een workflow voor één proces (als het minimum gehaald wordt). */
-async function nieuweWorkflow(admin: Admin, dealId: string, naam: string, oplossing: string | null, volgorde: number): Promise<string> {
-  const { data, error } = await admin.from('ngs_workflows').insert({ deal_id: dealId, naam, oplossing, soort: 'tijd', volgorde }).select('id').single()
+async function nieuweWorkflow(admin: Admin, dealId: string, naam: string, oplossing: string | null, volgorde: number, voorstel: Partial<Pick<Workflow, 'maat' | 'prijs'>> = {}): Promise<Workflow> {
+  const { data, error } = await admin.from('ngs_workflows').insert({ deal_id: dealId, naam, oplossing, soort: 'tijd', volgorde, ...voorstel }).select('*').single()
   if (error) throw new Error(error.message)
-  return String((data as { id: string }).id)
+  return naarWorkflow(data as Record<string, unknown>)
 }
 
 /** Workflows zonder processen meer (na bundelen of loskoppelen) gaan weg, zonder dat er iets verloren gaat. */
 async function ruimLegeWorkflowsOp(admin: Admin, dealId: string) {
-  const [{ data: w }, { data: p }] = await Promise.all([
+  const [{ data: w, error: wFout }, { data: p, error: pFout }] = await Promise.all([
     admin.from('ngs_workflows').select('id, soort').eq('deal_id', dealId).is('verwijderd_op', null),
     admin.from('ngs_audit_processen').select('workflow_id').eq('deal_id', dealId).is('verwijderd_op', null),
   ])
+  // Niet te lezen: dan ruimen we niets op, de volgende stap kijkt opnieuw.
+  if (wFout || pFout) return
   const gebruikt = new Set(((p ?? []) as { workflow_id: string | null }[]).map((x) => x.workflow_id).filter(Boolean))
   const leeg = ((w ?? []) as { id: string; soort: string }[]).filter((x) => x.soort === 'tijd' && !gebruikt.has(x.id)).map((x) => x.id)
   if (leeg.length) await admin.from('ngs_workflows').update({ verwijderd_op: nu() }).in('id', leeg)
@@ -102,33 +114,32 @@ async function voegProcesToe(admin: Admin, dealId: string, b: { naam?: unknown; 
   if (!naam) throw new RapportFout('Hoe heet het proces?')
   const betrokkenen = leesBetrokkenen(b.betrokkenen)
   const uren = urenPerWeek(betrokkenen)
-  let workflow: string | null = null
+  let workflow: Workflow | undefined
   if (typeof b.workflow_id === 'string' && UUID.test(b.workflow_id)) {
-    const { data } = await admin.from('ngs_workflows').select('id').eq('id', b.workflow_id).eq('deal_id', dealId).is('verwijderd_op', null).maybeSingle()
-    workflow = data ? b.workflow_id : null
+    const { processen, workflows } = await leesRijen(admin, dealId)
+    workflow = workflows.find((x) => x.id === b.workflow_id)
+    if (workflow) await herrekenVoorstel(admin, workflow, [...processen, { workflow_id: workflow.id, uren_per_week: uren }], p)
   } else if (uren >= p.min_uren) {
-    workflow = await nieuweWorkflow(admin, dealId, naam, String(b.oplossing ?? '').trim().slice(0, 4000) || null, volgorde)
+    workflow = await nieuweWorkflow(admin, dealId, naam, String(b.oplossing ?? '').trim().slice(0, 4000) || null, volgorde, voorstelVoor({ soort: 'tijd', geschatte_uren: null }, uren, p))
   }
   const { data, error } = await admin.from('ngs_audit_processen').insert({
-    deal_id: dealId, naam, betrokkenen, uren_per_week: uren, notitie: String(b.notitie ?? '').trim().slice(0, 2000) || null, workflow_id: workflow, volgorde,
+    deal_id: dealId, naam, betrokkenen, uren_per_week: uren, notitie: String(b.notitie ?? '').trim().slice(0, 2000) || null, workflow_id: workflow?.id ?? null, volgorde,
   }).select('id').single()
   if (error) throw new Error(error.message)
-  if (workflow) await herrekenVoorstel(admin, workflow, dealId, p)
   return String((data as { id: string }).id)
 }
 
-/** Maat en prijs van een workflow opnieuw uit de formule, zolang niemand zelf een prijs koos. */
-async function herrekenVoorstel(admin: Admin, workflowId: string, dealId: string, p: Prijzen) {
-  const { data: w } = await admin.from('ngs_workflows').select('*').eq('id', workflowId).maybeSingle()
-  if (!w) return
-  const wf = naarWorkflow(w as Record<string, unknown>)
-  const { data: pr } = await admin.from('ngs_audit_processen').select('workflow_id, uren_per_week').eq('deal_id', dealId).is('verwijderd_op', null)
-  const uren = workflowUren(wf, ((pr ?? []) as { workflow_id: string | null; uren_per_week: number }[]).map((x) => ({ workflow_id: x.workflow_id, uren_per_week: Number(x.uren_per_week) })))
-  const v = voorstelVoor(wf, uren, p)
+/**
+ * Maat en prijs van een workflow opnieuw uit de formule, zolang niemand zelf een prijs koos. `processen` = zoals ze na
+ * deze stap zijn. Eerst dit, dan pas de processen zelf: lukt een van de twee niet, dan zet nog eens klikken alles juist.
+ */
+async function herrekenVoorstel(admin: Admin, wf: Workflow, processen: Pick<Proces, 'workflow_id' | 'uren_per_week'>[], p: Prijzen, ook: Record<string, unknown> = {}) {
+  const v = voorstelVoor(wf, workflowUren(wf, processen), p)
   // Een prijs met een reden is bewust gekozen: die laten we staan; de maat volgt de uren.
-  const patch: Record<string, unknown> = { maat: v.maat, updated_at: nu() }
+  const patch: Record<string, unknown> = { ...ook, maat: v.maat, updated_at: nu() }
   if (!wf.prijs_reden) patch.prijs = v.prijs
-  await admin.from('ngs_workflows').update(patch).eq('id', workflowId)
+  const { error } = await admin.from('ngs_workflows').update(patch).eq('id', wf.id)
+  if (error) throw new Error(error.message)
 }
 
 export async function rapportActie(admin: Admin, b: Record<string, unknown>, door: string | null): Promise<Record<string, unknown>> {
@@ -167,25 +178,26 @@ export async function rapportActie(admin: Admin, b: Record<string, unknown>, doo
     return { ok: true }
   }
   if (actie === 'proces.wijzig' || actie === 'proces.weg' || actie === 'proces.los') {
-    const id = String(b.id ?? '')
-    if (!UUID.test(id)) throw new RapportFout('Proces niet gevonden.', 404)
-    const { data: oud } = await admin.from('ngs_audit_processen').select('*').eq('id', id).eq('deal_id', deal.id).is('verwijderd_op', null).maybeSingle()
-    if (!oud) throw new RapportFout('Proces niet gevonden.', 404)
-    const pr = naarProces(oud as Record<string, unknown>)
-    if (actie === 'proces.weg') await admin.from('ngs_audit_processen').update({ verwijderd_op: nu() }).eq('id', id)
-    else if (actie === 'proces.los') await admin.from('ngs_audit_processen').update({ workflow_id: null, updated_at: nu() }).eq('id', id)
-    else {
+    const { processen, workflows } = await leesRijen(admin, deal.id)
+    const pr = processen.find((x) => x.id === b.id)
+    if (!pr) throw new RapportFout('Proces niet gevonden.', 404)
+    // Wat er aan het proces verandert; null = het gaat uit het rapport.
+    let nieuw: Partial<Proces> | null = null
+    if (actie === 'proces.los') nieuw = { workflow_id: null }
+    else if (actie === 'proces.wijzig') {
       const naam = String(b.naam ?? pr.naam).replace(/\s+/g, ' ').trim().slice(0, 160)
       if (!naam) throw new RapportFout('Hoe heet het proces?')
       const betrokkenen = b.betrokkenen !== undefined ? leesBetrokkenen(b.betrokkenen) : pr.betrokkenen
-      await admin.from('ngs_audit_processen').update({ naam, betrokkenen, uren_per_week: urenPerWeek(betrokkenen), notitie: b.notitie !== undefined ? String(b.notitie ?? '').trim().slice(0, 2000) || null : pr.notitie, updated_at: nu() }).eq('id', id)
+      const uren = urenPerWeek(betrokkenen)
+      nieuw = { naam, betrokkenen, uren_per_week: uren, notitie: b.notitie !== undefined ? String(b.notitie ?? '').trim().slice(0, 2000) || null : pr.notitie }
       // Een los proces dat nu het minimum haalt, krijgt zijn eigen workflow.
-      if (!pr.workflow_id && urenPerWeek(betrokkenen) >= prijzen.min_uren) {
-        const w = await nieuweWorkflow(admin, deal.id, naam, null, pr.volgorde)
-        await admin.from('ngs_audit_processen').update({ workflow_id: w }).eq('id', id)
-      }
+      if (!pr.workflow_id && uren >= prijzen.min_uren) nieuw.workflow_id = (await nieuweWorkflow(admin, deal.id, naam, null, pr.volgorde)).id
     }
-    if (pr.workflow_id) await herrekenVoorstel(admin, pr.workflow_id, deal.id, prijzen)
+    const wf = workflows.find((x) => x.id === pr.workflow_id)
+    const rest = processen.filter((x) => x !== pr)
+    if (wf) await herrekenVoorstel(admin, wf, nieuw ? [...rest, { ...pr, ...nieuw }] : rest, prijzen)
+    const { error } = await admin.from('ngs_audit_processen').update(nieuw ? { ...nieuw, updated_at: nu() } : { verwijderd_op: nu() }).eq('id', pr.id)
+    if (error) throw new Error(error.message)
     await ruimLegeWorkflowsOp(admin, deal.id)
     return { ok: true }
   }
@@ -193,19 +205,18 @@ export async function rapportActie(admin: Admin, b: Record<string, unknown>, doo
     // Processen bundelen tot één workflow: samen minstens het minimum.
     const ids = (Array.isArray(b.processen) ? b.processen : []).map(String).filter((x) => UUID.test(x))
     if (ids.length < 2) throw new RapportFout('Kies minstens twee processen.')
-    const { data } = await admin.from('ngs_audit_processen').select('*').eq('deal_id', deal.id).in('id', ids).is('verwijderd_op', null)
-    const lijst = ((data ?? []) as Record<string, unknown>[]).map(naarProces)
+    const { processen, workflows } = await leesRijen(admin, deal.id)
+    const lijst = processen.filter((x) => ids.includes(x.id))
     if (lijst.length < 2) throw new RapportFout('Kies minstens twee processen.')
     const uren = lijst.reduce((s, x) => s + x.uren_per_week, 0)
     if (uren < prijzen.min_uren) throw new RapportFout(`Samen ${uren} uur per week: nog altijd minder dan ${prijzen.min_uren}. Bundel er nog een proces bij.`)
-    const bestaand = lijst.find((x) => x.workflow_id)?.workflow_id ?? null
     const naam = String(b.naam ?? '').trim().slice(0, 160) || lijst.map((x) => x.naam).join(' + ').slice(0, 160)
-    const workflow = bestaand ?? await nieuweWorkflow(admin, deal.id, naam, null, Math.min(...lijst.map((x) => x.volgorde)))
-    if (bestaand) await admin.from('ngs_workflows').update({ naam, updated_at: nu() }).eq('id', bestaand)
-    await admin.from('ngs_audit_processen').update({ workflow_id: workflow, updated_at: nu() }).in('id', lijst.map((x) => x.id))
-    await herrekenVoorstel(admin, workflow, deal.id, prijzen)
+    const wf = workflows.find((w) => w.id === lijst.find((x) => x.workflow_id)?.workflow_id) ?? await nieuweWorkflow(admin, deal.id, naam, null, Math.min(...lijst.map((x) => x.volgorde)))
+    await herrekenVoorstel(admin, wf, processen.map((x) => (lijst.includes(x) ? { ...x, workflow_id: wf.id } : x)), prijzen, { naam })
+    const { error } = await admin.from('ngs_audit_processen').update({ workflow_id: wf.id, updated_at: nu() }).in('id', lijst.map((x) => x.id))
+    if (error) throw new Error(error.message)
     await ruimLegeWorkflowsOp(admin, deal.id)
-    return { ok: true, workflow }
+    return { ok: true, workflow: wf.id }
   }
   if (actie === 'workflow.andere') {
     const naam = String(b.naam ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)
@@ -215,18 +226,15 @@ export async function rapportActie(admin: Admin, b: Record<string, unknown>, doo
     return { ok: true, id: (data as { id: string }).id }
   }
   if (actie === 'workflow.wijzig' || actie === 'workflow.weg') {
-    const id = String(b.id ?? '')
-    if (!UUID.test(id)) throw new RapportFout('Workflow niet gevonden.', 404)
-    const { data: w } = await admin.from('ngs_workflows').select('*').eq('id', id).eq('deal_id', deal.id).is('verwijderd_op', null).maybeSingle()
-    if (!w) throw new RapportFout('Workflow niet gevonden.', 404)
+    const { processen, workflows } = await leesRijen(admin, deal.id)
+    const wf = workflows.find((x) => x.id === b.id)
+    if (!wf) throw new RapportFout('Workflow niet gevonden.', 404)
     if (actie === 'workflow.weg') {
-      await admin.from('ngs_workflows').update({ verwijderd_op: nu() }).eq('id', id)
-      await admin.from('ngs_audit_processen').update({ workflow_id: null }).eq('workflow_id', id)
+      await admin.from('ngs_workflows').update({ verwijderd_op: nu() }).eq('id', wf.id)
+      await admin.from('ngs_audit_processen').update({ workflow_id: null }).eq('workflow_id', wf.id)
       return { ok: true }
     }
-    const wf = naarWorkflow(w as Record<string, unknown>)
-    const { data: pr } = await admin.from('ngs_audit_processen').select('workflow_id, uren_per_week').eq('deal_id', deal.id).is('verwijderd_op', null)
-    const uren = workflowUren(wf, ((pr ?? []) as { workflow_id: string | null; uren_per_week: number }[]).map((x) => ({ workflow_id: x.workflow_id, uren_per_week: Number(x.uren_per_week) })))
+    const uren = workflowUren(wf, processen)
     const soort = wf.soort
     const geschat = soort === 'andere_waarde' ? getal(b.geschatte_uren ?? wf.geschatte_uren) : null
     const patch: Record<string, unknown> = {
@@ -243,7 +251,7 @@ export async function rapportActie(admin: Admin, b: Record<string, unknown>, doo
     } else {
       // Onder het minimum kan een workflow niet apart bewaard worden.
       const apart = waaromNietApart(wf, uren, prijzen)
-      if (apart && b.prijs !== undefined) throw new RapportFout(apart)
+      if (apart) throw new RapportFout(apart)
       patch.maat = maatVan(uren, prijzen)
     }
     if (b.prijs !== undefined && b.prijs !== null && b.prijs !== '') {
@@ -251,14 +259,12 @@ export async function rapportActie(admin: Admin, b: Record<string, unknown>, doo
       if (!c.ok) throw new RapportFout(c.fout)
       patch.prijs = c.prijs
       patch.prijs_reden = c.reden
-    } else if (b.prijs === null || b.prijs === '') {
-      // Terug naar de formule.
+    } else if (b.prijs !== undefined || !wf.prijs) {
+      // Leeggemaakt, of nog geen prijs: de formule. Komt de prijs niet mee, dan blijft staan wat er staat.
       patch.prijs = voorstelVoor({ soort, geschatte_uren: geschat ?? wf.geschatte_uren }, uren, prijzen).prijs
       patch.prijs_reden = null
-    } else if (soort === 'andere_waarde' && !wf.prijs_reden) {
-      patch.prijs = voorstelVoor({ soort, geschatte_uren: geschat }, uren, prijzen).prijs
     }
-    const { error } = await admin.from('ngs_workflows').update(patch).eq('id', id)
+    const { error } = await admin.from('ngs_workflows').update(patch).eq('id', wf.id)
     if (error) throw new Error(error.message)
     return { ok: true }
   }
@@ -267,7 +273,7 @@ export async function rapportActie(admin: Admin, b: Record<string, unknown>, doo
     const waarom = waaromNietAfronden(r.workflows, r.processen, prijzen)
     if (waarom) throw new RapportFout(waarom)
     // De stap "Rapport" in de checklist van de audit vinkt mee af.
-    const { data: cl } = await admin.from('ngs_deals').select('audit_checklist').eq('id', deal.id).maybeSingle()
+    const cl = rijOfFout(await admin.from('ngs_deals').select('audit_checklist').eq('id', deal.id).maybeSingle())
     const lijst = { ...(((cl as { audit_checklist?: Record<string, string | null> } | null)?.audit_checklist) ?? {}) }
     if (!lijst.rapport) lijst.rapport = nu()
     await admin.from('ngs_deals').update({ rapport_afgerond_op: nu(), rapport_afgerond_door: door, audit_checklist: lijst, updated_at: nu() }).eq('id', deal.id)

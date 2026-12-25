@@ -29,10 +29,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     if (req.nextUrl.searchParams.get('voorstel') === '1') return NextResponse.json(await voorstelFacturen(admin, id))
-    // Dezelfde telling als bij het plannen: ook een maandreeks of een samengevoegde factuur telt.
+    // Dezelfde telling als bij het plannen: ook een maandreeks of een samengevoegde factuur telt, en de facturen uit
+    // de brandingofferte als ze heel het contract dekken.
     const [{ data: log }, facturen] = await Promise.all([
       admin.from('contract_facturatie_log').select('sync_status, fout, details, created_at').eq('contract_id', id).eq('gebeurtenis', 'facturen_plannen').order('created_at', { ascending: false }).limit(1).maybeSingle(),
-      bestaandeFacturatie(admin, id),
+      bestaandeFacturatie(admin, id, { heelContract: true }),
     ])
     return NextResponse.json({ laatste: log ?? null, facturen })
   } catch (err) {

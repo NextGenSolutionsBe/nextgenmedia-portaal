@@ -19,6 +19,8 @@ type Data = { deal: RapportDeal; processen: Proces[]; workflows: Workflow[]; pri
 const API = '/api/admin/nextgensolutions/levering/rapport'
 /** Afgehandeld via Ter controle (de eerste keren nakijken): geen foutmelding tonen. */
 class TerControle extends Error {}
+/** Na een stap: bewaard en opnieuw geladen, wel bewaard maar het herladen lukte niet, of niet bewaard. */
+type Uitkomst = 'vers' | 'bewaard' | false
 
 async function doe(body: Record<string, unknown>) {
   const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -31,6 +33,7 @@ async function doe(body: Record<string, unknown>) {
 /**
  * Wat je typte blijft staan tot het bewaard is: na elke stap laadt het rapport opnieuw, en dat wist nooit een ander veld.
  * Is het rapport afgerond (`vast`), dan zie je enkel wat er echt in staat; na Opnieuw openen staat je concept er weer.
+ * `bewaard` pas als het rapport ook vers geladen is (`Uitkomst`): anders komt de vorige tekst weer in het veld.
  */
 function useConcept<T extends Record<string, unknown>>(bron: T, vast = false) {
   const [typte, setTypte] = useState<Partial<T>>({})
@@ -39,6 +42,8 @@ function useConcept<T extends Record<string, unknown>>(bron: T, vast = false) {
   nu.current = bron
   return {
     v: (vast ? bron : { ...bron, ...typte }) as T,
+    /** Enkel wat je zelf typte en nog niet bewaard is. */
+    typte,
     zet: (x: Partial<T> | ((nu: T) => Partial<T>)) => setTypte((n) => ({ ...n, ...(typeof x === 'function' ? x({ ...nu.current, ...n } as T) : x) })),
     /** Bewaard: wat je verstuurde is geen concept meer, wat je intussen verder typte wel. */
     bewaard: (verstuurd: Partial<T>) => setTypte((n) => Object.fromEntries(Object.entries(n).filter(([k, x]) => x !== verstuurd[k])) as Partial<T>),
@@ -56,18 +61,28 @@ export function RapportVenster({ dealId, onSluit }: { dealId: string; onSluit: (
   const [bezig, setBezig] = useState<string | null>(null)
   const [kies, setKies] = useState<Set<string>>(new Set())
   const [voorstel, setVoorstel] = useState<ProcesVoorstel[] | null>(null)
-  const { v: notities, zet: setNotities, bewaard: notitiesBewaard } = useConcept({ audit: d?.deal.audit_notities ?? '', briefing: d?.deal.briefing_notities ?? '' }, !!d?.deal.rapport_afgerond_op)
-  const laad = useCallback(async () => {
-    const r = await fetch(`${API}?deal=${dealId}`, { cache: 'no-store' })
-    const j = await r.json().catch(() => null)
-    if (!r.ok || !j) { toast.error(j?.error || 'Laden mislukt'); return }
+  const { v: notities, typte, zet: setNotities, bewaard: notitiesBewaard } = useConcept({ audit: d?.deal.audit_notities ?? '', briefing: d?.deal.briefing_notities ?? '' }, !!d?.deal.rapport_afgerond_op)
+  const vraag = useRef(0)
+  const getoond = useRef(0)
+  /**
+   * Zegt of het scherm nu toont wat er op de server staat. Een traag antwoord komt nooit over een later heen: daar zit
+   * deze stap al in. `melding`: wat er staat als het niet lukt, bv. na een stap die wel bewaard is.
+   */
+  const laad = useCallback(async (melding?: string): Promise<boolean> => {
+    const deze = ++vraag.current
+    const r = await fetch(`${API}?deal=${dealId}`, { cache: 'no-store' }).catch(() => null)
+    const j = await r?.json().catch(() => null)
+    if (getoond.current > deze) return true
+    if (!r?.ok || !j) { toast.error(melding || j?.error || 'Laden mislukt'); return false }
+    getoond.current = deze
     setD(j as Data)
+    return true
   }, [dealId])
   useEffect(() => { laad() }, [laad])
 
-  const stap = async (sleutel: string, body: Record<string, unknown>, melding?: string) => {
+  const stap = async (sleutel: string, body: Record<string, unknown>, melding?: string): Promise<Uitkomst> => {
     setBezig(sleutel)
-    try { await doe({ deal: dealId, ...body }); if (melding) toast.success(melding); await laad(); return true }
+    try { await doe({ deal: dealId, ...body }); if (melding) toast.success(melding); return (await laad('Bewaard, maar het scherm is nog niet vernieuwd.')) ? 'vers' : 'bewaard' }
     catch (e) { if (!(e instanceof TerControle)) toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
   }
   if (!d) return <Venster titel="Auditrapport" onSluit={onSluit} breed><div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Venster>
@@ -77,10 +92,13 @@ export function RapportVenster({ dealId, onSluit }: { dealId: string; onSluit: (
   const los = d.processen.filter((x) => !x.workflow_id)
   const waarom = waaromNietAfronden(d.workflows, d.processen, p)
   const totaal = d.workflows.reduce((s, w) => s + (w.prijs ?? 0), 0)
-  const bewaarNotities = async () => { if (await stap('notities', { actie: 'notities', audit_notities: notities.audit, briefing_notities: notities.briefing })) notitiesBewaard(notities) }
+  // Enkel wat je in dit venster typte gaat mee: in het andere veld kan een collega net iets geschreven hebben.
+  const getypt = { audit_notities: typte.audit, briefing_notities: typte.briefing }
+  const ietsGetypt = Object.keys(typte).length > 0
+  const bewaarNotities = async () => { if (ietsGetypt && (await stap('notities', { actie: 'notities', ...getypt })) === 'vers') notitiesBewaard(notities) }
   const vraagVoorstel = async () => {
     setBezig('ai')
-    try { await doe({ deal: dealId, actie: 'notities', audit_notities: notities.audit, briefing_notities: notities.briefing }); const j = await doe({ deal: dealId, actie: 'voorstel', audit_notities: notities.audit, briefing_notities: notities.briefing }); setVoorstel(j.voorstel as ProcesVoorstel[]) }
+    try { if (ietsGetypt) await doe({ deal: dealId, actie: 'notities', ...getypt }); const j = await doe({ deal: dealId, actie: 'voorstel', audit_notities: notities.audit, briefing_notities: notities.briefing }); setVoorstel(j.voorstel as ProcesVoorstel[]) }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
 
@@ -168,9 +186,9 @@ function Betrokkenen({ lijst, zet, vast }: { lijst: Betrokkene[]; zet: (l: Betro
 }
 
 function ProcesRij({ p, prijzen, gekozen, onKies, onBewaar, onWeg, onLos, bezig, vast }: {
-  p: Proces; prijzen: Prijzen; gekozen: boolean; onKies: (aan: boolean) => void; onBewaar: (b: Record<string, unknown>) => Promise<boolean>; onWeg: () => void; onLos: () => void; bezig: boolean; vast: boolean
+  p: Proces; prijzen: Prijzen; gekozen: boolean; onKies: (aan: boolean) => void; onBewaar: (b: Record<string, unknown>) => Promise<Uitkomst>; onWeg: () => void; onLos: () => void; bezig: boolean; vast: boolean
 }) {
-  const { v, zet, bewaard } = useConcept({ naam: p.naam, lijst: p.betrokkenen }, vast)
+  const { v, typte, zet, bewaard } = useConcept({ naam: p.naam, lijst: p.betrokkenen }, vast)
   const { naam, lijst } = v
   const uren = urenPerWeek(lijst.filter((b) => b.naam.trim()))
   const gewijzigd = naam !== p.naam || JSON.stringify(lijst) !== JSON.stringify(p.betrokkenen)
@@ -185,7 +203,7 @@ function ProcesRij({ p, prijzen, gekozen, onKies, onBewaar, onWeg, onLos, bezig,
       {!p.workflow_id && <p className="text-xs text-amber-800">{waaromNietApart({ soort: 'tijd' }, p.uren_per_week, prijzen) ?? 'Nog in geen workflow.'}</p>}
       {!vast && (
         <div className="flex gap-2 flex-wrap">
-          {gewijzigd && <button type="button" className="btn-primary !py-1 text-xs" disabled={bezig} onClick={async () => { if (await onBewaar({ naam, betrokkenen: lijst.filter((b) => b.naam.trim()) })) bewaard(v) }}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Bewaren</button>}
+          {gewijzigd && <button type="button" className="btn-primary !py-1 text-xs" disabled={bezig} onClick={async () => { if ((await onBewaar({ naam: typte.naam, betrokkenen: typte.lijst?.filter((b) => b.naam.trim()) })) === 'vers') bewaard(v) }}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Bewaren</button>}
           {p.workflow_id && <button type="button" className="btn-secondary !py-1 text-xs" disabled={bezig} onClick={onLos}><Unlink className="h-3.5 w-3.5" />Losmaken uit de workflow</button>}
           <button type="button" className="text-xs text-red-600 underline" disabled={bezig} onClick={() => { if (confirm(`${p.naam} uit het rapport halen?`)) onWeg() }}>Weghalen</button>
         </div>
@@ -194,7 +212,7 @@ function ProcesRij({ p, prijzen, gekozen, onKies, onBewaar, onWeg, onLos, bezig,
   )
 }
 
-function NieuwProces({ prijzen, onVoegToe }: { prijzen: Prijzen; onVoegToe: (b: Record<string, unknown>) => Promise<boolean> }) {
+function NieuwProces({ prijzen, onVoegToe }: { prijzen: Prijzen; onVoegToe: (b: Record<string, unknown>) => Promise<Uitkomst> }) {
   const [naam, setNaam] = useState('')
   const [lijst, setLijst] = useState<Betrokkene[]>([{ naam: '', uren: 0 }])
   const [bezig, setBezig] = useState(false)
@@ -213,9 +231,9 @@ function NieuwProces({ prijzen, onVoegToe }: { prijzen: Prijzen; onVoegToe: (b: 
 }
 
 function WorkflowRij({ w, processen, prijzen, vast, bezig, onBewaar, onWeg }: {
-  w: Workflow; processen: Proces[]; prijzen: Prijzen; vast: boolean; bezig: boolean; onBewaar: (b: Record<string, unknown>) => Promise<boolean>; onWeg: () => void
+  w: Workflow; processen: Proces[]; prijzen: Prijzen; vast: boolean; bezig: boolean; onBewaar: (b: Record<string, unknown>) => Promise<Uitkomst>; onWeg: () => void
 }) {
-  const { v, zet: setV, bewaard } = useConcept({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? getalAlsInvoer(w.geschatte_uren) : '', markt: w.marktcheck ?? '' }, vast)
+  const { v, typte, zet: setV, bewaard } = useConcept({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? getalAlsInvoer(w.geschatte_uren) : '', markt: w.marktcheck ?? '' }, vast)
   const delen = useMemo(() => processen.filter((x) => x.workflow_id === w.id), [processen, w.id])
   const uren = workflowUren(w, processen)
   const andere = w.soort === 'andere_waarde'
@@ -225,12 +243,21 @@ function WorkflowRij({ w, processen, prijzen, vast, bezig, onBewaar, onWeg }: {
   const vork = w.maat ? prijzen.maten[w.maat] : null
   const apart = waaromNietApart(w, uren, prijzen)
   const tvt = terugverdienMaanden(prijs || null, uren, w, prijzen)
+  // Enkel wat je in dit venster typte gaat mee, prijs en reden altijd samen. Zonder prijs houdt de server die er staat,
+  // of neemt hij de formule als er nog geen is.
   const bewaar = async () => {
-    const ok = await onBewaar({
-      naam: v.naam, oplossing: v.oplossing, interface_of_logboek: v.interface, prijs: v.prijs || null, prijs_reden: v.reden,
-      ...(andere ? { geschatte_uren: v.geschat || null, marktcheck: v.markt } : {}),
+    const klaar = await onBewaar({
+      naam: typte.naam, oplossing: typte.oplossing, interface_of_logboek: typte.interface, marktcheck: typte.markt,
+      ...(typte.geschat === undefined ? {} : { geschatte_uren: typte.geschat || null }),
+      ...(typte.prijs === undefined && typte.reden === undefined ? {} : { prijs: v.prijs || null, prijs_reden: v.reden }),
     })
-    if (ok) bewaard(v)
+    if (klaar === 'vers') bewaard(v)
+  }
+  const naarFormule = async () => {
+    const klaar = await onBewaar({ prijs: null })
+    if (klaar === 'vers') bewaard({ prijs: v.prijs, reden: v.reden })
+    // Niet herladen: een leeg veld is de formule, zo zet een volgende Bewaren de vorige prijs niet terug.
+    else if (klaar) setV({ prijs: '', reden: '' })
   }
   return (
     <div className="rounded-xl border border-blue-100 bg-white p-3.5 space-y-2.5">
@@ -260,7 +287,7 @@ function WorkflowRij({ w, processen, prijzen, vast, bezig, onBewaar, onWeg }: {
       {!vast && (
         <div className="flex gap-2 flex-wrap">
           <button type="button" className="btn-primary !py-1 text-xs" disabled={bezig || (buiten && v.reden.trim().length < 10)} onClick={bewaar}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Bewaren</button>
-          {w.prijs_reden && <button type="button" className="btn-secondary !py-1 text-xs" disabled={bezig} onClick={async () => { if (await onBewaar({ prijs: null })) bewaard({ prijs: v.prijs, reden: v.reden }) }}>Terug naar de formule</button>}
+          {w.prijs_reden && <button type="button" className="btn-secondary !py-1 text-xs" disabled={bezig} onClick={naarFormule}>Terug naar de formule</button>}
           <button type="button" className="text-xs text-red-600 underline" disabled={bezig} onClick={() => { if (confirm(`${w.naam} uit het rapport halen? De processen blijven en komen los te staan.`)) onWeg() }}>Weghalen</button>
         </div>
       )}
