@@ -314,9 +314,8 @@ export class Verbinding {
 
   private opIngetrokken() {
     this.sig.presence(null, this.kanaalLive)
-    if (this.fase === 'rust' || this.fase === 'einde') return
-    this.gestoptBijServer = true
-    this.eindig({ titel: EINDE_TEKST.ontkoppeld, opnieuw: false }, null)
+    // Dit bericht draagt geen zegel: ook de laptop en de server laten weten dat we stoppen.
+    this.stop('ontkoppeld', { einde: { titel: EINDE_TEKST.ontkoppeld, opnieuw: false } })
   }
 
   // ── Verbinding bewaken en herstellen ────────────────────────────────────────

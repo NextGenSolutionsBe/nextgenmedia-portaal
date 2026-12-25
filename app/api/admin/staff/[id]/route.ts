@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { sanitizeModules } from '@/lib/staff'
+import { stopSessiesVan } from '@/lib/remote/server'
 import { revalidatePath } from 'next/cache'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -98,6 +99,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       throw new Error(error.message)
     }
 
+    // Wie Remote control niet meer mag, houdt ook geen lopende sessie op een laptop over.
+    if (staff.auth_user_id && (patch.active === false || (Array.isArray(patch.permissions) && !patch.permissions.includes('remote')))) {
+      await stopSessiesVan(admin, staff.auth_user_id)
+    }
+
     const meta = requestMeta(req)
     await logAudit({
       action: 'staff.updated', entityType: 'staff_member', entityId: id,
@@ -122,6 +128,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { data: staff } = await admin.from('staff_members').select('auth_user_id, email').eq('id', id).maybeSingle()
     if (!staff) return NextResponse.json({ error: 'Werknemer niet gevonden' }, { status: 404 })
 
+    // Vóór het verwijderen: met het account verdwijnen ook de sessierijen die het stopbericht nodig heeft.
+    if (staff.auth_user_id) await stopSessiesVan(admin, staff.auth_user_id)
     const { error } = await admin.from('staff_members').delete().eq('id', id)
     if (error) throw new Error(error.message)
     if (staff.auth_user_id) {

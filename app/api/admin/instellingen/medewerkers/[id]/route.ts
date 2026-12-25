@@ -51,6 +51,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         }
         const { error } = await admin.auth.admin.updateUserById(uid, { ban_duration: b.actief ? 'none' : BAN_DUUR })
         if (error) throw new Error(error.message)
+        if (!b.actief) await stopSessiesVan(admin, uid)
         wijzigingen.push(b.actief ? 'geactiveerd' : 'gedeactiveerd')
       }
       if (typeof b.voornaam === 'string' || typeof b.achternaam === 'string') {
@@ -220,6 +221,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
         if (((rollen ?? []) as { role: string }[]).some((r) => r.role === 'admin')) ookAnders.push('hoofdbeheerder')
         ookAnders = [...new Set(ookAnders)]
       }
+      // Vóór het verwijderen: met het account verdwijnen ook de sessierijen die het stopbericht nodig heeft.
+      if (uid) await stopSessiesVan(admin, uid)
       const { error: dErr } = await admin.from('staff_members').delete().eq('id', id)
       if (dErr) throw new Error(dErr.message)
       let loginVerwijderd = false

@@ -51,6 +51,8 @@ const TURN_VERVERS_MS = 100 * 60_000
 const STATS_MS = 2_000
 /** Zo vaak kijkt de agent na of zijn sessie in de databank nog loopt. */
 const CONTROLE_MS = 20_000
+/** Zo vaak na elkaar mag de sessie ontbreken in de databank voor we stoppen. */
+const MAX_ZONDER_RIJ = 3
 /** Zo lang stabiel verbonden = de herstelpogingen tellen opnieuw. */
 const STABIEL_MS = 60_000
 const MAX_INPUT = 20_000
@@ -89,6 +91,8 @@ class Sessie {
   laatsteInvoer = Date.now()
   opAchtergrond = false
   schermWissel = false
+  /** Hoeveel keer na elkaar de databank antwoordde dat deze sessie niet bestaat. */
+  zonderRij = 0
   readonly stats = new Statistieken()
   private readonly timers = new Map<string, Timer>()
   private readonly intervallen = new Map<string, ReturnType<typeof setInterval>>()
@@ -226,6 +230,11 @@ export class SessieBeheer {
   }
 
   private async leesRij(id: string): Promise<Rij | null> {
+    return (await this.zoekRij(id)).rij
+  }
+
+  /** `fout` = het lezen lukte niet, dus we weten niet of de sessie nog bestaat. */
+  private async zoekRij(id: string): Promise<{ rij: Rij | null; fout: boolean }> {
     const { data, error } = await this.d.verbinding.db
       .from('remote_sessies')
       .select('*') // de kolom sleutel hoeft er niet te zijn
@@ -233,9 +242,9 @@ export class SessieBeheer {
       .maybeSingle()
     if (error) {
       this.log('warn', `Sessie lezen mislukt: ${error.message}`)
-      return null
+      return { rij: null, fout: true }
     }
-    return (data as Rij | null) ?? null
+    return { rij: (data as Rij | null) ?? null, fout: false }
   }
 
   private async rpc(
@@ -690,8 +699,15 @@ export class SessieBeheer {
 
   /** Vangnet voor een stopbericht dat verloren ging. Een leesfout stopt nooit een sessie. */
   private async controleerRij(s: Sessie): Promise<void> {
-    const rij = await this.leesRij(s.id).catch(() => null)
+    const { rij, fout } = await this.zoekRij(s.id).catch(() => ({ rij: null, fout: true }))
     if (s.gestopt) return
+    // Weg uit de databank, want het account van wie overnam is verwijderd. Pas na enkele keren na elkaar.
+    s.zonderRij = rij || fout ? 0 : s.zonderRij + 1
+    if (s.zonderRij >= MAX_ZONDER_RIJ) {
+      this.log('warn', 'De sessie bestaat niet meer in de databank')
+      await this.beeindig(s, 'gestopt_eigenaar', { zendStop: true })
+      return
+    }
     const wat = naSessieControle(rij)
     if (wat === 'verder') return
     if (wat === 'meld') {

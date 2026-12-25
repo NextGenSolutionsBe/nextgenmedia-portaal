@@ -101,10 +101,18 @@ test('verversen: een nieuw paar, het oude ingetrokken', async () => {
   assert.equal(open().length, 1); assert.equal(open()[0].access_token_hash, oauth.hash(j.access_token))
 })
 
-test('twee keer tegelijk verversen: nooit twee geldige paren', async () => {
+test('twee keer tegelijk verversen: één geldig paar, en dat blijft werken', async () => {
   db = wereld()
   const uit = await Promise.all([ververs(), ververs()])
-  assert.equal(uit.filter((r) => r.status === 200).length <= 1, true)
+  assert.deepEqual(uit.map((r) => r.status).sort(), [200, 400])
+  const { access_token } = await uit.find((r) => r.status === 200)!.json()
+  assert.deepEqual(open().map((t) => t.access_token_hash), [oauth.hash(access_token)])
+})
+
+test('een al ingetrokken token achteraf nog eens gebruiken, trekt de hele verbinding in', async () => {
+  db = wereld()
+  assert.equal((await ververs()).status, 200)
+  assert.equal((await ververs()).status, 400)
   assert.equal(open().length, 0)
 })
 

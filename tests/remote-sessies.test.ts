@@ -62,7 +62,7 @@ test('zonder sleutel (oudere agent) verandert er niets', async () => {
 test('nakijken van een lopende sessie stopt enkel als de databank dat zegt', () => {
   assert.equal(naSessieControle(null), 'verder'); assert.equal(naSessieControle({ status: 'verbonden', einde_reden: null }), 'verder')
   assert.equal(naSessieControle({ status: 'aangevraagd', einde_reden: null }), 'meld')
-  assert.equal(naSessieControle({ status: 'beeindigd', einde_reden: 'offline' }), 'verder')
+  assert.equal(naSessieControle({ status: 'beeindigd', einde_reden: 'offline' }), 'offline')
   assert.equal(naSessieControle({ status: 'beeindigd', einde_reden: 'ontkoppeld' }), 'ontkoppeld')
   assert.equal(naSessieControle({ status: 'beeindigd', einde_reden: null }), 'gestopt_eigenaar')
 })

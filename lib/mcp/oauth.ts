@@ -204,12 +204,12 @@ export async function trekVerbindingIn(db: Db, rij: { client_id: string; user_id
 }
 
 /**
- * Verversen: een nieuw paar uitgeven en het oude opeisen. null = iemand anders
- * was net voor met hetzelfde token, dus het is twee keer gebruikt.
+ * Verversen: een nieuw paar uitgeven en het oude opeisen. null = een andere
+ * vraag was net voor met hetzelfde token.
  *
  * Eerst uitgeven, dan pas het oude intrekken: mislukt het uitgeven, dan blijft
- * het oude token bruikbaar. En wie de race verliest, ziet zo zeker het paar van
- * de winnaar staan en trekt het mee in.
+ * het oude token bruikbaar. Wie de race verliest, trekt enkel zijn eigen nieuwe
+ * paar in: twee gesprekken die tegelijk verversen, mogen de koppeling niet kosten.
  */
 export async function rouleerTokens(
   db: Db, rij: { id: string; client_id: string; user_id: string; scope: string | null },
@@ -218,15 +218,10 @@ export async function rouleerTokens(
   const nu = new Date().toISOString()
   const { data, error } = await db.from('mcp_oauth_tokens')
     .update({ revoked_at: nu }).eq('id', rij.id).is('revoked_at', null).select('id')
-  if (error) {
-    await db.from('mcp_oauth_tokens').update({ revoked_at: nu }).eq('access_token_hash', hash(tokens.access_token))
-    throw new Error(error.message)
-  }
-  if (!data?.length) {
-    await trekVerbindingIn(db, rij)
-    return null
-  }
-  return tokens
+  if (!error && data?.length) return tokens
+  await db.from('mcp_oauth_tokens').update({ revoked_at: nu }).eq('access_token_hash', hash(tokens.access_token))
+  if (error) throw new Error(error.message)
+  return null
 }
 
 /**
