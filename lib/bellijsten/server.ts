@@ -2,7 +2,7 @@ import 'server-only'
 import { createHash, randomUUID } from 'crypto'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
-import { maakAppTaak, sluitAppTaak, lijstVoor, appPersonen, kiesPersoon, type LijstSoort, type AppPersoon } from '@/lib/agenda/app-taken-server'
+import { maakAppTaak, sluitAppTaak, heropenAppTaak, lijstVoor, appPersonen, kiesPersoon, type LijstSoort, type AppPersoon } from '@/lib/agenda/app-taken-server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { bedrijfVanKaart, kolomInfo, kolomVan, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { inBlokken } from '@/lib/alle-rijen'
@@ -509,13 +509,18 @@ export async function importeer(
 
 // ── Acties op een lead ──────────────────────────────────────────────────────
 
-async function noteer(admin: Admin, leadId: string, ik: Ik, v: { uitkomst?: string | null; tekst?: string | null; soort?: 'gesprek' | 'notitie' }): Promise<string | null> {
-  const { data, error } = await admin.from('abm_notities').insert({
-    abm_id: leadId, soort: v.soort ?? (v.uitkomst ? 'gesprek' : 'notitie'), uitkomst: v.uitkomst ?? null, tekst: v.tekst?.trim() || null, door: ik.naam, door_id: ik.userId,
-  }).select('id').single()
+async function noteer(admin: Admin, leadId: string, ik: Ik, v: { uitkomst?: string | null; tekst?: string | null; soort?: 'gesprek' | 'notitie'; vorige?: Terugbellen | null }): Promise<string | null> {
+  const rij = { abm_id: leadId, soort: v.soort ?? (v.uitkomst ? 'gesprek' : 'notitie'), uitkomst: v.uitkomst ?? null, tekst: v.tekst?.trim() || null, door: ik.naam, door_id: ik.userId }
+  const bewaar = (extra: object) => admin.from('abm_notities').insert({ ...rij, ...extra }).select('id').single()
+  let { data, error } = await bewaar(v.vorige ? { vorige: v.vorige } : {})
+  if (error && v.vorige && /vorige/.test(error.message)) ({ data, error } = await bewaar({})) // vóór de migratie
   if (error) throw new Error(error.message)
   return (data as { id: string } | null)?.id ?? null
 }
+
+/** Wat er over terugbellen op een lead staat. */
+const GEEN_TERUGBELLEN = { opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null }
+type Terugbellen = { [K in keyof typeof GEEN_TERUGBELLEN]: string | null }
 
 const gebeldVelden = (lead: Pick<BelLead, 'gebeld_aantal'>, ik: Ik) => ({ gebeld_aantal: Number(lead.gebeld_aantal ?? 0) + 1, laatst_gebeld_op: nu(), laatst_gebeld_door: ik.naam })
 
@@ -531,7 +536,7 @@ async function update(admin: Admin, id: string, velden: Record<string, unknown>)
 }
 
 /** Een belletje bewaren: de notitie en de lead. Lukt de lead niet, dan gaat de notitie weer weg: anders telt een tweede klik het dubbel. */
-async function belletje(admin: Admin, lead: BelLead, ik: Ik, v: { uitkomst: BelUitkomst; tekst?: string | null }, velden: Record<string, unknown> = {}): Promise<string | null> {
+async function belletje(admin: Admin, lead: BelLead, ik: Ik, v: { uitkomst: BelUitkomst; tekst?: string | null; vorige?: Terugbellen | null }, velden: Record<string, unknown> = {}): Promise<string | null> {
   const notitieId = await noteer(admin, lead.id, ik, v)
   try {
     await update(admin, lead.id, { ...gebeldVelden(lead, ik), ...velden })
@@ -547,12 +552,12 @@ export async function nietOpgenomen(admin: Admin, lead: BelLead, ik: Ik): Promis
   return { notitieId: await belletje(admin, lead, ik, { uitkomst: 'niet_opgenomen' }) }
 }
 
-/** Geen interesse: naar de prullenmand, met een reden als je die geeft. Een open terugbeltaak wordt afgevinkt. */
+/** Geen interesse: naar de prullenmand, met een reden als je die geeft. Een open terugbeltaak wordt afgevinkt. Moest je hem terugbellen, dan onthoudt de notitie dat voor Ongedaan maken. */
 export async function geenInteresse(admin: Admin, lead: BelLead, reden: string | null, ik: Ik): Promise<{ notitieId: string | null }> {
   await sluitTerugbelTaak(admin, lead, ik)
-  const notitieId = await belletje(admin, lead, ik, { uitkomst: 'geen_interesse', tekst: reden }, {
-    geen_interesse_op: nu(), geen_interesse_door: ik.naam, geen_interesse_reden: reden,
-    opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
+  const vorige = lead.opvolgen_op ? Object.fromEntries(Object.keys(GEEN_TERUGBELLEN).map((k) => [k, lead[k as keyof Terugbellen] ?? null])) as Terugbellen : null
+  const notitieId = await belletje(admin, lead, ik, { uitkomst: 'geen_interesse', tekst: reden, vorige }, {
+    geen_interesse_op: nu(), geen_interesse_door: ik.naam, geen_interesse_reden: reden, ...GEEN_TERUGBELLEN,
   })
   return { notitieId }
 }
@@ -872,15 +877,21 @@ export async function klokStop(admin: Admin, ik: Ik, seconden: number | null): P
  * enkel je eigen en hoogstens 15 minuten oud.
  */
 export async function ongedaan(admin: Admin, lead: BelLead, notitieId: string, ik: Ik): Promise<void> {
-  const { data } = await admin.from('abm_notities').select('id, abm_id, uitkomst, door_id, created_at').eq('id', notitieId).maybeSingle()
-  const n = data as { id: string; abm_id: string; uitkomst: string | null; door_id: string | null; created_at: string } | null
+  const n = rijOfFout(await admin.from('abm_notities').select('*').eq('id', notitieId).maybeSingle()) as { id: string; abm_id: string; uitkomst: string | null; door_id: string | null; created_at: string; vorige?: Terugbellen | null } | null
   if (!n || n.abm_id !== lead.id || n.door_id !== ik.userId || Date.now() - Date.parse(n.created_at) > 15 * 60_000) throw new BelFout('Dit kan niet meer ongedaan gemaakt worden.', 409)
   if (n.uitkomst !== 'niet_opgenomen' && n.uitkomst !== 'geen_interesse') throw new BelFout('Dit kan niet ongedaan gemaakt worden.', 409)
+  const velden: Record<string, unknown> = { gebeld_aantal: Math.max(0, Number(lead.gebeld_aantal ?? 0) - 1) }
+  if (n.uitkomst === 'geen_interesse') {
+    // Uit de prullenmand. Moest je hem terugbellen, dan staat dat er weer, met de taak die we toen afvinkten open in de agenda.
+    Object.assign(velden, { geen_interesse_op: null, geen_interesse_door: null, geen_interesse_reden: null, ...n.vorige })
+    const taakId = n.vorige?.terugbel_taak_id
+    const taak = taakId ? rijOfFout(await admin.from('ag_items').select('afgerond_op').eq('id', taakId).maybeSingle()) as { afgerond_op: string | null } | null : null
+    if (taakId && taak?.afgerond_op && Date.parse(taak.afgerond_op) >= Date.parse(n.created_at) - 60_000) await heropenAppTaak(admin as never, taakId)
+  }
   const { error } = await admin.from('abm_notities').delete().eq('id', n.id)
   if (error) throw new Error(error.message)
-  const velden: Record<string, unknown> = { gebeld_aantal: Math.max(0, Number(lead.gebeld_aantal ?? 0) - 1) }
-  if (n.uitkomst === 'geen_interesse') Object.assign(velden, { geen_interesse_op: null, geen_interesse_door: null, geen_interesse_reden: null })
-  await update(admin, lead.id, velden)
+  // Lukt de lead niet, dan komt het belletje terug: nog een klik maakt het af.
+  try { await update(admin, lead.id, velden) } catch (e) { await admin.from('abm_notities').insert(n); throw e }
 }
 
 // ── Statistieken ────────────────────────────────────────────────────────────

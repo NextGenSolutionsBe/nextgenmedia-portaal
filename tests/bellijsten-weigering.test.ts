@@ -290,3 +290,39 @@ test('afspraak aanvragen: niet weten of er al een aanvraag is, of net beslist, b
   await stuur()
   assert.deepEqual([rijen('bel_afspraak_aanvragen').length, rijen('bel_afspraak_aanvragen')[0].starts_at], [1, start])
 })
+
+test('geen interesse, dan Ongedaan maken: moest je hem terugbellen, dan staat dat er weer, met de taak in je agenda', async () => {
+  const terugbellen = { opvolgen_op: overDagen(3), opvolgen_uur: '10:00', opvolgen_notitie: 'Belt na nieuwjaar, wil een offerte.', opvolgen_door: 'An Voorbeeld', opvolgen_door_id: IK, terugbel_taak_id: TAAK }
+  Object.assign(rijen('abm_bedrijven')[0], { gebeld_aantal: 1, ...terugbellen })
+  items().push({ id: TAAK, titel: 'Bakkerij Voorbeeld terugbellen', status: 'open', afgerond_op: null, verwijderd_op: null })
+  const stand = () => { const l = rijen('abm_bedrijven')[0]; return { terugbellen: Object.fromEntries(Object.keys(terugbellen).map((k) => [k, l[k]])), gebeld: l.gebeld_aantal, weg: !!l.geen_interesse_op, taak: items()[0].status, notities: notities().length } }
+  const voor = stand()
+  const klik = async () => (await bel.geenInteresse(admin, await lead(), 'Vergist', ik)).notitieId!
+  let notitie = await klik()
+  assert.deepEqual([stand().weg, stand().taak, stand().terugbellen.opvolgen_op], [true, 'klaar', null])
+  await bel.ongedaan(admin, await lead(), notitie, ik)
+  assert.deepEqual(stand(), voor)
+
+  // Hapert de databank halverwege, dan maakt nog een klik het af: één belletje minder, nooit twee.
+  for (const bij of [(v: Vraag) => v.soort === 'wijzig' && v.tabel === 'abm_bedrijven', (v: Vraag) => v.soort === 'wijzig' && v.tabel === 'ag_items' && v.rij.status === 'open', (v: Vraag) => v.soort === 'weg' && v.tabel === 'abm_notities']) {
+    notitie = await klik()
+    hapering.bij = eenKeer(bij)
+    await assert.rejects(bel.ongedaan(admin, await lead(), notitie, ik))
+    await bel.ongedaan(admin, await lead(), notitie, ik)
+    assert.deepEqual(stand(), voor)
+  }
+
+  // Had iemand de taak zelf al afgevinkt, dan blijft ze af.
+  Object.assign(items()[0], { status: 'klaar', afgerond_op: new Date(Date.now() - 3_600_000).toISOString() })
+  notitie = await klik()
+  await bel.ongedaan(admin, await lead(), notitie, ik)
+  assert.deepEqual(stand(), { ...voor, taak: 'klaar' })
+
+  // Zonder terugbellen, of vóór de nieuwe kolom: gewoon uit de prullenmand.
+  const echt = globalThis.fetch
+  globalThis.fetch = (async (u: any, i: RequestInit = {}) => (/"vorige"/.test(String(i.body ?? '')) ? Response.json({ code: 'PGRST204', message: "Could not find the 'vorige' column of 'abm_notities' in the schema cache" }, { status: 400 }) : echt(u, i))) as typeof fetch
+  try { notitie = await klik() } finally { globalThis.fetch = echt }
+  assert.equal(stand().weg, true)
+  await bel.ongedaan(admin, await lead(), notitie, ik)
+  assert.deepEqual([stand().weg, stand().terugbellen.opvolgen_op, stand().gebeld], [false, null, 1])
+})
