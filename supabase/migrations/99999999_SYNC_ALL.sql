@@ -10176,6 +10176,7 @@ do $$ begin
 end $$;
 create unique index if not exists ag_items_herhaald_van_uniek on public.ag_items (herhaald_van) where herhaald_van is not null;
 
+-- Op de 29ste, 30ste of 31ste: na een te korte maand terug naar de eigen dag (31 jan, 28 feb, 31 mrt).
 create or replace function public.ag_items_volgende_keer() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare
@@ -10184,6 +10185,13 @@ declare
   vandaag date := (now() at time zone 'Europe/Brussels')::date;
   n int := 1;
   nieuw_id uuid;
+  basis timestamp;
+  velden_nieuw jsonb := new.velden;
+  op_dag int;
+  laatste int;
+  gewoon date;
+  volgende date;
+  verschuif interval;
 begin
   stap := case new.herhaling when 'dag' then interval '1 day' when 'week' then interval '7 days' when 'maand' then interval '1 month' when 'jaar' then interval '1 year' end;
   if stap is null then return new; end if;
@@ -10192,22 +10200,42 @@ begin
   if ref is null then
     ref := (vandaag::timestamp + interval '4 hours') at time zone 'Europe/Brussels';
   end if;
+  basis := ref at time zone 'Europe/Brussels';
+  -- De dag van de maand: de eigen dag, of de bewaarde als de taak nu op het einde van een te korte maand staat.
+  op_dag := extract(day from basis)::int;
+  if new.herhaling in ('maand', 'jaar') and basis::date = (date_trunc('month', basis) + interval '1 month - 1 day')::date
+     and coalesce(new.velden ->> 'herhaal_dag', '') ~ '^(29|30|31)$' then
+    op_dag := greatest(op_dag, (new.velden ->> 'herhaal_dag')::int);
+  end if;
   -- Nooit in het verleden: zoveel stappen als nodig tot vandaag of later.
-  while ((ref at time zone 'Europe/Brussels') + stap * n)::date < vandaag and n < 2000 loop
+  loop
+    gewoon := (basis + stap * n)::date;
+    volgende := gewoon;
+    if new.herhaling in ('maand', 'jaar') then
+      laatste := extract(day from date_trunc('month', gewoon::timestamp) + interval '1 month - 1 day')::int;
+      volgende := date_trunc('month', gewoon::timestamp)::date + (least(op_dag, laatste) - 1);
+    end if;
+    exit when volgende >= vandaag or n >= 2000;
     n := n + 1;
   end loop;
+  -- Terug naar de eigen dag: begin, einde en deadline schuiven dan evenveel dagen op, zodat de duur gelijk blijft.
+  verschuif := case when volgende = gewoon then stap * n else make_interval(days => volgende - basis::date) end;
+  if jsonb_typeof(velden_nieuw) = 'object' then velden_nieuw := velden_nieuw - 'herhaal_dag'; end if;
+  if new.herhaling in ('maand', 'jaar') and op_dag > extract(day from volgende)::int and coalesce(jsonb_typeof(velden_nieuw), 'null') in ('object', 'null') then
+    velden_nieuw := coalesce(nullif(velden_nieuw, 'null'::jsonb), '{}'::jsonb) || jsonb_build_object('herhaal_dag', op_dag);
+  end if;
   insert into public.ag_items (
     lijst_id, parent_id, soort, titel, beschrijving, beschrijving_json, status, urgent, prioriteit,
     start_op, eind_op, deadline_op, heel_dag, client_id, labels, kleur, locatie, meet_url, velden, prive,
     eigenaar_id, gemaakt_door, in_app_gewijzigd_op, volgorde, herhaling, herhaald_van
   ) values (
     new.lijst_id, new.parent_id, new.soort, new.titel, new.beschrijving, new.beschrijving_json, 'open', new.urgent, new.prioriteit,
-    case when new.start_op is null then null else ((new.start_op at time zone 'Europe/Brussels') + stap * n) at time zone 'Europe/Brussels' end,
-    case when new.eind_op is null and new.start_op is null and new.deadline_op is null then ((ref at time zone 'Europe/Brussels') + stap * n) at time zone 'Europe/Brussels'
-         when new.eind_op is null then null else ((new.eind_op at time zone 'Europe/Brussels') + stap * n) at time zone 'Europe/Brussels' end,
-    case when new.deadline_op is null then null else ((new.deadline_op at time zone 'Europe/Brussels') + stap * n) at time zone 'Europe/Brussels' end,
+    case when new.start_op is null then null else ((new.start_op at time zone 'Europe/Brussels') + verschuif) at time zone 'Europe/Brussels' end,
+    case when new.eind_op is null and new.start_op is null and new.deadline_op is null then (basis + verschuif) at time zone 'Europe/Brussels'
+         when new.eind_op is null then null else ((new.eind_op at time zone 'Europe/Brussels') + verschuif) at time zone 'Europe/Brussels' end,
+    case when new.deadline_op is null then null else ((new.deadline_op at time zone 'Europe/Brussels') + verschuif) at time zone 'Europe/Brussels' end,
     case when new.start_op is null and new.eind_op is null and new.deadline_op is null then true else new.heel_dag end,
-    new.client_id, new.labels, new.kleur, new.locatie, new.meet_url, new.velden, new.prive,
+    new.client_id, new.labels, new.kleur, new.locatie, new.meet_url, velden_nieuw, new.prive,
     new.eigenaar_id, 'Herhaling', now(), new.volgorde, new.herhaling, new.id
   )
   on conflict (herhaald_van) where herhaald_van is not null do nothing

@@ -193,11 +193,12 @@ function naarEvent(eig: Eigenschap[], methode: string | null): IcsEvent | null {
  * Onder welke sleutel een uitnodiging hoort. Een wijziging of annulering van één keer uit een reeks
  * heeft dezelfde UID als de reeks zelf. In de app staat enkel de eerste keer: gaat het over die keer
  * (`starts` = de begintijden die we met deze UID al kennen), dan is het die rij, anders een eigen sleutel.
+ * Werd die keer eerder al verplaatst, dan kennen we enkel nog haar nieuwe uur: ook dat telt.
  */
-export function reeksSleutel(ev: Pick<IcsEvent, 'uid' | 'herhaling_van'>, starts: (string | null)[]): string | null {
+export function reeksSleutel(ev: Pick<IcsEvent, 'uid' | 'herhaling_van' | 'start_op'>, starts: (string | null)[]): string | null {
   if (!ev.uid || !ev.herhaling_van) return ev.uid
-  const keer = Date.parse(ev.herhaling_van)
-  return starts.some((s) => !!s && Date.parse(s) === keer) ? ev.uid : `${ev.uid}#${ev.herhaling_van}`
+  const keer = [Date.parse(ev.herhaling_van), Date.parse(ev.start_op ?? '')]
+  return starts.some((s) => !!s && keer.includes(Date.parse(s))) ? ev.uid : `${ev.uid}#${ev.herhaling_van}`
 }
 
 /** Teams zet een blok met inbelnummers en "Meer informatie" onder elke uitnodiging: weg ermee. */

@@ -7,6 +7,7 @@ import { normEmail, nieuwDeel } from '@/lib/mail-opvolging/regels'
 import { leesKoppen, massamail } from '@/lib/mail-opvolging/projecten'
 import { leesIcs, reeksSleutel, vergaderLink, kuisBeschrijving, type IcsEvent } from '@/lib/agenda/ics'
 import { zoneNaarIso } from '@/lib/meetings/model'
+import { ilikeExact } from '@/lib/ilike'
 
 type Admin = SupabaseClient
 
@@ -93,7 +94,39 @@ async function laadContext(admin: Admin): Promise<Context> {
   return { eigenLinks, eigenUids }
 }
 
-async function bewaar(admin: Admin, mb: string, mail: { message_id: string; van: string; vanNaam: string | null; onderwerp: string | null; ontvangen: string }, ev: Omit<IcsEvent, 'methode'> & { bron: 'ics' | 'ai' }, ctx: Context): Promise<boolean> {
+/**
+ * De hele reeks is geannuleerd: ook de aparte keren die nog moeten komen (eigen sleutel, zie reeksSleutel).
+ * Nog niet beslist = het voorstel wordt een annulering, al ingepland = een voorstel om ze uit de agenda te halen.
+ */
+export async function annuleerKeren(admin: Admin, mb: string, mail: { message_id: string; van: string; vanNaam: string | null; onderwerp: string | null; ontvangen: string }, uid: string): Promise<number> {
+  const { data } = await admin.from('ag_mail_voorstellen')
+    .select('id, ics_uid, status, item_id, geannuleerd, titel, start_op, eind_op, locatie, meet_url, platform, deelnemers, organisator, beschrijving, bron')
+    .like('ics_uid', `${ilikeExact(`${uid}#`)}%`).order('ontvangen_op', { ascending: false }).limit(200)
+  const gezien = new Set<string>()
+  let aantal = 0
+  for (const v of data ?? []) {
+    // Per keer telt enkel het laatste bericht.
+    if (!v.ics_uid.startsWith(`${uid}#`) || gezien.has(v.ics_uid)) continue
+    gezien.add(v.ics_uid)
+    if (v.geannuleerd || !(Date.parse(v.eind_op ?? v.start_op) >= Date.now())) continue
+    if (v.status === 'voorstel') {
+      const { error } = await admin.from('ag_mail_voorstellen').update({ geannuleerd: true, onderwerp: mail.onderwerp, ontvangen_op: mail.ontvangen }).eq('id', v.id).eq('status', 'voorstel')
+      if (!error) aantal++
+    } else if (v.status === 'ingepland' && v.item_id) {
+      const { error } = await admin.from('ag_mail_voorstellen').insert({
+        // message_id is uniek per rij en deze mail kan meerdere keren annuleren.
+        mailbox: mb, message_id: `${mail.message_id}#${v.ics_uid}`, van: mail.van, van_naam: mail.vanNaam, onderwerp: mail.onderwerp, ontvangen_op: mail.ontvangen,
+        titel: v.titel, start_op: v.start_op, eind_op: v.eind_op, locatie: v.locatie, meet_url: v.meet_url, platform: v.platform,
+        deelnemers: v.deelnemers, organisator: v.organisator, beschrijving: v.beschrijving, bron: v.bron, status: 'voorstel',
+        ics_uid: v.ics_uid, geannuleerd: true, vervangt_item_id: v.item_id,
+      })
+      if (!error) aantal++
+    }
+  }
+  return aantal
+}
+
+export async function bewaar(admin: Admin, mb: string, mail: { message_id: string; van: string; vanNaam: string | null; onderwerp: string | null; ontvangen: string }, ev: Omit<IcsEvent, 'methode'> & { bron: 'ics' | 'ai' }, ctx: Context): Promise<boolean> {
   if (!ev.start_op) return false
   // Voorbij (meer dan een dag) of al in de app: niet voorstellen.
   if (Date.parse(ev.eind_op ?? ev.start_op) < Date.now() - 86_400_000 && !ev.geannuleerd) return false
@@ -206,6 +239,7 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
               }
               if (events.length) {
                 for (const ev of events) {
+                  if (ev.geannuleerd && ev.uid && !ev.herhaling_van) uit.voorstellen += await annuleerKeren(admin, mb.gebruiker, k, ev.uid)
                   // Een agendabestand zonder link in de beschrijving: de link uit de mail zelf.
                   const link = ev.meet_url ? null : vergaderLink(tekst)
                   if (await bewaar(admin, mb.gebruiker, k, { ...ev, meet_url: ev.meet_url ?? link?.url ?? null, platform: ev.platform ?? link?.platform ?? null, beschrijving: ev.beschrijving ?? (kuisBeschrijving(nieuwDeel(tekst, 3000)) || null), bron: 'ics' }, ctx)) uit.voorstellen++
