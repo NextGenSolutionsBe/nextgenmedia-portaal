@@ -74,10 +74,10 @@ test('elke schrijfwijze van een ontbrekende kolom, en maanden over de jaargrens'
 })
 
 test('een login gaat enkel weg als hij nergens anders voor dient', () => {
-  const niets = { rol: 'client', teamlid: false, subaccount: false, eigenaar: false }
+  const niets = { rol: 'client', teamlid: false, subaccount: false, eigenaar: false, kantoor: false, personeel: false }
   assert.equal(magLoginWeg(niets), true)
   assert.equal(magLoginWeg({ ...niets, rol: null }), true)
-  for (const anders of [{ rol: 'admin' }, { rol: 'freelancer' }, { teamlid: true }, { subaccount: true }, { eigenaar: true }]) assert.equal(magLoginWeg({ ...niets, ...anders }), false, JSON.stringify(anders))
+  for (const anders of [{ rol: 'admin' }, { rol: 'freelancer' }, { teamlid: true }, { subaccount: true }, { eigenaar: true }, { kantoor: true }, { personeel: true }]) assert.equal(magLoginWeg({ ...niets, ...anders }), false, JSON.stringify(anders))
 })
 
 /** Nagebootste databank: per tabel de rijen die bij een gebruiker horen, en tabellen die niet te lezen zijn. */
@@ -104,13 +104,15 @@ test('subaccounts van een verwijderde klant: weg, behalve wie nog ergens hoort',
     staff_members: [{ id: 1, auth_user_id: 'team', active: false }],
     client_users: [{ id: 2, auth_user_id: 'elders' }],
     clients: [{ id: 3, owner_user_id: 'eigenaar' }],
+    kantoor_leden: [{ id: 4, auth_user_id: 'partner' }],
+    personeel: [{ id: 5, auth_user_id: 'student' }],
   }, [], ['kapot'])
-  assert.equal(await ruimLoginsOp(admin, ['a', 'a', null, 'baas', 'team', 'elders', 'eigenaar', 'kapot', 'b']), 2)
+  assert.equal(await ruimLoginsOp(admin, ['a', 'a', null, 'baas', 'team', 'elders', 'eigenaar', 'partner', 'student', 'kapot', 'b']), 2)
   assert.deepEqual(weg, ['a', 'b'])
 })
 
 test('lukt een controle niet, dan blijft de login staan', async () => {
-  for (const t of ['user_roles', 'staff_members', 'client_users', 'clients']) {
+  for (const t of ['user_roles', 'staff_members', 'client_users', 'clients', 'kantoor_leden', 'personeel']) {
     const { admin, weg } = nepAdmin({}, [t])
     assert.equal(await ruimLoginsOp(admin, ['a']), 0, t)
     assert.deepEqual(weg, [])
@@ -150,4 +152,10 @@ test('de schrijftest van Framer loopt nooit via GET, en enkel voor een beheerder
   const h = new Map(handlers('clients/[id]/framer/diag'))
   assert.doesNotMatch(h.get('GET')!, /probeWriteFramer/)
   assert.match(h.get('POST')!, /requireAdmin\(\)[\s\S]*probeWriteFramer/)
+})
+
+test('bedrijf of dienst van één record zetten: wie aan één bedrijf vastzit enkel op wat hij mag zien', () => {
+  const code = readFileSync(join(__dirname, '..', 'app/api/admin/bedrijven/route.ts'), 'utf8')
+  const zet = code.slice(code.indexOf("b.actie === 'zet'"))
+  assert.ok(zet.indexOf('magZetten(') > 0 && zet.indexOf('magZetten(') < zet.indexOf('zetBedrijfOfDienst('))
 })

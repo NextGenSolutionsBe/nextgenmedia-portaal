@@ -34,12 +34,12 @@ interface GenerateDialogProps {
   onGenerated: () => void
 }
 
+/** Drie maanden vanaf de start van het contract. Enkel maanden die ook als knop te zien zijn: een start in het verleden begint bij deze maand. */
 function getDefaultMonths(startDate: string | null): SelectedMonth[] {
-  const base = startDate ? new Date(startDate) : new Date()
-  return [0, 1, 2].map(offset => {
-    const d = new Date(base.getFullYear(), base.getMonth() + offset, 1)
-    return { year: d.getFullYear(), month: d.getMonth() }
-  })
+  const opties = getMonthOptions()
+  const start = startDate ? new Date(startDate) : null
+  const begin = start ? opties.findIndex(o => o.year === start.getFullYear() && o.month === start.getMonth()) : 0
+  return opties.slice(Math.max(begin, 0), Math.max(begin, 0) + 3)
 }
 
 function getMonthOptions(): SelectedMonth[] {
