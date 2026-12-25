@@ -126,3 +126,19 @@ test('een factuur verwijderen: weet de app niet of er een maand van een reeks aa
   assert.equal(r.status, 400); assert.match(r.body.error, /niets verwijderd/)
   assert.deepEqual([db.schrijf, db.tabellen.invoices.length], [[], 1])
 })
+
+test('Kosten en winst: zonder verkoopprijs komt er enkel een kost bij, nooit een lijn die de klant leest', async () => {
+  const db = wereld(), lijnen = () => (db.tabellen.invoice_lines ?? []).filter((l) => l.invoice_id === F).length, voor = lijnen()
+  const erbij = (d: Rij) => roep(db, '/kosten', 'POST', { body: { invoice_id: F, action: 'lijn_toevoegen', omschrijving: 'Freelance videograaf', aantal: '1', prijs_excl: '', btw_pct: '21', classificatie: 'dienst', kostprijs_excl: null, leverancier: '', ...d } })
+  const kost = await erbij({ kostprijs_excl: '400' })
+  assert.equal(kost.status, 200, JSON.stringify(kost.body))
+  assert.deepEqual([lijnen(), db.tabellen.invoice_costs.map((k) => [k.omschrijving, k.kostprijs_excl, k.line_id, k.invoice_id])], [voor, [['Freelance videograaf', 400, null, F]]])
+  assert.equal(db.tabellen.invoice_cost_log.at(-1)!.actie, 'kost_toevoegen')
+  // Niets ingevuld dat ergens toe dient: dan zegt de app hoe het wel moet.
+  const leeg = await erbij({ prijs_excl: '0' })
+  assert.deepEqual([leeg.status, leeg.body.error, lijnen()], [400, 'Een lijn zonder verkoopprijs noteer je als kost.', voor])
+  // Met een verkoopprijs blijft het een lijn, met haar kost eraan.
+  assert.equal((await erbij({ prijs_excl: '600', kostprijs_excl: '400' })).status, 200)
+  assert.equal(lijnen(), voor + 1)
+  assert.equal(db.tabellen.invoice_costs.at(-1)!.line_id, db.tabellen.invoice_lines.at(-1)!.id)
+})

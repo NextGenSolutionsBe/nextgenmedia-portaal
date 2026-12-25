@@ -96,7 +96,7 @@ export async function POST(req: NextRequest) {
     const vesting = await raaktVesting(admin, voor.kop.contract_id)
     const reden = tekst(b.reden)
     const nu = new Date().toISOString()
-    let lineId: string | null = null, costId: string | null = null, oud: unknown = null, nieuw: unknown = null
+    let lineId: string | null = null, costId: string | null = null, oud: unknown = null, nieuw: unknown = null, gelogd = actie, waarschuwing: string | null = null
 
     if (actie === 'lijn_toevoegen' || actie === 'lijn_wijzigen') {
       const velden: Record<string, unknown> = {}
@@ -108,19 +108,26 @@ export async function POST(req: NextRequest) {
       if (b.opmerking !== undefined) velden.opmerking = tekst(b.opmerking)
       if (actie === 'lijn_toevoegen') {
         if (!velden.omschrijving) return NextResponse.json({ error: 'Omschrijving is verplicht.' }, { status: 400 })
-        const volgnr = Math.max(0, ...voor.lijnen.map((l) => l.volgnr)) + 1
-        await urenItemZelfAangepast(admin, ref.invoice_id)
-        const { data, error } = await admin.from('invoice_lines').insert({ invoice_id: ref.invoice_id ?? null, recurring_id: ref.recurring_id ?? null, volgnr, ...velden }).select('id').single()
-        if (error) throw new Error(error.message)
-        lineId = data.id as string; nieuw = { ...velden, volgnr }
+        // Zonder verkoopprijs is het geen lijn voor de klant (die zou ze op zijn factuur lezen): dan komt enkel de kost erbij.
+        const kostprijs = getal(b.kostprijs_excl), metKost = kostprijs !== null || !!tekst(b.leverancier), metPrijs = !!Number(velden.prijs_excl ?? 0)
+        if (!metPrijs && !metKost) return NextResponse.json({ error: 'Een lijn zonder verkoopprijs noteer je als kost.' }, { status: 400 })
+        if (metPrijs) {
+          const volgnr = Math.max(0, ...voor.lijnen.map((l) => l.volgnr)) + 1
+          await urenItemZelfAangepast(admin, ref.invoice_id)
+          const { data, error } = await admin.from('invoice_lines').insert({ invoice_id: ref.invoice_id ?? null, recurring_id: ref.recurring_id ?? null, volgnr, ...velden }).select('id').single()
+          if (error) throw new Error(error.message)
+          lineId = data.id as string; nieuw = { ...velden, volgnr }
+        }
         // Kostprijs meegegeven bij de lijn → meteen één kostrecord aan die lijn.
-        const kostprijs = getal(b.kostprijs_excl)
-        if (kostprijs !== null || tekst(b.leverancier)) {
-          const { data: k } = await admin.from('invoice_costs').insert({
+        if (metKost) {
+          const { data: k, error: ke } = await admin.from('invoice_costs').insert({
             ...refKolommen(ref), line_id: lineId, omschrijving: String(velden.omschrijving), categorie: tekst(b.categorie) ?? stelClassificatieVoor(String(velden.omschrijving)).categorie,
             leverancier: tekst(b.leverancier), kostprijs_excl: kostprijs, datum: datum(b.datum), bewijs_url: tekst(b.bewijs_url), opmerking: tekst(b.kost_opmerking), created_by: actor.id,
           }).select('id').single()
+          if (ke && !metPrijs) throw new Error(ke.message)
           costId = (k?.id as string | undefined) ?? null
+          if (!metPrijs) { gelogd = 'kost_toevoegen'; nieuw = { omschrijving: velden.omschrijving, kostprijs_excl: kostprijs, leverancier: tekst(b.leverancier) } }
+          else if (ke) waarschuwing = 'De lijn is toegevoegd, maar de kost niet. Voeg die nog apart toe.'
         }
       } else {
         lineId = tekst(b.line_id)
@@ -203,11 +210,11 @@ export async function POST(req: NextRequest) {
     const na = await laadFactuurMetKosten(admin, ref)
     const effectWinst = na ? Math.round((na.berekend.winst - voor.berekend.winst) * 100) / 100 : null
     await logKost(admin, {
-      ref, line_id: lineId, cost_id: costId, actie, oud, nieuw, effect_winst: effectWinst, effect_vesting: vesting ? effectWinst : null, reden,
+      ref, line_id: lineId, cost_id: costId, actie: gelogd, oud, nieuw, effect_winst: effectWinst, effect_vesting: vesting ? effectWinst : null, reden,
       actor_user_id: actor.id, actor_email: actor.email ?? null,
     })
     try { revalidatePath('/admin/invoices'); revalidatePath('/admin/vesting'); revalidatePath('/admin/revenue/omzet') } catch { }
-    return NextResponse.json({ ok: true, id: costId ?? lineId, berekend: na?.berekend ?? null, lijnen: na?.lijnen ?? [], kosten: na?.kosten ?? [], effectWinst, raaktVesting: vesting })
+    return NextResponse.json({ ok: true, warning: waarschuwing, id: costId ?? lineId, berekend: na?.berekend ?? null, lijnen: na?.lijnen ?? [], kosten: na?.kosten ?? [], effectWinst, raaktVesting: vesting })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

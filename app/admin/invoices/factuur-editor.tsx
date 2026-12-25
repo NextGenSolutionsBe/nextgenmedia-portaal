@@ -438,7 +438,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
           factuur={{ invoice_id: id }}
           titel={`${klantNaam} · ${dag(factuur?.invoice_date ?? kop.invoice_date).split('-').reverse().join('/')} · ${formatEuro(factuur?.amount_excl ?? totalen.excl)} excl. btw${(factuur?.description ?? kop.description) ? ` · ${factuur?.description ?? kop.description}` : ''}`}
           clientId={factuur?.client_id ?? (kop.client_id || null)}
-          onClose={() => setKosten(false)}
+          onClose={() => setKosten(false)} nietBewaard={vuil}
           // Kwam er enkel een kost bij, dan blijft staan wat je al typte en nog niet bewaarde.
           onChanged={(regelsAnders) => { onSaved?.(id!); setKostenVersie((v) => v + 1); if (regelsAnders || !vuil) laad() }}
         />
