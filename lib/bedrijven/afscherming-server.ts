@@ -75,6 +75,18 @@ export async function magKlantZien(userId: string | null | undefined, clientId: 
   return (await klantenVoor(userId, vast)).has(clientId)
 }
 
+/**
+ * Mag deze gebruiker iets nieuws (kaart, deal, offerte, meeting) aan deze klant hangen? Een klant van
+ * zijn vaste bedrijf, of een die nog bij geen bedrijf hoort (net aangemaakt). Nooit een klant die enkel
+ * bij het andere bedrijf hoort: door hem te koppelen zou hij hem anders zelf zichtbaar maken.
+ */
+export async function magKlantKoppelen(userId: string | null | undefined, clientId: string | null | undefined): Promise<boolean> {
+  const vast = await vastVoor(userId)
+  if (!vast || !clientId) return true
+  const [mijn, andere] = await Promise.all([klantenVanBedrijf(vast), klantenVanBedrijf(vast === MEDIA ? SOLUTIONS : MEDIA)])
+  return mijn.has(clientId) || !andere.has(clientId)
+}
+
 const MAKER: Record<string, string> = { contracts: 'created_by', offertes: 'merk, created_by', invoices: 'created_by', recurring_invoices: 'created_by', shoot_briefings: 'created_by', opleveringen: 'aangemaakt_door' }
 
 /**
