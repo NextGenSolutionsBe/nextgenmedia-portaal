@@ -28,3 +28,10 @@ test('een fout van de code zelf wordt een neutrale zin', () => {
 test('details uit de databank blijven op de server', () => {
   for (const m of ['duplicate key value violates unique constraint "x"', 'relation "clients" does not exist', 'invalid input syntax for type uuid: "a"', 'PGRST116']) assert.match(stil(() => safeMessage(new Error(m))), /^Er ging iets mis\./)
 })
+
+test('de fout van supabase-js is een gewoon object: nooit "[object Object]" of de Engelse databanktekst', () => {
+  for (const e of [{ message: 'Timed out acquiring connection from connection pool.', code: 'PGRST003' }, { message: 'Titel is verplicht' }, {}, []]) assert.match(stil(() => safeMessage(e)), /^Er ging iets mis\./)
+  for (const m of ['Timed out acquiring connection from connection pool.', 'canceling statement due to statement timeout', 'JSON object requested, multiple (or no) rows returned', 'numeric field overflow', 'value too long for type character varying(200)', 'deadlock detected'])
+    assert.match(stil(() => safeMessage(new Error(m))), /^Er ging iets mis\./, m)
+  assert.match(stil(() => safeMessage(null)), /^Er ging iets mis\./)
+})

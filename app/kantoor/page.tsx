@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic'
 
 import { redirect } from 'next/navigation'
 import { resolveKantoorSessie } from '@/lib/kantoor/auth'
+import { getSessionUser, requireStaff } from '@/lib/supabase/server'
 import { KantoorClient } from './kantoor-client'
 
 /**
@@ -10,7 +11,8 @@ import { KantoorClient } from './kantoor-client'
  */
 export default async function KantoorPage() {
   const sessie = await resolveKantoorSessie()
-  if (!sessie) redirect('/login?reden=geen_toegang')
+  // Sessie weg: gewoon inloggen. Van ons team maar geen lid van het Kantoor: naar de eigen omgeving.
+  if (!sessie) redirect(!(await getSessionUser()) ? '/login' : (await requireStaff()) ? '/' : '/login?reden=geen_toegang')
 
   return (
     <div className="min-h-screen">

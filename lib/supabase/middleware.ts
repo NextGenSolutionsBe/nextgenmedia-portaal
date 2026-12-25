@@ -731,11 +731,13 @@ async function bepaalAntwoord(request: NextRequest, vernieuwd: { cookies: (() =>
         }
       }
     } else {
-      return NextResponse.redirect(new URL('/login', request.url))
+      // Ingelogd, maar dit is niet zijn omgeving (bv. een klant met een link naar /admin): de startpagina kiest de juiste.
+      // Naar /login sturen liet wie net inlogde via zo'n link op een draaiende knop zitten.
+      return NextResponse.redirect(new URL('/', request.url))
     }
   }
   if (path.startsWith('/portal') && role !== 'client') {
-    return NextResponse.redirect(new URL('/login', request.url))
+    return NextResponse.redirect(new URL('/', request.url))
   }
 
   // Klantportaal: tweestapsverificatie is vrijwillig. Wie zelf een app activeerde,

@@ -1,6 +1,6 @@
 import 'server-only'
 import { cache } from 'react'
-import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createClient, createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
 import { NextResponse } from 'next/server'
 import { redirect } from 'next/navigation'
 import {
@@ -90,6 +90,25 @@ async function tweedeStapOntbreekt(): Promise<boolean> {
   return !!user && !(await klantTweedeStapOk(user.id))
 }
 
+/**
+ * Waar iemand zonder geldige portaalsessie heen gaat. "Geen toegang, neem contact op" enkel als dat zeker is. Is de
+ * sessie weg (uitgelogd op een ander toestel, nieuw wachtwoord) of lukte een lezing even niet, dan gewoon naar het
+ * inloggen; wie nog ingelogd is, komt daar vanzelf terug (één keer, zie netDoorgestuurd).
+ */
+export async function naarLogin(session: PortalSession | null): Promise<string> {
+  const GEEN_TOEGANG = '/login?reden=geen_toegang'
+  if (session) return session.active ? '/login' : GEEN_TOEGANG
+  const user = await getSessionUser()
+  if (!user) return '/login'
+  const admin = createAdminSupabaseClient()
+  const [eigen, sub] = await Promise.all([
+    admin.from('clients').select('id').eq('owner_user_id', user.id).limit(1),
+    admin.from('client_users').select('id').eq('auth_user_id', user.id).limit(1),
+  ])
+  const zeker = !eigen.error && !sub.error && !eigen.data?.length && !sub.data?.length
+  return zeker ? GEEN_TOEGANG : '/login'
+}
+
 /** Heeft de sessie een bepaald recht? Owner mag altijd alles. */
 export function sessionCan(session: PortalSession | null, module: PortalModule, action = 'view'): boolean {
   if (!session || !session.active) return false
@@ -134,8 +153,7 @@ export async function requirePortalView(module: PortalModule, opts?: { ookVerbor
   if (!MODULE_IMPLEMENTED[module] && !opts?.ookVerborgen) redirect('/portal')
   const session = await resolvePortalSession()
   if (!session && await tweedeStapOntbreekt()) redirect('/login/verify?redirect=/portal')
-  // Met de reden erbij: zonder stuurt de inlogpagina een ingelogde gebruiker meteen terug naar hier, eindeloos.
-  if (!session || !session.active) redirect('/login?reden=geen_toegang')
+  if (!session || !session.active) redirect(await naarLogin(session))
   if (!sessionCan(session, module, 'view')) redirect('/portal')
   return session
 }

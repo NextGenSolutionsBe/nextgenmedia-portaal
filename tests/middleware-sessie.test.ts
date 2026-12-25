@@ -129,6 +129,13 @@ test('zonder cookies: gewoon niet ingelogd, nooit een storing', async () => {
   for (const pad of ['/', '/login', '/sign/abc', '/api/portal/tasks', '/api/cron/care']) assert.equal((await vraag(pad, { cookies: false })).status, 200, pad)
 })
 
+test('een link van een andere omgeving: naar de startpagina, die kiest de juiste (niet naar /login, daar blijft de knop draaien)', async () => {
+  for (const [pad, wie] of [['/portal/social-media', { rol: 'admin' }], ['/portal', { staff: {} }], ['/admin/contracts/1', { rol: 'client' }], ['/admin', { rol: 'freelancer' }], ['/admin/agenda', {}], ['/admin', { staff: { active: false } }]] as const) {
+    const r = await vraag(pad, wie)
+    assert.equal(r.status, 307, pad); assert.equal(new URL(r.naar!).pathname, '/', pad)
+  }
+})
+
 test('ook een weigering neemt de vernieuwde cookies mee', async () => {
   vernieuw = [lukt(volgende)]
   const r = await vraag('/api/admin/invoices', { staff: { permissions: ['agenda'] }, over: -60 })

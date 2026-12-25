@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation'
 import { formatDate, SERVICE_LABELS, daysUntil } from '@/lib/utils'
 import Link from 'next/link'
 import { Calendar, FileText, Globe, Clock, ArrowRight } from 'lucide-react'
-import { resolvePortalSession, sessionCan } from '@/lib/portal-auth'
+import { naarLogin, resolvePortalSession, sessionCan } from '@/lib/portal-auth'
 import { getLang } from '@/lib/i18n-server'
 import { t } from '@/lib/i18n'
 import { goedkeuringenVoorKlant } from '@/lib/content/goedkeuring-deadlines'
@@ -24,7 +24,7 @@ import { projectFaseLabel } from '@/lib/ngs/levering'
 
 export default async function PortalDashboard() {
   const session = await resolvePortalSession()
-  if (!session || !session.active) redirect('/login?reden=geen_toegang')
+  if (!session || !session.active) redirect(await naarLogin(session))
   const clientId = session.clientId
   const lang = await getLang()
 

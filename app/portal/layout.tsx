@@ -4,7 +4,7 @@ import { Toaster } from 'sonner'
 import { SnelLaden } from '@/components/snel-laden'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { PortalSidebar } from '@/components/portal/sidebar'
-import { resolvePortalSession, sessionCan, touchLastLogin } from '@/lib/portal-auth'
+import { naarLogin, resolvePortalSession, sessionCan, touchLastLogin } from '@/lib/portal-auth'
 import { MODULE_IMPLEMENTED, PORTAL_MODULES, moduleVanPad } from '@/lib/portal-permissions'
 import { getLang } from '@/lib/i18n-server'
 import { leesKalenderRol } from '@/lib/content/kalender-beheer-server'
@@ -12,8 +12,7 @@ import { leesKalenderRol } from '@/lib/content/kalender-beheer-server'
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
   // Resolveert owner óf subaccount → clientId + rechten + actief.
   const session = await resolvePortalSession()
-  // Ingelogd maar geen (actieve) toegang: met de reden erbij, anders stuurt de inlogpagina meteen terug naar hier.
-  if (!session || !session.active) redirect('/login?reden=geen_toegang')
+  if (!session || !session.active) redirect(await naarLogin(session))
   // Geen recht op deze pagina: hier al doorsturen, vóór er iets getekend is. De pagina doet het ook, maar pas onder
   // loading.tsx; dan verwijst de browser door en dat gaf op een trage verbinding even "Application error".
   const hier = moduleVanPad(headers().get('x-ngm-pad'))

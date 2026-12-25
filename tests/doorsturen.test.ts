@@ -40,6 +40,7 @@ test('wie ingelogd is maar er niet in mag, gaat naar de melding en niet kaal naa
   for (const p of ['app/portal/layout.tsx', 'app/portal/page.tsx', 'app/portal/beveiliging/page.tsx', 'lib/portal-auth.ts', 'app/kantoor/page.tsx', 'app/team/layout.tsx']) {
     const code = readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
     assert.doesNotMatch(code, /redirect\('\/login'\)/, p)
-    assert.match(code, /redirect\('\/login\?reden=geen_toegang'\)/, p)
+    // Met de reden als dat zeker is (naarLogin in lib/portal-auth.ts; de uitkomst per geval staat in geen-toegang-melding.test.ts).
+    assert.match(code, /reden=geen_toegang|redirect\(await naarLogin\(session\)\)/, p)
   }
 })
