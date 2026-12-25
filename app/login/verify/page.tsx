@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { createClient } from '@/lib/supabase/client'
 import { Loader2, Smartphone, KeyRound, Copy, Download, Check } from 'lucide-react'
 import { Logo } from '@/components/logo'
 import { CodeInvoer } from '@/components/ui/code-invoer'
 import { binnenDeApp } from '@/lib/doorsturen'
+import { uitloggen } from '@/lib/uitloggen'
 
 /** Alleen doorsturen binnen deze app: een meegegeven ?redirect= mag nooit naar
  *  een externe site wijzen (open-redirect). */
@@ -33,7 +33,6 @@ function VerifyForm() {
   const router = useRouter()
   const params = useSearchParams()
   const redirect = params.get('redirect') || '/admin'
-  const supabase = createClient()
 
   const [stap, setStap] = useState<Stap>('laden')
   const [email, setEmail] = useState<string | null>(null)
@@ -122,14 +121,8 @@ function VerifyForm() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code])
 
-  const cancel = async () => {
-    try { await fetch('/api/auth/2fa/logout', { method: 'POST' }) } catch { }
-    await supabase.auth.signOut()
-    router.replace('/login')
-  }
-
   const foutBlok = error && <div role="alert" className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</div>
-  const annuleren = <button type="button" onClick={cancel} className="text-xs text-gray-400 hover:text-gray-700">Annuleren</button>
+  const annuleren = <button type="button" onClick={() => { void uitloggen() }} className="text-xs text-gray-400 hover:text-gray-700">Annuleren</button>
 
   if (stap === 'laden') return <div className="py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
   if (stap === 'fout') return <div className="space-y-4">{foutBlok}<div className="text-right">{annuleren}</div></div>

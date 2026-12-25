@@ -14,6 +14,7 @@ function formatDateLong(dateStr: string | null | undefined): string {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+    timeZone: 'Europe/Brussels',
   })
 }
 
@@ -90,7 +91,7 @@ export default async function ReceiptPage({ params }: { params: { token: string 
         </div>
         <div className="text-right text-xs text-gray-400">
           <div>Ref: {referenceId}</div>
-          <div>Gegenereerd op {new Date().toLocaleDateString('nl-BE')}</div>
+          <div>Gegenereerd op {new Date().toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels' })}</div>
         </div>
       </div>
 
@@ -236,7 +237,7 @@ export default async function ReceiptPage({ params }: { params: { token: string 
             bewijs van authenticiteit. Dit document mag niet worden gewijzigd na ondertekening.
           </p>
           <p className="pt-1 border-t border-gray-200">
-            NextGenMedia · Ref: {referenceId} · Gegenereerd op {new Date().toLocaleDateString('nl-BE')}
+            NextGenMedia · Ref: {referenceId} · Gegenereerd op {new Date().toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels' })}
           </p>
         </div>
 

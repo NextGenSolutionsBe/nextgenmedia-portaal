@@ -61,7 +61,8 @@ export async function GET(req: NextRequest) {
 
     // Eén werkmap: bladen krijgen een voorvoegsel per dashboard zodat de namen uniek en herkenbaar blijven.
     const voorvoegsel = ['Fin', 'Vest', 'Res', 'Stat']
-    const bladen: Blad[] = delen.flatMap((d, i) => d.bladen.map((b) => ({ ...b, naam: `${voorvoegsel[i]} · ${b.naam}`, titel: `${d.titel} — ${b.titel}` })))
+    // Elk blad houdt de filters van zijn eigen dashboard: daar rekenen de formules de rijen mee uit.
+    const bladen: Blad[] = delen.flatMap((d, i) => d.bladen.map((b) => ({ ...b, filters: d.filters ?? [], naam: `${voorvoegsel[i]} · ${b.naam}`, titel: `${d.titel} — ${b.titel}` })))
     const inhoud: Blad = {
       naam: 'Inhoud', titel: `NextGenMedia — algemene export ${year}`,
       toelichting: ['Elk dashboard staat in zijn eigen werkbladen. Formules verwijzen binnen hun eigen dashboard.'],

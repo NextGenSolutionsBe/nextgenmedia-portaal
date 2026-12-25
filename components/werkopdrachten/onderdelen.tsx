@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Check, Clock, Loader2, Lock, MessageSquare, Plus, Send, Trash2 } from 'lucide-react'
 import { duur, leesDuur } from '@/lib/werkopdrachten/model'
 import { Gezicht, datumKort, datumUur, vandaagIso, type Api, type Fase, type Gebeurtenis, type Mens, type Taak, type Uur } from './gedeeld'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 // ── Fases ────────────────────────────────────────────────────────────────────
 
@@ -18,10 +19,10 @@ export function Fases({ woId, api, fases, taken, team, onVeranderd }: { woId: st
     try { await api.post({ actie: 'fase', id: woId, ...b }); onVeranderd(); return true } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(false) }
   }
   /** De velden zijn meteen vrij voor de volgende fase. Weigert de server, dan staat er weer wat er getypt was. */
-  const voegToe = async () => {
+  const voegToe = useEenTegelijk(async () => {
     setNieuw({ naam: '', deadline: '' })
     if (!(await post({ fase_actie: 'nieuw', naam: nieuw.naam, deadline: nieuw.deadline || null }))) setNieuw((x) => (x.naam || x.deadline ? x : nieuw))
-  }
+  })
   if (!fases.length && !team) return null
   return (
     <div className="space-y-2">
@@ -81,7 +82,7 @@ export function Uren({ woId, api, uren, taken, mensen, team, ikId, magNoteren, m
   const mensVan = new Map(mensen.map((m) => [m.id, m]))
   const voorbeeld = leesDuur(tijd)
 
-  const noteer = async () => {
+  const noteer = useEenTegelijk(async () => {
     setBezig(true)
     try {
       await api.post({ actie: 'uren', id: woId, uren_actie: 'noteer', datum, duur: tijd, wat, taak_id: taak || null })
@@ -89,7 +90,7 @@ export function Uren({ woId, api, uren, taken, mensen, team, ikId, magNoteren, m
       toast.success('Uren genoteerd.')
       onVeranderd()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
-  }
+  })
   const weg = async (u: Uur) => {
     if (!confirm('Deze uren weghalen?')) return
     try { await api.post({ actie: 'uren', id: woId, uren_actie: 'verwijder', uur_id: u.id }); onVeranderd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
@@ -152,10 +153,10 @@ export function Tijdlijn({ woId, api, events, team, onVeranderd }: { woId: strin
   const [bezig, setBezig] = useState(false)
   const [alles, setAlles] = useState(false)
   const zichtbaar = alles ? events : events.filter((e) => e.soort === 'bericht' || e.soort === 'intern' || ['aangeboden', 'geaccepteerd', 'geweigerd', 'opgeleverd', 'afgerond', 'terug', 'project', 'update', 'feedback', 'link'].includes(e.soort))
-  const stuur = async () => {
+  const stuur = useEenTegelijk(async () => {
     setBezig(true)
     try { await api.post({ actie: 'bericht', id: woId, tekst, intern }); setTekst(''); onVeranderd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Versturen mislukt') } finally { setBezig(false) }
-  }
+  })
   return (
     <div className="space-y-3">
       <div className="space-y-2">

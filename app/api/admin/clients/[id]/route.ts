@@ -116,7 +116,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
       // 1) REMOVED services: deactivate + mark `removed` in config.
       //    We deactivate, not delete — preserves history/config + can be re-added later.
-      const toRemove = existingSlugs.filter((s) => !newServices.includes(s))
+      //    Enkel wat het scherm toonde en uitgevinkt werd: een dienst die er intussen bij kwam (een aanvaarde
+      //    offerte), blijft staan.
+      const bijOpenen = Array.isArray(body.services_bij_openen) ? new Set<string>(body.services_bij_openen.map(String)) : null
+      const toRemove = existingSlugs.filter((s) => !newServices.includes(s) && (!bijOpenen || bijOpenen.has(s)))
       for (const slug of toRemove) {
         const cur = existingMap.get(slug)!
         const { error: e } = await admin.from('client_services')
@@ -127,21 +130,30 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
       // 2) Update or insert services in the new list — PRESERVE active state and
       //    MERGE config (other keys, e.g. from the Website card, stay intact).
+      // Enkel wat meekwam: wat het scherm niet stuurt, veranderde niemand daar en blijft dus staan.
+      const meegestuurd: Record<string, Record<string, unknown>> = {
+        'social-media': {
+          ...(body.posts_per_month !== undefined ? { posts: body.posts_per_month ?? 0 } : {}),
+          ...(body.reels_per_month !== undefined ? { reels: body.reels_per_month ?? 0 } : {}),
+          ...(body.stories_per_month !== undefined ? { stories: body.stories_per_month ?? 0 } : {}),
+          ...(body.platforms !== undefined ? { channels: body.platforms ?? [] } : {}),
+        },
+        webdesign: body.webdesign_maintenance_included !== undefined ? { maintenance_included: body.webdesign_maintenance_included ?? false } : {},
+        ads: body.ads_budget !== undefined ? { budget: body.ads_budget ?? null } : {},
+      }
+      const beginConfig: Record<string, Record<string, unknown>> = {
+        'social-media': { posts: 0, reels: 0, stories: 0, channels: [] }, webdesign: { maintenance_included: false }, ads: { budget: null },
+      }
       for (const slug of newServices) {
-        const partial: Record<string, unknown> = slug === 'social-media'
-          ? { posts: body.posts_per_month ?? 0, reels: body.reels_per_month ?? 0, stories: body.stories_per_month ?? 0, channels: body.platforms ?? [] }
-          : slug === 'webdesign'
-          ? { maintenance_included: body.webdesign_maintenance_included ?? false }
-          : slug === 'ads'
-          ? { budget: body.ads_budget ?? null }
-          : {}
-
+        const partial = meegestuurd[slug] ?? {}
         const cur = existingMap.get(slug)
         if (cur) {
+          // Stond ze al aan toen het scherm openging en veranderde er niets aan, dan blijven we eraf.
+          if (bijOpenen?.has(slug) && Object.keys(partial).length === 0) continue
           // Existing service: update config ONLY, do NOT touch `active`
           // (admin must explicitly grant/revoke via /grant-access endpoint)
           const config: Record<string, unknown> = { ...(cur.config ?? {}), ...partial }
-          delete config.removed
+          if (!bijOpenen?.has(slug)) delete config.removed
           const { error: e } = await admin.from('client_services').update({ config })
             .eq('client_id', id).eq('service_slug', slug)
           if (e) throw new Error(e.message)
@@ -149,7 +161,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           // Brand new service: insert with active = false (consistent with POST route)
           // Admin must explicitly grant access after contract is signed.
           const { error: e } = await admin.from('client_services')
-            .insert({ client_id: id, service_slug: slug, active: false, config: partial })
+            .insert({ client_id: id, service_slug: slug, active: false, config: { ...beginConfig[slug], ...partial } })
           if (e) throw new Error(e.message)
         }
       }
@@ -178,17 +190,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         const startMonth = typeof wanted.start_month === 'string' && /^\d{4}-\d{2}/.test(wanted.start_month)
           ? wanted.start_month.slice(0, 7) : null
 
-        const socialCfg = slug === 'social-media'
-          ? { posts: body.posts_per_month ?? 0, reels: body.reels_per_month ?? 0, stories: body.stories_per_month ?? 0, channels: body.platforms ?? [] }
-          : null
-        const socialGewijzigd = body.posts_per_month !== undefined || body.reels_per_month !== undefined || body.stories_per_month !== undefined
+        const gewijzigd = slug === 'webdesign' ? {} : meegestuurd[slug] ?? {}
 
         if (main) {
           const upd: Record<string, unknown> = {}
           // Config samenvoegen: bestaande sleutels (o.a. contract_months) blijven behouden.
           const cfg: Record<string, unknown> = { ...(main.config ?? {}) }
-          if (socialCfg && socialGewijzigd) Object.assign(cfg, socialCfg)
-          if (slug === 'ads' && body.ads_budget !== undefined) cfg.budget = body.ads_budget ?? null
+          Object.assign(cfg, gewijzigd)
+          if (!startMonth && !hasMonths && Object.keys(gewijzigd).length === 0) continue
           if (startMonth || hasMonths) {
             // Zelfde maand als nu → exacte bestaande startdatum behouden.
             const start = startMonth && startMonth !== main.start_date?.slice(0, 7)
@@ -207,10 +216,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           if (e) throw new Error(e.message)
         } else {
           const months = hasMonths ? Math.round(monthsRaw) : 12
-          const config: Record<string, unknown> = socialCfg
-            ? { ...socialCfg, contract_months: months }
-            : slug === 'ads' ? { budget: body.ads_budget ?? null, contract_months: months }
-            : { contract_months: months }
+          // Wat al op de dienst staat (het pakket uit een aanvaarde offerte) is ook het begin van het contract.
+          const vanDienst = slug === 'webdesign' ? {} : Object.fromEntries(Object.keys(beginConfig[slug] ?? {}).map((k) => [k, existingMap.get(slug)?.config?.[k] ?? beginConfig[slug][k]]))
+          const config: Record<string, unknown> = { ...vanDienst, ...gewijzigd, contract_months: months }
           const e = await schrijfVeerkrachtig((p) => admin.from('service_contracts').insert(p), dienstContract({ clientId: id, slug, start: startMonth ?? defaultMonth, maanden: months, config }))
           if (e) throw new Error(e.message)
         }

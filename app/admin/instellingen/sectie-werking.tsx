@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
+import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { DOMEINEN, WERK_SOORTEN, MATEN, JURIDISCH, leesWerking, eindUur, auditPrijs, type WerkingInstellingen, type Maat } from '@/lib/werking/instellingen'
 import type { Ctx } from './instellingen-client'
 import { Kop, OpslaanBalk, Groep, Veld, Getal, INP } from './ui'
@@ -31,7 +32,7 @@ function LeegGetal({ label, hint, value, onChange, eenheid, disabled }: { label:
   return (
     <Veld label={label} hint={hint}>
       <div className="relative">
-        <input type="number" className={INP} value={value ?? ''} disabled={disabled} placeholder="Nog niet ingevuld" onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))} />
+        <GetalInvoer className={INP} waarde={value} leeg={NaN} disabled={disabled} placeholder="Nog niet ingevuld" onWaarde={(n) => onChange(Number.isFinite(n) ? n : null)} />
         {eenheid && <span className="absolute right-3 top-2 text-xs text-gray-400">{eenheid}</span>}
       </div>
     </Veld>

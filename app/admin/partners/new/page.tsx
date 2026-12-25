@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronLeft, Loader2 } from 'lucide-react'
+import { leesGetal } from '@/lib/getal'
 
 const ROLES = [
   { slug: 'photographer', label: 'Fotograaf' },
@@ -55,7 +56,7 @@ export default function NewPartnerPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...form,
-          hourly_rate: form.hourly_rate ? parseFloat(form.hourly_rate) : null,
+          hourly_rate: leesGetal(form.hourly_rate),
           default_commission_pct: 10, // auto-calculated from tenure; year 1 = 10%
         }),
       })
@@ -176,7 +177,7 @@ export default function NewPartnerPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className={lbl}>Uurtarief (€)</label>
-              <input type="number" min="0" className={inp} value={form.hourly_rate} onChange={(e) => setForm((p) => ({ ...p, hourly_rate: e.target.value }))} placeholder="75" />
+              <input type="text" inputMode="decimal" autoComplete="off" className={inp} value={form.hourly_rate} onChange={(e) => setForm((p) => ({ ...p, hourly_rate: e.target.value }))} placeholder="75" />
             </div>
             <div>
               <label className={lbl}>Commissietrap (automatisch)</label>

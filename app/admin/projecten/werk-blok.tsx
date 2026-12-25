@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/client'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { LinkInvoer, uitPlaksel } from '@/app/admin/agenda/bijlagen'
 import { magBestand, linkNaam, isBeeld } from '@/lib/agenda/bijlagen'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 /**
  * Werk geven (2 dec 2026): bestanden en links en taken bij een projectkaart of
@@ -106,7 +107,7 @@ export function WerkTaken({ taken, team, standaardWie, post, onVernieuw }: { tak
   const open = taken.filter((t) => t.status !== 'klaar')
   const af = taken.filter((t) => t.status === 'klaar')
 
-  const maak = async () => {
+  const maak = useEenTegelijk(async () => {
     if (!titel.trim()) return
     setBezig(true)
     try {
@@ -114,7 +115,7 @@ export function WerkTaken({ taken, team, standaardWie, post, onVernieuw }: { tak
       setTitel(''); setDeadline(''); setNieuw(false); onVernieuw()
       toast.success(wie.length ? `Taak staat in de agenda van ${wie.map((n) => n.split(' ')[0]).join(' en ')}.` : 'Taak toegevoegd.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
-  }
+  })
   const vink = async (t: Taak) => {
     try { await post({ actie: 'taak.klaar', taak_id: t.id, klaar: t.status !== 'klaar' }); onVernieuw() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }

@@ -6,6 +6,7 @@ import { Link2, Paperclip, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { actie, focusRing } from './gedeeld'
 import { leesLink, linkNaam, linkUitPlaksel, magBestand } from '@/lib/agenda/bijlagen'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 /**
  * Bijlagen bij een taak (1 dec 2026): bestanden rechtstreeks naar de opslag
@@ -39,11 +40,11 @@ export function LinkInvoer({ onToevoegen, onSluit, bezig }: { onToevoegen: (url:
   const [url, setUrl] = useState('')
   const [naam, setNaam] = useState('')
   const geldig = leesLink(url)
-  const voegToe = async () => {
+  const voegToe = useEenTegelijk(async () => {
     if (!geldig) { toast.error('Dat is geen geldige link. Begin met https:// of www.'); return }
     await onToevoegen(geldig, naam.trim() || null)
     setUrl(''); setNaam('')
-  }
+  })
   return (
     <div className="rounded-xl border border-gray-200 p-2 space-y-1.5">
       <div className="flex flex-col sm:flex-row gap-1.5">

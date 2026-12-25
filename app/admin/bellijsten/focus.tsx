@@ -13,6 +13,7 @@ import { useUitkomsten, GeenInteresseForm, TerugbellenForm, AfspraakPlanner } fr
 import { BelKlok } from './belklok'
 import { VerstuurdeMails } from './verstuurde-mails'
 import { cn } from '@/lib/utils'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 type Notitie = { id: string; soort: string; uitkomst: string | null; tekst: string | null; door: string | null; created_at: string }
 type Modus = null | 'geen' | 'terug' | 'afspraak' | 'dubbel' | 'mailKies' | 'mail' | 'naMail'
@@ -107,7 +108,8 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Archiveren lukte niet.') }
   }, [lead, onVeranderd, volgende])
 
-  const nietOpgenomen = useCallback(async () => { if (lead && await u.nietOpgenomen(lead)) volgende() }, [lead, u, volgende])
+  // Eén tik = één belletje, ook als iemand twee keer tikt voor de volgende lead er staat.
+  const nietOpgenomen = useEenTegelijk(async () => { if (lead && await u.nietOpgenomen(lead)) volgende() })
 
   useEffect(() => {
     const toets = (e: KeyboardEvent) => {
@@ -119,7 +121,8 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
       if (eenmalig && (k === 'arrowright' || k === 'j' || k === 'arrowleft' || k === 'k')) return
       if (k === 'arrowright' || k === 'j') { e.preventDefault(); volgende(); return }
       if (k === 'arrowleft' || k === 'k') { e.preventDefault(); vorige(); return }
-      if (!lead || klaar) return
+      // Een toets die ingedrukt blijft, geldt één keer.
+      if (!lead || klaar || e.repeat) return
       if (k === 'b') {
         const n = telefoonNummers(lead.telefoon)[0]
         if (n) { e.preventDefault(); window.location.href = `tel:${n.tel}` }

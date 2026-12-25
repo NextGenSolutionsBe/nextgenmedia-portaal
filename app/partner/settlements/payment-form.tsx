@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, X, Plus, Check } from 'lucide-react'
 import { readJson, fileTooBig, MAX_UPLOAD_MB } from '@/lib/upload'
+import { leesGetal } from '@/lib/getal'
 
 export function PartnerPaymentForm() {
   const router = useRouter()
@@ -15,12 +16,13 @@ export function PartnerPaymentForm() {
   const [proof, setProof] = useState<File | null>(null)
 
   const submit = async () => {
-    if (!form.amount || parseFloat(form.amount) <= 0) { setError('Geef een geldig bedrag'); return }
+    const bedrag = leesGetal(form.amount)
+    if (!bedrag || bedrag <= 0) { setError('Geef een geldig bedrag'); return }
     if (fileTooBig(proof)) { setError(`Bewijs te groot — max ${MAX_UPLOAD_MB} MB.`); return }
     setLoading(true); setError(null)
     try {
       const fd = new FormData()
-      fd.append('direction', form.direction); fd.append('amount', form.amount)
+      fd.append('direction', form.direction); fd.append('amount', String(bedrag))
       fd.append('paid_on', form.paid_on); fd.append('note', form.note)
       if (proof) fd.append('proof', proof)
       const res = await fetch('/api/partner/payments', { method: 'POST', body: fd })
@@ -55,7 +57,7 @@ export function PartnerPaymentForm() {
               </div>
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">Bedrag (€)</label>
-                <input type="number" min="0" step="0.01" className={inp} value={form.amount} onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} placeholder="500" />
+                <input type="text" inputMode="decimal" autoComplete="off" className={inp} value={form.amount} onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} placeholder="500" />
               </div>
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">Datum</label>

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, RefreshCw, Link2, FileSpreadsheet, ExternalLink, Pause, Play, Plus } from 'lucide-react'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
 
 type Recent = { naam: string | null; status: string; opdracht_id: string | null; lead_op: string | null; fout: string | null }
 type Bron = {
@@ -124,7 +125,7 @@ export function MetaLeadsVenster({ onClose }: { onClose: () => void }) {
                       </label>
                       <label className="block">
                         <span className="block text-xs font-medium text-gray-600 mb-1">Leads vanaf</span>
-                        <input type="date" className="input-base" value={dag(b.vanaf)} onChange={async (e) => { if (await post({ actie: 'wijzig', id: b.id, vanaf: e.target.value || null }, `vanaf:${b.id}`)) await laad() }} />
+                        <DatumInvoer className="input-base" waarde={dag(b.vanaf)} leegMag onKies={async (v) => { if (await post({ actie: 'wijzig', id: b.id, vanaf: v || null }, `vanaf:${b.id}`)) await laad() }} />
                       </label>
                     </div>
 

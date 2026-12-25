@@ -1,9 +1,9 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 import { useState } from 'react'
-import { createClient } from '@/lib/supabase/client'
+import { uitloggen } from '@/lib/uitloggen'
 import { cn } from '@/lib/utils'
 import { ThemaSchakelaar } from '@/components/thema-schakelaar'
 import { useRefresh } from '@/lib/use-refresh'
@@ -18,15 +18,8 @@ const NAV = [
 
 export function PartnerSidebar({ partnerName }: { partnerName: string }) {
   const pathname = usePathname()
-  const router = useRouter()
   const { refresh, spinning } = useRefresh()
   const [mobileOpen, setMobileOpen] = useState(false)
-
-  const handleLogout = async () => {
-    const supabase = createClient()
-    await supabase.auth.signOut()
-    router.replace('/login')
-  }
 
   const closeMobile = () => setMobileOpen(false)
 
@@ -105,7 +98,7 @@ export function PartnerSidebar({ partnerName }: { partnerName: string }) {
         <div className="px-3 py-3 border-t border-black/[0.05] space-y-2">
           {/* Dag of nacht (9 dec 2026), per browser onthouden. */}
           <ThemaSchakelaar />
-          <button onClick={handleLogout} className="sidebar-item w-full text-red-600 hover:text-red-700 hover:bg-red-50">
+          <button onClick={() => { void uitloggen() }} className="sidebar-item w-full text-red-600 hover:text-red-700 hover:bg-red-50">
             <LogOut className="h-4 w-4" />
             Uitloggen
           </button>

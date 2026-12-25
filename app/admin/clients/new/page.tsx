@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ChevronLeft, Loader2, X } from 'lucide-react'
 import Link from 'next/link'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
+import { leesGetal } from '@/lib/getal'
 
 const SERVICES = [
   { slug: 'social-media',           label: 'Social Media Management' },
@@ -131,7 +132,7 @@ export default function NewClientPage() {
           framer_project_url: form.framer_project_url,
           framer_api_key: form.framer_api_key,
           cms_enabled: form.cms_enabled,
-          ads_budget: form.ads_budget ? parseFloat(form.ads_budget) : null,
+          ads_budget: leesGetal(form.ads_budget),
           service_configs,
         }),
       })
@@ -439,7 +440,7 @@ export default function NewClientPage() {
                     {slug === 'ads' && (
                       <div className="border-t border-gray-100 pt-3">
                         <label className={lbl}>Maandelijks advertentiebudget (€)</label>
-                        <input type="number" min="0" className={inp} value={form.ads_budget}
+                        <input type="text" inputMode="decimal" autoComplete="off" className={inp} value={form.ads_budget}
                           onChange={e => setForm(p => ({ ...p, ads_budget: e.target.value }))} placeholder="500" />
                       </div>
                     )}

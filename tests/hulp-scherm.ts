@@ -125,6 +125,8 @@ export async function open(element: React.ReactElement) {
     tekst: () => velden[0]?.tekst ?? '',
     waarde: (naam: string) => String(invoer(naam).props.value ?? ''),
     knoppen: () => velden.filter((x) => x.type === 'button').map((x) => x.tekst || x.props['aria-label']),
+    /** Alles op het scherm met zijn gegevens, bv. een rij van een tabel of een vinkje. */
+    velden: () => velden,
     /** Het veld selecteren en er toets per toets over typen; '' = leegmaken. */
     typ: async (naam: string, tekst: string) => {
       invoer(naam).props.onFocus?.({})

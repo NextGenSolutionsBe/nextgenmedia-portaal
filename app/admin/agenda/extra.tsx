@@ -19,6 +19,7 @@ import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { NieuweBijlagen, bewaarWachtend, type Wachtend } from './bijlagen'
 import { BeschikbaarheidTab, AbonnementTab } from './team-instellingen'
 import { PipelineBijNieuw, zetInPipeline, KoppelFout, type PipelineStand } from './pipeline-keuze'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
 const isUur = (t: string) => /^\d{2}:\d{2}$/.test(t)
@@ -126,7 +127,7 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
   const sluitPop = useCallback(() => setOpen(null), [])
   const wanneerTekst = m.heelDag ? `${kortDag(opDag)}, hele dag` : `${kortDag(opDag)}, ${hhmm(m.vanMin ?? 540)}–${hhmm(m.totMin ?? 600)}`
   const nuTekst = `${kortDag(opDag)}, ${metUur ? (uurFout ? 'uur nog niet juist' : `${van}–${tot}`) : 'zonder uur'}`
-  const maak = async () => {
+  const maak = useEenTegelijk(async () => {
     if (!titel.trim() || uurFout || linkFout) return
     // Elke taak hoort bij een map (klant): zo krijgt ze ook de kleur van die map.
     if (!lijst) { setMapNodig(true); setOpen('lijst'); return }
@@ -165,7 +166,7 @@ export function NieuwVenster({ m, boom, standaardLijst, onSluit, onTaak, onMeeti
       toast.success(`${soort === 'meeting' ? 'Interne meeting in de agenda gezet' : 'Taak toegevoegd'}${inDePipeline ? ' en in de Pipeline gezet' : ''}.`)
       if (r.id) onTaak(r.id)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Toevoegen mislukt') } finally { setBezig(false) }
-  }
+  })
   // Een shoot plan je in de Shoot planner (klant, locaties, programma); dag en uur gaan mee.
   const shootLink = stap === 'kies'
     ? `/admin/shoots/nieuw?datum=${opDag}${m.heelDag ? '' : `&van=${hhmm(m.vanMin ?? 540)}&tot=${hhmm(Math.min(m.totMin ?? 600, 1439))}`}&terug=agenda`

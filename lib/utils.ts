@@ -17,12 +17,14 @@ export function formatEuro(amount: number | null | undefined): string {
   }).format(centen === 0 ? 0 : amount)
 }
 
+/** Altijd de Belgische dag, ook op de server (UTC): wat om half één 's nachts gebeurde, was die dag. */
 export function formatDate(dateStr: string | null | undefined): string {
   if (!dateStr) return '—'
   return new Date(dateStr).toLocaleDateString('nl-BE', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+    timeZone: 'Europe/Brussels',
   })
 }
 
@@ -31,6 +33,7 @@ export function formatDateShort(dateStr: string | null | undefined): string {
   return new Date(dateStr).toLocaleDateString('nl-BE', {
     day: 'numeric',
     month: 'short',
+    timeZone: 'Europe/Brussels',
   })
 }
 

@@ -3,6 +3,7 @@ import { Archivo, JetBrains_Mono } from 'next/font/google'
 import './globals.css'
 import { VOORLAAD_SCRIPT } from '@/lib/snel-laden-regels'
 import { THEMA_SCRIPT } from '@/lib/thema/schakelaar'
+import { Vangnetten } from '@/components/vangnetten'
 
 // Huisstijl NextGen Agency (23 nov 2026): Archivo voor alle tekst (titels in
 // Archivo Bold, zoals het logo), JetBrains Mono voor labels en ondertitels
@@ -36,7 +37,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: THEMA_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: VOORLAAD_SCRIPT }} />
       </head>
-      <body>{children}</body>
+      <body><Vangnetten />{children}</body>
     </html>
   )
 }

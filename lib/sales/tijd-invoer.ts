@@ -36,7 +36,7 @@ export type Uitslag =
 
 const tijdje = (ms: number) =>
   new Date(ms).toLocaleString('nl-BE', {
-    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels',
   })
 
 /**

@@ -10,6 +10,8 @@ import { afTeSluiten, naarDag, volgendeWerkdag, laatsteDag, hoeLangOpen, notitie
 import { actie, api, Popover, MapKiezer, MapLabel, focusRing, type BoomData } from './gedeeld'
 import { DeadlineLabel } from './kalender'
 import { UrenVanVandaag } from './uren-van-vandaag'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 type Uitkomst = { soort: 'gedaan' } | { soort: 'verplaatst'; naar: string }
 
@@ -158,7 +160,7 @@ function TaakRij({ t, boom, d, morgen, mag, uitkomst, bezig, onGedaan, onNaar, o
   const [notitieKlaar, setNotitieKlaar] = useState(false)
   const laatste = laatsteDag(t)
   const ouder = laatste && laatste < d
-  const bewaarNotitie = async () => {
+  const bewaarNotitie = useEenTegelijk(async () => {
     if (!notitie.trim()) return
     setBewaart(true)
     try {
@@ -168,7 +170,7 @@ function TaakRij({ t, boom, d, morgen, mag, uitkomst, bezig, onGedaan, onNaar, o
       setNotitie(''); setNotitieOpen(false); setNotitieKlaar(true); onNotitie()
       toast.success('Notitie bij de taak gezet.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBewaart(false) }
-  }
+  })
   return (
     <li className={`rounded-xl border px-3 py-2.5 ${uitkomst ? 'border-gray-100 bg-gray-50/60' : 'border-gray-200 bg-white'}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -196,8 +198,8 @@ function TaakRij({ t, boom, d, morgen, mag, uitkomst, bezig, onGedaan, onNaar, o
               <Knop onClick={() => setAndere(!andere)} disabled={bezig}><CalendarDays className="h-3 w-3" />Andere dag</Knop>
               {andere && (
                 <div className="absolute right-0 top-full mt-1 z-20 rounded-xl border border-gray-200 bg-white p-2 shadow-lg">
-                  <input type="date" min={vandaag()} autoFocus aria-label="Naar welke dag" className="input-base !py-1 !px-2 text-sm !w-[10rem]"
-                    onChange={(e) => { if (e.target.value) { setAndere(false); onNaar(e.target.value) } }} />
+                  <DatumInvoer waarde="" min={vandaag()} autoFocus aria-label="Naar welke dag" className="input-base !py-1 !px-2 text-sm !w-[10rem]"
+                    onKies={(v) => { setAndere(false); onNaar(v) }} />
                 </div>
               )}
             </div>

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { formatDate, formatEuro } from '@/lib/utils'
 import { toast } from 'sonner'
+import { getalAlsInvoer, leesGetal } from '@/lib/getal'
 
 type Assignment = {
   id: string
@@ -93,7 +94,7 @@ function CreateDialog({
           service_slug: form.service_slug || null,
           client_id: form.client_id || null,
           freelancer_id: form.freelancer_id || null,
-          budget: form.budget ? parseFloat(form.budget) : null,
+          budget: leesGetal(form.budget),
           deadline: form.deadline || null,
         }),
       })
@@ -106,8 +107,8 @@ function CreateDialog({
         service_slug: form.service_slug || null,
         roles: form.roles,
         status: 'open',
-        budget: form.budget ? parseFloat(form.budget) : null,
-        payout: form.budget ? parseFloat(form.budget) : null,
+        budget: leesGetal(form.budget),
+        payout: leesGetal(form.budget),
         client_id: form.client_id || null,
         freelancer_id: form.freelancer_id || null,
         deadline: form.deadline || null,
@@ -195,7 +196,7 @@ function CreateDialog({
             </div>
             <div>
               <label className={lbl}>Budget / payout (€)</label>
-              <input type="number" min="0" step="0.01" className={inp} value={form.budget} onChange={(e) => setForm((p) => ({ ...p, budget: e.target.value }))} />
+              <input type="text" inputMode="decimal" autoComplete="off" className={inp} value={form.budget} onChange={(e) => setForm((p) => ({ ...p, budget: e.target.value }))} />
             </div>
             <div>
               <label className={lbl}>Deadline</label>
@@ -627,7 +628,7 @@ function EditDialog({
     service_slug: assignment.service_slug ?? '',
     client_id: assignment.client_id ?? '',
     freelancer_id: assignment.freelancer_id ?? '',
-    budget: (assignment.payout ?? assignment.budget) != null ? String(assignment.payout ?? assignment.budget) : '',
+    budget: getalAlsInvoer(assignment.payout ?? assignment.budget),
     deadline: assignment.deadline ?? '',
     status: assignment.status,
     roles: (assignment.roles ?? []) as string[],
@@ -641,7 +642,7 @@ function EditDialog({
     if (assignment.origin !== 'partner' && form.roles.length === 0) { setError('Selecteer minstens één rol'); return }
     setLoading(true)
     try {
-      const amount = form.budget ? parseFloat(form.budget) : null
+      const amount = leesGetal(form.budget)
       const res = await fetch('/api/admin/assignments', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -750,7 +751,7 @@ function EditDialog({
             </div>
             <div>
               <label className={lbl}>Bedrag (€)</label>
-              <input type="number" min="0" step="0.01" className={inp} value={form.budget} onChange={(e) => setForm((p) => ({ ...p, budget: e.target.value }))} />
+              <input type="text" inputMode="decimal" autoComplete="off" className={inp} value={form.budget} onChange={(e) => setForm((p) => ({ ...p, budget: e.target.value }))} />
             </div>
             <div>
               <label className={lbl}>Deadline</label>

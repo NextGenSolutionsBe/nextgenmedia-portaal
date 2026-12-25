@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation'
 import { cn } from '@/lib/utils'
 import { MAP_NAAM_MAX } from '@/lib/client-uploads'
 import { Folder, FolderPlus, Files, AlertCircle, Trash2, Pencil, Check, X } from 'lucide-react'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 export type MapRij = {
   id: string
@@ -34,7 +35,7 @@ export function MappenOverzicht({
   const [fout, setFout] = useState<string | null>(null)
   const [bewerkt, setBewerkt] = useState<string | null>(null)
 
-  const maak = async () => {
+  const maak = useEenTegelijk(async () => {
     setBezig(true); setFout(null)
     const r = await fetch('/api/portal/upload-mappen', {
       method: 'POST',
@@ -45,7 +46,7 @@ export function MappenOverzicht({
     if (!r.ok) { setFout((await r.json()).error ?? 'De map kon niet gemaakt worden.'); return }
     setNaam(''); setTekst(''); setNieuwOpen(false)
     router.refresh()
-  }
+  })
 
   const hernoem = async (id: string, nieuweNaam: string) => {
     const r = await fetch('/api/portal/upload-mappen', {

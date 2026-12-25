@@ -2,6 +2,7 @@
 
 import { useEffect, type ReactNode } from 'react'
 import { Loader2, X, AlertTriangle } from 'lucide-react'
+import { GetalInvoer } from '@/components/ui/getal-invoer'
 
 /** Gedeelde bouwstenen van de instellingenpagina — zelfde stijl als de rest van de admin. */
 
@@ -48,14 +49,14 @@ export function Tekst({ label, value, onChange, type = 'text', placeholder, hint
   )
 }
 
-export function Getal({ label, value, onChange, hint, min, max, stap, eenheid }: {
+export function Getal({ label, value, onChange, hint, min, max, eenheid }: {
   label: string; value: number; onChange: (v: number) => void; hint?: string; min?: number; max?: number; stap?: number; eenheid?: string
 }) {
   return (
     <Veld label={label} hint={hint}>
       <div className="relative">
-        <input type="number" className={INP} value={Number.isFinite(value) ? value : ''} min={min} max={max} step={stap ?? 1}
-          onChange={(e) => onChange(e.target.value === '' ? NaN : Number(e.target.value))} />
+        {/* Leest zoals mensen typen: 1.500 is vijftienhonderd, 0,43 is drieënveertig cent. */}
+        <GetalInvoer className={INP} waarde={Number.isFinite(value) ? value : null} leeg={NaN} min={min} max={max} onWaarde={onChange} />
         {eenheid && <span className="absolute right-3 top-2 text-xs text-gray-400">{eenheid}</span>}
       </div>
     </Veld>

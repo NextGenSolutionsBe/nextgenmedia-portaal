@@ -12,6 +12,8 @@ import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { PROJECT_VERANTWOORDELIJKEN } from '@/lib/opdrachten-kanban'
 import { zoekVeld } from '@/lib/zoekveld'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 type Bedrijf = AbmBedrijf & { klant_naam?: string | null }
 const SLEUTEL = 'ngm-abm-open'
@@ -360,7 +362,7 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
     if (nieuw === 'terugbellen' && !opvolgen) void zetOpvolgen(snel[1]?.dag ?? vandaag)
   }
 
-  const voegToe = async () => {
+  const voegToe = useEenTegelijk(async () => {
     if (!tekst.trim() && !uitkomst) return
     setBezig('notitie')
     try {
@@ -369,7 +371,7 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
       setTekst(''); setUitkomst(null); setGesprek(null)
       onVernieuw()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
-  }
+  })
   const haalWeg = async (n: AbmNotitie) => {
     if (!window.confirm('Deze notitie weghalen?')) return
     const vorig = notities
@@ -509,7 +511,7 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
             <button key={x.dag} type="button" onClick={() => zetOpvolgen(x.dag)} aria-pressed={opvolgen === x.dag}
               className={`rounded-full border px-2.5 py-1 text-xs ${opvolgen === x.dag ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400'}`}>{x.label}</button>
           ))}
-          <input type="date" value={opvolgen ?? ''} onChange={(e) => zetOpvolgen(e.target.value || null)} aria-label="Andere datum" className="rounded-full border border-gray-200 bg-white px-2.5 py-0.5 text-xs" />
+          <DatumInvoer waarde={opvolgen ?? ''} leegMag onKies={(v) => zetOpvolgen(v || null)} aria-label="Andere datum" className="rounded-full border border-gray-200 bg-white px-2.5 py-0.5 text-xs" />
         </div>
       </section>
 

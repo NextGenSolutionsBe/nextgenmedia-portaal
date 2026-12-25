@@ -1,0 +1,63 @@
+'use client'
+
+import { useEffect, useRef, useState, type InputHTMLAttributes } from 'react'
+import { isKlaarGetypt } from '@/lib/datum-typen'
+
+/** Een gsm of tablet: daar draai je aan een wieltje en meldt de browser elke stand. */
+const metVinger = () => typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
+
+/**
+ * Een datum of uur dat meteen bewaart (geen knop Opslaan ernaast). De browser meldt elke toets: wie 31/12/2026 typt,
+ * geeft eerst het jaar 2, 20 en 202 door. Hier blijft staan wat je typt, en gaat het pas één keer door als het klaar
+ * is: in de kalender gekozen, Enter, uit het veld, of even gestopt met typen.
+ */
+export function DatumInvoer({ waarde, onKies, type = 'date', leegMag = false, ...rest }: {
+  waarde: string
+  /** Een lege waarde komt er enkel met `leegMag`. */
+  onKies: (v: string) => unknown
+  type?: 'date' | 'time'
+  leegMag?: boolean
+} & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type'>) {
+  const [tekst, setTekst] = useState(waarde)
+  /** Gekozen of getypt en nog niet doorgegeven. */
+  const open = useRef<string | null>(null)
+  const getypt = useRef(false)
+  const klok = useRef<ReturnType<typeof setTimeout>>()
+  const nu = useRef({ waarde, onKies })
+  nu.current = { waarde, onKies }
+
+  const herstel = () => { if (open.current === null) setTekst(nu.current.waarde) }
+  useEffect(herstel, [waarde])
+
+  const door = () => {
+    clearTimeout(klok.current)
+    const v = open.current
+    open.current = null
+    if (v === null || v === nu.current.waarde) return
+    if (v ? !isKlaarGetypt(v, type) : !leegMag) return setTekst(nu.current.waarde)
+    // Niet bewaard geraakt? Dan staat er straks weer wat er echt bewaard is.
+    void Promise.resolve(nu.current.onKies(v)).catch(() => null).then(() => setTimeout(herstel, 0))
+  }
+  // Het venster gaat dicht terwijl er nog iets klaarstaat: dan toch bewaren.
+  const laatsteDoor = useRef(door)
+  laatsteDoor.current = door
+  useEffect(() => () => laatsteDoor.current(), [])
+
+  return (
+    <input {...rest} type={type} value={tekst}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') door()
+        else if (e.key !== 'Tab' && e.key !== 'Escape') getypt.current = true
+        rest.onKeyDown?.(e)
+      }}
+      onBlur={(e) => { door(); getypt.current = false; rest.onBlur?.(e) }}
+      onChange={(e) => {
+        const v = e.target.value
+        setTekst(v)
+        open.current = v
+        clearTimeout(klok.current)
+        if (!getypt.current && !metVinger()) door()
+        else if (isKlaarGetypt(v, type)) klok.current = setTimeout(door, 1000)
+      }} />
+  )
+}

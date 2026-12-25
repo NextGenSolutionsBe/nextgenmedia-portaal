@@ -441,7 +441,7 @@ export async function rescheduleReminder(
   return {
     ok: true,
     message: atMs > now
-      ? `Staat klaar voor ${new Date(atMs).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.`
+      ? `Staat klaar voor ${new Date(atMs).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}.`
       : 'De mail is verstuurd.',
   }
 }

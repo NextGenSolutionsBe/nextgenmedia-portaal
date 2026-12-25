@@ -309,6 +309,14 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
     </div>
   )
 
+  // Nog niets gelezen en het lukt niet: geen € 0,00 en geen lege lijst, dat zou niet kloppen.
+  if (fout && !data) return (
+    <div role="alert" className="card-base text-sm text-red-700 bg-red-50 border-red-100 flex items-center justify-between gap-3 flex-wrap">
+      <span>Laden mislukt: {fout}</span>
+      <button type="button" onClick={ververs} className="btn-secondary text-xs">Opnieuw proberen</button>
+    </div>
+  )
+
   return (
     <div className="space-y-4">
       {/* ── Bovenaan: het maandelijkse omzetdoel van de geselecteerde maand + acties ── */}
@@ -439,8 +447,8 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
       {/* ── Lijst ── */}
       {weergave === 'lijst' && (
         <div className="card-base p-0 overflow-hidden">
-          {/* Telefoon: kaarten */}
-          <div className="md:hidden divide-y divide-gray-100">
+          {/* Telefoon en tablet: kaarten */}
+          <div className="xl:hidden divide-y divide-gray-100">
             {lijst.length === 0 && <LeegLijst tab={tab} onNieuw={() => setWizard({ datum: vandaag })} />}
             {lijst.map((m) => { const gef = tabVan(m) === 'gefactureerd'; const grijs = !tabVan(m); return (
               <div key={m.id} className={`flex items-stretch ${gef ? 'bg-[#f1f7f3] text-gray-900 shadow-[inset_3px_0_0_#166534]' : grijs ? 'bg-gray-50 text-gray-500' : gekozenIds.includes(m.id) ? 'bg-gray-100' : 'bg-white'}`}>
@@ -459,8 +467,8 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
             ) })}
           </div>
           {/* Desktop: compacte tabel, geen horizontaal scrollen */}
-          <table className="hidden md:table w-full text-sm table-fixed">
-            <colgroup><col className="w-[36px]" /><col className="w-[118px]" /><col className="w-[20%]" /><col className="w-[18%]" /><col /><col className="w-[118px]" /><col className="w-[178px]" /><col className="w-[176px]" /></colgroup>
+          <table className="hidden xl:table w-full text-sm table-fixed">
+            <colgroup><col className="w-[36px]" /><col className="w-[112px]" /><col className="w-[17%] 2xl:w-[20%]" /><col className="w-[15%] 2xl:w-[18%]" /><col /><col className="w-[112px] 2xl:w-[118px]" /><col className="w-[172px] 2xl:w-[178px]" /><col className="w-[118px] 2xl:w-[176px]" /></colgroup>
             <thead>
               <tr className="text-left text-[11px] text-gray-500 bg-gray-50 border-b border-gray-100">
                 <th className="pl-3 py-2 font-medium"><span className="sr-only">Aanduiden om samen te voegen</span></th>
@@ -492,7 +500,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
                   <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{euro2(m.bedrag_excl)}</td>
                   <td className="px-3 py-2.5"><StatusBadge status={m.status} /></td>
                   <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium border-gray-200 text-gray-700 bg-white"><Eye className="h-3.5 w-3.5" />Bekijken</span>
+                    <span className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium border-gray-200 text-gray-700 bg-white" title="Bekijken"><Eye className="h-3.5 w-3.5" /><span className="hidden 2xl:inline">Bekijken</span></span>
                     {kanKm(m) && (
                       <button type="button" onClick={(e) => { e.stopPropagation(); setKmVoor(m) }} title="Kilometers toevoegen" aria-label={`Kilometers toevoegen voor ${m.klant}`}
                         className="ml-1 inline-flex items-center justify-center h-7 w-8 rounded-md border align-middle border-gray-200 bg-white text-gray-800 hover:border-gray-900 hover:bg-gray-50"><AutoPlus /></button>

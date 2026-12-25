@@ -174,8 +174,9 @@ async function postMetAkkoord(req: NextRequest) {
         page.drawImage(sigImage, { x: pdfX, y: pdfY, width: sigW, height: sigH })
 
         // 6. Add text annotation below signature
+        // De Belgische dag, zoals op het certificaat: wie om half één 's nachts tekent, tekent die dag en niet de dag ervoor.
         const signedDate = new Date(signedAt).toLocaleDateString('nl-BE', {
-          day: 'numeric', month: 'long', year: 'numeric',
+          day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels',
         })
         const annotText = `Ondertekend door ${signer_name} · ${signedDate}${ip ? ` · IP: ${ip}` : ''}`
         page.drawText(tekstVoorFont(helvetica, annotText), {

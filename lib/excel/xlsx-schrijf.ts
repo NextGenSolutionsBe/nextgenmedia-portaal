@@ -186,7 +186,7 @@ function bladXml(werkmap: Werkmap, blad: Blad, aangemaakt: string): string {
   rij([{ cel: blad.titel, vast: S.titel }], false)
   rij([{ cel: `${werkmap.titel} · ${werkmap.bron ?? 'NextGenMedia portaal'} · aangemaakt op ${aangemaakt}`, vast: S.subtitel }], false)
   for (const t of blad.toelichting ?? []) rij([{ cel: t, vast: S.subtitel }], false)
-  for (const f of werkmap.filters ?? []) rij([{ cel: `Filter · ${f.label}:`, vast: S.label }, { cel: f.waarde, vast: S.tekst }], false)
+  for (const f of blad.filters ?? werkmap.filters ?? []) rij([{ cel: `Filter · ${f.label}:`, vast: S.label }, { cel: f.waarde, vast: S.tekst }], false)
   rij([{ cel: null }], false)
   if (rijNr !== kopRijen(werkmap, blad)) throw new Error(`Layoutfout op blad "${blad.naam}": kop is ${rijNr} rijen, verwacht ${kopRijen(werkmap, blad)}.`)
 

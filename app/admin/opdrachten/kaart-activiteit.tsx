@@ -13,6 +13,7 @@ import { deadlineTekst, taakIsAf } from '@/lib/sales/lead-taken'
 import { bouwActiviteit, relatief, volledig, type ActiviteitItem, type ActiviteitSoort } from '@/lib/opdrachten-activiteit'
 import type { Gebeurtenis } from '@/lib/mail-opvolging/regels'
 import type { Notitie } from './types'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 /**
  * Bovenaan het kaartvenster van de Pipeline (2 dec 2026): **Taken** (open
@@ -246,7 +247,7 @@ export function KaartActiviteit({ opdrachtId, ik, taken, gebeurtenissen, versie 
   }, [opdrachtId])
   useEffect(() => { void laad() }, [laad, versie])
 
-  const plaats = async (metOpvolgen = false) => {
+  const plaats = useEenTegelijk(async (metOpvolgen = false) => {
     const t = tekst.trim()
     if (!t) { if (metOpvolgen) setOpvolgen({ notitie: '' }); return }
     setBezig(true)
@@ -256,7 +257,7 @@ export function KaartActiviteit({ opdrachtId, ik, taken, gebeurtenissen, versie 
       setTekst('')
       if (metOpvolgen) setOpvolgen({ notitie: t })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Plaatsen mislukt') } finally { setBezig(false) }
-  }
+  })
   const weg = async (id: string) => {
     if (!confirm('Deze notitie verwijderen?')) return
     try {

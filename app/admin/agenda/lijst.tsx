@@ -6,6 +6,7 @@ import { Check, ChevronRight, Flag, FileText, Plus, Loader2, CalendarDays, ListT
 import { vandaag, plaatsVan, plusDagen, kortDag, type Item, type Persoon } from '@/lib/agenda/model'
 import { actie, Avatars, padVan, focusRing, type BoomData } from './gedeeld'
 import { DeadlineLabel, WaarBadge, BijlageBadge } from './kalender'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 /** Alle taken van een lijst, map of space, per lijst gegroepeerd, open eerst. */
 export function LijstWeergave({ lijstIds, items, boom, personen, laden, magToevoegen, onOpen, onKlaar, onToegevoegd, onDoc, alles = false }: {
@@ -71,12 +72,12 @@ function Groep({ titel, lijstId, items, personen, labels, magToevoegen, onOpen, 
   const sleutel = (i: Item) => i.deadline_op ?? i.eind_op ?? i.start_op ?? '9999'
   const open = items.filter((i) => i.status !== 'klaar').sort((a, b) => Number(b.urgent) - Number(a.urgent) || sleutel(a).localeCompare(sleutel(b)) || a.titel.localeCompare(b.titel))
   const klaar = items.filter((i) => i.status === 'klaar').sort((a, b) => (b.afgerond_op ?? '').localeCompare(a.afgerond_op ?? ''))
-  const voegToe = async () => {
+  const voegToe = useEenTegelijk(async () => {
     const t = nieuw.trim()
     if (!t) return
     setBezig(true)
     try { await actie({ actie: 'item.nieuw', titel: t, lijst_id: lijstId, heel_dag: true }); setNieuw(''); onToegevoegd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Toevoegen mislukt') } finally { setBezig(false) }
-  }
+  })
   return (
     <section className="card-base !p-0 overflow-hidden">
       {titel && (

@@ -140,7 +140,7 @@ export async function POST(req: NextRequest) {
     const uren = ((check.eindMs - check.startMs) / 3600_000).toFixed(2)
     await logAudit({
       action: 'sales.time.manual', entityType: 'sales_setter', entityId: setterId,
-      summary: `Verkoop: ${uren} u handmatig geboekt op ${new Date(check.startMs).toLocaleString('nl-BE')}`,
+      summary: `Verkoop: ${uren} u handmatig geboekt op ${new Date(check.startMs).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' })}`,
       actorUserId: s.actor.id, actorEmail: s.actor.email ?? null, actorRole: s.isAdmin ? 'admin' : 'employee',
       ip: meta.ip, userAgent: meta.userAgent,
     })
@@ -214,7 +214,7 @@ export async function PATCH(req: NextRequest) {
     // het oude en het nieuwe blok, zodat achteraf te zien is wat er wijzigde.
     const meta = requestMeta(req)
     const blok = (van: string | number, tot: string | number | null) =>
-      `${new Date(van).toLocaleString('nl-BE')}–${tot === null ? 'lopend' : new Date(tot).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' })}`
+      `${new Date(van).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' })}–${tot === null ? 'lopend' : new Date(tot).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}`
     await logAudit({
       action: 'sales.time.edit', entityType: 'sales_setter', entityId: entry.setter_id,
       summary: check
@@ -257,7 +257,7 @@ export async function DELETE(req: NextRequest) {
     const meta = requestMeta(req)
     await logAudit({
       action: 'sales.time.delete', entityType: 'sales_setter', entityId: entry.setter_id,
-      summary: `Verkoop: gewerkte periode van ${new Date(entry.started_at).toLocaleString('nl-BE')} verwijderd`,
+      summary: `Verkoop: gewerkte periode van ${new Date(entry.started_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' })} verwijderd`,
       actorUserId: s.actor.id, actorEmail: s.actor.email ?? null, actorRole: s.isAdmin ? 'admin' : 'employee',
       ip: meta.ip, userAgent: meta.userAgent,
     })

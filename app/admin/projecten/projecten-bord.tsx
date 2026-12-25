@@ -21,6 +21,7 @@ import { WerkBijlagen, WerkTaken, type Bijlage, type Taak } from './werk-blok'
 import { TijdBlok, RendabiliteitOverzicht } from './tijd-blok'
 import { duurTekst, isFacturatieSoort, type FacturatieSoort } from '@/lib/uitvoering/tijd'
 import { UrenExcel } from '@/components/admin/uren-excel'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
 
 /**
  * Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf. Bovenaan "Alles"
@@ -418,7 +419,7 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
         <div>
           <span className="block text-xs font-medium text-gray-600 mb-1">Deadline</span>
           <div className="flex items-center gap-2">
-            <input type="date" className="input-base text-sm" value={k.deadline ?? ''} disabled={bezig} onChange={(e) => wijzig({ deadline: e.target.value || null })} />
+            <DatumInvoer className="input-base text-sm" waarde={k.deadline ?? ''} leegMag disabled={bezig} onKies={(v) => wijzig({ deadline: v || null })} />
             {k.deadline && <button type="button" onClick={() => wijzig({ deadline: null })} className="h-9 w-9 shrink-0 rounded-lg flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900" aria-label="Deadline weghalen"><X className="h-4 w-4" /></button>}
           </div>
           {k.deadline && <p className="mt-1"><DeadlineChip deadline={k.deadline} /></p>}

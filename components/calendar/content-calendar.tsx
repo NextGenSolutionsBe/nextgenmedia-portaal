@@ -22,6 +22,7 @@ import {
   tekstOp, tinten, typeKleur, typeNaam,
   type BlokKleur, type ContentLabel, type FaseKey, type FaseKleuren, type KalenderStijl, type TypeKey,
 } from '@/lib/content/kalender-stijl'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 export type SocialContentStatus =
   | 'draft' | 'ready_for_review' | 'approved'
@@ -1279,10 +1280,10 @@ function Personaliseren({
     onStijl({ ...stijl, ...deel })
     if (!(await doe({ actie: 'weergave', ...b }))) onStijl(vorige)
   }
-  const voegToe = async () => {
+  const voegToe = useEenTegelijk(async () => {
     if (!naam.trim()) return
     if (await doe({ actie: 'label_maak', naam, kleur })) setNaam('')
-  }
+  })
   const faseKleur = async (fase: FaseKey, k: string | null) => {
     const vorige = stijl
     const kleuren: FaseKleuren = { ...stijl.faseKleuren }

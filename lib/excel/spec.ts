@@ -63,6 +63,8 @@ export type Blad = {
   naam: string
   titel: string
   toelichting?: string[]
+  /** Eigen filters van dit blad, in plaats van die van de werkmap (de algemene export: elk dashboard de zijne). */
+  filters?: { label: string; waarde: string }[]
   blokken: Blok[]
 }
 
@@ -95,9 +97,9 @@ export type BlokLayout = {
   volgendeRij: number
 }
 
-export function kopRijen(werkmap: Pick<Werkmap, 'filters'>, blad: Pick<Blad, 'toelichting'>): number {
+export function kopRijen(werkmap: Pick<Werkmap, 'filters'>, blad: Pick<Blad, 'toelichting' | 'filters'>): number {
   // Titel + "aangemaakt op" + toelichting + filters + lege rij.
-  return 2 + (blad.toelichting?.length ?? 0) + (werkmap.filters?.length ?? 0) + 1
+  return 2 + (blad.toelichting?.length ?? 0) + ((blad.filters ?? werkmap.filters)?.length ?? 0) + 1
 }
 
 export function layoutVan(werkmap: Pick<Werkmap, 'filters'>, blad: Blad): BlokLayout[] {
