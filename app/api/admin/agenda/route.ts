@@ -541,8 +541,10 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     // onderaan bij, dan komt dat ook onder de opmaak; anders geldt de nieuwe tekst.
     if ('beschrijving' in velden && !('beschrijving_json' in velden)) {
       const { data: oud, error: e0 } = await admin.from('ag_items').select('beschrijving, beschrijving_json').eq('id', bestaand.id).maybeSingle()
+      // Niet gelezen = niets bewaren: anders staat de nieuwe tekst niet in de opmaak, en die toont het taakvenster.
+      if (e0 && !/beschrijving_json/.test(e0.message)) throw new Error('De taak kon niet gelezen worden. Probeer het opnieuw.')
       const r = oud as { beschrijving: string | null; beschrijving_json: DocNode | null } | null
-      if (!e0 && r?.beschrijving_json) velden.beschrijving_json = vulDocAan(r.beschrijving_json, r.beschrijving, velden.beschrijving as string | null)
+      if (r?.beschrijving_json) velden.beschrijving_json = vulDocAan(r.beschrijving_json, r.beschrijving, velden.beschrijving as string | null)
     }
     // Eerst wie erop staat: lukt dat niet, dan is er niets bewaard en probeer je gewoon opnieuw.
     if (toegewezen) await zetToegewezen(admin, bestaand.id, toegewezen)

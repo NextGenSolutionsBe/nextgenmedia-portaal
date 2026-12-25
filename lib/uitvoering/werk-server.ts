@@ -1,8 +1,8 @@
 import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { schoonDocJson, markdownVanDoc } from '@/lib/agenda/doc-opmaak'
+import { schoonDocJson, markdownVanDoc, type DocNode } from '@/lib/agenda/doc-opmaak'
 import { leesLink, linkTitel, VERBODEN_BESTAND, MAX_BIJLAGE_MB } from '@/lib/agenda/bijlagen'
-import { appPersonen, kiesPersoon, maakAppTaak, sluitAppTaak, heropenAppTaak, zetAppToegewezen, deadlineVan } from '@/lib/agenda/app-taken-server'
+import { appPersonen, kiesPersoon, maakAppTaak, sluitAppTaak, heropenAppTaak, heropenKoppeling, zetAppToegewezen, deadlineVan } from '@/lib/agenda/app-taken-server'
 import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
 import { stopBijLeesfout } from '@/lib/leesfout'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
@@ -227,16 +227,20 @@ export async function zetVoorstel(admin: Admin, opdrachtId: string, b: Record<st
   const briefing = typeof b.briefing === 'string' ? b.briefing.trim().slice(0, 8000) || null : null
   const oud = await leesVoorstel(admin, opdrachtId)
   const personen = await appPersonen(admin)
+  // Niemand gelezen is niet hetzelfde als "heeft geen account": anders ging wie het voorstel maakt van zijn taak.
+  if (!personen.length) throw new UitvoeringFout('De personen konden niet gelezen worden. Probeer het opnieuw.', 500)
   const persoon = kiesPersoon(personen, { naam: wie })
   // De link is de vaste laatste regel: alles daaronder typte iemand zelf (metEigenTekst).
   const link = `Pipelinekaart: /admin/opdrachten?opdracht=${opdrachtId}`
   const tekstVoor = (tekst: string | null) => [tekst, link].filter(Boolean).join('\n\n')
   let taakId = oud?.taak_id ?? null
-  let inTaak: string | null = null
+  let inTaak: string | null = null, wasAf = false
   if (taakId) {
-    const { data: t, error } = await admin.from('ag_items').select('id, status, beschrijving').eq('id', taakId).is('verwijderd_op', null).maybeSingle()
+    const { data, error } = await admin.from('ag_items').select('id, status, beschrijving, beschrijving_json').eq('id', taakId).is('verwijderd_op', null).maybeSingle()
     stopBijLeesfout({ error })
-    if (t) inTaak = (t as { beschrijving: string | null }).beschrijving; else taakId = null
+    const t = data as { status: string; beschrijving: string | null; beschrijving_json: DocNode | null } | null
+    // De opmaak gaat voor: die toont het taakvenster, en een notitie kan enkel daar staan.
+    if (t) { inTaak = t.beschrijving_json ? markdownVanDoc(t.beschrijving_json) : t.beschrijving; wasAf = t.status === 'klaar' } else taakId = null
   }
   if (!taakId) {
     taakId = await maakAppTaak(admin, {
@@ -246,10 +250,13 @@ export async function zetVoorstel(admin: Admin, opdrachtId: string, b: Record<st
   } else {
     const { error } = await admin.from('ag_items').update({
       ...nieuweBeschrijving(tekstVoor(briefing), inTaak, link, tekstVoor(oud?.briefing ?? null)),
+      // Het voorstel staat hierna weer open op de kaart, dus de taak ook.
+      ...(wasAf ? { status: 'open', afgerond_op: null, afgerond_door: null } : {}),
       deadline_op: deadline ? deadlineVan(deadline) : null, in_app_gewijzigd_op: nu(), updated_at: nu(),
     }).eq('id', taakId)
     // Dan ook de kaart niet: anders lijkt de briefing al in de taak te staan en komt ze er nooit meer in.
     if (error) throw new Error(error.message)
+    if (wasAf) await heropenKoppeling(admin, taakId)
     await zetAppToegewezen(admin, taakId, persoon ? [persoon] : [])
   }
   const stand = { voorstel_door: wie, voorstel_briefing: briefing, voorstel_deadline: deadline ?? null, voorstel_taak_id: taakId, voorstel_klaar_op: null }
