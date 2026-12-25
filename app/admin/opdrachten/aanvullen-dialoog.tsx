@@ -48,6 +48,8 @@ export function AanvullenDialoog({ kaarten, onClose, onKlaar }: { kaarten: Kaart
     try {
       const res = await fetch('/api/admin/opdrachten/aanvullen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
+      // Het venster blijft open met wat je invulde: nog eens bewaren zet ook de rest erbij.
+      if (j.mislukt) throw new Error(`Niet alles kon bewaard worden (${j.gelukt} kaart${j.gelukt === 1 ? '' : 'en'} wel). Probeer het opnieuw.`)
       toast.success(`${j.gelukt} kaart${j.gelukt === 1 ? '' : 'en'} aangevuld.`)
       onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }

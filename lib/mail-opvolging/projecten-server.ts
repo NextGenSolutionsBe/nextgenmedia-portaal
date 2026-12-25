@@ -4,6 +4,8 @@ import { simpleParser } from 'mailparser'
 import { kolomInfo, kolomVan, dienstInfo, isBedrijf, normaliseerDiensten, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { vandaagISO } from '@/lib/opdrachten'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
+import { rijOfFout } from '@/lib/leesfout'
+import { isWeigering } from '@/lib/rij-per-rij'
 import { mailboxen, mapPaden, veiligeFout } from './mailboxen'
 import { beoordeelProject } from './ai'
 import { isEigen, koppel, nieuwDeel, normEmail, type Adresboek } from './regels'
@@ -47,7 +49,9 @@ const merkNaam = (mailbox: string) => (mailbox.endsWith('@nextgensolutions.be') 
 const lopendeKolom = (status: string) => !['afgerond', 'stopgezet'].includes(kolomVan(status))
 
 async function laadKaarten(admin: Admin): Promise<Kaart[]> {
-  const { data } = await admin.from('opdrachten').select('id, client_id, klant_vrij, omschrijving, titel, status, diensten, updated_at').order('updated_at', { ascending: false }).limit(3000)
+  const { data, error } = await admin.from('opdrachten').select('id, client_id, klant_vrij, omschrijving, titel, status, diensten, updated_at').order('updated_at', { ascending: false }).limit(3000)
+  // Zonder de kaarten kreeg een prospect die al op het bord staat nog eens een voorstel: dan de volgende ronde.
+  if (error) throw new Error(error.message)
   return ((data ?? []) as Kaart[]).filter((k) => lopendeKolom(k.status))
 }
 
@@ -77,7 +81,9 @@ async function scanMailbox(admin: Admin, mb: ReturnType<typeof mailboxen>[number
     try {
       const box = client.mailbox
       uidValidity = box && typeof box === 'object' ? Number(box.uidValidity ?? 0) : 0
-      const { data: st } = await admin.from('mail_project_scan').select('uidvalidity, laatste_uid').eq('mailbox', mb.gebruiker).maybeSingle()
+      const { data: st, error: stFout } = await admin.from('mail_project_scan').select('uidvalidity, laatste_uid').eq('mailbox', mb.gebruiker).maybeSingle()
+      // Niet te lezen: dan blijft de bladwijzer staan (zie onderaan) en leest de volgende ronde verder.
+      if (stFout) { uidValidity = 0; throw new Error(stFout.message) }
       const vorige = st && Number(st.uidvalidity) === uidValidity && st.laatste_uid ? Number(st.laatste_uid) : null
       laatste = vorige
       const gevonden = vorige
@@ -114,10 +120,13 @@ async function scanMailbox(admin: Admin, mb: ReturnType<typeof mailboxen>[number
       const kandidaten = [...perUid.values()].filter((x): x is Kandidaat => !!x)
       const bekend = new Set<string>(), openVan = new Set<string>(), gesprek = new Set<string>()
       if (kandidaten.length) {
-        const { data: al } = await admin.from('mail_projecten').select('message_id').in('message_id', kandidaten.map((x) => x.message_id))
+        // Niet te lezen: anders kwam wat er al staat of al beslist is, nog eens als voorstel.
+        const { data: al, error: alFout } = await admin.from('mail_projecten').select('message_id').in('message_id', kandidaten.map((x) => x.message_id))
+        if (alFout) throw new Error(alFout.message)
         for (const x of (al ?? []) as { message_id: string }[]) bekend.add(x.message_id)
         const vanaf = new Date(Date.now() - 60 * 86_400_000).toISOString()
-        const { data: rec } = await admin.from('mail_projecten').select('van, onderwerp_sleutel, status').in('van', [...new Set(kandidaten.map((x) => x.van))]).gte('ontvangen_op', vanaf)
+        const { data: rec, error: recFout } = await admin.from('mail_projecten').select('van, onderwerp_sleutel, status').in('van', [...new Set(kandidaten.map((x) => x.van))]).gte('ontvangen_op', vanaf)
+        if (recFout) throw new Error(recFout.message)
         for (const x of (rec ?? []) as { van: string; onderwerp_sleutel: string | null; status: string }[]) {
           if (x.status === 'voorstel') openVan.add(x.van)
           gesprek.add(`${x.van}|${x.onderwerp_sleutel ?? ''}`)
@@ -224,7 +233,11 @@ async function bewaarVoorstel(admin: Admin, mailbox: string, c: Kandidaat, o: Pr
     formulier: c.formulier, client_id: clientId, lopende_opdracht_id: lopende, status, zekerheid: o.zekerheid, reden: o.reden, titel: o.titel, samenvatting: o.samenvatting,
     project: o.project, diensten: o.diensten, ads: o.ads, contact, email,
   })
-  if (error && !/23505|duplicate/i.test(`${(error as { code?: string }).code ?? ''} ${error.message}`)) console.warn('[mail-projecten]', error.message)
+  if (error && !/23505|duplicate/i.test(`${(error as { code?: string }).code ?? ''} ${error.message}`)) {
+    // Weigert de databank deze rij zelf, dan lukt ze nooit. Bij een storing leest de volgende ronde deze mail opnieuw.
+    if (!isWeigering(error)) throw new Error(error.message)
+    console.warn('[mail-projecten]', error.message)
+  }
   return !error && status === 'voorstel'
 }
 
@@ -294,6 +307,12 @@ export class MailProjectFout extends Error {
   constructor(public publiek: string, public status = 400) { super(publiek) }
 }
 
+/** Er kwam geen kaart: het voorstel terug in de lijst. Lukt ook dat niet, dan zegt de melding wat er zelf te doen is. */
+async function zetTerug(admin: Admin, id: string): Promise<string> {
+  const { error } = await admin.from('mail_projecten').update({ status: 'voorstel', beslist_door: null, beslist_op: null, updated_at: new Date().toISOString() }).eq('id', id)
+  return error ? '. Het voorstel staat niet meer in de lijst: maak de kaart zelf in de Pipeline.' : ''
+}
+
 /**
  * Ja: een projectkaart in Opvolging met de gegevens uit de mail. De klant (of de
  * naam van de prospect), titel, diensten, bedrijf en verantwoordelijke komen uit
@@ -315,9 +334,12 @@ export async function maakKaartUitMail(
   const titel = String(b.titel ?? r.titel ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
   if (!titel) throw new MailProjectFout('Geef het project een titel.')
   let clientId: string | null = typeof b.client_id === 'string' && UUID.test(b.client_id) ? b.client_id : b.client_id === null ? null : (r.client_id as string | null)
+  let klantNaam: string | null = null
   if (clientId) {
-    const { data: k } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    // Niet te lezen is niet "die klant bestaat niet": dan kwam er een kaart zonder klant.
+    const k = rijOfFout<{ company_name?: string | null } | null>(await admin.from('clients').select('id, company_name').eq('id', clientId).maybeSingle())
     if (!k) clientId = null
+    klantNaam = k?.company_name ?? null
   }
   const contact = { bedrijf: null, naam: null, email: null, telefoon: null, website: null, btw: null, ...((r.contact ?? {}) as Partial<Contact>) } as Contact
   const klantVrij = clientId ? null : (String(b.klant ?? '').replace(/\s+/g, ' ').trim() || contact.bedrijf || contact.naam || (r.van as string | null) || '').slice(0, 120)
@@ -337,15 +359,15 @@ export async function maakKaartUitMail(
 
   // Solutions: Ja = een deal in Afspraak in de Pipeline, en (sinds 29 nov 2026) daarmee ook een kaart op Projecten.
   if (merk === 'nextgensolutions') {
-    const naamKlant = clientId ? ((await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle()).data as { company_name?: string | null } | null)?.company_name ?? klantVrij : klantVrij
+    const naamKlant = klantNaam ?? klantVrij
     const info = [titel, (r.samenvatting as string | null) ?? null].filter(Boolean).join('\n')
     const { data: deal, error: dealFout } = await admin.from('ngs_deals').insert({
       bedrijf: String(naamKlant || titel).slice(0, 160), contactpersoon: contact.naam, email: contact.email, telefoon: contact.telefoon,
       titel: info.slice(0, 2000), diensten: [], fase: 'afspraak', fase_sinds: nu, bron: 'inbound_website', verantwoordelijke, client_id: clientId, created_by: door.naam ?? door.email,
     }).select('id').single()
     if (dealFout || !deal) {
-      await admin.from('mail_projecten').update({ status: 'voorstel', beslist_door: null, beslist_op: null, updated_at: new Date().toISOString() }).eq('id', id)
-      throw new MailProjectFout(`De deal kon niet gemaakt worden: ${dealFout?.message ?? 'onbekende fout'}`, 500)
+      const terug = await zetTerug(admin, id)
+      throw new MailProjectFout(`De deal kon niet gemaakt worden: ${dealFout?.message ?? 'onbekende fout'}${terug}`, 500)
     }
     const dealId = String((deal as { id: string }).id)
     await admin.from('ngs_deal_notities').insert({ deal_id: dealId, soort: 'systeem', door: door.naam ?? door.email, tekst: kaartNotitie({
@@ -373,8 +395,8 @@ export async function maakKaartUitMail(
     ;({ data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single())
   }
   if (error || !nieuw) {
-    await admin.from('mail_projecten').update({ status: 'voorstel', beslist_door: null, beslist_op: null, updated_at: new Date().toISOString() }).eq('id', id)
-    throw new MailProjectFout(`De kaart kon niet gemaakt worden: ${error?.message ?? 'onbekende fout'}`, 500)
+    const terug = await zetTerug(admin, id)
+    throw new MailProjectFout(`De kaart kon niet gemaakt worden: ${error?.message ?? 'onbekende fout'}${terug}`, 500)
   }
   const opdrachtId = String((nieuw as { id: string }).id)
   await admin.from('mail_projecten').update({ opdracht_id: opdrachtId, updated_at: new Date().toISOString() }).eq('id', id)

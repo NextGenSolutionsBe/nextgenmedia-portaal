@@ -244,7 +244,8 @@ export async function trekIn(admin: Admin, id: string, door: string | null): Pro
 export async function verwijderOfferte(admin: Admin, id: string, door: string | null): Promise<{ titel: string; klant: string | null; status: string }> {
   const o = await leesOfferte(admin, id)
   if (!o) throw new OfferteFout('Offerte niet gevonden.', 404)
-  await sluitTakenVanOfferte(admin, id).catch(() => {})
+  // Eerst de taak: is die niet te lezen, dan verdwijnt er nog niets.
+  await sluitTakenVanOfferte(admin, id)
   const { error } = await admin.from('offertes').delete().eq('id', id)
   if (error) throw new Error(error.message)
   const paden = [o.pdf_pad, o.getekend_pdf_pad, o.handtekening_pad].filter((p): p is string => typeof p === 'string' && p.startsWith('offertes/'))
@@ -286,9 +287,9 @@ export async function registreerGeopend(admin: Admin, o: Offerte, ua: string | n
  * keer klikken accepteert één keer. Daarna een interne melding naar info@
  * (nooit een mail naar de klant) en een notitie op het project.
  */
-/** Eigen voorwaarden van het bedrijf van de offerte (Instellingen → Werking → Juridische teksten); leeg = de gewone. */
+/** Eigen voorwaarden van het bedrijf van de offerte (Instellingen → Werking → Juridische teksten); leeg = de gewone. Niet te lezen = een fout. */
 export async function offerteVoorwaarden(admin: Admin, merk: string | null | undefined): Promise<EigenVoorwaarden | null> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
+  const data = rijOfFout<{ value?: unknown } | null>(await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle())
   return eigenVoorwaardenVoor(merk, leesWerking(data?.value).juridisch)
 }
 
@@ -302,8 +303,8 @@ export async function accepteer(admin: Admin, token: string, b: { naam: unknown;
   if (naam.length < 2) throw new OfferteFout('Vul je naam in.')
   const akkoord = controleerAkkoord(b)
   if (!akkoord.ok) throw new OfferteFout(akkoord.fout)
-  // Eigen voorwaarden: de klant moet de versie gezien hebben die nu geldt.
-  const eigen = await offerteVoorwaarden(admin, o.merk).catch(() => null)
+  // Eigen voorwaarden: de klant moet de versie gezien hebben die nu geldt. Kunnen we dat niet nakijken, dan aanvaardt hij nog niets.
+  const eigen = await offerteVoorwaarden(admin, o.merk)
   if (!zelfdeVersie(eigen, b.voorwaarden_versie)) throw new OfferteFout('De algemene voorwaarden werden net aangepast. Herlaad de pagina en lees ze opnieuw.', 409)
   // Handtekening is een keuze; als ze er is, moet ze kloppen.
   let handtekening: Uint8Array | null = null
@@ -326,7 +327,12 @@ export async function accepteer(admin: Admin, token: string, b: { naam: unknown;
   if (error && /column|could not find/i.test(error.message)) ({ data, error } = await admin.from('offertes').update(basis).eq('id', o.id).eq('status', 'verstuurd').select('*'))
   if (error) throw new Error(error.message)
   let na = ((data ?? [])[0] ?? null) as Offerte | null
-  if (!na) return (await offerteVanToken(admin, token)) ?? o
+  if (!na) {
+    // Intussen veranderd: enkel als ze echt aanvaard is, zeggen we dat ook.
+    const intussen = await offerteVanToken(admin, token)
+    if (intussen?.status === 'geaccepteerd') return intussen
+    throw new OfferteFout('Deze offerte kan niet meer geaccepteerd worden. Neem contact met ons op.', 409)
+  }
   await log(admin, o.id, 'geaccepteerd', { ip: b.ip, ua: b.ua, meta: { naam, toestel: toestelVan(b.ua), akkoord: details } })
   // De pdf met het akkoord (en de handtekening). Lukt dat niet, dan staat het akkoord toch vast.
   try { na = (await bewaarAkkoordPdf(admin, na, { naam, op: t, handtekening })) ?? na } catch (e) { console.warn('[offertes] akkoord-pdf mislukt:', e instanceof Error ? e.message : e) }
@@ -335,7 +341,7 @@ export async function accepteer(admin: Admin, token: string, b: { naam: unknown;
   try {
     const link = `${baseUrl().replace(/\/$/, '')}/admin/offertes?offerte=${o.id}`
     const bedrag = o.bedrag_excl ? ` (${Number(o.bedrag_excl).toLocaleString('nl-BE', { style: 'currency', currency: 'EUR' })} excl. btw)` : ''
-    const tekst = `${o.klant_naam ?? 'Een klant'} accepteerde de offerte ${o.offertenummer ? `${o.offertenummer} ` : ''}"${o.titel}"${bedrag}.\n\nGeaccepteerd door: ${naam}${handtekening ? ' (met handtekening)' : ''}\nOp: ${new Date(t).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' })}\nAkkoord met de algemene voorwaarden en de privacyverklaring.\n\nVolgende stap: het contract opmaken.`
+    const tekst = `${o.klant_naam ?? 'Een klant'} accepteerde de offerte ${o.offertenummer ? `${o.offertenummer} ` : ''}"${o.titel}"${bedrag}.\n\nGeaccepteerd door: ${naam}${handtekening ? ' (met handtekening)' : ''}\nOp: ${new Date(t).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' })}\nAkkoord met de algemene voorwaarden en de privacyverklaring.${na.getekend_pdf_pad ? '' : '\n\nLet op: de pdf met het akkoord kon niet bewaard worden. Het akkoord zelf staat wel in de app.'}\n\nVolgende stap: het contract opmaken.`
     await sendEmail({ to: INFO, subject: `Offerte geaccepteerd: ${o.klant_naam ?? ''} – ${o.titel}`.slice(0, 180), text: buildEmailText({ bodyText: tekst, ctaText: 'Offerte openen', ctaLink: link }), html: buildEmailHtml({ bodyText: tekst, ctaText: 'Offerte openen', ctaLink: link, merk: o.merk }), idempotencyKey: `offerte-geaccepteerd-${o.id}` })
   } catch { /* melding is een extra; de acceptatie staat vast */ }
   // Enkel deze oproep aanvaardde, en enkel als de pdf er is: anders zegt het bedankje iets wat niet klopt.
@@ -369,7 +375,11 @@ export async function markeerAanvaard(admin: Admin, id: string, b: { via: unknow
   }
   if (error) throw new Error(error.message)
   const na = ((data ?? [])[0] ?? null) as Offerte | null
-  if (!na) return (await leesOfferte(admin, id)) ?? o
+  if (!na) {
+    const intussen = await leesOfferte(admin, id)
+    if (intussen?.status === 'geaccepteerd') return intussen
+    throw new OfferteFout('Deze offerte veranderde intussen. Herlaad de pagina en kijk ze na.', 409)
+  }
   await log(admin, id, 'geaccepteerd', { meta: { manueel: true, via, bestelbon, notitie, door: wie } })
   if (o.opdracht_id) await voegNotitieToe(admin, o.opdracht_id, `Offerte "${o.titel}" aanvaard ${label}${notitie ? ` (${notitie})` : ''}. Tijd om het contract op te maken.`, 'systeem', null).catch(() => null)
   return na

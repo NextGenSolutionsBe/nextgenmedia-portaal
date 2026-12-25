@@ -80,3 +80,19 @@ for (const [tabel, rij] of [
   kaartBleef(tabel)
   assert.ok(t[tabel].some((r) => r.id === 'eigen-1'))
 })
+
+test('zijn de taken van de offerte niet te lezen, dan verdwijnt er nog niets', async () => {
+  t.opdracht_taken[0].afgerond_op = null
+  stuk = 'opdracht_taken'
+  await assert.rejects(verwijder)
+  assert.deepEqual([t.offertes.length, t.opdrachten.length, t.opdracht_taken.length], [1, 1, 1])
+})
+
+for (const lukt of [true, false]) test(`de open taak "contract opmaken" ${lukt ? 'wordt afgevinkt en gaat met de kaart mee' : 'laat zich niet afvinken: dan blijft de kaart met die taak'}`, async () => {
+  Object.assign(t.opdracht_taken[0], { id: '00000000-0000-4000-8000-000000000001', afgerond_op: null })
+  admin = nepDatabank(t, { fout: (tabel, soort) => (!lukt && tabel === 'opdracht_taken' && soort === 'update' ? 'databank bezet' : null) })
+  await verwijder()
+  if (lukt) return assert.deepEqual([t.offertes.length, t.opdrachten.length, t.opdracht_taken.length], [0, 0, 0])
+  kaartBleef('open taak')
+  assert.equal(t.opdracht_taken.length, 1)
+})
