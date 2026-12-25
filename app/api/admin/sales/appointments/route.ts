@@ -2,6 +2,7 @@ import { gebruikerVoorAgenda } from '@/lib/sales/verantwoordelijke'
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin, requireStaff } from '@/lib/supabase/server'
+import { rijOfFout } from '@/lib/leesfout'
 import { getOrCreateSetter } from '@/lib/sales/setters'
 import { loadCalendar, logLeadEvent, getOrCreateSalesOrg, moveLeadToPipeline, listOwners, type CalendarOwner } from '@/lib/sales/service'
 import { isBookable } from '@/lib/sales/availability'
@@ -24,6 +25,9 @@ import { controleerVrij } from '@/lib/meetings/kalender-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
+
+/** De uitnodiging is al vertrokken, dus terugdraaien kan niet meer. Zonder de koppeling volgt Google later niet mee. */
+const KOPPELING_KWIJT = 'De afspraak staat in Google Agenda, maar de app kon de koppeling niet bewaren. Verzet of annuleer je ze later, doe dat dan ook in Google Agenda zelf.'
 
 /** Hervalidatie: valt dit tijdvak écht binnen een boekbaar (wit) segment? */
 async function assertBookable(
@@ -224,6 +228,11 @@ export async function POST(req: NextRequest) {
       const dup = /exclusion|overlap|sales_appt_no_overlap/i.test(apptErr?.message ?? '')
       return NextResponse.json({ error: dup ? 'Er staat al een afspraak op dit moment.' : 'Afspraak opslaan mislukt' }, { status: 409 })
     }
+    // Gaat het boeken toch niet door, dan gaat de afspraak weer weg. Lukt ook dat niet, dan zeggen we dat ze er nog staat.
+    const haalWeg = async (): Promise<string> => {
+      const { error } = await admin.from('sales_appointments').delete().eq('id', appt.id)
+      return error ? ' De nieuwe afspraak staat wel nog in Calendar: annuleer ze daar.' : ''
+    }
     // Werking versie 3: wie de afspraak zette (scorecard). Standaard wie boekt; vóór de migratie zonder.
     {
       const gekozen = String(b.gezetDoor ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
@@ -245,17 +254,20 @@ export async function POST(req: NextRequest) {
       .filter((o) => o.id !== ownerId && !!agenda?.account_email && o.account_email === agenda.account_email)
       .map((o) => o.id)
     if (zusterIds.length > 0) {
-      const { data: botsing } = await admin.from('sales_appointments')
+      const { data: botsing, error: botsFout } = await admin.from('sales_appointments')
         .select('id')
         .in('calendar_id', zusterIds)
         .neq('status', 'cancelled')
         .lt('starts_at', new Date(end).toISOString())
         .gt('ends_at', new Date(start).toISOString())
         .limit(1)
+      // Niet kunnen nakijken = niet boeken: er is nog geen uitnodiging vertrokken.
+      if (botsFout) {
+        return NextResponse.json({ error: `De andere agenda kon niet nagekeken worden, dus de afspraak is niet geboekt. Probeer het opnieuw.${await haalWeg()}` }, { status: 503 })
+      }
       if ((botsing ?? []).length > 0) {
-        await admin.from('sales_appointments').delete().eq('id', appt.id)
         return NextResponse.json({
-          error: `${agenda?.name ?? 'Deze persoon'} heeft op dit moment al een afspraak in zijn andere agenda.`,
+          error: `${agenda?.name ?? 'Deze persoon'} heeft op dit moment al een afspraak in zijn andere agenda.${await haalWeg()}`,
         }, { status: 409 })
       }
     }
@@ -266,14 +278,17 @@ export async function POST(req: NextRequest) {
     // dezelfde gegevens nodig, en die stappen mogen de afspraak nooit
     // terugrollen — dus die staan bewust ná het try/catch-blok.
     let gegevens: AfspraakGegevens | null = null
+    const waarschuwingen: string[] = []
     try {
       // Alles wat de closer nodig heeft komt in het agenda-item zelf: hij
       // opent 's ochtends zijn agenda en mag daarvoor de app niet in hoeven.
-      const { data: infoRow } = leadId
+      const { data: infoRow, error: infoFout } = leadId
         ? await admin.from('sales_leads')
           .select('sales_companies ( name ), sales_contacts ( name, phone, mobile, email )')
           .eq('id', leadId).maybeSingle()
-        : { data: null }
+        : { data: null, error: null }
+      // Zonder die gegevens zou de uitnodiging op naam van "Prospect" vertrekken: dan liever niet boeken.
+      if (infoFout) throw new Error('de gegevens van de lead konden niet gelezen worden. Probeer het opnieuw.')
       const info = infoRow as {
         sales_companies?: { name?: string } | null
         sales_contacts?: { name?: string; phone?: string; mobile?: string; email?: string } | null
@@ -326,8 +341,9 @@ export async function POST(req: NextRequest) {
         colorId: googleKleurId(pipelines.find((p) => p.id === pipelineId)?.key),
       })
       meetUrl = ev.meetUrl
-      await admin.from('sales_appointments')
+      const { error: koppelFout } = await admin.from('sales_appointments')
         .update({ external_event_id: ev.eventId, meet_url: ev.meetUrl }).eq('id', appt.id)
+      if (koppelFout) waarschuwingen.push(KOPPELING_KWIJT)
       // Titel apart en best-effort: de kolom bestaat pas na de migratie, en
       // een boeking mag daar nooit op stuklopen.
       await admin.from('sales_appointments').update({ titel }).eq('id', appt.id)
@@ -346,15 +362,14 @@ export async function POST(req: NextRequest) {
         setterEmail: actor.email ?? null,
       }
     } catch (e) {
-      await admin.from('sales_appointments').delete().eq('id', appt.id)
-      return NextResponse.json({ error: `De afspraak is niet geboekt: ${e instanceof Error ? e.message : 'agenda-fout'}` }, { status: 502 })
+      const nog = await haalWeg()
+      return NextResponse.json({ error: `De afspraak is niet geboekt: ${e instanceof Error ? e.message : 'agenda-fout'}${nog}` }, { status: 502 })
     }
 
     // 3b) De afspraak in de agenda van de app (lijst van het merk) + interne melding naar
     //     het merk-adres. Best-effort en parallel: de afspraak staat al vast in
     //     de database én in Google — wat hier misgaat wordt een waarschuwing op
     //     het scherm, nooit een mislukte boeking.
-    const waarschuwingen: string[] = []
     if (gegevens) {
       const pipeline = pipelines.find((p) => p.id === pipelineId) ?? null
       const [taakW, mailW] = await Promise.all([
@@ -572,12 +587,6 @@ export async function PATCH(req: NextRequest) {
     const titelGewijzigd = nieuweTitel !== undefined && nieuweTitel !== (appt.titel ?? null)
     const detailsGewijzigd = gewijzigd.length > 0 || titelGewijzigd
 
-    const { error } = await admin.from('sales_appointments').update(patch).eq('id', id)
-    if (error) {
-      const dup = /exclusion|overlap/i.test(error.message)
-      return NextResponse.json({ error: dup ? 'Er staat al een afspraak op dit moment in die agenda.' : 'Opslaan mislukt' }, { status: 409 })
-    }
-
     // Effectieve waarden na deze bewerking.
     const eff = {
       leadId: ('lead_id' in patch ? patch.lead_id : appt.lead_id) as string | null,
@@ -591,16 +600,24 @@ export async function PATCH(req: NextRequest) {
     }
     const nieuwePipeline = allPipelines.find((p) => p.id === eff.pipelineId) ?? null
 
-    // Lead-, setter- en merkgegevens voor het agenda-item en de ClickUp-taak.
-    const { data: infoRow } = eff.leadId
-      ? await admin.from('sales_leads')
+    // Lead-, setter- en merkgegevens voor het agenda-item en de ClickUp-taak. Lezen vóór het bewaren: lukt dat
+    // niet, dan verandert er niets (anders kwam de afspraak bij de prospect op naam van "Prospect" te staan).
+    const infoRow = eff.leadId
+      ? rijOfFout(await admin.from('sales_leads')
         .select('sales_companies ( name ), sales_contacts ( name, phone, mobile, email )')
-        .eq('id', eff.leadId).maybeSingle()
-      : { data: null }
+        .eq('id', eff.leadId).maybeSingle())
+      : null
     const info = infoRow as {
       sales_companies?: { name?: string } | null
       sales_contacts?: { name?: string; phone?: string; mobile?: string; email?: string } | null
     } | null
+
+    const { error } = await admin.from('sales_appointments').update(patch).eq('id', id)
+    if (error) {
+      const dup = /exclusion|overlap/i.test(error.message)
+      return NextResponse.json({ error: dup ? 'Er staat al een afspraak op dit moment in die agenda.' : 'Opslaan mislukt' }, { status: 409 })
+    }
+
     let setterEmail: string | null = null
     if (appt.setter_id && (detailsGewijzigd || nieuweAgenda)) {
       try {
@@ -646,13 +663,17 @@ export async function PATCH(req: NextRequest) {
         })
         const bij: Record<string, unknown> = { external_event_id: ev.eventId }
         if (googleMeet && ev.meetUrl) { bij.meet_url = ev.meetUrl; eff.meetUrl = ev.meetUrl }
-        await admin.from('sales_appointments').update(bij).eq('id', id)
+        const { error: koppelFout } = await admin.from('sales_appointments').update(bij).eq('id', id)
+        if (koppelFout) waarschuwingen.push(KOPPELING_KWIJT)
       } catch (e) {
         const terug: Record<string, unknown> = {}
         for (const k of Object.keys(patch)) terug[k] = vorig[k] ?? null
-        await admin.from('sales_appointments').update(terug).eq('id', id)
+        const { error: terugFout } = await admin.from('sales_appointments').update(terug).eq('id', id)
+        const reden = `de agenda van ${nieuweAgenda.name} gaf een fout (${e instanceof Error ? e.message : 'onbekend'}).`
         return NextResponse.json({
-          error: `Niets gewijzigd: de agenda van ${nieuweAgenda.name} gaf een fout (${e instanceof Error ? e.message : 'onbekend'}).`,
+          error: terugFout
+            ? `In Google Agenda is niets gewijzigd: ${reden} In de app staat de wijziging wel al en terugzetten lukte niet. Open de afspraak en kijk dag, uur en agenda na.`
+            : `Niets gewijzigd: ${reden}`,
         }, { status: 502 })
       }
       if (appt.external_event_id && appt.calendar_id) {
@@ -684,8 +705,11 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    // Titel apart en best-effort: de kolom bestaat pas na de migratie.
-    if (titelGewijzigd) await admin.from('sales_appointments').update({ titel: nieuweTitel }).eq('id', id)
+    // Titel apart en best-effort: de kolom bestaat pas na de migratie. Bestaat ze, dan zeggen we het als ze niet bewaard is.
+    if (titelGewijzigd) {
+      const { error: titelFout } = await admin.from('sales_appointments').update({ titel: nieuweTitel }).eq('id', id)
+      if (titelFout && !/could not find|does not exist/i.test(titelFout.message)) waarschuwingen.push('De titel kon niet bewaard worden in de app. Vul ze opnieuw in en bewaar nog eens.')
+    }
 
     // Verzet betekent: opnieuw bevestigen. Een afspraak die je vorige week
     // telefonisch bevestigd hebt staat nu op een ander uur (of bij een andere

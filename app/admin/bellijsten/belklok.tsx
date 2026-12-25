@@ -19,7 +19,8 @@ const luisteraars = new Set<() => void>()
 const zet = (k: Klok) => { stand = { geladen: true, klok: k }; luisteraars.forEach((f) => f()) }
 let laden: Promise<void> | null = null
 function laadKlok() {
-  laden ??= api<{ klok: Klok }>('/api/admin/bellijsten?klok=1').then((r) => zet(r.klok)).catch(() => zet(null)).finally(() => { laden = null })
+  // Lukt het lezen niet, dan blijft staan wat er stond: een klok die loopt, toont zich nooit als gestopt.
+  laden ??= api<{ klok: Klok }>('/api/admin/bellijsten?klok=1').then((r) => zet(r.klok)).catch(() => zet(stand.klok)).finally(() => { laden = null })
   return laden
 }
 const abonneer = (f: () => void) => { luisteraars.add(f); return () => { luisteraars.delete(f) } }

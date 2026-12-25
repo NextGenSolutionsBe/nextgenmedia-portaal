@@ -1,5 +1,6 @@
 import 'server-only'
 import { createAdminSupabaseClient, insertResilient } from '@/lib/supabase/server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { STAGES, type StageKey } from '@/lib/sales/stages'
 import { isInboundBron, leadbronLabel, normaliseerLeadbron, type Leadbron } from '@/lib/sales/leadbron'
 import { companyDedupeKey, normalizePhone, isBekendeKlant, type KlantIndex } from '@/lib/sales/dedupe'
@@ -41,10 +42,12 @@ export async function getSalesClient(id: string): Promise<SalesClient | null> {
 export async function getOrCreateSalesOrg(): Promise<SalesClient> {
   const admin = createAdminSupabaseClient()
 
-  const { data: rows } = await admin
+  // Lukt het lezen niet, dan stoppen we: anders kwam er een tweede organisatie bij, zonder agenda's of werkuren.
+  const gelezen = await admin
     .from('sales_clients').select('*').neq('status', 'archived')
     .order('created_at', { ascending: true })
-  const list = (rows ?? []) as SalesClient[]
+  stopBijLeesfout(gelezen)
+  const list = (gelezen.data ?? []) as SalesClient[]
 
   if (list.length === 1) return list[0]
   if (list.length > 1) {
@@ -360,11 +363,13 @@ export async function listOwners(salesClientId: string): Promise<CalendarOwner[]
   const admin = createAdminSupabaseClient()
   // Bewust '*': de handtekening- en merkkolommen bestaan pas na de migratie,
   // en een vaste kolomlijst zou de hele query dan laten falen.
-  const { data } = await admin
+  const { data, error } = await admin
     .from('sales_calendar_connections')
     .select('*')
     .eq('sales_client_id', salesClientId)
     .order('name')
+  // Een mislukte lezing is niet "geen agenda's": wie een afspraak plant of verzet, keek dan niets meer na.
+  stopBijLeesfout({ error })
   return ((data ?? []) as (CalendarOwner & Record<string, unknown>)[])
     .filter((o) => o.active !== false)
     // Deze lijst reist integraal naar de browser (agendakiezer). De Google-
@@ -391,7 +396,7 @@ export async function loadCalendar(
   // Geen agenda gekozen → de eerste. Zo werkt het scherm meteen bij één agenda.
   const active = owners.find((o) => o.id === ownerId) ?? owners[0] ?? null
 
-  const [{ data: rules }, { data: exceptions }, { data: appts }] = await Promise.all([
+  const [{ data: rules, error: urenFout }, { data: exceptions, error: dagenFout }, { data: appts, error: afspraakFout }] = await Promise.all([
     admin.from('sales_availability_rules').select('weekday, start_time, end_time, calendar_id').eq('sales_client_id', salesClientId),
     admin.from('sales_availability_exceptions').select('date, closed, start_time, end_time, calendar_id').eq('sales_client_id', salesClientId),
     admin.from('sales_appointments')
@@ -401,6 +406,12 @@ export async function loadCalendar(
       .gte('starts_at', new Date(from - 86400000).toISOString())
       .lte('starts_at', new Date(to + 86400000).toISOString()),
   ])
+  // Zonder de werkuren, sluitingsdagen of afspraken lijkt een bezet moment vrij. Strikt = geen vrije momenten, met de reden.
+  let beschikbaarheidFout: string | null = null
+  try { stopBijLeesfout({ error: urenFout }, { error: dagenFout }, { error: afspraakFout }) } catch (e) {
+    if (!opties.strikt) throw e
+    beschikbaarheidFout = 'De werkuren en afspraken konden niet gelezen worden.'
+  }
 
   type Row = { calendar_id?: string | null }
   /**
@@ -441,7 +452,6 @@ export async function loadCalendar(
     : allAppts
 
   let busy: Interval[] = []
-  let beschikbaarheidFout: string | null = null
   if (active && opties.strikt) {
     try {
       busy = await haalBezetStrikt(active.id, from, to)

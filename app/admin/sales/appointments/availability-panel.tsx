@@ -28,6 +28,8 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
   onClose: () => void; onSaved: () => void
 }) {
   const [loading, setLoading] = useState(true)
+  // Enkel bewaren wat echt geladen is: opslaan vervangt alle werkuren door wat hier staat.
+  const [geladen, setGeladen] = useState(false)
   const [owners, setOwners] = useState<{ id: string; name: string | null; account_email: string | null }[]>([])
   // Voor wie gelden deze uren? '' = voor de hele klant (elke agenda zonder
   // eigen uren). Anders alleen voor die persoon.
@@ -43,7 +45,7 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
   })
 
   const load = useCallback(async () => {
-    setLoading(true)
+    setLoading(true); setGeladen(false)
     try {
       const res = await fetch('/api/admin/sales/availability')
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
@@ -59,6 +61,7 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
         start_time: hm(e.start_time ?? ''), end_time: hm(e.end_time ?? ''), note: e.note ?? '',
       })))
       if (j.client) setS((p) => ({ ...p, ...j.client, reminder_days_before: j.client.reminder_days_before ?? [] }))
+      setGeladen(true)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLoading(false) }
   }, [scope])
   useEffect(() => { load() }, [load])
@@ -251,7 +254,7 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
         )}
 
         <div className="p-4 border-t border-gray-100 flex gap-2">
-          <button onClick={save} disabled={saving || loading} className="btn-primary flex-1">
+          <button onClick={save} disabled={saving || loading || !geladen} title={!loading && !geladen ? 'Niet geladen. Sluit dit venster en open het opnieuw.' : undefined} className="btn-primary flex-1">
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Opslaan
           </button>
           <button onClick={onClose} className="btn-secondary">Sluiten</button>

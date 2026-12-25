@@ -27,7 +27,8 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Rec
 
   let agenda: React.ReactNode = null
   if (kalender) {
-    const [pipeline, pipelines, admin] = await Promise.all([getOrCreateSalesOrg(), listPipelines(), requireAdmin()])
+    // Kunnen de merken even niet gelezen worden, dan blijft de pagina staan (zonder merkkeuze tot het herladen).
+    const [pipeline, pipelines, admin] = await Promise.all([getOrCreateSalesOrg(), listPipelines().catch(() => []), requireAdmin()])
     // Vanuit de pipeline of Focusmode ("Meeting inplannen" bij een lead): de
     // agenda opent meteen op het merk van die lead, zoals voorheen.
     let initialMerkId = ''

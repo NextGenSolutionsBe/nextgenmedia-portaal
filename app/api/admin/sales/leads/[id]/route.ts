@@ -435,8 +435,9 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (error) throw new Error(error.message)
     let bedrijfVerwijderd = false
     if (l.company_id) {
-      const { count } = await admin.from('sales_leads').select('id', { count: 'exact', head: true }).eq('company_id', l.company_id)
-      if (!count) {
+      // Niet kunnen tellen = het bedrijf blijft staan: met het bedrijf gaan ook zijn andere leads en contacten weg.
+      const { count, error: telFout } = await admin.from('sales_leads').select('id', { count: 'exact', head: true }).eq('company_id', l.company_id)
+      if (!telFout && count === 0) {
         const { error: e } = await admin.from('sales_companies').delete().eq('id', l.company_id)
         bedrijfVerwijderd = !e
       }
