@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
-import { logPoging, MAIL_BEZIG, type Poging } from '@/lib/email-poging'
+import { logPoging, looptNog, magNogEens, MAIL_BEZIG, type Poging } from '@/lib/email-poging'
 import { mailSleutel } from '@/lib/email-verzoek'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
@@ -73,7 +73,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     // Bleef de regel op bezig staan (de databank antwoordde niet nadat de mail vertrok), dan mag exact dezelfde mail
     // nog eens: met dezelfde sleutel stuurt de provider geen tweede, en de offerte komt alsnog op verstuurd.
-    if (bezig && !(bezig.related_id === o.id && bezig.to_email === aan && bezig.subject === onderwerp && bezig.body === tekst && bezig.html === html)) {
+    if (bezig && !(magNogEens(bezig) && bezig.related_id === o.id && bezig.to_email === aan && bezig.subject === onderwerp && bezig.body === tekst && bezig.html === html)) {
       return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
     }
 
@@ -88,7 +88,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // 2. Versturen.
     const res = await sendEmailMetAfzenderTerugval({ to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk), idempotencyKey: mailSleutel(sleutel, [aan, onderwerp, text, html, merk]) })
     // Loopt de eerste poging echt nog, dan weigert de provider deze; hoe het afliep, schrijft die eerste zelf.
-    if (bezig && !res.ok && /idempoten/i.test(res.error ?? '')) return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
+    if (bezig && looptNog(res)) return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
     if (logId) {
       const regel = admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
       // Vertrok ze intussen via een andere poging, dan blijft ze verstuurd.

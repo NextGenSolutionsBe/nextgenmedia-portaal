@@ -167,6 +167,21 @@ for (const v of VERZENDERS) {
   })
 }
 
+test('contract: vertrokken, maar de regel bleef op bezig staan. Nog eens klikken noteert ze, met één mail en één regel in de tijdlijn', async () => {
+  const { stuur } = VERZENDERS[0]
+  storing = 'email_messages update'
+  await stuur(mail())
+  storing = ''
+  assert.deepEqual([post.bezorgd.length, t.email_messages[0].status, t.contract_events.length], [1, 'bezig', 1])
+  // Een andere tekst, een ander adres of een kopie erbij is niet dezelfde mail.
+  for (const anders of [{ body: 'Andere tekst' }, { to_email: adres('ander') }, { cc: adres('collega') }, { kopie_naar_mij: true }]) assert.equal((await stuur(mail(anders))).status, 409, JSON.stringify(anders))
+  assert.equal((await stuur(mail())).status, 200)
+  assert.deepEqual([post.bezorgd.length, t.email_messages.length, t.email_messages[0].status, t.contract_events.length], [1, 1, 'sent', 1])
+  // Na een dag kent de provider de sleutel niet meer: dan liever niet dan twee keer.
+  Object.assign(t.email_messages[0], { status: 'bezig', created_at: new Date(Date.now() - 25 * 3_600_000).toISOString() })
+  assert.equal((await stuur(mail())).status, 409)
+})
+
 test('contractbibliotheek: dezelfde tekst zonder bijlage is een andere mail', async () => {
   const stuur = VERZENDERS[3].stuur
   post.weiger = 'Bijlage te groot'

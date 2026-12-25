@@ -24,7 +24,7 @@ async function veld(begin: string, o: { leegMag?: boolean; type?: 'date' | 'time
   const props = () => s.velden().find((v) => v.type === 'input')!.props
   const meld = async (v: string) => { props().onChange({ target: { value: v } }); await s.rust() }
   const toets = async (key: string, v?: string) => { props().onKeyDown({ key }); if (v !== undefined) await meld(v); await s.rust() }
-  return { s, bewaard, meld, toets, uit: async () => { props().onBlur({}); await s.rust(); await wacht(10); await s.rust() }, staat: () => props().value }
+  return { s, props, bewaard, meld, toets, uit: async () => { props().onBlur({}); await s.rust(); await wacht(10); await s.rust() }, staat: () => props().value }
 }
 
 test('een jaar dat nog getypt wordt is geen datum', () => {
@@ -67,6 +67,17 @@ test('half getypt en weggegaan: er staat weer wat bewaard is', async () => {
   const g = await veld('2026-12-05', { leegMag: true })
   await g.toets('Backspace', ''); await g.uit()
   assert.deepEqual([g.bewaard, g.staat()], [[''], ''])
+})
+
+test('een halve of onbestaande datum (31 april) is geen leegmaken, ook waar leeg mag', async () => {
+  // De browser geeft dan een lege waarde door, en zegt met badInput dat er wel iets staat.
+  const f = await veld('2027-04-30', { leegMag: true })
+  const half = async (key: string) => { f.props().onKeyDown({ key }); f.props().onChange({ target: { value: '', validity: { badInput: true } } }); await f.s.rust() }
+  await half('3'); await half('1'); await f.uit()
+  assert.deepEqual([f.bewaard, f.staat()], [[], '2027-04-30'])
+  // Alle vakken leeg: dat is wel leegmaken.
+  f.props().onKeyDown({ key: 'Backspace' }); f.props().onChange({ target: { value: '', validity: { badInput: false } } }); await f.s.rust(); await f.uit()
+  assert.deepEqual([f.bewaard, f.staat()], [[''], ''])
 })
 
 test('weigert de server, dan staat er weer wat echt bewaard is', async () => {

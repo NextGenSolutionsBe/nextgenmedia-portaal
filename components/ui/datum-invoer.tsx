@@ -23,6 +23,7 @@ export function DatumInvoer({ waarde, onKies, type = 'date', leegMag = false, ..
   const open = useRef<string | null>(null)
   const getypt = useRef(false)
   const klok = useRef<ReturnType<typeof setTimeout>>()
+  const veld = useRef<HTMLInputElement | null>(null)
   const nu = useRef({ waarde, onKies })
   nu.current = { waarde, onKies }
 
@@ -34,7 +35,8 @@ export function DatumInvoer({ waarde, onKies, type = 'date', leegMag = false, ..
     const v = open.current
     open.current = null
     if (v === null || v === nu.current.waarde) return
-    if (v ? !isKlaarGetypt(v, type) : !leegMag) return setTekst(nu.current.waarde)
+    // Een halve of onbestaande datum (31 april, enkel het jaar) geeft de browser door als leeg: dat is geen leegmaken.
+    if (v ? !isKlaarGetypt(v, type) : !leegMag || veld.current?.validity?.badInput) return setTekst(nu.current.waarde)
     // Niet bewaard geraakt? Dan staat er straks weer wat er echt bewaard is.
     void Promise.resolve(nu.current.onKies(v)).catch(() => null).then(() => setTimeout(herstel, 0))
   }
@@ -53,6 +55,7 @@ export function DatumInvoer({ waarde, onKies, type = 'date', leegMag = false, ..
       onBlur={(e) => { door(); getypt.current = false; rest.onBlur?.(e) }}
       onChange={(e) => {
         const v = e.target.value
+        veld.current = e.target
         setTekst(v)
         open.current = v
         clearTimeout(klok.current)

@@ -11,7 +11,7 @@ import { MEDEWERKER_TYPES, DOCUMENT_MAPPEN, ACCOUNT_LABEL, typeLabel, typeKleur,
 import { KOST_SOORTEN, LIJN_SUGGESTIES, type KostLijn, type KostSoort, type Tarief } from '@/lib/personeel/kost'
 import { Bevestig, Dialoog } from '@/app/admin/instellingen/ui'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
-import { leesGetal } from '@/lib/getal'
+import { GEEN_PCT, isGeenBedrag, leesGetal } from '@/lib/getal'
 import { PlanningTab } from '../planning-tab'
 import { FunctieprofielTab, StudentUrenKaart } from './functieprofiel'
 import { EenOpEenTab } from './een-op-een'
@@ -521,6 +521,7 @@ function TariefTab({ id, tarieven, onKlaar }: { id: string; tarieven: TariefMet[
   const extraUur = lijnen.reduce((t, l) => t + (l.soort === 'pct' ? (basis * l.waarde) / 100 : l.soort === 'per_uur' ? l.waarde : 0), 0)
   const bewaar = async () => {
     if (!(basis > 0)) { toast.error('Vul het uurloon of de uurvergoeding in.'); return }
+    if (isGeenBedrag(v.btw_pct)) { toast.error(GEEN_PCT); return }
     setBezig(true)
     try {
       await api(`/api/admin/personeel/${id}/tarieven`, { body: { ...v, basis_uur: basis, btw_pct: getal(v.btw_pct), lijnen } })

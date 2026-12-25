@@ -193,8 +193,8 @@ export function DeadlineLabel({ i, opDag, lang = false, klein = false, metUur = 
   return (
     <span title={`${l.tekst}${laat ? ' (voorbij)' : ''}`}
       className={`inline-flex shrink-0 items-center gap-0.5 rounded font-semibold tabular-nums leading-none whitespace-nowrap ${klein ? 'h-[19px] px-1.5 text-[11.5px]' : 'h-[22px] px-2 text-[12.5px]'} ${i.status === 'klaar' ? 'bg-black/10 text-current' : laat ? 'bg-red-600 text-white' : 'bg-gray-900 text-white'}`}>
-      {/* Naast de titel in een smal blokje enkel het klokje: de titel gaat voor, het uur staat in de tooltip. Op een eigen regel (metUur) altijd het uur. */}
-      <Clock className={klein ? 'h-3 w-3' : 'h-3.5 w-3.5'} />{lang ? l.tekst : <span className={klein && !metUur ? '[@container(max-width:190px)]:hidden' : ''}>{kort}</span>}
+      {/* Naast de titel in een smal blokje enkel het klokje: de titel gaat voor, het uur staat in de tooltip. Op een eigen regel (metUur) staat het uur er, behalve in een half blok. */}
+      <Clock className={klein ? 'h-3 w-3' : 'h-3.5 w-3.5'} />{lang ? l.tekst : <span className={!klein ? '' : metUur ? '[@container(max-width:115px)]:hidden' : '[@container(max-width:190px)]:hidden'}>{kort}</span>}
     </span>
   )
 }

@@ -107,14 +107,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const aan = String(m.to_email ?? '').split(/[,;]/).map((x) => x.trim().toLowerCase()).filter(Boolean)
     const soort = isProjectMailSoort(b.soort) ? b.soort : 'eigen'
     const naam = p.naam ?? p.email ?? null
-    await voegNotitieToe(admin, id, `Mail verstuurd aan ${aan.join(', ')}: "${String(m.subject ?? '').slice(0, 200)}"`, 'systeem', { id: p.userId, email: p.email ?? null, naam })
-    // In de opvolging: telt als "wij mailden" (de mail vertrok via de app, dus de mailbox ziet ze niet).
+    // Lukt een van beide niet, dan een fout: het venster blijft open en nog eens klikken noteert ze alsnog, zonder tweede mail.
+    const nietGenoteerd = () => NextResponse.json({ error: 'De mail staat nog niet op de kaart. Probeer opnieuw.' }, { status: 503 })
+    // In de opvolging: telt als "wij mailden" (de mail vertrok via de app, dus de mailbox ziet ze niet). Eén rij per mail (message_id is uniek).
     const { error } = await admin.from('mail_berichten').insert({
       message_id: `app:${m.id}`, mailbox: 'app', map: 'verzonden', richting: 'uit', van: m.from_email ?? null, aan,
       onderwerp: String(m.subject ?? '').slice(0, 300), verzonden_op: m.created_at ?? new Date().toISOString(), tegenpartij: aan[0] ?? null,
       client_id: o.client_id ?? null, opdracht_id: id,
     })
-    if (error && !/duplicate|unique|23505/i.test(error.message)) console.warn('[project-mail]', error.message)
+    if (error && !/duplicate|unique|23505/i.test(error.message)) { console.warn('[project-mail]', error.message); return nietGenoteerd() }
+    // Eén regel per mail op de kaart, ook als het venster dit opnieuw vraagt omdat het antwoord verloren ging.
+    const regel = `Mail verstuurd aan ${aan.join(', ')}: "${String(m.subject ?? '').slice(0, 200)}"`
+    const { data: al, error: leesFout } = await admin.from('opdracht_notities').select('id').eq('opdracht_id', id).eq('soort', 'systeem').eq('tekst', regel).gte('created_at', m.created_at).limit(1)
+    if (leesFout) return nietGenoteerd()
+    if (al?.length) return NextResponse.json({ ok: true })
+    if (!(await voegNotitieToe(admin, id, regel, 'systeem', { id: p.userId, email: p.email ?? null, naam }))) return nietGenoteerd()
     await logAudit({ action: 'opdracht.mail', entityType: 'opdracht', entityId: id, summary: `Opvolgmail (${soort}) aan ${aan.join(', ')}`, actorUserId: p.userId, actorEmail: p.email ?? null, ...requestMeta(req) })
     return NextResponse.json({ ok: true })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'project-mail.POST') }, { status: 500 }) }

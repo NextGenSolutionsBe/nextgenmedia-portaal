@@ -334,7 +334,9 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
       if (!r.ok) throw new Error(j.error || 'Laden mislukt')
       const oud = vorige.current, nu = { titel: String(j.kaart.titel ?? ''), omschrijving: String(j.kaart.omschrijving ?? '') }
       vorige.current = nu
-      const neem = (k: 'titel' | 'omschrijving') => (x: string) => (!oud || x.trim() === oud[k].trim() || x.trim() === nu[k].trim() ? nu[k] : x)
+      // De server maakt van dubbele spaties in een titel één spatie; in de omschrijving telt elke nieuwe regel.
+      const net = (k: 'titel' | 'omschrijving', x: string) => (k === 'titel' ? x.replace(/\s+/g, ' ') : x).trim()
+      const neem = (k: 'titel' | 'omschrijving') => (x: string) => (!oud || net(k, x) === net(k, oud[k]) || net(k, x) === net(k, nu[k]) ? nu[k] : x)
       setD(j); setOmschrijving(neem('omschrijving')); setTitel(neem('titel'))
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Laden mislukt')

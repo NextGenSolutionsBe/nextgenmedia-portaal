@@ -28,6 +28,7 @@ export function leesGetal(v: unknown): number | null {
 }
 
 export const GEEN_BEDRAG = 'Geef een geldig bedrag, bv. 1250 of 1.250,50.'
+export const GEEN_PCT = 'Geef het btw-percentage als getal, bv. 21.'
 /** Staat er iets dat we niet als bedrag van 0 of meer kunnen lezen? Leeg mag. Zo wist een tikfout nooit stil wat er stond. */
 export const isGeenBedrag = (v: string): boolean => v.trim() !== '' && !((leesGetal(v) ?? -1) >= 0)
 
