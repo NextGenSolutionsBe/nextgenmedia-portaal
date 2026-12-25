@@ -6,6 +6,7 @@ import { sendEmail, EMAIL_FROM } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { mailUitgeleend, mailTeruggebracht, typeUitPersoneel, ONTLENER_TYPES, type Uitlening } from '@/lib/materiaal/model'
 import { regelsUit } from '@/lib/materiaal/factuur'
+import { isGewoonPad } from '@/lib/veilig-pad'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -259,7 +260,7 @@ export async function POST(req: NextRequest) {
       // De factuur: een net opgeladen bestand (moet echt in de opslag staan) of weghalen. Anders blijft ze zoals ze is.
       const f = b.factuur as { pad?: unknown; naam?: unknown } | null | undefined
       if (f && typeof f.pad === 'string') {
-        if (!FACTUUR_PAD.test(f.pad) || f.pad.includes('..')) return NextResponse.json({ error: 'De factuur is niet goed opgeladen. Probeer opnieuw.' }, { status: 400 })
+        if (!FACTUUR_PAD.test(f.pad) || !isGewoonPad(f.pad)) return NextResponse.json({ error: 'De factuur is niet goed opgeladen. Probeer opnieuw.' }, { status: 400 })
         const map = f.pad.split('/').slice(0, 3).join('/')
         const { data: bestanden } = await admin.storage.from(BUCKET).list(map, { limit: 5 })
         if (!((bestanden ?? []) as { name: string }[]).some((x) => `${map}/${x.name}` === f.pad)) return NextResponse.json({ error: 'De factuur is niet (volledig) opgeladen. Probeer opnieuw.' }, { status: 400 })

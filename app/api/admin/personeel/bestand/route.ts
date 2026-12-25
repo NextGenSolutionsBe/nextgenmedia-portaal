@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { eisPersoneel, BUCKET } from '@/lib/personeel/server'
 import { isUuid } from '@/lib/personeel/invoer'
+import { padOnder } from '@/lib/veilig-pad'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,8 +15,8 @@ export async function GET(req: NextRequest) {
   try {
     const g = await eisPersoneel('bekijken'); if (!g.ok) return g.response
     const pad = req.nextUrl.searchParams.get('pad') ?? ''
-    const [pid, soort] = pad.split('/')
-    if (!isUuid(pid) || soort !== 'sessies' || pad.includes('..')) return NextResponse.json({ error: 'Ongeldig bestand' }, { status: 400 })
+    const [pid] = pad.split('/')
+    if (!isUuid(pid) || !padOnder(pad, `${pid}/sessies/`)) return NextResponse.json({ error: 'Ongeldig bestand' }, { status: 400 })
     const { data, error } = await g.admin.storage.from(BUCKET).createSignedUrl(pad, 600)
     if (error || !data?.signedUrl) return NextResponse.json({ error: 'Bestand niet gevonden' }, { status: 404 })
     return NextResponse.redirect(data.signedUrl)

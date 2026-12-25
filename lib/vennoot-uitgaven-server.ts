@@ -4,6 +4,7 @@ import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { VENNOTEN_SLEUTEL, leesVennoten, vennootVan } from '@/lib/vesting-akkoord'
 import { leesHandtekening } from '@/lib/contracten/tegenhandtekening'
 import { kanBonLezen, leesBonnetje } from '@/lib/vennoot-bon-ai'
+import { isGewoonPad } from '@/lib/veilig-pad'
 import {
   VENNOTEN, controleerExtra, controleerReden, controleerRegels, controleerTerugkerend, controleerUitgave, extraTekst, isFrequentie, openAkkoorden, openAkkoordenTekst,
   regelsTekst, tekenStand, terugkerendTekst, uitgaveTekst, type BonVoorstel,
@@ -175,7 +176,7 @@ export async function bonUploadLink(admin: Admin, naam: string, grootte: number)
 async function leesBon(admin: Admin, v: unknown): Promise<{ bewijs_pad: string; bewijs_naam: string } | null> {
   if (!v || typeof v !== 'object') return null
   const { pad, naam } = v as { pad?: unknown; naam?: unknown }
-  if (typeof pad !== 'string' || !BON_PAD.test(pad) || pad.includes('..')) throw new UitgaveFout('Het bonnetje is niet goed opgeladen. Probeer opnieuw.')
+  if (!isGewoonPad(pad) || !BON_PAD.test(pad)) throw new UitgaveFout('Het bonnetje is niet goed opgeladen. Probeer opnieuw.')
   const map = pad.split('/').slice(0, 2).join('/')
   const { data } = await admin.storage.from(BON_BUCKET).list(map, { limit: 5 })
   if (!(data ?? []).some((f: { name: string }) => `${map}/${f.name}` === pad)) throw new UitgaveFout('Het bonnetje is niet (volledig) opgeladen. Probeer opnieuw.')
@@ -187,7 +188,7 @@ async function leesBon(admin: Admin, v: unknown): Promise<{ bewijs_pad: string; 
  * Enkel bestanden in bonnen/, die echt in de opslag staan.
  */
 export async function leesOpgeladenBon(admin: Admin, pad: unknown): Promise<BonVoorstel> {
-  if (typeof pad !== 'string' || !BON_PAD.test(pad) || pad.includes('..')) throw new UitgaveFout('Ongeldig bonnetje.')
+  if (!isGewoonPad(pad) || !BON_PAD.test(pad)) throw new UitgaveFout('Ongeldig bonnetje.')
   const ext = (pad.split('.').pop() ?? '').toLowerCase()
   const mime = TYPES[ext]
   if (!mime || !kanBonLezen(mime)) throw new UitgaveFout('Dit formaat kan de AI niet lezen. Neem een foto (jpg of png) of kies een pdf.')

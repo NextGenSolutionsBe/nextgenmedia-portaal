@@ -4,6 +4,7 @@ import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { formulierGuard, isUuid, BUCKET } from '@/lib/formulieren/server'
 import { normaliseerVelden, isInzendingStatus, INZENDING_STATUS_INFO, type BestandAntwoord } from '@/lib/formulieren/model'
+import { padOnder } from '@/lib/veilig-pad'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,7 +40,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     for (const v of velden.filter((x) => x.type === 'bestand')) {
       const lijst = Array.isArray(antwoorden[v.id]) ? (antwoorden[v.id] as BestandAntwoord[]) : []
       for (const b of lijst) {
-        if (!b?.pad || !b.pad.startsWith(`${params.id}/`)) continue
+        if (!padOnder(b?.pad, `${params.id}/`)) continue // komt uit een publiek formulier: enkel een gewoon pad van dit formulier
         try {
           const { data } = await admin.storage.from(BUCKET).createSignedUrl(b.pad, 3600, { download: b.naam || true })
           if (data?.signedUrl) bestanden[b.pad] = data.signedUrl
@@ -115,7 +116,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
     const paden: string[] = []
     for (const v of velden.filter((x) => x.type === 'bestand')) {
       const lijst = Array.isArray(antwoorden[v.id]) ? (antwoorden[v.id] as BestandAntwoord[]) : []
-      for (const b of lijst) if (b?.pad && b.pad.startsWith(`${params.id}/`)) paden.push(b.pad)
+      for (const b of lijst) if (padOnder(b?.pad, `${params.id}/`)) paden.push(b.pad)
     }
 
     const { error } = await admin.from('formulier_inzendingen').delete().eq('id', oud.id)

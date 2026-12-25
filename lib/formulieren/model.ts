@@ -7,6 +7,7 @@
 // aannemen nooit uit elkaar lopen.
 
 import { SERVICE_LABELS, SERVICE_SLUGS } from '@/lib/utils'
+import { isGewoonPad, padOnder } from '@/lib/veilig-pad'
 
 // ── Veldtypes ────────────────────────────────────────────────────────────────
 
@@ -118,7 +119,7 @@ export function bouwBestandPad(formulierId: string, linkId: string, uniek: strin
 }
 
 export function padHoortBij(pad: unknown, formulierId: string, linkId: string): boolean {
-  return typeof pad === 'string' && pad.startsWith(`${formulierId}/${linkId}/`) && !pad.includes('..') && !pad.includes('//')
+  return padOnder(pad, `${formulierId}/${linkId}/`)
 }
 
 export function leesbareGrootte(bytes: number | null | undefined): string {
@@ -512,7 +513,7 @@ export function valideerAntwoorden(velden: Veld[], antwoorden: unknown, opts: { 
           const pad = typeof o?.pad === 'string' ? o.pad : ''
           const naam = schoneTekst(o?.naam, 200) || 'bestand'
           const grootte = Number(o?.grootte)
-          if (!pad || pad.includes('..') || (opts.padPrefix && !pad.startsWith(opts.padPrefix))) { fout = 'Een bestand hoort niet bij dit formulier. Upload het opnieuw.'; break }
+          if (!isGewoonPad(pad) || (opts.padPrefix && !pad.startsWith(opts.padPrefix))) { fout = 'Een bestand hoort niet bij dit formulier. Upload het opnieuw.'; break }
           if (!bestandExtensie(pad, '')) { fout = 'Dit bestandstype is niet toegestaan.'; break }
           if (Number.isFinite(grootte) && grootte > BESTAND_MAX_BYTES) { fout = `Een bestand is groter dan ${leesbareGrootte(BESTAND_MAX_BYTES)}.`; break }
           bestanden.push({ pad, naam, grootte: Number.isFinite(grootte) ? grootte : 0, type: schoneTekst(o?.type, 100) })

@@ -5,6 +5,7 @@
  * gebruiken. Zou elk van die drie zijn eigen lijstje hanteren, dan accepteert
  * de ene wat de andere weigert en krijg je bestanden die nergens te openen zijn.
  */
+import { padOnder } from './veilig-pad'
 
 export const BUCKET = 'client-uploads'
 
@@ -175,7 +176,7 @@ export function bouwPad(clientId: string, mime: string, uniek: string): string {
 
 /** Hoort dit pad bij deze klant? Zie bouwPad voor het waarom. */
 export function padHoortBij(pad: unknown, clientId: string): boolean {
-  return typeof pad === 'string' && pad.startsWith(`${clientId}/`) && !pad.includes('..')
+  return padOnder(pad, `${clientId}/`)
 }
 
 /** Hoe een map heet die er (nog) niet is. Eén plek, zodat portaal en admin

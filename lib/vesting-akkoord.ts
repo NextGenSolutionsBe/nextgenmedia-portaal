@@ -15,6 +15,7 @@
 import type { ContractBerekend, WamKost, WamRij, WamRijBerekend } from './vesting'
 import { dienstFactor, leadInfo, leadSoortVan, type DienstDeel, type LeadSoort } from './vesting'
 import { leesGetal } from './getal'
+import { isGewoonPad } from './veilig-pad'
 
 export const VENNOTEN = ['marco', 'bram', 'chiara'] as const
 export type Vennoot = (typeof VENNOTEN)[number]
@@ -69,7 +70,7 @@ export function naarBewijs(r: Record<string, unknown>): Bewijs | null {
 export function controleerBewijsInvoer(v: unknown): { pad: string; naam: string } | null {
   if (!v || typeof v !== 'object') return null
   const { pad, naam } = v as { pad?: unknown; naam?: unknown }
-  if (typeof pad !== 'string' || !/^bewijs\/[0-9a-f-]{36}\/[^/]{1,200}$/i.test(pad) || pad.includes('..')) return null
+  if (!isGewoonPad(pad) || !/^bewijs\/[0-9a-f-]{36}\/[^/]{1,200}$/i.test(pad)) return null
   return { pad, naam: typeof naam === 'string' && naam.trim() ? naam.trim().slice(0, 200) : pad.split('/').pop()! }
 }
 
