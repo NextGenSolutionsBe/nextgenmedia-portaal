@@ -9,7 +9,7 @@ import {
 import { Modal, focusRing } from '@/app/admin/materiaal/dialogen'
 import { isBookable, mergeIntervals, snapToSlot, type Interval } from '@/lib/sales/availability'
 import { dag, uur, datumKort, datumLang, maandagVan, plusDagen, zoneNaarIso, STANDAARD_TIJDZONE } from '@/lib/meetings/model'
-import { BRON_LABEL as BRON_LABEL_LIB, GSM_MELDING_MIN, type KalenderItem, type KalenderBron } from '@/lib/meetings/kalender'
+import { BRON_LABEL as BRON_LABEL_LIB, GSM_MELDING_MIN, isVerborgen, type KalenderItem, type KalenderBron } from '@/lib/meetings/kalender'
 import { PlanVenster, DetailVenster, AnnuleerVenster, api, type Opties, type Meeting } from './meetings-client'
 import { BookingPanel } from '@/app/admin/sales/appointments/calendar'
 import { EditAppointment } from '@/app/admin/sales/appointments/edit-appointment'
@@ -715,8 +715,10 @@ function Legenda({ week, toonVrij }: { week: boolean; toonVrij: boolean }) {
 // ── Info over een ClickUp- of Google-afspraak ────────────────────────────────
 
 function InfoVenster({ item, onSluit }: { item: KalenderItem; onSluit: () => void }) {
+  const sub = `${datumLang(item.start)}, ${uur(item.start)}–${uur(item.eind)} (Belgische tijd)`
+  if (isVerborgen(item)) return <Modal titel={item.titel} sub={sub} onSluit={onSluit}><p className="text-sm text-gray-600">Je ziet enkel dat dit moment bezet is.</p></Modal>
   return (
-    <Modal titel={item.titel} sub={`${datumLang(item.start)}, ${uur(item.start)}–${uur(item.eind)} (Belgische tijd)`} onSluit={onSluit}>
+    <Modal titel={item.titel} sub={sub} onSluit={onSluit}>
       <dl className="text-sm divide-y divide-gray-100">
         <div className="py-2 flex gap-3"><dt className="w-28 text-xs font-medium text-gray-500 pt-0.5">Bron</dt><dd>{BRON_LABEL[item.bron]}{item.sub ? ` · ${item.sub}` : ''}</dd></div>
         {item.locatie && <div className="py-2 flex gap-3"><dt className="w-28 text-xs font-medium text-gray-500 pt-0.5">Locatie</dt><dd className="min-w-0 break-words">{item.locatie}</dd></div>}

@@ -214,7 +214,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       // (de meeting zelf telt niet)? Intern mag elk tijdstip: een waarschuwing,
       // die je bewust kan negeren met toch_conflict.
       if (w.tijd && b.controleer_vrij === true && b.toch_conflict !== true && m.agenda_id) {
-        const c = await controleerConflicten(admin, { agendaId: m.agenda_id, start: Date.parse(v.waarde.startsAt), eind: Date.parse(v.waarde.endsAt), negeer: { meetingId: m.id } })
+        const c = await controleerConflicten(admin, { agendaId: m.agenda_id, start: Date.parse(v.waarde.startsAt), eind: Date.parse(v.waarde.endsAt), negeer: { meetingId: m.id }, kijker: persoon })
         if (c.lijst.length || !c.betrouwbaar) {
           return NextResponse.json({
             error: c.lijst.length ? 'Er staat al iets in de agenda op dit moment.' : `Conflicten konden niet gecontroleerd worden: ${c.fout}`,

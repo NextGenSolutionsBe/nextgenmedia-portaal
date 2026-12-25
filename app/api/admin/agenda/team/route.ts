@@ -5,7 +5,7 @@ import type { Actie } from '@/lib/instellingen/model'
 import { kijkerVan, laadZicht, itemZichtbaar, ITEM_VELDEN, type Kijker, type RuwItem } from '@/lib/agenda/server'
 import { controleerReeks, leesReeksItemId, keren } from '@/lib/agenda/reeksen'
 import { controleerBeschikbaarheid } from '@/lib/agenda/team'
-import { eigenReeks, keerAlsItem, laadBeschikbaarheid, nieuweIcalLink, trekIcalIn, icalLinksVan } from '@/lib/agenda/team-server'
+import { eigenReeks, naarReeks, reeksZichtbaar, keerAlsItem, laadBeschikbaarheid, nieuweIcalLink, trekIcalIn, icalLinksVan } from '@/lib/agenda/team-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,8 +40,9 @@ export async function GET(req: NextRequest) {
     if (q.get('reeks')) return NextResponse.json({ reeks: await eigenReeks(admin, k, q.get('reeks')).catch(async () => {
       // Lezen mag ook wie de reeks enkel ziet (niet op de reeks staat).
       const { data } = await admin.from('ag_reeksen').select('*').eq('id', q.get('reeks')).is('verwijderd_op', null).maybeSingle()
-      if (!data) throw new Error('Deze reeks bestaat niet meer.')
-      return data
+      const r = data ? naarReeks(data as Record<string, unknown>) : null
+      if (!r || !reeksZichtbaar(r, await laadZicht(admin, k))) throw new Error('Deze reeks bestaat niet meer.')
+      return r
     }) })
     if (q.get('beschikbaarheid')) return NextResponse.json({ beschikbaarheid: await laadBeschikbaarheid(admin) })
     if (q.get('ical')) return NextResponse.json({ links: await icalLinksVan(admin, k.persoonId) })
@@ -128,7 +129,7 @@ export async function POST(req: NextRequest) {
     }
     if (actie === 'reeks.verwijder') {
       // Naar de prullenbak (verwijderd_op), nooit echt weg. Keren die een eigen taak werden, blijven staan.
-      const r = await eigenReeks(admin, k, reeksId)
+      const r = await eigenReeks(admin, k, reeksId, { ookVerwijderd: b.terug === true })
       const { error } = await admin.from('ag_reeksen').update({ verwijderd_op: b.terug === true ? null : nu, updated_at: nu }).eq('id', r.id)
       if (error) throw new Error(error.message)
       return NextResponse.json({ ok: true })

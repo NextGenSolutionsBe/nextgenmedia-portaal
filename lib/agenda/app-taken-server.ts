@@ -145,15 +145,23 @@ export async function maakAppTaak(admin: Admin, t: NieuweAppTaak): Promise<strin
   }
   if (error || !data) throw new Error(error?.message ?? 'De taak kon niet in de agenda gezet worden.')
   const id = (data as { id: string }).id
-  if (t.toegewezen?.length) await zetAppToegewezen(admin, id, t.toegewezen)
+  // De taak staat er: een fout bij het toewijzen mag ze niet als mislukt melden.
+  if (t.toegewezen?.length) await zetAppToegewezen(admin, id, t.toegewezen).catch((e) => console.error('[agenda:toewijzen]', e instanceof Error ? e.message : e))
   return id
 }
 
-/** Wie de taak doet (vervangt wie er stond). */
+/** Wie de taak doet (vervangt wie er stond). Eerst erbij, dan pas eraf: na een fout staat er nooit niemand meer op. */
 export async function zetAppToegewezen(admin: Admin, itemId: string, personen: string[]): Promise<void> {
   const ids = [...new Set(personen.filter((p) => UUID.test(p)))]
-  await admin.from('ag_toegewezen').delete().eq('item_id', itemId)
-  if (ids.length) await admin.from('ag_toegewezen').insert(ids.map((p) => ({ item_id: itemId, persoon_id: p })))
+  const { data, error } = await admin.from('ag_toegewezen').select('persoon_id').eq('item_id', itemId)
+  if (error) throw new Error(error.message)
+  const erop = ((data ?? []) as { persoon_id: string }[]).map((r) => r.persoon_id)
+  const bij = ids.filter((p) => !erop.includes(p)), af = erop.filter((p) => !ids.includes(p))
+  if (bij.length) {
+    const r = await admin.from('ag_toegewezen').insert(bij.map((p) => ({ item_id: itemId, persoon_id: p })))
+    if (r.error) throw new Error(r.error.message)
+  }
+  if (af.length) await admin.from('ag_toegewezen').delete().eq('item_id', itemId).in('persoon_id', af)
   await admin.from('ag_items').update({ eigenaar_id: ids[0] ?? null, in_app_gewijzigd_op: nu(), updated_at: nu() }).eq('id', itemId)
 }
 

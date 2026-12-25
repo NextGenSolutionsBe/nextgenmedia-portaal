@@ -466,7 +466,7 @@ function SpaceVenster({ boom, id, onSluit, onKlaar }: { boom: BoomData; id?: str
   const leden0 = id ? boom.leden[`space:${id}`] ?? [] : []
   const [naam, setNaam] = useState(bestaand?.naam ?? '')
   const [kleur, setKleur] = useState<string | null>(bestaand?.kleur ?? null)
-  const [verantwoordelijke, setVerantwoordelijke] = useState<string | null>(bestaand?.verantwoordelijke_id ?? boom.ik)
+  const [verantwoordelijke, setVerantwoordelijke] = useState<string | null>(bestaand ? bestaand.verantwoordelijke_id ?? null : boom.ik)
   const [prive, setPrive] = useState(bestaand ? leden0.length > 0 : false)
   const [leden, setLeden] = useState<string[]>(leden0.length ? leden0 : [boom.ik])
   const [bezig, setBezig] = useState(false)

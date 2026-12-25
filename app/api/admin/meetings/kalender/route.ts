@@ -14,7 +14,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  * Calendar: GET ?van=<ms>&tot=<ms>&agenda=<id>&vrij=1|0
  * Meetings, verkoopafspraken, ClickUp-meetings en Google-afspraken van één
  * persoon, plus de vrije momenten (strikt berekend). Voor wie de Meeting
- * Inplanner of Verkoop mag zien; verkoopafspraken enkel in detail met Verkoop.
+ * Inplanner of Verkoop mag zien; verkoopafspraken enkel in detail met Verkoop,
+ * en wat je in de agenda niet mag zien als "Bezet".
  */
 export async function GET(req: NextRequest) {
   const r = await plannerRechten()
@@ -35,7 +36,7 @@ export async function GET(req: NextRequest) {
     }
     const d = await kalenderData(admin, {
       agendaId, van, tot,
-      vrij: sp.get('vrij') !== '0', verkoopDetails: r.verkoop.bekijken,
+      vrij: sp.get('vrij') !== '0', verkoopDetails: r.verkoop.bekijken, kijker: r.persoon,
     })
     return NextResponse.json(d)
   } catch (e) {

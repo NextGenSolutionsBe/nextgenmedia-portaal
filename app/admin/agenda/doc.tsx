@@ -121,7 +121,7 @@ export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: 
             className="w-full text-3xl font-bold bg-transparent border-0 p-0 mt-4 mb-2 focus:ring-0 focus:outline-none" aria-label="Titel" placeholder="Titel" />
           <div className="flex flex-wrap items-center gap-3 mb-5 text-xs text-gray-500">
             <span>Laatst aangepast {new Date(doc.updated_at).toLocaleString('nl-BE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Brussels' })}{doc.bijgewerkt_door ? ` door ${doc.bijgewerkt_door}` : ''}</span>
-            <WieZietDit doc={doc} boom={boom} mag={mag} versie={versie} onDoc={(d) => { setDoc((x) => (x ? { ...x, prive: d.prive, kijkers: d.kijkers, eigenaar_id: d.eigenaar_id, updated_at: d.updated_at } : d)); onVernieuw() }} />
+            <WieZietDit doc={doc} boom={boom} mag={mag && (!doc.prive || !doc.eigenaar_id || doc.eigenaar_id === boom.ik)} versie={versie} onDoc={(d) => { setDoc((x) => (x ? { ...x, prive: d.prive, kijkers: d.kijkers, eigenaar_id: d.eigenaar_id, updated_at: d.updated_at } : d)); onVernieuw() }} />
           </div>
           <div onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); void bewaar() } }} onBlur={() => { if (wacht.current) void bewaar() }}>
             <RijkeEditor key={`${doc.id}:${sleutel}`} docId={doc.id} json={doc.inhoud_json ?? null} markdown={doc.inhoud ?? ''} mag={mag}

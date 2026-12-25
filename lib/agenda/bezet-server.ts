@@ -19,6 +19,9 @@ type Admin = { from: (t: string) => any }
 
 const kort = (s: string | null | undefined) => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().split(/[\s—–-]+/)[0] ?? ''
 
+/** Een taak voor Calendar, met wat nodig is om te weten wie de titel mag zien. */
+export type BezetTaak = SyncTaak & { ag: { id: string; lijst_id: string | null; clickup_lijst_id: string | null; prive: boolean; eigenaar_id: string | null } }
+
 /** De agendapersoon achter een Google-agendakoppeling. */
 export async function persoonVanKoppeling(admin: Admin, k: { clickup_assignee_id?: string | number | null; name?: string | null }): Promise<string | null> {
   if (k.clickup_assignee_id) {
@@ -33,12 +36,12 @@ export async function persoonVanKoppeling(admin: Admin, k: { clickup_assignee_id
 }
 
 /** Items van die persoon met een begin- en einduur in [van, tot), als "taken" voor Calendar. */
-export async function agendaBezetVoor(admin: Admin, persoonId: string | null, vanMs: number, totMs: number): Promise<SyncTaak[]> {
+export async function agendaBezetVoor(admin: Admin, persoonId: string | null, vanMs: number, totMs: number): Promise<BezetTaak[]> {
   if (!persoonId) return []
   // Eén vraag met een join op de toewijzing, eerst op het venster gefilterd. Vroeger eerst alle
   // toegewezen ids (16 dec 2026): de databank geeft er hoogstens 1000 terug, en wie meer taken
   // had (Marco, Bram, Chiara) verloor zo zijn recentste afspraken als bezet.
-  const uit: SyncTaak[] = []
+  const uit: BezetTaak[] = []
   {
     const { data, error } = await admin.from('ag_items')
       .select('*, ag_toegewezen!inner(persoon_id)')
@@ -48,14 +51,15 @@ export async function agendaBezetVoor(admin: Admin, persoonId: string | null, va
       .lt('start_op', new Date(totMs).toISOString()).gt('eind_op', new Date(vanMs).toISOString())
       .limit(1000)
     if (error) throw new Error(error.message)
-    for (const r of (data ?? []) as { id: string; titel: string; start_op: string; eind_op: string; clickup_id?: string | null; bron_ref?: string | null }[]) {
+    for (const r of (data ?? []) as { id: string; titel: string; start_op: string; eind_op: string; clickup_id?: string | null; bron_ref?: string | null; lijst_id?: string | null; clickup_lijst_id?: string | null; prive?: boolean | null; eigenaar_id?: string | null }[]) {
       // Een verkoopafspraak staat al als afspraak in Calendar: haar kopie in de agenda telt niet nog eens.
       if (r.bron_ref?.startsWith('afspraak:')) continue
       const s = Date.parse(r.start_op), e = Date.parse(r.eind_op)
       if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) continue
       // Items uit de oude ClickUp-import houden hun ClickUp-id als sleutel: zo blijven de
       // koppelingen met meetings en Google-afspraken van vroeger (geen dubbels) kloppen.
-      uit.push({ id: r.clickup_id || r.id, naam: r.titel, assigneeIds: [], startMs: s, dueMs: e, url: `/admin/agenda?item=${r.id}`, lijstNaam: 'Agenda', startHeeftUur: true, dueHeeftUur: true })
+      uit.push({ id: r.clickup_id || r.id, naam: r.titel, assigneeIds: [], startMs: s, dueMs: e, url: `/admin/agenda?item=${r.id}`, lijstNaam: 'Agenda', startHeeftUur: true, dueHeeftUur: true,
+        ag: { id: r.id, lijst_id: r.lijst_id ?? null, clickup_lijst_id: r.clickup_lijst_id ?? null, prive: !!r.prive, eigenaar_id: r.eigenaar_id ?? null } })
     }
   }
   return uit
