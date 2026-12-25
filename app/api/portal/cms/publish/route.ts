@@ -10,11 +10,13 @@ export const maxDuration = 300
 
 // POST — publiceer de werkkopie naar de Framer-website: nieuwe/gewijzigde items
 // terugschrijven, verwijderde items schrappen, daarna publiceren + deployen.
+// Per klant loopt er één publicatie tegelijk: twee tegelijk zouden hetzelfde nieuwe item elk een keer op de website zetten.
 export async function POST(req: NextRequest) {
   const g = await requirePortalPermission('cms', 'publish')
   if (!g.ok) return g.response
+  const admin = createAdminSupabaseClient()
+  let begonnen: string | null = null
   try {
-    const admin = createAdminSupabaseClient()
     const { data: client } = await admin
       .from('clients').select('id, cms_enabled, framer_project_url, framer_api_key').eq('id', g.session.clientId).maybeSingle()
     if (!client?.cms_enabled) return NextResponse.json({ error: 'CMS niet ingeschakeld' }, { status: 400 })
@@ -22,6 +24,14 @@ export async function POST(req: NextRequest) {
 
     const projectUrl = client.framer_project_url as string
     const apiKey = framerApiKey(client)
+
+    // Vrij, of begonnen door een publicatie die afgebroken werd (een functie loopt hoogstens vijf minuten).
+    const nu = new Date().toISOString()
+    const { data: vrij, error: slotFout } = await admin.from('clients').update({ cms_publiceert_op: nu }).eq('id', client.id)
+      .or(`cms_publiceert_op.is.null,cms_publiceert_op.lt.${new Date(Date.now() - 6 * 60_000).toISOString()}`).select('id')
+    if (slotFout && !/cms_publiceert_op/.test(slotFout.message)) throw new Error(slotFout.message) // vóór de migratie: zonder slot, zoals vroeger
+    if (!slotFout && !vrij?.length) return NextResponse.json({ error: 'Er loopt al een publicatie van je website. Wacht even en probeer het dan opnieuw.' }, { status: 409 })
+    if (!slotFout) begonnen = nu
 
     const { data: cols, error: colsFout } = await admin
       .from('cms_collections')
@@ -70,24 +80,28 @@ export async function POST(req: NextRequest) {
             slug,
             values: (row.field_data && typeof row.field_data === 'object') ? (row.field_data as PushItem['values']) : {},
           }))
-          const { newIds, nietLeeg, mislukt } = await pushItems(projectUrl, apiKey, col.framer_collection_id, fields, items)
           const intussenWeg: string[] = []
           const onbevestigd: { rij: string; slug: string; id: string }[] = []
           const nietBewaard: string[] = [], misschienAl: string[] = []
-          for (const { row, slug, i } of withSlug) {
-            const nieuwId = newIds[i], fout = mislukt?.[i]
+          const rondAf = async ({ row, slug }: (typeof withSlug)[number], nieuwId?: string, fout?: Error) => {
             if (fout) meld(safeMessage(fout, 'portal.cms.publish'))
-            // Een veld dat niet leeg wilde, is niet live: de rij blijft openstaan.
-            const velden = row.framer_item_id ? nietLeeg[row.framer_item_id] : undefined
-            if (velden) { summary.pushed++; meld(`${velden.map((v) => `"${v}"`).join(', ')} van "${slug}" kan op je website niet leeg zijn. Kies een andere waarde.`) }
             // Een nieuw item zonder nummer blijft nieuw: als "Live" vond de app het op de website nooit meer terug.
-            else if (!row.framer_item_id && !nieuwId) { if (!fout) misschienAl.push(slug) }
-            else {
-              try {
-                if (await rondRijAf(admin, row, slug, nieuwId, fout ? 'dirty' : 'synced')) intussenWeg.push(nieuwId)
-                else if (!fout) summary.pushed++
-              } catch (e) { console.error('[portal.cms.publish]', e); onbevestigd.push({ rij: row.id, slug, id: nieuwId }) }
-            }
+            if (!row.framer_item_id && !nieuwId) { if (!fout) misschienAl.push(slug); return }
+            try {
+              if (await rondRijAf(admin, row, slug, nieuwId, fout ? 'dirty' : 'synced')) intussenWeg.push(nieuwId!)
+              else if (!fout) summary.pushed++
+            } catch (e) { console.error('[portal.cms.publish]', e); onbevestigd.push({ rij: row.id, slug, id: nieuwId! }) }
+          }
+          // Het nummer van elk nieuw item bewaren we meteen, vóór het volgende vertrekt: wordt het publiceren halfweg
+          // afgebroken, dan kent de app wat er al op de website staat.
+          const klaar = new Set<number>()
+          const { nietLeeg } = await pushItems(projectUrl, apiKey, col.framer_collection_id, fields, items, async (i, uit) => { klaar.add(i); await rondAf(withSlug[i], uit.id, uit.fout) })
+          for (const x of withSlug) {
+            if (klaar.has(x.i)) continue
+            // Een veld dat niet leeg wilde, is niet live: de rij blijft openstaan.
+            const velden = x.row.framer_item_id ? nietLeeg[x.row.framer_item_id] : undefined
+            if (velden) { summary.pushed++; meld(`${velden.map((v) => `"${v}"`).join(', ')} van "${x.slug}" kan op je website niet leeg zijn. Kies een andere waarde.`) }
+            else await rondAf(x)
           }
           // Geen bevestiging van de databank? Kijk dan eerst na, want het nummer kan toch bewaard zijn. Enkel een item waarvan het
           // nummer nergens staat, gaat weer uit Framer: anders kwam het er de volgende keer nog eens bij.
@@ -148,5 +162,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, summary, published, publishWarning })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
+  } finally {
+    if (begonnen) await admin.from('clients').update({ cms_publiceert_op: null }).eq('id', g.session.clientId).eq('cms_publiceert_op', begonnen)
   }
 }

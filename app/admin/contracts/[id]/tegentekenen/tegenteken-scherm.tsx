@@ -101,7 +101,7 @@ export function TegentekenScherm({ contractId, pdfUrl, documentVersie, beginZone
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Tekenen mislukt'); setBezig(false) }
   }
 
-  const op = klant.op ? new Date(klant.op).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' }) : null
+  const op = klant.op ? new Date(klant.op).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' }) : null
   return (
     <div className="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
       <PdfMetVak pdfUrl={pdfUrl} zone={zone} setZone={setZone} png={png} datum={datum} velden={velden} waarden={waarden}

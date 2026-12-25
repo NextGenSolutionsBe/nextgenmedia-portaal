@@ -180,6 +180,42 @@ cms('publiceren: zette een andere publicatie het item net al op de website, dan 
   assert.deepEqual([online(), standen()], [['nieuw: Nieuw'], [['r1', 'synced', 'f1']]])
 })
 
+cms('publiceren: twee keer tegelijk geeft één item en één publicatie, en daarna kan het gewoon weer', async () => {
+  rijen('cms_items').push(rij())
+  // De tweede klik komt terwijl het item van de eerste onderweg is.
+  let tweede: Promise<{ code: number; j: any }> | null = null
+  framer.hapert = (stap) => { if (stap === 'erbij' && !tweede) tweede = publiceer(); return null }
+  const eerste = await publiceer(), ander = await tweede!
+  assert.deepEqual([eerste.j.ok, ander.code, ander.j.error], [true, 409, 'Er loopt al een publicatie van je website. Wacht even en probeer het dan opnieuw.'])
+  assert.deepEqual([online(), standen(), rijen('clients')[0].cms_publiceert_op], [['nieuw: Nieuw'], [['r1', 'synced', 'f1']], null])
+  // Een publicatie die afgebroken werd, houdt het slot hoogstens zes minuten bezet; een fout geeft het meteen vrij.
+  const geleden = (min: number) => { rijen('clients')[0].cms_publiceert_op = new Date(Date.now() - min * 60_000).toISOString() }
+  geleden(5); assert.equal((await publiceer()).code, 409)
+  geleden(7); assert.equal((await publiceer()).j.ok, true)
+  leesStuk('cms_collections'); isFout(await publiceer())
+  assert.equal(rijen('clients')[0].cms_publiceert_op, null)
+  // Vóór de migratie (de kolom bestaat nog niet) publiceert de app zoals vroeger.
+  heel(); db.weiger = (tabel, r) => (tabel === 'clients' && 'cms_publiceert_op' in r ? { code: 'PGRST204', message: "Could not find the 'cms_publiceert_op' column of 'clients' in the schema cache" } : null)
+  assert.equal((await publiceer()).j.ok, true)
+})
+
+cms('publiceren: het nummer van elk nieuw item is bewaard vóór het volgende vertrekt', async () => {
+  rijen('cms_items').push(rij({ slug: 'een' }), rij({ id: 'r2', slug: 'twee' }), rij({ id: 'r3', slug: 'drie' }))
+  const bijElk: unknown[] = []
+  framer.hapert = (stap, wat) => { if (stap === 'erbij') bijElk.push([wat[0].slug, standen().map((s) => s[2])]); return null }
+  assert.equal((await publiceer()).j.ok, true)
+  assert.deepEqual(bijElk, [['een', [null, null, null]], ['twee', ['f1', null, null]], ['drie', ['f1', 'f2', null]]])
+})
+
+cms('publiceren: is op het einde niet na te kijken of het nummer bewaard is, dan zegt de app nooit gewoon "gepubliceerd"', async () => {
+  // De klant verwijdert het item terwijl het toegevoegd wordt, en net dan leest de databank niet.
+  rijen('cms_items').push(rij())
+  framer.hapert = (stap) => { if (stap === 'erbij klaar') { db.tabellen.cms_items = []; let n = 0; db.leesfout = (t) => (t === 'cms_items' && ++n === 1 ? STORING : null) } return null }
+  const r = await publiceer()
+  isFout(r); assert.match(r.j.error, /"nieuw" kon niet bewaard worden/)
+  assert.deepEqual(online(), [])
+})
+
 cms('publiceren: verwijdert de klant een nieuw item terwijl het publiceren loopt, dan komt het niet live', async () => {
   rijen('cms_items').push(rij())
   framer.hapert = (stap) => { if (stap === 'erbij klaar') db.tabellen.cms_items = []; return null }

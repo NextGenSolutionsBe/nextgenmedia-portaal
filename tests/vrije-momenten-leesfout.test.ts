@@ -145,6 +145,33 @@ test('op shoot of met verlof kan een klant niets boeken, en niet te lezen = geen
   assert.deepEqual((await vrij()).filter((s) => dagVan(s) !== dag), anders) // enkel die dag
   verlof({ status: 'aangevraagd' }); assert.deepEqual(op(await vrij()), VRIJ)
   verlof({ personeel_id: 'iemand-anders' }); assert.deepEqual(op(await vrij()), VRIJ)
+  // De dossiers van de zaakvoerders hebben geen login: dan telt het ClickUp-nummer.
+  tabellen.personeel[0].auth_user_id = null
+  verlof({ soort: 'ziekte' }); assert.deepEqual(op(await vrij()), [])
+  const weg = await afwezigheidInBereik(db, `${dag}T00:00:00Z`, `${dag}T23:00:00Z`)
+  assert.deepEqual(weg.map((a) => [a.personen, a.label]), [[[AG.BRAM], 'Afwezig']])
+  tabellen.personeel[0].clickup_user_id = 999; assert.deepEqual(op(await vrij()), VRIJ)
+  tabellen.personeel[0] = { ...tabellen.personeel[0], auth_user_id: 'u-bram', clickup_user_id: 200511713 }
 
   for (const tabel of ['shoot_briefings', 'personeel', 'personeel_afwezigheid']) await assert.rejects(mislukt(tabel, 1, vrij), is503, tabel)
+})
+
+test('wie in Personeel geen e-mailadres heeft, komt met het adres uit de agenda op een shoot, en is dan niet te boeken', async () => {
+  const { teamLijst, ploegInfo } = require('../lib/shoots/server') as typeof import('../lib/shoots/server')
+  tabellen.klant_meetings.splice(0); tabellen.shoot_briefings = []; tabellen.personeel_afwezigheid = []
+  const basis = { achternaam: 'Test', telefoon: null, functie: 'Zaakvoerder', actief: true, einddatum: null, meeting_zichtbaar: true, meeting_agenda_id: null, auth_user_id: null }
+  tabellen.personeel = [
+    { ...basis, id: BRAM, voornaam: 'Bram', email: null, clickup_user_id: 200511713 },
+    { ...basis, id: 'p2', voornaam: 'Eigen', email: adres('Eigen'), clickup_user_id: 200511713 },
+    { ...basis, id: 'p3', voornaam: 'Onbekend', email: null, clickup_user_id: 999 },
+  ]
+  const uitAgenda = String(tabellen.ag_personen.find((p: any) => p.id === AG.BRAM)!.email).toLowerCase()
+  assert.ok(uitAgenda.includes('@'))
+  const team = await teamLijst(db)
+  assert.deepEqual(team.map((x) => [x.naam, x.email]), [['Bram Test', uitAgenda], ['Eigen Test', adres('eigen')], ['Onbekend Test', '']])
+  assert.equal(Object.values((await ploegInfo(db)).personen).find((x) => x.naam === 'Bram Test')?.email, uitAgenda)
+  const vrij = async () => (await berekenVrijeSlots(db, { vers: true })).slots
+  const slot = (await vrij())[8], dag = new Date(slot).toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
+  tabellen.shoot_briefings = [{ id: 's1', client_id: KLANT, titel: 'Shoot', shoot_date: dag, start_time: null, end_time: null, status: 'gepland', betrokkenen: [team[0]], created_by: 'u-ander' }]
+  assert.ok(!(await vrij()).includes(slot))
 })

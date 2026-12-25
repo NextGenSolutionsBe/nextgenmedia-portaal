@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Download, FileSpreadsheet, Loader2 } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
@@ -40,6 +40,8 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
   const [voortgang, setVoortgang] = useState(0)
   /** Een poging ging mis: er kunnen al leads in de lijst staan, dus bij het sluiten ververst ze. */
   const [halverwege, setHalverwege] = useState(false)
+  /** Zelfde bestand en zelfde kolommen = dezelfde sleutels, ook na Terug en opnieuw controleren: wat al in de lijst staat, komt er niet nog eens bij. */
+  const poging = useRef<{ tabel: string[][]; keuze: string; sleutel: string } | null>(null)
 
   const uitkomst = useMemo(() => (tabel.length ? leadsUitTabel(tabel, keuze) : null), [tabel, keuze])
   const metNaam = keuze.includes('naam')
@@ -82,7 +84,9 @@ export function ImportVenster({ lijst, onSluit, onKlaar }: { lijst: Lijst; onSlu
     try {
       const leads = uitkomst.leads.map((l) => ({ naam: l.naam, website: l.website, telefoon: l.telefoon, email: l.email, btw_nummer: l.btw_nummer }))
       const r = await post<Omit<Controle, 'sleutel'>>({ actie: 'controle', lijst_id: lijst.id, leads })
-      setControle({ ...r, sleutel: nieuweSleutel() }); setBeslist(new Map()); setStap('controle')
+      const kolommen = keuze.join('|')
+      if (poging.current?.tabel !== tabel || poging.current.keuze !== kolommen) poging.current = { tabel, keuze: kolommen, sleutel: nieuweSleutel() }
+      setControle({ ...r, sleutel: poging.current.sleutel }); setBeslist(new Map()); setStap('controle')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Controleren lukte niet.') }
     setLeest(false)
   }

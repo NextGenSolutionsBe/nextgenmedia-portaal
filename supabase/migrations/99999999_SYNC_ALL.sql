@@ -11605,3 +11605,7 @@ GRANT EXECUTE ON FUNCTION public.logboek_groepen(text[]) TO service_role;
 -- hier hoe een gefactureerde maand er toen uitzag. Leeg = nog niets veranderd: dan geldt de reeks.
 -- Terugdraaien: supabase/terugdraaien/maand-factuurinhoud.sql.
 ALTER TABLE public.recurring_invoice_months ADD COLUMN IF NOT EXISTS factuur_inhoud jsonb;
+
+-- ── Website-CMS in de klantapp: per klant één publicatie tegelijk (25 dec 2026) ──
+-- Wanneer de lopende publicatie begon; leeg = er loopt er geen. Terugdraaien: supabase/terugdraaien/cms-publiceert.sql.
+ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS cms_publiceert_op timestamptz;

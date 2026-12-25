@@ -138,8 +138,9 @@ export async function getCollectionItems(projectUrl: string, apiKey: string, col
  *  velden die Framer niet leeg wilde maken, en per nieuw item (op zijn plaats in
  *  `items`) het nummer dat Framer het gaf (`newIds`) en de fout van Framer (`mislukt`).
  *  Allebei: het staat er, maar misschien niet volledig. Geen van beide: de verbinding
- *  viel weg of het viel niet na te kijken, dus het staat misschien al op de website. */
-export async function pushItems(projectUrl: string, apiKey: string, collectionId: string, fields: FramerField[], items: PushItem[]): Promise<{ newIds: Record<number, string>; nietLeeg: Record<string, string[]>; mislukt?: Record<number, Error> }> {
+ *  viel weg of het viel niet na te kijken, dus het staat misschien al op de website.
+ *  `naNieuw` loopt na elk nieuw item, vóór het volgende vertrekt: bewaar er het nummer. */
+export async function pushItems(projectUrl: string, apiKey: string, collectionId: string, fields: FramerField[], items: PushItem[], naNieuw?: (i: number, uit: { id?: string; fout?: Error }) => Promise<void>): Promise<{ newIds: Record<number, string>; nietLeeg: Record<string, string[]>; mislukt?: Record<number, Error> }> {
   return withFramer(projectUrl, apiKey, async (framer) => {
     const col = await findCollection(framer, collectionId)
     if (!col) throw new Error('Collectie niet gevonden in Framer')
@@ -182,6 +183,7 @@ export async function pushItems(projectUrl: string, apiKey: string, collectionId
       // Ook tonen WAT er verstuurd werd, zodat een resterend probleemveld meteen zichtbaar is.
       if (fout && (newIds[i] || (verbonden && !erbij.length))) mislukt[i] = new Error(`${fout instanceof Error ? fout.message : 'schrijffout'} — verstuurd: ${beschrijfVelden(liveFields, fieldData)}`)
       if (!newIds[i] && !mislukt[i]) kwijt = true
+      await naNieuw?.(i, { id: newIds[i], fout: mislukt[i] })
     }
     return { newIds, nietLeeg, mislukt }
   })

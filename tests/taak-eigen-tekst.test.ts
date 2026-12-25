@@ -229,7 +229,8 @@ const UIT = 'Niet meer actief in Boekhouding & Fiscaal (instelling aangepast).',
 test('Boekhouding & Fiscaal: een reeks stoppen en weer aanzetten, dan leest een lopende deadline niet als niet actief', async () => {
   const db = fiscaal()
   await synchroniseer(db as never)
-  const rij = db.tabellen.fiscale_taken.find((t) => t.serie === 'btw:bv')!
+  // De verste van de reeks: een aangifte waarvan de deadline al voorbij is, blijft ook na het stoppen staan.
+  const rij = db.tabellen.fiscale_taken.filter((t) => t.serie === 'btw:bv').sort((a, b) => a.sleutel.localeCompare(b.sleutel)).at(-1)!
   const item = db.tabellen.ag_items.find((t) => t.id === rij.ag_item_id)!
   item.beschrijving += `\n\n${NOTITIE}`
   await zetHerhaling(db as never, 'btw:bv', false)

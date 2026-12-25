@@ -203,7 +203,7 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
     return (
       <div className="card-base text-sm text-gray-700 flex items-start gap-2">
         <CheckCircle2 className="h-4 w-4 text-green-600 mt-0.5 shrink-0" />
-        <span>{onsGetekend ? `Je tekende dit op ${new Date(onsGetekend.op).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' })}.` : reden ?? 'Hier moet niemand meer tekenen.'} <Link href={`/admin/algemene-contracten/${contractId}`} className="underline">Terug naar het contract</Link></span>
+        <span>{onsGetekend ? `Je tekende dit op ${new Date(onsGetekend.op).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' })}.` : reden ?? 'Hier moet niemand meer tekenen.'} <Link href={`/admin/algemene-contracten/${contractId}`} className="underline">Terug naar het contract</Link></span>
       </div>
     )
   }

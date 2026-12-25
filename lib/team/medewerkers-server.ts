@@ -5,6 +5,7 @@ import { logAudit } from '@/lib/audit'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { zoneNaarIso } from '@/lib/meetings/model'
 import { maakAppTaak } from '@/lib/agenda/app-taken-server'
+import { agendaPersoonVan } from '@/lib/agenda/personeel-koppeling'
 import { controleerReeks } from '@/lib/agenda/reeksen'
 import { eindUur, type WerkingInstellingen } from '@/lib/werking/instellingen'
 import { brusselDag, plusDagen, plusWerkdagen, teDoen, info, type OpvolgLabel } from '@/lib/opvolging-label'
@@ -340,10 +341,12 @@ export async function afwezigheidInBereik(admin: Admin, vanIso: string, totIso: 
   const rijen = await lees<{ personeel_id: string; soort: string; van: string; tot: string }>(admin.from('personeel_afwezigheid').select('personeel_id, soort, van, tot').eq('status', 'goedgekeurd').lte('van', totDag).gte('tot', vanDag).limit(300))
   if (!rijen.length) return []
   const pids = [...new Set(rijen.map((r) => r.personeel_id))]
-  const [pers, { w }] = await Promise.all([lees<{ id: string; auth_user_id: string | null }>(admin.from('personeel').select('id, auth_user_id').in('id', pids)), instellingen()])
-  const users = pers.filter((p) => p.auth_user_id).map((p) => p.auth_user_id!)
-  const ag = users.length ? await lees<{ id: string; user_id: string }>(admin.from('ag_personen').select('id, user_id').in('user_id', users)) : []
-  const agVan = new Map(pers.map((p) => [p.id, ag.find((a) => a.user_id === p.auth_user_id)?.id ?? null]))
+  const [pers, ag, { w }] = await Promise.all([
+    lees<{ id: string; auth_user_id: string | null; clickup_user_id: number | null }>(admin.from('personeel').select('id, auth_user_id, clickup_user_id').in('id', pids)),
+    lees<{ id: string; user_id: string | null; clickup_id: number | null }>(admin.from('ag_personen').select('id, user_id, clickup_id').limit(1000)),
+    instellingen(),
+  ])
+  const agVan = new Map(pers.map((p) => [p.id, agendaPersoonVan(p, ag)?.id ?? null]))
   const agIds = [...new Set([...agVan.values()].filter((x): x is string => !!x))]
   const besch = agIds.length ? await lees<{ persoon_id: string; weekdag: number; van: string; tot: string }>(admin.from('ag_beschikbaarheid').select('persoon_id, weekdag, van, tot').in('persoon_id', agIds)) : []
   const uit: AfwezigBezet[] = []

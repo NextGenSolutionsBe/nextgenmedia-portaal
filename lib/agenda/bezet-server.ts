@@ -79,11 +79,13 @@ export async function agendaBezetVoor(admin: Admin, persoonId: string | null, va
 export async function wegVoor(admin: Admin, persoonId: string, email: string | null | undefined, vanMs: number, totMs: number): Promise<{ start: number; end: number }[]> {
   const van = dag(new Date(vanMs).toISOString(), TZ), tot = dag(new Date(totMs).toISOString(), TZ)
   const begin = (d: string) => Date.parse(zoneNaarIso(d, '00:00'))
-  const p = rijOfFout<{ user_id: string | null; email: string | null } | null>(await admin.from('ag_personen').select('user_id, email').eq('id', persoonId).maybeSingle())
+  const p = rijOfFout<{ user_id: string | null; clickup_id?: number | string | null; email: string | null } | null>(await admin.from('ag_personen').select('user_id, clickup_id, email').eq('id', persoonId).maybeSingle())
+  // Zelfde brug als agendaPersoonVan: op de login, en voor een dossier zonder login op het ClickUp-nummer.
+  const dossier = [p?.user_id ? `auth_user_id.eq.${p.user_id}` : null, p?.clickup_id ? `clickup_user_id.eq.${p.clickup_id}` : null].filter(Boolean).join(',')
   const [shoots, dossiers] = await Promise.all([
     admin.from('shoot_briefings').select('id, client_id, titel, shoot_date, start_time, end_time, location, locaties, programma, status, betrokkenen, created_by, updated_at, wie_gekozen_op')
       .gte('shoot_date', van).lte('shoot_date', tot).neq('status', 'geannuleerd').limit(500),
-    p?.user_id ? admin.from('personeel').select('id').eq('auth_user_id', p.user_id) : Promise.resolve({ data: [] }),
+    dossier ? admin.from('personeel').select('id').or(dossier) : Promise.resolve({ data: [] }),
   ])
   stopBijLeesfout(shoots, dossiers)
   const perEmail = new Map([email, p?.email].filter((e): e is string => !!e?.trim()).map((e) => [e.trim().toLowerCase(), persoonId]))

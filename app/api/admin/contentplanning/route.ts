@@ -79,7 +79,7 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const ruimVan = plusDagen(van, -200)
     const maandVanaf = plusMaanden(maandVan(van), -6), maandTot = plusMaanden(maandVan(tot), 3)
-    const [inst, { data: batches }, { data: klanten }, { data: cpKlanten, error: cpFout }, { data: cycli }, { data: taken }, { data: notities }, { data: checks }, { data: fases, error: faseFout }, { data: staff }, { data: admins }, { data: bord }, { data: social }, { data: meetings, error: meetingFout }, content, { data: meetingsExtra }] = await Promise.all([
+    const [inst, { data: batches }, { data: klanten, error: klantFout }, { data: cpKlanten, error: cpFout }, { data: cycli }, { data: taken }, { data: notities }, { data: checks }, { data: fases, error: faseFout }, { data: staff }, { data: admins }, { data: bord, error: bordFout }, { data: social, error: socialFout }, { data: meetings, error: meetingFout }, content, { data: meetingsExtra }] = await Promise.all([
       leesInstellingenCp(admin),
       admin.from('batches').select('*').order('sort_order').order('name'),
       admin.from('clients').select('id, company_name, batch_id, contact_name, email').is('archived_at', null).order('company_name'),
@@ -104,7 +104,8 @@ export async function GET(req: NextRequest) {
       admin.from('cp_meeting_planning_extra').select('*').gte('maand', maandVanaf).lte('maand', maandTot),
     ])
     // De klantfiche en de reeksen bewaren wat ze hier kregen, met de wijziging erbij: een lege lezing zou wissen wat er staat.
-    stopBijLeesfout({ error: cpFout }, { error: faseFout })
+    // Zonder de klanten, de dienst social media of de reeksen klopt het advies niet ("nog niet in reeks 1").
+    stopBijLeesfout({ error: cpFout }, { error: faseFout }, { error: klantFout }, { error: socialFout }, { error: bordFout })
     // Niet te lezen wat er al gepland staat = null: dan stelt het scherm niemand voor reeks 1 voor, in plaats van iedereen.
     const contentMaanden: Record<string, string[]> | null = content && !meetingFout ? {} : null
     for (const r of content ?? []) {

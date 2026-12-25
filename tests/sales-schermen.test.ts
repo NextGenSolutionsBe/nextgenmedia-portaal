@@ -33,6 +33,7 @@ const { BelKlok } = require('../app/admin/bellijsten/belklok') as typeof import(
 const { ImportVenster } = require('../app/admin/bellijsten/import-venster') as typeof import('../app/admin/bellijsten/import-venster')
 const { Modal } = require('../app/admin/materiaal/dialogen') as typeof import('../app/admin/materiaal/dialogen')
 const { ResultsClient } = require('../app/admin/sales/resultaten/results-client') as typeof import('../app/admin/sales/resultaten/results-client')
+const { LaadFout } = require('../components/ui/laad-fout') as typeof import('../components/ui/laad-fout')
 const { StatistiekenClient } = require('../app/admin/verkoopstatistieken/statistieken-client') as typeof import('../app/admin/verkoopstatistieken/statistieken-client')
 const { default: MeetingsPage } = require('../app/admin/meetings/page') as typeof import('../app/admin/meetings/page')
 
@@ -66,7 +67,7 @@ test('belklok: kon de klok nog niet gelezen worden, dan nooit "Start bellen", en
   assert.ok(s.knop('Stop'))
 })
 
-test('leads importeren: gaat een pakket mis, dan blijft het venster open en stuurt nog eens klikken dezelfde rijen', async () => {
+for (const terug of [false, true]) test(`leads importeren: gaat een pakket mis, dan blijft het venster open en stuurt nog eens klikken dezelfde rijen${terug ? ', ook na Terug en opnieuw controleren' : ''}`, async () => {
   const pakketten: string[][] = []
   antwoord = (_url, b) => {
     if (b.actie === 'controle') return { dubbels: [], tellers: {} }
@@ -93,6 +94,7 @@ test('leads importeren: gaat een pakket mis, dan blijft het venster open en stuu
   // Sluit je nu, dan ververst de lijst: de eerste duizend staan er al.
   venster().onSluit()
   assert.deepEqual([gesloten, klaar], [1, 1])
+  if (terug) { await klik('Terug'); await klik('Controleren op duplicaten') }
   await klik('bedrijven importeren')
   assert.deepEqual(pakketten.slice(2), pakketten.slice(0, 2), 'dezelfde sleutel per rij, dus de server slaat over wat er al staat')
   assert.deepEqual([klaar, meldingen.at(-1)], [2, 'success: 1500 bedrijven toegevoegd aan "Proeflijst".'])
@@ -114,8 +116,12 @@ test('resultaten: is een maand niet te laden, dan staan de uitbetalingen van een
     s.teken(); await s.rust()
     assert.equal(s.knop('Op betaald zetten'), undefined)
     assert.deepEqual(meldingen, ['error: Er ging iets mis.'])
-    // Wat wel geladen is, blijft staan.
+    // Wat wel geladen is, blijft staan. Anders zegt het scherm dat het laden niet lukte, nooit dat er niets verdiend is.
     assert.equal(/Per appointment setter/.test(s.tekst()), route === '/sales/payouts')
+    assert.doesNotMatch(s.tekst(), /Nog geen cijfers/)
+    const fout = s.teken().find((e) => e.type === LaadFout)
+    assert.equal(!!fout, route === '/sales/stats')
+    if (fout) { antwoord = goed; fout.props.opnieuw(); await s.rust(); assert.match(s.tekst(), /Per appointment setter/) }
   }
 })
 

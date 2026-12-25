@@ -14,6 +14,7 @@ import { ExportKnop } from '@/components/admin/export-knop'
 import { resultatenWerkmap } from '@/lib/excel/rapporten/resultaten'
 import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Stat = {
   setter: { id: string; name: string; hourly_rate_cents: number; commission_pct: number }
@@ -57,11 +58,12 @@ export function ResultsClient() {
   const [meId, setMeId] = useState<string | null>(null)
   const [focus, setFocus] = useState('')          // admin: één setter uitlichten
   const [loading, setLoading] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
 
   const vraag = useLaatsteVraag()
   const load = useCallback(async () => {
     const geldt = vraag()
-    setLoading(true)
+    setLoading(true); setMislukt(false)
     let cijfers = false
     try {
       const p = new URLSearchParams({ month: monthParam(month) })
@@ -80,7 +82,7 @@ export function ResultsClient() {
     } catch (e) {
       if (!geldt()) return
       // Wat niet te lezen was, is leeg: bleef een andere maand staan, dan sloot "Op betaald zetten" de verkeerde maand af.
-      if (!cijfers) setStats([])
+      if (!cijfers) { setStats([]); setMislukt(true) }
       setPayouts([])
       toast.error(e instanceof Error ? e.message : 'Laden mislukt')
     }
@@ -145,6 +147,8 @@ export function ResultsClient() {
 
       {loading ? (
         <div className="card-base py-12 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      ) : mislukt ? (
+        <LaadFout opnieuw={load} />
       ) : stats.length === 0 ? (
         <div className="card-base text-sm text-gray-500">
           Nog geen cijfers voor deze maand. Zodra er gebeld en geboekt wordt, verschijnt hier alles.

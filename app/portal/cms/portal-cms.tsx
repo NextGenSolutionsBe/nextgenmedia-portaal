@@ -26,6 +26,8 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
   const [syncing, setSyncing] = useState(false)
   const [editItem, setEditItem] = useState<Item | 'new' | null>(null)
   const [publishError, setPublishError] = useState<string | null>(null)
+  // De inhoud staat in Framer, maar de website kwam nog niet live: dan kan je het gewoon nog eens proberen.
+  const [nietLive, setNietLive] = useState<string | null>(null)
   const [manageFields, setManageFields] = useState(false)
 
   const load = useCallback(async () => {
@@ -53,7 +55,8 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
     setPublishError(null)
     try {
       const res = await fetch('/api/portal/cms/publish', { method: 'POST' })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
+      const j = await res.json(); if (typeof j.published === 'boolean') setNietLive(j.published ? null : j.publishWarning ?? 'Je website is nog niet bijgewerkt.')
+      if (!res.ok) throw new Error(j.error)
       if (j.publishWarning) toast.warning(j.publishWarning, { duration: 8000 })
       else toast.success('Je wijzigingen zijn gepubliceerd en gaan live.')
       await load()
@@ -109,9 +112,9 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
           <button onClick={sync} disabled={syncing} className="btn-secondary text-sm" title="Actuele inhoud ophalen van je website" aria-label="Ververs">
             {syncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}<span className="hidden sm:inline">Ververs</span>
           </button>
-          <button onClick={publish} disabled={publishing || pendingCount === 0}
+          <button onClick={publish} disabled={publishing || (pendingCount === 0 && !nietLive)}
             className="btn-primary text-sm disabled:opacity-40 disabled:cursor-not-allowed"
-            title={pendingCount === 0 ? 'Geen wijzigingen om te publiceren' : 'Wijzigingen live zetten'}>
+            title={pendingCount === 0 && !nietLive ? 'Geen wijzigingen om te publiceren' : 'Wijzigingen live zetten'}>
             {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Rocket className="h-4 w-4" />}
             <span>Opslaan &amp; publiceren{pendingCount > 0 ? ` (${pendingCount})` : ''}</span>
           </button>
@@ -125,6 +128,8 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
           <div className="break-words whitespace-pre-wrap font-mono text-[12px]">{publishError}</div>
         </div>
       )}
+
+      {nietLive && !publishError && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{nietLive}</div>}
 
       {/* Items */}
       <div className="card-base p-0 overflow-hidden">

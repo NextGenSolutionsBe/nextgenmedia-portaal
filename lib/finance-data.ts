@@ -9,6 +9,7 @@ import { normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice }
 import { kantoorPerMaand } from '@/lib/kantoor/finance'
 import { directeKostenPerJaar } from '@/lib/facturen/kosten-data'
 import { alleRijen } from '@/lib/alle-rijen'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 /**
  * Eén kost die bij een factuur gelogd is (onderaanneming, freelancer,
@@ -282,7 +283,7 @@ export function periodRange(period: 'month' | 'quarter' | 'fy', quarter: number,
 }
 
 export function readPeriodParams(sp: Record<string, string>) {
-  const now = new Date()
+  const now = vandaagAlsDatum() // de Belgische dag, zoals de filterbalk erboven
   const year = Number(sp.fy) || now.getFullYear()
   const period = (['month', 'quarter', 'fy'].includes(sp.period) ? sp.period : 'fy') as 'month' | 'quarter' | 'fy'
   const quarter = Math.min(4, Math.max(1, Number(sp.q) || (Math.floor(now.getMonth() / 3) + 1)))
