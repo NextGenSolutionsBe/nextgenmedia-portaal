@@ -17,7 +17,7 @@ const CID = uuid(1), KLANT = uuid(2), PAD = `opladen/${uuid(9)}.pdf`
 
 let db: ReturnType<typeof nepDatabank>
 const opslag = new Map<string, Uint8Array>()
-let post: string[] = [], gearchiveerd: string[] = []
+let post: string[] = [], sleutels = new Set<string>(), gearchiveerd: string[] = []
 const bakje = () => ({
   download: async (p: string) => (opslag.has(p) ? { data: new Blob([opslag.get(p)! as unknown as BlobPart]), error: null } : { data: null, error: { message: 'weg' } }),
   upload: async (p: string, b: Uint8Array) => { opslag.set(p, new Uint8Array(b)); return { error: null } },
@@ -38,7 +38,12 @@ const NEP: Record<string, unknown> = {
   '@/lib/opdrachten-contracten': { kaartVoorContract: async () => null },
   '@/lib/opdrachten-keuze-server': { controleerPipelineKeuze: async () => null },
   '@/lib/contracten/koppeling-server': { controleerKoppeling: async () => null },
-  '@/lib/email': { baseUrl: () => 'https://app.test', sendEmail: async (m: { subject: string }) => { post.push(m.subject); return { ok: true, id: 'm' } } },
+  '@/lib/email': { baseUrl: () => 'https://app.test', sendEmail: async (m: { subject: string; idempotencyKey?: string }) => {
+    // Zoals de mailprovider: een sleutel die al vertrok, weigert hij met een andere inhoud (de links naar de pdf's verschillen elke keer).
+    if (m.idempotencyKey && sleutels.has(m.idempotencyKey)) return { ok: false, error: 'Same idempotency key used with a different request payload.' }
+    sleutels.add(m.idempotencyKey ?? ''); post.push(m.subject)
+    return { ok: true, id: 'm' }
+  } },
   '@vercel/functions': { waitUntil: () => null },
 }
 const M = Module as unknown as { _load: (req: string, ouder: unknown, main: boolean) => unknown }
@@ -63,7 +68,7 @@ const begin = (c: Rij = {}, rest: Record<string, Rij[]> = {}) => {
 beforeEach(async () => {
   const pdf = await PDFDocument.create(); pdf.addPage([595, 842])
   opslag.clear(); opslag.set(PAD, await pdf.save()); opslag.set('k/a.pdf', await pdf.save())
-  post = []; gearchiveerd = []; begin()
+  post = []; sleutels = new Set(); gearchiveerd = []; begin()
 })
 
 test('bestelbonnummer: op het contract én op elke open factuur, of nergens; opnieuw proberen zet ze allemaal juist', async () => {
@@ -173,10 +178,11 @@ test('archief: een lijst die niet gelezen kon worden, is geen leeg archief', asy
   }
 })
 
-test('archiefmail: niet te lezen of ze al vertrok = niets sturen, en niet te noteren = meteen stoppen', async () => {
-  begin({ status: 'signed' }, { contract_legal_verzending: [] })
-  db.tabellen.contracts.push({ ...db.tabellen.contracts[0], id: uuid(60), title: 'Tweede', created_at: '2026-01-02' })
+test('archiefmail: niet te lezen of ze al vertrok = niets sturen, en niet te noteren = stoppen en later noteren zonder tweede mail', async () => {
   const ronde = () => roep('contracts/legal-verzending', 'POST', { action: 'verstuur', ontvanger: email })
+  const twee = () => { begin({ status: 'signed' }, { contract_legal_verzending: [] }); db.tabellen.contracts.push({ ...db.tabellen.contracts[0], id: uuid(60), title: 'Tweede', created_at: '2026-01-02' }) }
+  const klaar = async () => { db.fout = null; return [(await ronde()).body.nogTeDoen, post.length, ...db.tabellen.contract_legal_verzending.map((v) => v.status)] }
+  twee()
   mis('clients.select')
   assert.equal((await ronde()).status, 400)
   mis('contract_legal_verzending.select', 2)
@@ -185,9 +191,13 @@ test('archiefmail: niet te lezen of ze al vertrok = niets sturen, en niet te not
   mis('contract_legal_verzending.update')
   const r = await ronde()
   assert.equal(r.status, 400)
-  assert.match(r.body.error, /vertrok, maar kon niet genoteerd worden/)
+  assert.match(r.body.error, /vertrok, maar kon niet genoteerd worden.*geen tweede mail/)
   assert.equal(post.length, 2)
-  db.fout = null
-  db.tabellen.contract_legal_verzending.forEach((v) => { v.status = 'verstuurd' })
-  assert.deepEqual([(await ronde()).body.nogTeDoen, post.length], [0, 2])
+  assert.deepEqual(await klaar(), [0, 2, 'verstuurd', 'verstuurd'])
+  // Hetzelfde als de allereerste poging van een contract niet genoteerd raakt.
+  twee(); post = []; sleutels = new Set()
+  mis('contract_legal_verzending.insert')
+  assert.equal((await ronde()).status, 400)
+  assert.equal(post.length, 1)
+  assert.deepEqual(await klaar(), [0, 2, 'verstuurd', 'verstuurd'])
 })

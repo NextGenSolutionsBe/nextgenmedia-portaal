@@ -53,6 +53,7 @@ export function nepDatabank(t: Record<string, Rij[]>, o: Opties = {}) {
         not: (k: string, _op: string, w: any) => f((r) => veld(r, k) !== w),
         gte: (k: string, w: any) => f((r) => veld(r, k) !== null && veld(r, k) >= w), gt: (k: string, w: any) => f((r) => veld(r, k) !== null && veld(r, k) > w),
         lte: (k: string, w: any) => f((r) => veld(r, k) !== null && veld(r, k) <= w), lt: (k: string, w: any) => f((r) => veld(r, k) !== null && veld(r, k) < w),
+        contains: (k: string, w: Rij) => f((r) => Object.entries(w).every(([a, b]) => veld(r, k)?.[a] === b)),
         order: (k: string, x?: { ascending?: boolean }) => { volgorde.push({ k, op: x?.ascending !== false }); return q },
         limit: (n: number) => { bereik = [0, n - 1]; return q }, range: (a: number, b: number) => { bereik = [a, b]; return q },
         insert: (rij: Rij) => { actie = { soort: 'insert', rij }; return q }, update: (rij: Rij) => { actie = { soort: 'update', rij }; return q },

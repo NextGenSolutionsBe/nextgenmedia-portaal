@@ -18,12 +18,15 @@ let pogingen: any[] = []
 let gelezen: string[] = []
 let rij: any = null
 let klantStuk = false
+/** Zoveel keer lukt het nakijken van de handtekeningrij niet. */
+let nakijkenStuk = 0
+let tijdlijn: Record<string, any> = {}
 const databank = () => nepDatabank(tabellen, {
   ervoor: (_t, _s, r) => { rij = r },
   fout: (tabel, soort) => {
     if (tabel === 'clients') return klantStuk && 'canceling statement due to statement timeout'
     if (tabel !== 'contract_signatures') return false
-    if (soort === 'select') { gelezen.push(tabel); return false }
+    if (soort === 'select') { gelezen.push(tabel); return nakijkenStuk-- > 0 && 'canceling statement due to statement timeout' }
     pogingen.push(rij)
     const mis = weiger(rij)
     if (mis === 'bewaard') tabellen[tabel].push({ id: 'toch', ...rij })
@@ -43,7 +46,7 @@ const nep: Record<string, unknown> = {
   'server-only': {}, 'next/cache': { revalidatePath: () => null }, '@vercel/functions': { waitUntil: () => null },
   '@/lib/supabase/server': { createAdminSupabaseClient: () => db },
   '@/lib/portal-auth': { resolvePortalSession: async () => null, canAccessContract: () => true },
-  '@/lib/contract-audit': { logContractEvent: async () => null },
+  '@/lib/contract-audit': { logContractEvent: async (_a: unknown, _id: string, soort: string, o: any) => { tijdlijn[soort] = o } },
   '@/lib/instellingen/laden': { leesInstellingen: async () => { throw new Error('geen') } },
   '@/lib/email': { baseUrl: () => 'https://app.test', sendEmail: async () => ({ ok: true }) },
   '@/lib/facturatie/contract-plan-server': { planNaOndertekening: async () => null },
@@ -79,7 +82,7 @@ beforeEach(async () => {
   const pdf = await PDFDocument.create(); pdf.addPage([595, 842])
   opslag.clear(); opslag.set('k/a.pdf', await pdf.save())
   tabellen = { contract_signatures: [], clients: [], contracts: [{ id: 'c1', access_token: 't1', status: 'viewed', pdf_path: 'k/a.pdf', signer_name: BEWIJS.signer_name, signer_email: BEWIJS.signer_email, detected_fields: [] }] }
-  weiger = () => false; pogingen = []; gelezen = []; klantStuk = false
+  weiger = () => false; pogingen = []; gelezen = []; klantStuk = false; nakijkenStuk = 0; tijdlijn = {}
 })
 
 test('eenRegel: stuurtekens worden een spatie, en nooit een halve emoji aan het einde', () => {
@@ -122,6 +125,28 @@ test('viel enkel het antwoord weg, dan komt er geen tweede rij', async () => {
   weiger = () => 'bewaard'
   assert.equal((await teken({ signer_vat: 'BE0' })).length, 1)
   assert.equal(pogingen.length, 1)
+})
+
+test('zwijgt de databank ook bij het nakijken, dan staat het bewijs er even later toch, en nooit twee keer', async () => {
+  for (const mis of ['timeout', 'bewaard']) {
+    tabellen.contract_signatures = []; pogingen = []; nakijkenStuk = 1
+    Object.assign(tabellen.contracts[0], { status: 'viewed', pdf_path: 'k/a.pdf' })
+    weiger = () => pogingen.length === 1 && mis
+    const rijen = await teken()
+    assert.equal(rijen.length, 1, mis)
+    assert.deepEqual(Object.fromEntries(Object.keys(BEWIJS).map((k) => [k, rijen[0][k]])), BEWIJS)
+    assert.ok(rijen[0].voorwaarden_akkoord_op && rijen[0].privacy_akkoord_op && rijen[0].akkoord_details)
+    assert.equal(tijdlijn.signed.meta.bewijs, undefined)
+  }
+})
+
+test('raakt de handtekeningrij er helemaal niet, dan staat het volledige bewijs in de tijdlijn', async () => {
+  weiger = () => 'timeout'
+  assert.equal((await teken({ signer_phone: '012' })).length, 0)
+  const { bewijs } = tijdlijn.signed.meta
+  assert.deepEqual(Object.fromEntries(Object.keys(BEWIJS).map((k) => [k, bewijs[k]])), BEWIJS)
+  assert.deepEqual([bewijs.signer_phone, bewijs.signed_at], ['012', tabellen.contracts[0].signed_at])
+  assert.ok(bewijs.voorwaarden_akkoord_op && bewijs.privacy_akkoord_op && bewijs.akkoord_details)
 })
 
 test('de naam die we kennen is even niet te lezen: er wordt niets getekend, ook niet met wat er ingevuld werd', async () => {

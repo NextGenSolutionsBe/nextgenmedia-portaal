@@ -5,6 +5,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { mijnContractIds } from '@/lib/contracten/zicht-server'
 import { sendEmail, baseUrl } from '@/lib/email'
+import { mailSleutel } from '@/lib/email-verzoek'
 import { laatsteArchief, ARCHIEF_BUCKET } from '@/lib/contract-archief'
 import { documentBestandsnaam } from '@/lib/contract-archief-model'
 import { logAudit, requestMeta } from '@/lib/audit'
@@ -116,8 +117,11 @@ async function verstuurEen(
       ...(certLink ? [{ filename: documentBestandsnaam('certificaat', c.klantNaam, c.titel, c.signedAt), path: certLink }] : []),
     ]
     const tekst = tekstVan(c, { certificaat, adminUrl: `${baseUrl()}/admin/contracts/${c.id}` })
-    const res = await sendEmail({ to: ontvanger, subject: onderwerp, text: tekst, attachments })
-    if (!res.ok) throw new Error(res.error ?? 'Verzenden mislukt')
+    // Vaste sleutel per poging: vertrok deze poging al maar raakte ze niet genoteerd, dan weigert de provider ze (de
+    // links naar de pdf's zijn elke keer anders) en noteren we ze alsnog.
+    const poging = bestaand ? Number(bestaand.pogingen ?? 1) + 1 : 1
+    const res = await sendEmail({ to: ontvanger, subject: onderwerp, text: tekst, attachments, idempotencyKey: mailSleutel(`legal-${c.id}-${poging}`, [ontvanger]) })
+    if (!res.ok && !/idempoten/i.test(res.error ?? '')) throw new Error(res.error ?? 'Verzenden mislukt')
     messageId = res.id ?? null
   } catch (e) {
     fout = e instanceof Error ? e.message : String(e)
@@ -132,10 +136,10 @@ async function verstuurEen(
   const { error: lijstFout } = bestaand
     ? await admin.from(TABEL).update({ ...rij, pogingen: Number(bestaand.pogingen ?? 1) + 1 }).eq('id', bestaand.id)
     : await admin.from(TABEL).insert(rij)
-  // Vertrokken maar niet genoteerd: hier stoppen, want een volgende ronde zou dezelfde mail nog eens sturen.
+  // Vertrokken maar niet genoteerd: hier stoppen. De volgende ronde noteert ze, met dezelfde sleutel en dus zonder tweede mail.
   if (lijstFout && !fout) {
     console.error('[legal-verzending] niet genoteerd:', c.id, lijstFout.message)
-    throw new Error(`De mail over “${String(c.titel ?? 'Contract').slice(0, 60)}” vertrok, maar kon niet genoteerd worden. Wacht even voor je verdergaat, anders vertrekt ze nog eens.`)
+    throw new Error(`De mail over “${String(c.titel ?? 'Contract').slice(0, 60)}” vertrok, maar kon niet genoteerd worden. Klik straks nog eens: er vertrekt geen tweede mail.`)
   }
 
   return { contractId: c.id, ok: !fout, certificaat, fout: fout ?? undefined }
