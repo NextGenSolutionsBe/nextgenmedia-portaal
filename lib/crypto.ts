@@ -7,10 +7,9 @@ import { leesSleutel } from '@/lib/twofa/geheimen'
 // eigen sleutel die (HKDF, dus niet terug te rekenen) uit TOTP_ENC_KEY komt.
 //
 // 25 dec 2026: in productie bestaat BLOG_ENC_KEY, maar leeg. Alles stond dus onversleuteld in de
-// databank ('plain:'). Dat gaat in twee stappen over op versleuteld, zodat een versie van de app
-// die nog even naast de nieuwe draait (of teruggezet wordt) nooit iets tegenkomt dat ze niet kan
-// lezen: eerst leest de app beide sleutels, in de volgende versie schrijft ze ermee.
-const SCHRIJF_MET_AFGELEIDE_SLEUTEL = false
+// databank ('plain:'). Sindsdien schrijft de app met de afgeleide sleutel, en wat nog 'plain:' was,
+// zet lib/versleutel-rest-server.ts om. Zet de app daarom nooit terug naar een versie van voor
+// 8e8d2aa (25 dec 2026): die kan deze waarden niet lezen. TOTP_ENC_KEY wijzigen = alles opnieuw koppelen.
 
 /** Alle sleutels waarmee iets versleuteld kan zijn; de eerste is die om mee te schrijven. */
 function sleutels(): Buffer[] {
@@ -25,7 +24,7 @@ function sleutels(): Buffer[] {
 /** Versleutelt een geheim. Geeft 'enc:<iv>:<tag>:<data>' of 'plain:<data>'. */
 export function encryptSecret(plaintext: string): string {
   if (!plaintext) return ''
-  const k = process.env.BLOG_ENC_KEY || SCHRIJF_MET_AFGELEIDE_SLEUTEL ? sleutels()[0] : undefined
+  const [k] = sleutels()
   if (!k) return `plain:${plaintext}`
   const iv = randomBytes(12)
   const cipher = createCipheriv('aes-256-gcm', k, iv)

@@ -71,6 +71,10 @@ export async function POST(req: NextRequest) {
     const clearfactsVerkoop = new Date().getUTCMinutes() < 5
       ? await import('@/lib/facturen/clearfacts-verkoop-server').then((m) => m.clearfactsVerkoopRonde(admin)).catch((e) => { console.error('[cron:klantmeetings:clearfacts-verkoop]', e); return { fout: 1 } })
       : null
+    // Koppelingen en gevoelige gegevens die nog leesbaar in de databank staan alsnog versleutelen, één keer per uur.
+    const versleuteld = new Date().getUTCMinutes() < 5
+      ? await import('@/lib/versleutel-rest-server').then((m) => m.versleutelRest(admin)).catch(() => { console.error('[cron:klantmeetings:versleutelen] mislukt'); return { fout: 1 } })
+      : null
     // Facturen → Agenda: per factuurdatum een taak "Factuur sturen" (vangnet naast de ronde na elke wijziging), om het kwartier.
     const factuurTaken = new Date().getUTCMinutes() % 15 < 5
       ? await import('@/lib/facturatie/factuur-taken-server').then((m) => m.syncFactuurTaken(admin)).catch((e) => { console.error('[cron:klantmeetings:factuur-taken]', e); return { fout: 1 } })
@@ -91,7 +95,7 @@ export async function POST(req: NextRequest) {
       .then((m) => m.syncAlleContentkalenders(admin, 12_000))
       .then((r) => ({ klanten: r.klanten, zonderLijst: r.fouten.length }))
       .catch((e) => { console.error('[cron:klantmeetings:content-agenda]', e); return { fout: 1 } })
-    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
+    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, versleuteld, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
   } catch (e) {
     console.error('[cron:klantmeetings]', e)
     return NextResponse.json({ ok: false, error: 'Herinneringen niet verwerkt' }, { status: 500 })

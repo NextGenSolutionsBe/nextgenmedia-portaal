@@ -40,3 +40,57 @@ test('een gewijzigde waarde wordt niet aanvaard', () => {
   omgeving('eerste', undefined); const d = encryptSecret('waarde').split(':'); d[3] = Buffer.from('iets anders').toString('base64')
   assert.equal(stil(() => decryptSecret(d.join(':'))), '')
 })
+
+test('zonder BLOG_ENC_KEY (of leeg, zoals in productie) versleutelt de sleutel uit TOTP_ENC_KEY', () => {
+  const totp = randomBytes(32).toString('base64')
+  for (const blog of [undefined, '']) {
+    omgeving(blog, totp); const a = encryptSecret('token-2')
+    assert.ok(isEncrypted(a)); assert.ok(!a.includes('token-2')); assert.equal(decryptSecret(a), 'token-2')
+    omgeving(blog, randomBytes(32).toString('base64')); assert.equal(stil(() => isOnleesbaar(a)), true)
+  }
+  omgeving(undefined, undefined); assert.equal(encryptSecret('x'), 'plain:x', 'zonder sleutel (lokaal, preview) blijft alles werken')
+})
+
+test('wat nog leesbaar bewaard staat, wordt één keer omgezet', async () => {
+  const { versleutelRest } = require('../lib/versleutel-rest-server') as typeof import('../lib/versleutel-rest-server')
+  const db: Record<string, Record<string, string | null>[]> = {
+    sales_calendar_connections: [{ id: 'a', refresh_token: 'plain:geheim-1' }, { id: 'b', refresh_token: null }, { id: 'c', refresh_token: 'plain:geheim-2' }],
+    clients: [{ id: 'k', framer_api_key: 'plain:sleutel' }],
+    personeel_gevoelig: [{ personeel_id: 'p', rijksregisternummer_enc: 'plain:1', iban_enc: 'plain:2' }],
+  }
+  let tussendoor: (() => void) | null = null
+  const admin = { from: (naam: string) => {
+    if (naam === 'lead_bronnen') return { select: () => ({ like: () => ({ limit: async () => ({ data: null, error: { message: 'even niet' } }) }) }) }
+    const rijen = db[naam] ?? [], filters: ((r: Record<string, string | null>) => boolean)[] = []
+    let patch: Record<string, string> | null = null
+    const klaar = () => {
+      if (patch) tussendoor?.()
+      const r = rijen.filter((x) => filters.every((f) => f(x)))
+      if (patch) r.forEach((x) => Object.assign(x, patch))
+      return { data: r.map((x) => ({ ...x })), error: null }
+    }
+    const q = {
+      select: () => q, update: (p: Record<string, string>) => { patch = p; return q }, limit: async () => klaar(),
+      eq: (k: string, v: string) => { filters.push((r) => r[k] === v); return q },
+      like: (k: string) => { filters.push((r) => String(r[k] ?? '').startsWith('plain:')); return q },
+      then: (ok: (x: unknown) => unknown) => Promise.resolve(klaar()).then(ok),
+    }
+    return q
+  } }
+  const voor = JSON.stringify(db)
+  omgeving(undefined, undefined)
+  await versleutelRest(admin); assert.equal(JSON.stringify(db), voor, 'zonder sleutel verandert er niets')
+
+  omgeving('', randomBytes(32).toString('base64'))
+  // Tussen lezen en schrijven legt iemand de koppeling van c opnieuw: die nieuwe waarde blijft staan.
+  const nieuw = encryptSecret('net-gekoppeld')
+  tussendoor = () => { db.sales_calendar_connections[2].refresh_token = nieuw }
+  const r = await versleutelRest(admin)
+  assert.equal(r.mislukt, 1)
+  assert.equal(decryptSecret(db.sales_calendar_connections[0].refresh_token), 'geheim-1'); assert.ok(isEncrypted(db.sales_calendar_connections[0].refresh_token))
+  assert.equal(db.sales_calendar_connections[1].refresh_token, null); assert.equal(db.sales_calendar_connections[2].refresh_token, nieuw)
+  assert.equal(decryptSecret(db.clients[0].framer_api_key), 'sleutel')
+  assert.equal(decryptSecret(db.personeel_gevoelig[0].rijksregisternummer_enc), '1'); assert.equal(decryptSecret(db.personeel_gevoelig[0].iban_enc), '2')
+  const na = JSON.stringify(db); tussendoor = null
+  assert.equal((await versleutelRest(admin)).omgezet, 0); assert.equal(JSON.stringify(db), na)
+})
