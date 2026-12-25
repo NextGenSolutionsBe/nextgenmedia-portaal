@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { behandelBericht } from '@/lib/mcp/content.mjs'
 import { RESOURCE_PAD, basisUrl, bearerUit, tokenNaarToegang } from '@/lib/mcp/oauth'
+import { safeMessage } from '@/lib/api-error'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -82,7 +83,7 @@ export async function POST(req: Request) {
     toegang = await tokenNaarToegang(supabase(), token)
   } catch (err) {
     return NextResponse.json(
-      { error: 'server_error', error_description: (err as Error).message },
+      { error: 'server_error', error_description: safeMessage(err, 'mcp') },
       { status: 500, headers: CORS },
     )
   }
@@ -135,7 +136,7 @@ export async function GET(req: Request) {
   } catch (err) {
     // Een storing is geen ongeldig token: met een 401 zou de client de koppeling laten vallen.
     return NextResponse.json(
-      { error: 'server_error', error_description: (err as Error).message },
+      { error: 'server_error', error_description: safeMessage(err, 'mcp') },
       { status: 500, headers: CORS },
     )
   }

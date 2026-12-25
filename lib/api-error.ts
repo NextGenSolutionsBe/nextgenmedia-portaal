@@ -30,6 +30,9 @@ export function looksInternal(message: string): boolean {
   return INTERNAL_MARKERS.some((marker) => m.includes(marker))
 }
 
+/** Een fout van JavaScript zelf (verkeerde of lege invoer die we niet verwachtten). Onze eigen meldingen zijn altijd een gewone Error. */
+const isCodefout = (err: unknown) => err instanceof TypeError || err instanceof RangeError || err instanceof SyntaxError || err instanceof ReferenceError
+
 /**
  * Veilige melding voor de gebruiker + volledige fout in de serverlog.
  * `context` maakt de logregel terugvindbaar (bv. 'clients.POST').
@@ -38,6 +41,6 @@ export function safeMessage(err: unknown, context?: string): string {
   const raw = err instanceof Error ? err.message : String(err ?? '')
   // Altijd volledig loggen — dit is de plek waar wij de details wél zien.
   console.error(`[api${context ? `:${context}` : ''}]`, err)
-  if (!raw) return GENERIC
+  if (!raw || isCodefout(err)) return GENERIC
   return looksInternal(raw) ? GENERIC : raw
 }

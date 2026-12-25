@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
         }
         summary.collections++
       } catch (e) {
-        errors.push({ collection: col.framer_collection_id, error: e instanceof Error ? e.message : 'Fout' })
+        errors.push({ collection: col.framer_collection_id, error: safeMessage(e, 'portal.cms.publish') })
       }
     }
 
@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
       // i.p.v. een harde fout, zodat de klant niet denkt dat er iets misging.
       publishWarning = /tim(e|ed)[\s-]?out/i.test(msg)
         ? 'Je wijzigingen staan in Framer. Het live zetten van de website duurt iets langer en gebeurt op de achtergrond — bekijk je site over enkele minuten.'
-        : `De website-publicatie is mogelijk niet voltooid: ${msg}`
+        : `De website-publicatie is mogelijk niet voltooid: ${safeMessage(e, 'portal.cms.publish')}`
     }
 
     await logPortalAction(g.session, 'cms.publish', { type: 'client', id: g.session.clientId }, { req, meta: { ...summary, itemErrors: errors.length, published } })

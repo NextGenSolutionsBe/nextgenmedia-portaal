@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission } from '@/lib/portal-auth'
 import { randomUUID } from 'crypto'
 import { checkUpload } from '@/lib/upload-guard'
+import { safeMessage } from '@/lib/api-error'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -40,6 +41,6 @@ export async function POST(req: NextRequest) {
     const { data } = admin.storage.from(BUCKET).getPublicUrl(path)
     return NextResponse.json({ url: data.publicUrl })
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : 'Upload mislukt' }, { status: 400 })
+    return NextResponse.json({ error: safeMessage(err, 'portal.cms.upload') }, { status: 400 })
   }
 }
