@@ -47,8 +47,8 @@ const TESTKLANT = /^test$/i
 /**
  * Facturen en maandreeksen die al aan het contract hangen (geannuleerde tellen niet, samengevoegde wel). Hangt er niets
  * aan, dan tellen de facturen die de aanvaarde brandingofferte van dit project al klaarzette. Met `heelContract` enkel
- * als die heel de contractwaarde dekken: zit er meer in het contract, dan moet de rest nog gepland worden.
- * Lukt het lezen niet, dan is dat een fout: nooit plannen alsof er nog niets staat.
+ * als die heel de contractwaarde dekken (nog niet ingevuld: wat de klant aanvaardde): zit er meer in, dan moet de rest
+ * nog gepland worden. Lukt het lezen niet, dan is dat een fout: nooit plannen alsof er nog niets staat.
  */
 export async function bestaandeFacturatie(admin: Admin, id: string, opties: { heelContract?: boolean } = {}): Promise<number> {
   const [f, r] = await Promise.all([
@@ -59,10 +59,10 @@ export async function bestaandeFacturatie(admin: Admin, id: string, opties: { he
   const facturen = ((f.data ?? []) as { status: string; gebundeld_in: string | null }[]).filter(factuurBestaat).length
   const reeksen = ((r.data ?? []) as { deleted_at: string | null }[]).filter((x) => !x.deleted_at).length
   if (facturen + reeksen > 0) return facturen + reeksen
-  const branding = (await brandingFacturenVan(admin, [id])).get(id) ?? []
-  if (!branding.length || !opties.heelContract) return branding.length
+  const branding = (await brandingFacturenVan(admin, [id])).get(id)
+  if (!branding?.facturen.length || !opties.heelContract) return branding?.facturen.length ?? 0
   const c = rijOfFout(await admin.from('contracts').select('contract_waarde_excl').eq('id', id).maybeSingle()) as { contract_waarde_excl: number | string | null } | null
-  return brandingDekt(branding, c?.contract_waarde_excl) ? branding.length : 0
+  return brandingDekt(branding, c?.contract_waarde_excl) ? branding.facturen.length : 0
 }
 
 async function invoegen(admin: Admin, rij: Record<string, unknown>): Promise<string> {
@@ -237,7 +237,7 @@ export async function voorstelFacturen(admin: Admin, contractId: string): Promis
     brandingFacturenVan(admin, [contractId]),
   ])
   if (fe || re) throw new Error((fe ?? re).message)
-  const branding = perContract.get(contractId) ?? []
+  const branding = perContract.get(contractId)?.facturen ?? []
   const reeksIds = ((reeksen ?? []) as RecurringInvoice[]).map((r) => r.id)
   const { data: reeksMaanden, error: me } = reeksIds.length
     ? await admin.from('recurring_invoice_months').select('*').in('recurring_id', reeksIds)

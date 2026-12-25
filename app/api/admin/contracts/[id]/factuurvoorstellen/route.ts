@@ -53,8 +53,10 @@ async function bestaandePeriodes(admin: Admin, id: string): Promise<Record<strin
     if (!factuurBestaat(f)) continue
     for (const m of [f.periode, f.prestatie_van].map((x) => (x && /^\d{4}-\d{2}/.test(x) ? x.slice(0, 7) : null))) if (m && !uit[m]) uit[m] = f.description ?? 'Bestaand factuuritem'
   }
-  // En de facturen die de aanvaarde brandingofferte van dit project al klaarzette: die hangen niet aan het contract.
-  for (const f of branding.get(id) ?? []) for (const m of ['eenmalig', f.invoice_date?.slice(0, 7)]) if (m && !uit[m]) uit[m] = f.description ?? 'Bestaand factuuritem'
+  // Ook de aanvaarde brandingofferte van dit project zette facturen klaar. Die horen bij geen maand van het contract: ze
+  // tellen enkel als het contract één eenmalige factuur is.
+  const schema = branding.get(id)?.facturen[0]
+  if (schema && !uit.eenmalig) uit.eenmalig = schema.description ?? 'Bestaand factuuritem'
   return uit
 }
 

@@ -64,13 +64,16 @@ export function RapportVenster({ dealId, onSluit }: { dealId: string; onSluit: (
   const { v: notities, typte, zet: setNotities, bewaard: notitiesBewaard } = useConcept({ audit: d?.deal.audit_notities ?? '', briefing: d?.deal.briefing_notities ?? '' }, !!d?.deal.rapport_afgerond_op)
   const vraag = useRef(0)
   const getoond = useRef(0)
-  /** Zegt of het scherm nu toont wat er op de server staat. Een traag antwoord komt nooit over een later heen: daar zit deze stap al in. */
-  const laad = useCallback(async (): Promise<boolean> => {
+  /**
+   * Zegt of het scherm nu toont wat er op de server staat. Een traag antwoord komt nooit over een later heen: daar zit
+   * deze stap al in. `melding`: wat er staat als het niet lukt, bv. na een stap die wel bewaard is.
+   */
+  const laad = useCallback(async (melding?: string): Promise<boolean> => {
     const deze = ++vraag.current
     const r = await fetch(`${API}?deal=${dealId}`, { cache: 'no-store' }).catch(() => null)
     const j = await r?.json().catch(() => null)
     if (getoond.current > deze) return true
-    if (!r?.ok || !j) { toast.error(j?.error || 'Laden mislukt'); return false }
+    if (!r?.ok || !j) { toast.error(melding || j?.error || 'Laden mislukt'); return false }
     getoond.current = deze
     setD(j as Data)
     return true
@@ -79,7 +82,7 @@ export function RapportVenster({ dealId, onSluit }: { dealId: string; onSluit: (
 
   const stap = async (sleutel: string, body: Record<string, unknown>, melding?: string): Promise<Uitkomst> => {
     setBezig(sleutel)
-    try { await doe({ deal: dealId, ...body }); if (melding) toast.success(melding); return (await laad()) ? 'vers' : 'bewaard' }
+    try { await doe({ deal: dealId, ...body }); if (melding) toast.success(melding); return (await laad('Bewaard, maar het scherm is nog niet vernieuwd.')) ? 'vers' : 'bewaard' }
     catch (e) { if (!(e instanceof TerControle)) toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
   }
   if (!d) return <Venster titel="Auditrapport" onSluit={onSluit} breed><div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Venster>
@@ -185,7 +188,7 @@ function Betrokkenen({ lijst, zet, vast }: { lijst: Betrokkene[]; zet: (l: Betro
 function ProcesRij({ p, prijzen, gekozen, onKies, onBewaar, onWeg, onLos, bezig, vast }: {
   p: Proces; prijzen: Prijzen; gekozen: boolean; onKies: (aan: boolean) => void; onBewaar: (b: Record<string, unknown>) => Promise<Uitkomst>; onWeg: () => void; onLos: () => void; bezig: boolean; vast: boolean
 }) {
-  const { v, zet, bewaard } = useConcept({ naam: p.naam, lijst: p.betrokkenen }, vast)
+  const { v, typte, zet, bewaard } = useConcept({ naam: p.naam, lijst: p.betrokkenen }, vast)
   const { naam, lijst } = v
   const uren = urenPerWeek(lijst.filter((b) => b.naam.trim()))
   const gewijzigd = naam !== p.naam || JSON.stringify(lijst) !== JSON.stringify(p.betrokkenen)
@@ -200,7 +203,7 @@ function ProcesRij({ p, prijzen, gekozen, onKies, onBewaar, onWeg, onLos, bezig,
       {!p.workflow_id && <p className="text-xs text-amber-800">{waaromNietApart({ soort: 'tijd' }, p.uren_per_week, prijzen) ?? 'Nog in geen workflow.'}</p>}
       {!vast && (
         <div className="flex gap-2 flex-wrap">
-          {gewijzigd && <button type="button" className="btn-primary !py-1 text-xs" disabled={bezig} onClick={async () => { if ((await onBewaar({ naam, betrokkenen: lijst.filter((b) => b.naam.trim()) })) === 'vers') bewaard(v) }}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Bewaren</button>}
+          {gewijzigd && <button type="button" className="btn-primary !py-1 text-xs" disabled={bezig} onClick={async () => { if ((await onBewaar({ naam: typte.naam, betrokkenen: typte.lijst?.filter((b) => b.naam.trim()) })) === 'vers') bewaard(v) }}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Bewaren</button>}
           {p.workflow_id && <button type="button" className="btn-secondary !py-1 text-xs" disabled={bezig} onClick={onLos}><Unlink className="h-3.5 w-3.5" />Losmaken uit de workflow</button>}
           <button type="button" className="text-xs text-red-600 underline" disabled={bezig} onClick={() => { if (confirm(`${p.naam} uit het rapport halen?`)) onWeg() }}>Weghalen</button>
         </div>
@@ -230,7 +233,7 @@ function NieuwProces({ prijzen, onVoegToe }: { prijzen: Prijzen; onVoegToe: (b: 
 function WorkflowRij({ w, processen, prijzen, vast, bezig, onBewaar, onWeg }: {
   w: Workflow; processen: Proces[]; prijzen: Prijzen; vast: boolean; bezig: boolean; onBewaar: (b: Record<string, unknown>) => Promise<Uitkomst>; onWeg: () => void
 }) {
-  const { v, zet: setV, bewaard } = useConcept({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? getalAlsInvoer(w.geschatte_uren) : '', markt: w.marktcheck ?? '' }, vast)
+  const { v, typte, zet: setV, bewaard } = useConcept({ naam: w.naam, oplossing: w.oplossing ?? '', prijs: w.prijs ? String(w.prijs) : '', reden: w.prijs_reden ?? '', interface: w.interface_of_logboek, geschat: w.geschatte_uren ? getalAlsInvoer(w.geschatte_uren) : '', markt: w.marktcheck ?? '' }, vast)
   const delen = useMemo(() => processen.filter((x) => x.workflow_id === w.id), [processen, w.id])
   const uren = workflowUren(w, processen)
   const andere = w.soort === 'andere_waarde'
@@ -240,10 +243,13 @@ function WorkflowRij({ w, processen, prijzen, vast, bezig, onBewaar, onWeg }: {
   const vork = w.maat ? prijzen.maten[w.maat] : null
   const apart = waaromNietApart(w, uren, prijzen)
   const tvt = terugverdienMaanden(prijs || null, uren, w, prijzen)
+  // Enkel wat je in dit venster typte gaat mee, prijs en reden altijd samen. Zonder prijs houdt de server die er staat,
+  // of neemt hij de formule als er nog geen is.
   const bewaar = async () => {
     const klaar = await onBewaar({
-      naam: v.naam, oplossing: v.oplossing, interface_of_logboek: v.interface, prijs: v.prijs || null, prijs_reden: v.reden,
-      ...(andere ? { geschatte_uren: v.geschat || null, marktcheck: v.markt } : {}),
+      naam: typte.naam, oplossing: typte.oplossing, interface_of_logboek: typte.interface, marktcheck: typte.markt,
+      ...(typte.geschat === undefined ? {} : { geschatte_uren: typte.geschat || null }),
+      ...(typte.prijs === undefined && typte.reden === undefined ? {} : { prijs: v.prijs || null, prijs_reden: v.reden }),
     })
     if (klaar === 'vers') bewaard(v)
   }

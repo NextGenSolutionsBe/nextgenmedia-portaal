@@ -75,12 +75,14 @@ export function brandingSom(facturen: { id: string; amount_excl: number | string
   return rond(facturen.reduce((som, f) => som + (f.gebundeld_in && ids.has(f.gebundeld_in) ? 0 : Number(f.amount_excl) || 0), 0))
 }
 /**
- * Staat met de facturen van het schema heel het contract klaar? Is het contract meer waard (bv. ook social media),
- * dan niet: de rest moet nog gepland worden. Zonder contractwaarde: ja.
+ * Staat met de facturen van het schema heel het contract klaar? Is er nog geen contractwaarde (gewoon bij het tekenen),
+ * dan telt wat de klant op de offertes aanvaardde. Is dat meer (bv. ook social media) of weten we het niet, dan nee:
+ * de rest moet nog gepland worden.
  */
-export function brandingDekt(facturen: Parameters<typeof brandingSom>[0], waarde: number | string | null | undefined): boolean {
-  if (!facturen.length) return false
-  return waarde === null || waarde === undefined || waarde === '' || brandingSom(facturen) >= Number(waarde) - 0.005
+export function brandingDekt(b: { facturen: Parameters<typeof brandingSom>[0]; aanvaard: number | null } | undefined, contractwaarde: number | string | null | undefined): boolean {
+  if (!b?.facturen.length) return false
+  const waarde = contractwaarde === null || contractwaarde === undefined || contractwaarde === '' ? b.aanvaard : Number(contractwaarde)
+  return waarde !== null && brandingSom(b.facturen) >= waarde - 0.005
 }
 
 /** Een oplevering telt als goedgekeurd zodra de klant ze goedkeurde of de finale versie gedeeld is. */

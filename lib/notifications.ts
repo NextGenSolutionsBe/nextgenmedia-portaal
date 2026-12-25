@@ -736,7 +736,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
       if (!zonder.length) return null
       const { brandingFacturenVan } = await import('@/lib/branding/server')
       const [namen, branding] = await Promise.all([klantNamen(zonder.map((c) => c.client_id ?? '')), brandingFacturenVan(admin, zonder.map((c) => c.id))])
-      const rijen = zonder.filter((c) => !/^test$/i.test((c.client_id ? namen.get(c.client_id) : '')?.trim() ?? '') && !brandingDekt(branding.get(c.id) ?? [], c.contract_waarde_excl))
+      const rijen = zonder.filter((c) => !/^test$/i.test((c.client_id ? namen.get(c.client_id) : '')?.trim() ?? '') && !brandingDekt(branding.get(c.id), c.contract_waarde_excl))
       if (!rijen.length) return null
       return {
         key: 'facturen', titel: 'Facturen plannen', totaal: rijen.length, alles: '/admin/contracts', leeg: 'Elk getekend contract heeft facturen.',

@@ -9,9 +9,11 @@ import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { NextRequest } from 'next/server'
 import { STANDAARD_WERKING } from '../lib/werking/instellingen'
-import { legeInhoud } from '../lib/offerte-fiche'
+import { berekenPrijs, legeInhoud } from '../lib/offerte-fiche'
+import { pakketInOfferte } from '../lib/offerte-pakket'
 import { brandingInOfferte } from '../lib/offerte-presets'
 import { brandingDekt, brandingSom } from '../lib/branding/model'
+import { maakVoorstellen } from '../lib/facturatie/factuurvoorstellen'
 
 const OFFERTE = '11111111-1111-4111-8111-111111111111', KLANT = '22222222-2222-4222-8222-222222222222', KAART = '33333333-3333-4333-8333-333333333333'
 const CONTRACT = '44444444-4444-4444-8444-444444444444', OPLEVERING = '55555555-5555-4555-8555-555555555555', VERSIE = '66666666-6666-4666-8666-666666666666'
@@ -63,7 +65,8 @@ const metId = { params: Promise.resolve({ id: CONTRACT }) }
 /** Zoals de app vanzelf doet bij het ondertekenen. */
 const plan = () => planFacturenUitContract(db as never, CONTRACT)
 const scherm = async (qs = '') => (await plannen.GET(new NextRequest(`https://app.test/api${qs}`), metId)).json() as Promise<any>
-const periodes = async () => (await (await voorstellen.GET(new NextRequest('https://app.test/api'), metId)).json()).bestaand as Record<string, string>
+const perPeriode = async () => (await voorstellen.GET(new NextRequest('https://app.test/api'), metId)).json() as Promise<any>
+const periodes = async () => (await perPeriode()).bestaand as Record<string, string>
 const teplannen = async () => (await buildOpvolging(['contracts'])).find((g) => g.key === 'facturen')?.items.map((i) => i.id) ?? []
 /** Laat elke lezing van deze tabel mislukken, vanaf de zoveelste keer. */
 const hapert = (tabel: string, vanaf = 1) => { let keer = 0; db.fout = (t, soort) => (t === tabel && soort === 'select' && ++keer >= vanaf ? HAPERT : undefined) }
@@ -78,8 +81,7 @@ test('de brandingofferte zette alles al klaar: het contract vraagt geen facturen
   assert.ok(v.facturen.length > 0)
   assert.ok(v.facturen.every((f: any) => f.bestaat), 'niets staat vanzelf aangevinkt')
   assert.match(v.opmerkingen[0], /brandingofferte .* al 3 facturen klaar \(samen €\s?3\.950/)
-  const p = await periodes()
-  assert.ok(p.eenmalig && p[String(facturen()[0].invoice_date).slice(0, 7)], 'ook in de voorstellen per periode')
+  assert.deepEqual(Object.keys(await periodes()), ['eenmalig'], 'ook in de voorstellen per periode')
   assert.equal(samen(), 3950)
 })
 
@@ -93,6 +95,40 @@ test('zit er meer in het contract, dan blijft de vraag staan om de rest te plann
   await voegFacturenToe(db as never, CONTRACT, [{ ...v[0], titel: 'Social media', bedrag: 4050 }])
   assert.deepEqual([facturen().length, samen()], [4, 8000])
   assert.deepEqual(await teplannen(), [])
+})
+
+test('nog geen contractwaarde, gewoon bij het tekenen: dan telt wat de klant op de offerte aanvaardde', async () => {
+  const offerte = db.tabellen.offertes[0], metSocialMedia = pakketInOfferte(offerte.inhoud, 'klein', false, STANDAARD_WERKING.media)
+  /** Het bedrag dat de app bij de offerte bewaart. */
+  const bedrag = (inhoud: typeof metSocialMedia) => berekenPrijs(inhoud.prijs, inhoud.extra).excl
+  assert.deepEqual([bedrag(offerte.inhoud), bedrag(metSocialMedia)], [3950, 7520])
+  contract().contract_waarde_excl = null
+  const vraagt = async () => ({ rood: (await scherm()).facturen === 0, opTeVolgen: await teplannen() })
+  const klaar = { rood: false, opTeVolgen: [] }, nogTePlannen = { rood: true, opTeVolgen: [CONTRACT] }
+
+  offerte.bedrag_excl = bedrag(offerte.inhoud)
+  assert.deepEqual(await vraagt(), klaar, 'enkel branding: alles staat klaar')
+  offerte.bedrag_excl = bedrag(metSocialMedia)
+  assert.deepEqual(await vraagt(), nogTePlannen, 'ook social media: de rest moet nog gepland worden')
+  assert.deepEqual([await plan(), samen()], [{ status: 'al_gepland', aantal: 3 }, 3950], 'maar nooit vanzelf bovenop het schema')
+  offerte.bedrag_excl = null
+  assert.deepEqual(await vraagt(), nogTePlannen, 'niet gekend is niet klaar')
+  // Een tweede aanvaarde offerte op hetzelfde project telt erbij.
+  offerte.bedrag_excl = bedrag(offerte.inhoud)
+  db.tabellen.offertes.push({ id: '77777777-7777-4777-8777-777777777777', opdracht_id: KAART, status: 'geaccepteerd', bron: 'pdf', bedrag_excl: 1995 })
+  assert.deepEqual(await vraagt(), nogTePlannen, 'ook een website')
+  // Zodra de contractwaarde er staat, telt die.
+  contract().contract_waarde_excl = 3950
+  assert.deepEqual(await vraagt(), klaar)
+})
+
+test('social media per maand naast branding: de brandingfacturen vinken geen enkele maand uit', async () => {
+  // Een deel van het schema dat in december klaarkomt, is niet de factuur van december.
+  facturen()[1].invoice_date = '2026-12-18'
+  Object.assign(contract(), { contract_waarde_excl: 11120, service_slug: 'social-media', invoice_frequency: 'monthly', duration_type: '6m', start_date: '2026-12-01', expected_invoice_count: 6, expected_invoice_amount_excl: 1195 })
+  const { afspraken, bestaand } = await perPeriode()
+  const v = maakVoorstellen({ ...afspraken, btwPct: 21, moment: 'laatste' }, bestaand)
+  assert.deepEqual([v.length, v.filter((x) => x.bestaatAl).map((x) => x.periode)], [6, []])
 })
 
 test('zonder brandingofferte op het project verandert er niets', async () => {
@@ -133,8 +169,10 @@ test('de waarde van het schema: wat samen op een andere factuur van het schema s
   const samengevoegd = [f('a', '2765'), f('b', 1185, 'a'), f('c', 1185)]
   assert.equal(brandingSom(samengevoegd), 3950)
   assert.equal(brandingSom([f('a', 1580, 'elders'), f('b', 1185)]), 2765, 'op een factuur buiten het schema: het eigen bedrag')
-  assert.deepEqual([3950, '3950.00', 3951, null, undefined].map((w) => brandingDekt(samengevoegd, w)), [true, true, false, true, true])
-  assert.equal(brandingDekt([], null), false)
+  const bij = (aanvaard: number | null) => ({ facturen: samengevoegd, aanvaard })
+  assert.deepEqual([3950, '3950.00', 3951].map((w) => brandingDekt(bij(null), w)), [true, true, false])
+  assert.deepEqual([3950, 7520, null].map((aanvaard) => brandingDekt(bij(aanvaard), null)), [true, false, false], 'zonder contractwaarde')
+  assert.deepEqual([brandingDekt(undefined, 0), brandingDekt({ facturen: [], aanvaard: 0 }, null)], [false, false])
 })
 
 test('goedgekeurd: hapert het lezen, dan is dat een fout en geen "niets vrij te geven"', async () => {

@@ -204,22 +204,28 @@ export async function vorigeBranding(admin: Admin, clientId: string): Promise<Vo
   return { offerteId: t.offerteId, nummer: t.nummer, key: t.key, naam: t.naam, waarde: t.upgradeVan ? prijs : t.bedrag, aanvaardOp: t.aanvaardOp }
 }
 
-export type BrandingRij = { id: string; description: string | null; invoice_date: string | null; amount_excl: number | string | null; status: string; gebundeld_in: string | null }
+export type BrandingRij = { id: string; description: string | null; amount_excl: number | string | null; status: string; gebundeld_in: string | null }
+/** `aanvaard` = wat de klant op de offertes van het project samen aanvaardde (excl. btw), null als een bedrag ontbreekt. */
+export type BrandingBijContract = { facturen: BrandingRij[]; aanvaard: number | null }
 
 /**
  * Per contract de facturen die de aanvaarde brandingofferte van zijn project al klaarzette (geannuleerde tellen niet,
  * samengevoegde wel). Ze hangen niet aan het contract zelf: wie telt wat er al staat, vraagt ze hier bij.
  */
-export async function brandingFacturenVan(admin: Admin, contractIds: string[]): Promise<Map<string, BrandingRij[]>> {
-  const uit = new Map<string, BrandingRij[]>()
+export async function brandingFacturenVan(admin: Admin, contractIds: string[]): Promise<Map<string, BrandingBijContract>> {
+  const uit = new Map<string, BrandingBijContract>()
   const kaarten = await rijenBijIds<{ id: string; contract_id: string }>(contractIds, (blok, van, tot) => admin.from('opdrachten').select('id, contract_id').in('contract_id', blok).order('id').range(van, tot))
-  const offertes = await rijenBijIds<{ id: string; opdracht_id: string }>(kaarten.map((k) => k.id), (blok, van, tot) => admin.from('offertes').select('id, opdracht_id').in('opdracht_id', blok).eq('status', 'geaccepteerd').order('id').range(van, tot))
+  const offertes = await rijenBijIds<{ id: string; opdracht_id: string; bedrag_excl: number | string | null }>(kaarten.map((k) => k.id), (blok, van, tot) => admin.from('offertes').select('id, opdracht_id, bedrag_excl').in('opdracht_id', blok).eq('status', 'geaccepteerd').order('id').range(van, tot))
   await Promise.all(offertes.map(async (o) => {
-    const { data, error } = await admin.from('invoices').select('id, description, invoice_date, amount_excl, status, gebundeld_in').like('voorstel_sleutel', `branding:${o.id}:%`).order('voorstel_sleutel')
+    const { data, error } = await admin.from('invoices').select('id, description, amount_excl, status, gebundeld_in').like('voorstel_sleutel', `branding:${o.id}:%`).order('voorstel_sleutel')
     if (error) throw new Error(error.message)
-    const rijen = ((data ?? []) as BrandingRij[]).filter(factuurBestaat)
     const contract = kaarten.find((k) => k.id === o.opdracht_id)?.contract_id
-    if (contract && rijen.length) uit.set(contract, [...(uit.get(contract) ?? []), ...rijen])
+    if (!contract) return
+    const al = uit.get(contract), bedrag = Number(o.bedrag_excl) || null
+    uit.set(contract, {
+      facturen: [...(al?.facturen ?? []), ...((data ?? []) as BrandingRij[]).filter(factuurBestaat)],
+      aanvaard: !al ? bedrag : al.aanvaard && bedrag ? al.aanvaard + bedrag : null,
+    })
   }))
   return uit
 }
