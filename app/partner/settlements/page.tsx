@@ -23,8 +23,9 @@ export default async function PartnerSettlementsPage() {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  const { data: partner } = await supabase.from('freelancers').select('id, name, hourly_rate').eq('user_id', user.id).maybeSingle()
+  const { data: partner } = await supabase.from('freelancers').select('id, name, hourly_rate, active').eq('user_id', user.id).maybeSingle()
   if (!partner) redirect('/login')
+  if (partner.active === false) redirect('/login?reden=geen_toegang')
 
   const admin = createAdminSupabaseClient()
   const [{ data: ledgerRows }, { data: paymentRows }] = await Promise.all([

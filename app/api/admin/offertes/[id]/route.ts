@@ -6,17 +6,20 @@ import { leesOfferte, trekIn, verwijderOfferte, publiekeLink, markeerAanvaard } 
 import { naOfferteAkkoord } from '@/lib/opdrachten-offertes'
 import { waitUntil } from '@vercel/functions'
 import { fout } from '../_fout'
+import { magOfferte, nietGevonden } from '../_toegang'
 
 export const dynamic = 'force-dynamic'
 
 /** Eén offerte: GET (met tijdlijn), PATCH { actie: 'intrekken' }, DELETE (volledig verwijderen, elke status; recht offertes/verwijderen). */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const user = await requireStaff()
+    if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magOfferte(user.id, id))) return nietGevonden()
     const admin = createAdminSupabaseClient()
     const o = await leesOfferte(admin, id)
-    if (!o) return NextResponse.json({ error: 'Offerte niet gevonden.' }, { status: 404 })
+    if (!o) return nietGevonden()
     const { data: events } = await admin.from('offerte_events').select('soort, meta, created_at').eq('offerte_id', id).order('created_at', { ascending: false }).limit(50)
     return NextResponse.json({ offerte: { ...o, link: publiekeLink(o) }, events: events ?? [] })
   } catch (e) { return fout(e, 'offerte.GET') }
@@ -27,6 +30,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const user = await requireStaff()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magOfferte(user.id, id))) return nietGevonden()
     const b = await req.json().catch(() => ({})) as { actie?: unknown; via?: unknown; bestelbon?: unknown; notitie?: unknown }
     if (b.actie === 'aanvaard') {
       // De klant aanvaardde buiten de app (mail, papier of bestelbon).
@@ -39,6 +43,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       return NextResponse.json({ ok: true })
     }
     if (b.actie !== 'intrekken') return NextResponse.json({ error: 'Onbekende actie.' }, { status: 400 })
+    if (!(await magIk('offertes', 'aanpassen'))) return NextResponse.json({ error: 'Je mag offertes niet aanpassen.' }, { status: 403 })
     await trekIn(createAdminSupabaseClient(), id, user.email ?? null)
     await logAudit({ action: 'offerte.ingetrokken', entityType: 'offerte', entityId: id, summary: 'Offerte ingetrokken', actorUserId: user.id, actorEmail: user.email ?? null })
     return NextResponse.json({ ok: true })
@@ -50,6 +55,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const persoon = await magIk('offertes', 'verwijderen')
     if (!persoon) return NextResponse.json({ error: 'Je mag offertes niet verwijderen.' }, { status: 403 })
     const { id } = await params
+    if (!(await magOfferte(persoon.userId, id))) return nietGevonden()
     const r = await verwijderOfferte(createAdminSupabaseClient(), id, persoon.naam ?? persoon.email ?? null)
     await logAudit({ action: 'offerte.verwijderd', entityType: 'offerte', entityId: id, summary: `Offerte "${r.titel}"${r.klant ? ` (${r.klant})` : ''} verwijderd, status was ${r.status}`, actorUserId: persoon.userId, actorEmail: persoon.email, ...requestMeta(req) })
     return NextResponse.json({ ok: true })

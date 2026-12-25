@@ -38,6 +38,8 @@ export type OffertePdfInvoer = {
 const A4 = { w: 595.28, h: 841.89 }
 const M = 50
 const ONDER = 64
+/** Het vak "Voor akkoord, de klant" (twee vakken naast elkaar). */
+const VAK_B = (A4.w - M * 2 - 16) / 2, VAK_H = 128
 const GROEN = rgb(0.09, 0.45, 0.25)
 
 type Kleuren = { ZWART: RGB; DONKER: RGB; GRIJS: RGB; LICHTGRIJS: RGB; LIJN: RGB; VOORWAARDEN: RGB; VLAK: RGB; ACCENT: RGB; OP_ACCENT: RGB; HOOG: RGB; STREEP: RGB }
@@ -85,6 +87,22 @@ function wikkel(font: PDFFont, tekst: string, grootte: number, breedte: number):
   // Lege regels achteraan weg, lege tussenin blijven (alinea's).
   while (regels.length && !regels[regels.length - 1]) regels.pop()
   return regels
+}
+
+/** Het akkoord in het vak van de klant (`y` = bovenkant): de handtekening of "Online geaccepteerd", met naam, datum en uur. */
+async function tekenAkkoord(pdf: PDFDocument, page: PDFPage, y: number, f: { font: PDFFont; vet: PDFFont }, merk: MailMerk, a: { naam: string; op: string; handtekening?: Uint8Array | null }): Promise<void> {
+  const { ZWART, GRIJS } = kleurenVan(merk)
+  const kx = M + 12
+  if (a.handtekening) {
+    try {
+      const img = await pdf.embedPng(a.handtekening)
+      const maxW = VAK_B - 24, maxH = 58
+      const s = Math.min(maxW / img.width, maxH / img.height)
+      page.drawImage(img, { x: kx, y: y - 26 - img.height * s, width: img.width * s, height: img.height * s })
+    } catch { /* zonder beeld verder */ }
+  } else page.drawText('Online geaccepteerd', { x: kx, y: y - 44, size: 11, font: f.vet, color: GROEN })
+  page.drawText(veilig(a.naam), { x: kx, y: y - VAK_H + 26, size: 9.5, font: f.vet, color: ZWART })
+  page.drawText(veilig(`${a.handtekening ? 'Getekend op' : 'Op'} ${getekendOp(a.op)}`), { x: kx, y: y - VAK_H + 13, size: 8.5, font: f.font, color: GRIJS })
 }
 
 export async function maakOffertePdf(inv: OffertePdfInvoer): Promise<Uint8Array> {
@@ -384,7 +402,7 @@ export async function maakOffertePdf(inv: OffertePdfInvoer): Promise<Uint8Array>
   // ── Akkoord ─────────────────────────────────────────────────────────────────
   ruimte(190)
   kop(null, 'Akkoord')
-  const bw = (breedte - 16) / 2, bh = 128
+  const bw = VAK_B, bh = VAK_H
   const vak = (x: number, label: string) => {
     page.drawRectangle({ x, y: y - bh, width: bw, height: bh, borderColor: LIJN, borderWidth: 1, color: rgb(1, 1, 1) })
     tekst(label, x + 12, y - 16, { size: 7.5, f: mono, kleur: GRIJS })
@@ -392,25 +410,16 @@ export async function maakOffertePdf(inv: OffertePdfInvoer): Promise<Uint8Array>
   vak(M, 'VOOR AKKOORD, DE KLANT')
   vak(M + bw + 16, `VOOR ${veilig(b.vennootschap).toUpperCase()}`)
   const kx = M + 12
-  if (inv.handtekening) {
-    try {
-      const img = await pdf.embedPng(inv.handtekening.png)
-      const maxW = bw - 24, maxH = 58
-      const s = Math.min(maxW / img.width, maxH / img.height)
-      page.drawImage(img, { x: kx, y: y - 26 - img.height * s, width: img.width * s, height: img.height * s })
-    } catch { /* zonder beeld verder */ }
-    tekst(inv.handtekening.naam, kx, y - bh + 26, { size: 9.5, f: vet })
-    tekst(`Getekend op ${getekendOp(inv.handtekening.op)}`, kx, y - bh + 13, { size: 8.5, kleur: GRIJS })
-  } else if (inv.akkoord) {
-    tekst('Online geaccepteerd', kx, y - 44, { size: 11, f: vet, kleur: GROEN })
-    tekst(inv.akkoord.naam, kx, y - bh + 26, { size: 9.5, f: vet })
-    tekst(`Op ${getekendOp(inv.akkoord.op)}`, kx, y - bh + 13, { size: 8.5, kleur: GRIJS })
-  } else {
+  if (inv.handtekening) await tekenAkkoord(pdf, page, y, { font, vet }, inv.merk, { naam: inv.handtekening.naam, op: inv.handtekening.op, handtekening: inv.handtekening.png })
+  else if (inv.akkoord) await tekenAkkoord(pdf, page, y, { font, vet }, inv.merk, inv.akkoord)
+  else {
     for (const [idx, l] of ['Naam', 'Datum', 'Handtekening'].entries()) {
       const ly = y - 44 - idx * 28
       tekst(l, kx, ly + 3, { size: 8, kleur: GRIJS })
       page.drawRectangle({ x: kx + 62, y: ly, width: bw - 86, height: 0.6, color: LIJN })
     }
+    // Waar het lege vak staat, zodat het akkoord later in deze pdf zelf kan (zetAkkoordInBlok).
+    pdf.setKeywords([`akkoordblok:${pdf.getPageCount() - 1}:${y.toFixed(2)}`])
   }
   const nx = M + bw + 28
   tekst(inv.contact.naam, nx, y - bh + 26, { size: 9.5, f: vet })
@@ -460,6 +469,25 @@ export async function maakOffertePdf(inv: OffertePdfInvoer): Promise<Uint8Array>
     p.drawText(r, { x: A4.w - M - font.widthOfTextAtSize(r, 7.5), y: 27, size: 7.5, font, color: GRIJS })
   })
 
+  return pdf.save()
+}
+
+/**
+ * Het akkoord in het lege vak van een offerte die we zelf opmaakten, op de pdf
+ * die de klant kreeg: al de rest blijft exact wat er stond. null = het vak
+ * staat niet in deze pdf.
+ */
+export async function zetAkkoordInBlok(bron: Uint8Array, a: { merk: MailMerk; naam: string; op: string; handtekening?: Uint8Array | null }): Promise<Uint8Array | null> {
+  const pdf = await PDFDocument.load(bron, { ignoreEncryption: true })
+  const plek = /akkoordblok:(\d+):([\d.]+)/.exec(pdf.getKeywords() ?? '')
+  const page = plek ? pdf.getPages()[Number(plek[1])] : undefined
+  if (!plek || !page) return null
+  const y = Number(plek[2])
+  const { font, vet } = a.merk === 'nextgenmedia' ? await ngmFonts(pdf) : a.merk === 'nextgensolutions' ? await ngsFonts(pdf) : await merkFonts(pdf)
+  // De invullijnen (Naam, Datum, Handtekening) weg; de rand en het label van het vak blijven.
+  page.drawRectangle({ x: M + 2, y: y - VAK_H + 2, width: VAK_B - 4, height: VAK_H - 24, color: rgb(1, 1, 1) })
+  await tekenAkkoord(pdf, page, y, { font, vet }, a.merk, a)
+  pdf.setKeywords([])
   return pdf.save()
 }
 

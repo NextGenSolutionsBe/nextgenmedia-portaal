@@ -83,12 +83,21 @@ export async function POST(
 
     // Mark all pending entries as settled and link to this settlement
     const entryIds = entries.map((e) => e.id)
-    const { error: updateErr } = await admin
+    const { data: geclaimd, error: updateErr } = await admin
       .from('partner_ledger_entries')
       .update({ status: 'settled', settlement_id: settlement.id })
       .in('id', entryIds)
+      .eq('freelancer_id', id)
+      .eq('status', 'pending')
+      .select('id')
 
-    if (updateErr) throw updateErr
+    // Niet alle posten meegekregen (iemand rekende tegelijk af): het totaal klopt niet, dus alles terug zoals het was.
+    if (updateErr || (geclaimd ?? []).length !== entryIds.length) {
+      const { error: losErr } = await admin.from('partner_ledger_entries').update({ status: 'pending', settlement_id: null }).eq('settlement_id', settlement.id)
+      if (!losErr) await admin.from('partner_settlements').delete().eq('id', settlement.id).eq('status', 'draft')
+      if (updateErr) throw updateErr
+      return NextResponse.json({ error: 'Deze items werden net afgerekend. Vernieuw de pagina.' }, { status: 409 })
+    }
 
     return NextResponse.json({ settlement })
   } catch (err) {

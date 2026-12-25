@@ -230,7 +230,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (Object.keys(patch).length === 0) {
       return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
     }
-    const { error } = await admin.from('partner_commission_deals').update(patch).eq('id', deal_id)
+    const { error } = await admin.from('partner_commission_deals').update(patch).eq('id', deal_id).eq('freelancer_id', freelancerId)
     if (error) throw new Error(error.message)
 
     try { revalidatePath(`/admin/partners/${freelancerId}`) } catch { }
@@ -271,9 +271,15 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 
     if (!dealId) return NextResponse.json({ error: 'deal_id of sale_id vereist' }, { status: 400 })
 
+    // Hoort de doorverwijzing niet bij deze partner, dan blijven ook haar openstaande posten staan.
+    const { data: deal, error: dealErr } = await admin
+      .from('partner_commission_deals').select('id').eq('id', dealId).eq('freelancer_id', freelancerId).maybeSingle()
+    if (dealErr) throw new Error(dealErr.message)
+    if (!deal) return NextResponse.json({ error: 'Doorverwijzing niet gevonden' }, { status: 404 })
+
     // Delete the referral. Its sales cascade; also clean up pending ledger entries.
     try {
-      await admin.from('partner_ledger_entries').delete().eq('commission_deal_id', dealId).eq('status', 'pending')
+      await admin.from('partner_ledger_entries').delete().eq('commission_deal_id', dealId).eq('freelancer_id', freelancerId).eq('status', 'pending')
     } catch { }
     const { error } = await admin
       .from('partner_commission_deals')

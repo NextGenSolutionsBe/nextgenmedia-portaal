@@ -23,8 +23,9 @@ export default async function PartnerAssignmentsPage() {
   if (!user) redirect('/login')
 
   const { data: partner } = await supabase
-    .from('freelancers').select('id, hourly_rate').eq('user_id', user.id).maybeSingle()
+    .from('freelancers').select('id, hourly_rate, active').eq('user_id', user.id).maybeSingle()
   if (!partner) redirect('/login')
+  if (partner.active === false) redirect('/login?reden=geen_toegang')
 
   // select('*') so the new `origin` column is included without breaking on
   // schema variants. Separate query — avoids PostgREST FK join failures.
