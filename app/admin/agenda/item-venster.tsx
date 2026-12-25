@@ -26,6 +26,8 @@ import { PipelineVeld } from './pipeline-keuze'
 import { VerstuurdeMails } from '@/app/admin/bellijsten/verstuurde-mails'
 import { kanOmzetten, type OmzetNaar } from '@/lib/agenda/omzetten'
 import { bewaarRij } from '@/lib/bewaar-rij'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { useEenTegelijk } from '@/lib/een-tegelijk'
 
 // De editor (TipTap) pas laden als een taak opengaat.
 const RijkeEditor = dynamic(() => import('./rijke-editor').then((m) => m.RijkeEditor), {
@@ -497,8 +499,8 @@ function DeadlineVeld({ i, mag, bewaar, naVerschuiven }: { i: Item; mag: boolean
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-1.5">
-        <input type="date" disabled={!mag} value={dd} onChange={(e) => e.target.value ? zet(zoneNaarIso(e.target.value, du || '17:00')) : zet(null)} className={`${inp} !w-[9.5rem]`} aria-label="Datum deadline" />
-        <input type="time" step={300} disabled={!mag} value={du} onChange={(e) => e.target.value && zet(zoneNaarIso(dd || vandaag(), e.target.value))} className={`${inp} !w-[6.5rem]`} aria-label="Uur deadline" />
+        <DatumInvoer leegMag disabled={!mag} waarde={dd} onKies={(v) => zet(v ? zoneNaarIso(v, du || '17:00') : null)} className={`${inp} !w-[9.5rem]`} aria-label="Datum deadline" />
+        <DatumInvoer type="time" step={300} disabled={!mag} waarde={du} onKies={(v) => zet(zoneNaarIso(dd || vandaag(), v))} className={`${inp} !w-[6.5rem]`} aria-label="Uur deadline" />
         {mag && i.deadline_op && <button type="button" onClick={() => zet(null)} className="text-xs text-gray-500 underline">wissen</button>}
       </div>
       {mag && (
@@ -546,14 +548,14 @@ function Tijden({ i, mag, bewaar }: { i: Item; mag: boolean; bewaar: Bewaar }) {
       <Schakel aan={i.heel_dag} disabled={!mag} onWissel={() => zetHeleDag(!i.heel_dag)} label={<span className="text-xs text-gray-600">Hele dag (zonder uur)</span>} />
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-gray-500 w-9">{i.heel_dag ? 'Start' : 'Van'}</span>
-        <input type="date" disabled={!mag} value={sd} onChange={(e) => zetStart(e.target.value, st)} className={`${inp} !w-[9.5rem]`} aria-label="Startdatum" />
-        {!i.heel_dag && <input type="time" step={300} disabled={!mag} value={st} onChange={(e) => e.target.value && zetStart(sd || ed || vandaag(), e.target.value)} className={`${inp} !w-[6.5rem]`} aria-label="Startuur" />}
+        <DatumInvoer leegMag disabled={!mag} waarde={sd} onKies={(v) => zetStart(v, st)} className={`${inp} !w-[9.5rem]`} aria-label="Startdatum" />
+        {!i.heel_dag && <DatumInvoer type="time" step={300} disabled={!mag} waarde={st} onKies={(v) => zetStart(sd || ed || vandaag(), v)} className={`${inp} !w-[6.5rem]`} aria-label="Startuur" />}
         {i.heel_dag && sd && <button type="button" onClick={() => bewaar({ start_op: null })} className="text-xs text-gray-500 underline">wissen</button>}
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-gray-500 w-9">{i.heel_dag ? 'Tegen' : 'Tot'}</span>
-        <input type="date" disabled={!mag} value={ed} onChange={(e) => zetEind(e.target.value, et)} className={`${inp} !w-[9.5rem]`} aria-label="Einddatum" />
-        {!i.heel_dag && <input type="time" step={300} disabled={!mag} value={et} onChange={(e) => e.target.value && zetEind(ed || sd || vandaag(), e.target.value)} className={`${inp} !w-[6.5rem]`} aria-label="Einduur" />}
+        <DatumInvoer leegMag disabled={!mag} waarde={ed} onKies={(v) => zetEind(v, et)} className={`${inp} !w-[9.5rem]`} aria-label="Einddatum" />
+        {!i.heel_dag && <DatumInvoer type="time" step={300} disabled={!mag} waarde={et} onKies={(v) => zetEind(ed || sd || vandaag(), v)} className={`${inp} !w-[6.5rem]`} aria-label="Einduur" />}
         {mag && !ed && <>
           <button type="button" onClick={() => zetEind(vandaag(), et)} className="text-xs rounded-full border border-gray-200 px-2 py-0.5 hover:border-gray-400">Vandaag</button>
           <button type="button" onClick={() => zetEind(plusDagen(vandaag(), 1), et)} className="text-xs rounded-full border border-gray-200 px-2 py-0.5 hover:border-gray-400">Morgen</button>
@@ -701,8 +703,7 @@ function Beschrijving({ itemId, json, markdown, mag, context, opslaan, herlees }
 function Subtaken({ d, boom, mag, personen, onOpen, herlaad }: { d: Detail; boom: BoomData; mag: boolean; personen: Map<string, BoomData['personen'][number]>; onOpen: (id: string) => void; herlaad: () => void }) {
   const [nieuw, setNieuw] = useState('')
   const [bezig, setBezig] = useState(false)
-  if (!d.subtaken.length && !mag) return null
-  const voegToe = async () => {
+  const voegToe = useEenTegelijk(async () => {
     const t = nieuw.trim()
     if (!t) return
     setBezig(true)
@@ -710,7 +711,8 @@ function Subtaken({ d, boom, mag, personen, onOpen, herlaad }: { d: Detail; boom
       await actie({ actie: 'item.nieuw', titel: t, parent_id: d.item.id, lijst_id: d.item.lijst_id, client_id: d.item.client_id, heel_dag: true, toegewezen: d.item.toegewezen })
       setNieuw(''); herlaad()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Toevoegen mislukt') } finally { setBezig(false) }
-  }
+  })
+  if (!d.subtaken.length && !mag) return null
   const wissel = async (s: Item) => {
     try { await actie({ actie: 'item.wijzig', id: s.id, status: s.status === 'klaar' ? 'open' : 'klaar' }); herlaad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }

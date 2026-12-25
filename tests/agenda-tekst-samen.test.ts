@@ -177,6 +177,31 @@ test('zonder verbinding blijft een getypte titel, plaats of link staan, en nog e
   assert.equal(db.tabellen.ag_items[0].titel, 'Folder februari')
 })
 
+test('een datum typen bewaart één keer, met de hele datum: nooit eerst het jaar 2', async () => {
+  const s = await openTaak('bram'), bewaard: unknown[] = []
+  stuk = (b) => { if (b.actie === 'item.wijzig') bewaard.push(b.deadline_op); return false }
+  const veld = () => s.velden().find((v) => v.props['aria-label'] === 'Datum deadline')!.props
+  for (const [key, value] of [['2', '0002-12-31'], ['0', '0020-12-31'], ['2', '0202-12-31'], ['6', '2026-12-31']]) { veld().onKeyDown({ key }); veld().onChange({ target: { value } }); await s.rust() }
+  assert.deepEqual(bewaard, [])
+  await s.enter('Datum deadline')
+  veld().onBlur({}); await s.rust()
+  assert.deepEqual(bewaard, ['2026-12-31T16:00:00.000Z']) // 17:00 in België
+  assert.equal(db.tabellen.ag_items[0].deadline_op, '2026-12-31T16:00:00.000Z')
+  // Leegmaken haalt de deadline weg.
+  veld().onChange({ target: { value: '' } }); await s.rust()
+  assert.equal(db.tabellen.ag_items[0].deadline_op, null)
+})
+
+test('twee keer Enter op een subtaak geeft er één', async () => {
+  const s = await openTaak('bram'), door = vertraag()
+  const v = () => s.velden().find((x) => x.props.placeholder === 'Subtaak toevoegen')!.props
+  v().onChange({ target: { value: 'Foto kiezen' } }); await s.rust()
+  const { onKeyDown } = v()
+  onKeyDown({ key: 'Enter' }); onKeyDown({ key: 'Enter' })
+  await door(s)
+  assert.equal(db.tabellen.ag_items.filter((x) => x.titel === 'Foto kiezen').length, 1)
+})
+
 test('een document op privé zetten terwijl je tekst nog bewaart: allebei bewaard', async () => {
   const s = await open(h(DocWeergave, { id: DOC, boom, onVerwijderd() {}, onVernieuw() {} } as any)), door = vertraag()
   await s.typErachter('Titel', ' van maandag')
