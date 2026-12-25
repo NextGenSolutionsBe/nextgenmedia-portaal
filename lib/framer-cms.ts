@@ -135,13 +135,14 @@ export async function getCollectionItems(projectUrl: string, apiKey: string, col
 
 /** Voegt nieuwe items toe / werkt bestaande bij op het collectie-object.
  *  `addItems` met een `id` = bijwerken, zonder = nieuw. Geeft de nieuw
- *  aangemaakte Framer-item-id's terug (gekeyd op slug) door na te lezen, en per
- *  bestaand item de velden die Framer niet leeg wilde maken. */
-export async function pushItems(projectUrl: string, apiKey: string, collectionId: string, fields: FramerField[], items: PushItem[]): Promise<{ newIds: Record<string, string>; nietLeeg: Record<string, string[]> }> {
+ *  aangemaakte Framer-item-id's terug (gekeyd op slug) door na te lezen, per
+ *  bestaand item de velden die Framer niet leeg wilde maken, en in `erbij` welke
+ *  van die nieuwe id's er vóór dit toevoegen nog niet stonden. */
+export async function pushItems(projectUrl: string, apiKey: string, collectionId: string, fields: FramerField[], items: PushItem[]): Promise<{ newIds: Record<string, string>; nietLeeg: Record<string, string[]>; erbij: string[] }> {
   return withFramer(projectUrl, apiKey, async (framer) => {
     const col = await findCollection(framer, collectionId)
     if (!col) throw new Error('Collectie niet gevonden in Framer')
-    if (items.length === 0) return { newIds: {}, nietLeeg: {} }
+    if (items.length === 0) return { newIds: {}, nietLeeg: {}, erbij: [] }
 
     // Serialiseer met de LIVE veldtypes uit Framer: de opgeslagen fields
     // (cms_collections.fields) kunnen stale/fout zijn, waardoor een veld met een
@@ -157,7 +158,10 @@ export async function pushItems(projectUrl: string, apiKey: string, collectionId
 
     // Nieuwe items toevoegen + hun Framer-item-id opzoeken via de slug.
     const newIds: Record<string, string> = {}
+    let erbij: string[] = []
     if (adds.length) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const voor = new Set((((await col.getItems?.()) ?? []) as any[]).map((it) => String(it.id ?? it.nodeId ?? '')))
       const payload = adds.map((a) => ({ slug: a.slug, fieldData: buildFieldDataInput(liveFields, a.values) }))
       try {
         await col.addItems?.(payload)
@@ -169,8 +173,9 @@ export async function pushItems(projectUrl: string, apiKey: string, collectionId
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const bySlug = new Map((after as any[]).map((it) => [String(it.slug), String(it.id ?? it.nodeId ?? '')]))
       for (const a of adds) { const nid = bySlug.get(a.slug); if (nid) newIds[a.slug] = nid }
+      erbij = Object.values(newIds).filter((id) => !voor.has(id))
     }
-    return { newIds, nietLeeg }
+    return { newIds, nietLeeg, erbij }
   })
 }
 

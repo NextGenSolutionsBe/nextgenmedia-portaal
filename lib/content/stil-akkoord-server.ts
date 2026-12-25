@@ -1,6 +1,7 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { logAudit } from '@/lib/audit'
+import { rijOfFout } from '@/lib/leesfout'
 import { leesWerking, type MediaInstellingen } from '@/lib/werking/instellingen'
 import { effectieveDeadline, goedkeuringDeadline, magStilGoedkeuren, extraRondeOpen, STIL_LABEL } from '@/lib/contentplanning/kwartaal'
 import { maandBereik, maandenTekst, vandaagBrussel } from './deadline-model'
@@ -22,6 +23,11 @@ import { logContentActiviteit } from './kalender-beheer-server'
 export async function leesMedia(admin: SupabaseClient): Promise<MediaInstellingen> {
   const { data } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
   return leesWerking(data?.value).media
+}
+
+/** Voor wie met de instelling iets bewaart of weigert (termijn, rondes, pakket): niet te lezen is een fout, geen beginwaarde. */
+export async function mediaOfFout(admin: SupabaseClient): Promise<MediaInstellingen> {
+  return leesWerking(rijOfFout(await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle())?.value).media
 }
 
 type Termijn = { id: string; client_id: string; maanden: string[]; deadline: string }
@@ -62,9 +68,10 @@ export async function stilAkkoordRonde(admin: SupabaseClient): Promise<{ klanten
 
   const keurGoed = async (k: (typeof klanten)[number], ids: string[], deadline: string) => {
     if (!ids.length) return 0
-    const { data } = await admin.from('social_content_items')
+    const { data, error } = await admin.from('social_content_items')
       .update({ status: 'approved', reviewed_at: nu, stil_goedgekeurd_op: nu })
       .in('id', ids).eq('client_id', k.id).eq('status', 'ready_for_review').select('id')
+    if (error) throw new Error(error.message)
     const rijen = (data ?? []) as { id: string }[]
     for (const r of rijen) await logContentActiviteit(admin, { item_id: r.id, client_id: k.id, door: null, rol: 'nextgenmedia', actie: `status: ${STIL_LABEL}`, details: { van: 'ready_for_review', naar: 'approved', stil: true, deadline } })
     return rijen.length
@@ -80,10 +87,19 @@ export async function stilAkkoordRonde(admin: SupabaseClient): Promise<{ klanten
         .update({ status: 'afgerond', afgerond_op: nu, updated_at: nu }).eq('id', t.id).eq('status', 'open').select('id')
       if (!geclaimd?.length) continue
       let n = 0
-      for (const m of t.maanden) {
-        const b = maandBereik(m)
-        const { data: ids } = await admin.from('social_content_items').select('id').eq('client_id', k.id).eq('status', 'ready_for_review').gte('planned_date', b.van).lt('planned_date', b.tot)
-        n += await keurGoed(k, ((ids ?? []) as { id: string }[]).map((x) => x.id), t.deadline)
+      try {
+        for (const m of t.maanden) {
+          const b = maandBereik(m)
+          const { data: ids, error } = await admin.from('social_content_items').select('id').eq('client_id', k.id).eq('status', 'ready_for_review').gte('planned_date', b.van).lt('planned_date', b.tot)
+          if (error) throw new Error(error.message)
+          n += await keurGoed(k, ((ids ?? []) as { id: string }[]).map((x) => x.id), t.deadline)
+        }
+      } catch (e) {
+        // Niet alles gelukt: de termijn weer open, dan doet de volgende ronde de rest.
+        console.error('[stil-akkoord]', e)
+        await admin.from('content_goedkeuring_deadlines').update({ status: 'open', afgerond_op: null }).eq('id', t.id)
+        goedgekeurd += n
+        continue
       }
       await admin.from('content_goedkeuring_deadlines').update({ auto_goedgekeurd: n }).eq('id', t.id)
       await logAudit({ action: 'content.stil_akkoord', entityType: 'client', entityId: k.id, summary: `${STIL_LABEL}: ${n} item(s) van ${maandenTekst(t.maanden)} (deadline ${t.deadline.split('-').reverse().join('/')})`, metadata: { deadline_id: t.id, maanden: t.maanden, aantal: n } })
@@ -94,7 +110,7 @@ export async function stilAkkoordRonde(admin: SupabaseClient): Promise<{ klanten
     const { data: posts } = await admin.from('social_content_items').select('id, client_id, planned_date, status, goedkeuring_deadline')
       .eq('client_id', k.id).eq('status', 'ready_for_review').lt('goedkeuring_deadline', vandaag).limit(500)
     const teDoen = ((posts ?? []) as Post[]).filter((p) => magStilGoedkeuren({ status: p.status, goedkeuring_deadline: effectieveDeadline(p, open) }, true, vandaag, 'ready_for_review', sinds))
-    const n = await keurGoed(k, teDoen.map((p) => p.id), vandaag)
+    const n = await keurGoed(k, teDoen.map((p) => p.id), vandaag).catch((e) => { console.error('[stil-akkoord]', e); return 0 }) // morgen opnieuw
     if (n) await logAudit({ action: 'content.stil_akkoord', entityType: 'client', entityId: k.id, summary: `${STIL_LABEL}: ${n} item(s) na de deadline`, metadata: { aantal: n } })
     goedgekeurd += n
   }
@@ -110,17 +126,19 @@ export async function zetStilAkkoord(admin: SupabaseClient, clientId: string, aa
   const { data: oud } = await admin.from('clients').select('stil_akkoord, stil_akkoord_sinds').eq('id', clientId).maybeSingle()
   if (!oud) throw new Error('Onbekende klant.')
   const sinds = aan ? (oud.stil_akkoord ? oud.stil_akkoord_sinds ?? new Date().toISOString() : new Date().toISOString()) : null
-  const { error } = await admin.from('clients').update({ stil_akkoord: aan, stil_akkoord_sinds: sinds }).eq('id', clientId)
-  if (error) throw new Error(error.message)
+  // Eerst de deadlines, dan pas aan: anders bleven die posts voorgoed zonder.
   let nieuweDeadlines = 0
   if (aan && !oud.stil_akkoord) {
-    const dagen = (await leesMedia(admin)).goedkeuring_dagen
+    const dagen = (await mediaOfFout(admin)).goedkeuring_dagen
     const nu = new Date().toISOString()
-    const { data } = await admin.from('social_content_items')
+    const { data, error: deadlineFout } = await admin.from('social_content_items')
       .update({ ter_goedkeuring_op: nu, goedkeuring_deadline: goedkeuringDeadline(vandaagBrussel(), dagen) })
       .eq('client_id', clientId).eq('status', 'ready_for_review').is('goedkeuring_deadline', null).select('id')
+    if (deadlineFout) throw new Error(deadlineFout.message)
     nieuweDeadlines = data?.length ?? 0
   }
+  const { error } = await admin.from('clients').update({ stil_akkoord: aan, stil_akkoord_sinds: sinds }).eq('id', clientId)
+  if (error) throw new Error(error.message)
   return { sinds, nieuweDeadlines }
 }
 

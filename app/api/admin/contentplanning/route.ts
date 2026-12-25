@@ -7,6 +7,7 @@ import { alleRijen } from '@/lib/alle-rijen'
 import { planningEigenaars } from '@/lib/werking/uitvoering'
 import { zetShootVast } from '@/lib/contentplanning/kwartaal-server'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import {
   leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, FASE_KEYS, STANDAARD_CP,
   batchNr, startmaandVoorBatch, leesKlantTaken, BORD_BATCHES, BORD_MAANDELIJKS, ritmeNaVerplaatsen, type BordKolom,
@@ -43,7 +44,8 @@ type Admin = { from: (t: string) => any }
  * aangemaakt; de startmaand volgt de bestaande batches (telkens een maand later).
  */
 async function batchVoorNr(admin: Admin, n: number): Promise<string> {
-  const { data } = await admin.from('batches').select('id, name, start_month')
+  const { data, error: leesFout } = await admin.from('batches').select('id, name, start_month')
+  if (leesFout) throw new Error(leesFout.message) // anders lijkt de batch er nog niet te zijn en komt er een tweede
   const lijst = ((data ?? []) as { id: string; name: string; start_month: number }[])
   const bestaand = lijst.find((b) => batchNr(b.name) === n)
   if (bestaand) return bestaand.id
@@ -77,7 +79,7 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const ruimVan = plusDagen(van, -200)
     const maandVanaf = plusMaanden(maandVan(van), -6), maandTot = plusMaanden(maandVan(tot), 3)
-    const [inst, { data: batches }, { data: klanten }, { data: cpKlanten }, { data: cycli }, { data: taken }, { data: notities }, { data: checks }, { data: fases }, { data: staff }, { data: admins }, { data: bord }, { data: social }, { data: meetings }, content, { data: meetingsExtra }] = await Promise.all([
+    const [inst, { data: batches }, { data: klanten }, { data: cpKlanten, error: cpFout }, { data: cycli }, { data: taken }, { data: notities }, { data: checks }, { data: fases, error: faseFout }, { data: staff }, { data: admins }, { data: bord }, { data: social }, { data: meetings }, content, { data: meetingsExtra }] = await Promise.all([
       leesInstellingenCp(admin),
       admin.from('batches').select('*').order('sort_order').order('name'),
       admin.from('clients').select('id, company_name, batch_id, contact_name, email').is('archived_at', null).order('company_name'),
@@ -101,6 +103,8 @@ export async function GET(req: NextRequest) {
       // Meetings inplannen: de extra rijen (INN · K · J). Zonder tabel: gewoon leeg.
       admin.from('cp_meeting_planning_extra').select('*').gte('maand', maandVanaf).lte('maand', maandTot),
     ])
+    // De klantfiche en de reeksen bewaren wat ze hier kregen, met de wijziging erbij: een lege lezing zou wissen wat er staat.
+    stopBijLeesfout({ error: cpFout }, { error: faseFout })
     const contentMaanden: Record<string, string[]> = {}
     for (const r of content) {
       if (!r.client_id) continue
@@ -224,7 +228,11 @@ export async function POST(req: NextRequest) {
     if (actie === 'routine.check') {
       const key = tekst(b.routine_key, 80); const d = dag(b.datum)
       if (!key || !d) return NextResponse.json({ error: 'Onbekende check.' }, { status: 400 })
-      if (b.aan === false) { await admin.from('cp_routine_checks').delete().eq('routine_key', key).eq('datum', d); return NextResponse.json({ ok: true }) }
+      if (b.aan === false) {
+        const { error } = await admin.from('cp_routine_checks').delete().eq('routine_key', key).eq('datum', d)
+        if (error) throw new Error(error.message)
+        return NextResponse.json({ ok: true })
+      }
       const { error } = await admin.from('cp_routine_checks').upsert({ routine_key: key, datum: d, door: ik }, { onConflict: 'routine_key,datum', ignoreDuplicates: true })
       if (error) throw new Error(error.message)
       return NextResponse.json({ ok: true })
@@ -271,17 +279,20 @@ export async function POST(req: NextRequest) {
       const maand = typeof b.maand === 'string' && YM.test(b.maand) ? b.maand : null
       const ids = Array.isArray(b.client_ids) ? [...new Set((b.client_ids as unknown[]).map(uuid).filter((x): x is string => !!x))] : []
       if (!maand || !ids.length) return NextResponse.json({ error: 'Geen klanten om in reeks 1 te zetten.' }, { status: 400 })
-      const [{ data: social }, { data: bestaand }] = await Promise.all([
+      const [{ data: social, error: f1 }, { data: bestaand, error: f2 }] = await Promise.all([
         admin.from('client_services').select('client_id').eq('service_slug', 'social-media').eq('active', true).in('client_id', ids),
         admin.from('cp_maand_reeksen').select('client_id').eq('maand', maand).eq('reeks', 1).in('client_id', ids),
       ])
+      stopBijLeesfout({ error: f1 }, { error: f2 })
       const mag = new Set(((social ?? []) as { client_id: string }[]).map((x) => x.client_id))
       const al = new Set(((bestaand ?? []) as { client_id: string }[]).map((x) => x.client_id))
       const nieuw = ids.filter((id) => mag.has(id) && !al.has(id)).map((client_id) => ({ client_id, maand, reeks: 1, actief: true, door: ik, updated_at: nu }))
       if (nieuw.length) {
-        const { error } = await admin.from('cp_maand_reeksen').insert(nieuw); if (error) throw new Error(error.message)
         // Zoals bij het bord: wie erop staat, hoort bij de contentplanning. Een bestaande (ook uitgezette) klantrij blijft ongemoeid.
-        await admin.from('cp_klanten').upsert(nieuw.map((x) => ({ client_id: x.client_id, actief: true, updated_at: nu })), { onConflict: 'client_id', ignoreDuplicates: true })
+        // Eerst deze: staat de klant al op het bord, dan slaat een nieuwe poging hem over.
+        const { error: e1 } = await admin.from('cp_klanten').upsert(nieuw.map((x) => ({ client_id: x.client_id, actief: true, updated_at: nu })), { onConflict: 'client_id', ignoreDuplicates: true })
+        if (e1) throw new Error(e1.message)
+        const { error } = await admin.from('cp_maand_reeksen').insert(nieuw); if (error) throw new Error(error.message)
       }
       return NextResponse.json({ ok: true, toegevoegd: nieuw.length })
     }
@@ -315,13 +326,14 @@ export async function POST(req: NextRequest) {
       const id = uuid(b.client_id); if (!id) return NextResponse.json({ error: 'Kies een klant.' }, { status: 400 })
       const maandelijks = b.batch_nr === BORD_MAANDELIJKS
       const nr = maandelijks ? null : bordBatch(b.batch_nr); if (nr === undefined) return NextResponse.json({ error: 'Kies batch 1, 2, 3 of maandelijks.' }, { status: 400 })
+      // Eerst het ritme van nu: is dat niet te lezen, dan verandert er niets.
+      const cp = rijOfFout(await admin.from('cp_klanten').select('ritme').eq('client_id', id).maybeSingle())
       // De batch blijft staan bij Maandelijks: die bepaalt nog wat per kwartaal gebeurt (bv. de kwartaalmeeting).
       if (!maandelijks) {
         const bid = nr === null ? null : await batchVoorNr(admin, nr)
         const { error } = await admin.from('clients').update({ batch_id: bid }).eq('id', id)
         if (error) throw new Error(error.message)
       }
-      const { data: cp } = await admin.from('cp_klanten').select('ritme').eq('client_id', id).maybeSingle()
       const ritme = ritmeNaVerplaatsen(maandelijks ? BORD_MAANDELIJKS : (nr as BordKolom), ((cp as { ritme?: Ritme | null } | null)?.ritme ?? null))
       const { error: e2 } = await admin.from('cp_klanten').upsert({ client_id: id, actief: true, ritme, updated_at: nu }, { onConflict: 'client_id' })
       if (e2) throw new Error(e2.message)
@@ -332,7 +344,8 @@ export async function POST(req: NextRequest) {
       const naam = tekst(b.naam, 200); if (!naam) return NextResponse.json({ error: 'Vul de naam van de klant in.' }, { status: 400 })
       const maandelijks = b.batch_nr === BORD_MAANDELIJKS
       const nr = maandelijks ? null : bordBatch(b.batch_nr); if (!maandelijks && (nr === undefined || nr === null)) return NextResponse.json({ error: 'Kies batch 1, 2, 3 of maandelijks.' }, { status: 400 })
-      const { data: zelfde } = await admin.from('clients').select('id, company_name').ilike('company_name', naam.replace(/[%_\\]/g, (c) => `\\${c}`))
+      const { data: zelfde, error: leesFout } = await admin.from('clients').select('id, company_name').ilike('company_name', naam.replace(/[%_\\]/g, (c) => `\\${c}`))
+      if (leesFout) throw new Error(leesFout.message)
       const gevonden = ((zelfde ?? []) as { id: string; company_name: string }[]).find((k) => k.company_name.trim().toLowerCase() === naam.toLowerCase())
       let id = gevonden?.id ?? null
       if (!id) {
@@ -409,9 +422,10 @@ export async function POST(req: NextRequest) {
       const terugkerend = 'ritme' in v || 'activiteiten' in v
       if (terugkerend && scope === 'cyclus') {
         const cid = uuid(b.cyclus_id); if (!cid) return NextResponse.json({ error: 'Kies de cyclus.' }, { status: 400 })
-        const { data: c } = await admin.from('cp_cycli').select('instellingen').eq('id', cid).maybeSingle()
+        const c = rijOfFout(await admin.from('cp_cycli').select('instellingen').eq('id', cid).maybeSingle())
         const inst = { ...((c?.instellingen ?? {}) as Record<string, unknown>), ...('ritme' in v ? { ritme: v.ritme } : {}), ...('activiteiten' in v ? { activiteiten: v.activiteiten } : {}) }
-        await admin.from('cp_cycli').update({ instellingen: inst, updated_at: nu }).eq('id', cid)
+        const { error } = await admin.from('cp_cycli').update({ instellingen: inst, updated_at: nu }).eq('id', cid)
+        if (error) throw new Error(error.message)
         delete v.ritme; delete v.activiteiten
       }
       if (Object.keys(v).length) {
@@ -448,7 +462,8 @@ export async function POST(req: NextRequest) {
     }
     if (actie === 'batch.verwijder') {
       const id = uuid(b.id); if (!id) return NextResponse.json({ error: 'Onbekende batch.' }, { status: 400 })
-      const { count } = await admin.from('clients').select('id', { count: 'exact', head: true }).eq('batch_id', id)
+      const { count, error: telFout } = await admin.from('clients').select('id', { count: 'exact', head: true }).eq('batch_id', id)
+      if (telFout) throw new Error(telFout.message)
       if ((count ?? 0) > 0) return NextResponse.json({ error: 'Er staan nog klanten in deze batch. Verplaats ze eerst.' }, { status: 409 })
       const { error } = await admin.from('batches').delete().eq('id', id)
       if (error) throw new Error(error.message)
@@ -490,7 +505,8 @@ export async function POST(req: NextRequest) {
         const { error } = await admin.from('cp_maand_reeksen').upsert(cellen.map((rk) => ({ client_id: cid, maand, reeks: rk, actief: b.actief === true, door: ik, updated_at: nu })), { onConflict: 'client_id,maand,reeks' })
         if (error) throw new Error(error.message)
         // Wie op het bord staat, hoort bij de contentplanning (de klant zelf blijft ongewijzigd).
-        await admin.from('cp_klanten').upsert({ client_id: cid, actief: true, updated_at: nu }, { onConflict: 'client_id' })
+        const { error: e2 } = await admin.from('cp_klanten').upsert({ client_id: cid, actief: true, updated_at: nu }, { onConflict: 'client_id' })
+        if (e2) throw new Error(e2.message)
       }
       return NextResponse.json({ ok: true })
     }
@@ -499,10 +515,11 @@ export async function POST(req: NextRequest) {
       const van = typeof b.van === 'string' && YM.test(b.van) ? b.van : null
       const naar = typeof b.naar === 'string' && YM.test(b.naar) ? b.naar : null
       if (!van || !naar) return NextResponse.json({ error: 'Kies de maanden.' }, { status: 400 })
-      const [{ data: bron }, { data: doel }] = await Promise.all([
+      const [{ data: bron, error: f1 }, { data: doel, error: f2 }] = await Promise.all([
         admin.from('cp_maand_reeksen').select('client_id, reeks, actief').eq('maand', van),
         admin.from('cp_maand_reeksen').select('client_id, reeks').eq('maand', naar),
       ])
+      stopBijLeesfout({ error: f1 }, { error: f2 })
       const bestaat = new Set(((doel ?? []) as { client_id: string; reeks: number }[]).map((x) => `${x.client_id}:${x.reeks}`))
       const nieuw = ((bron ?? []) as { client_id: string; reeks: number; actief: boolean }[]).filter((x) => !bestaat.has(`${x.client_id}:${x.reeks}`)).map((x) => ({ ...x, maand: naar, door: ik, updated_at: nu }))
       if (nieuw.length) { const { error } = await admin.from('cp_maand_reeksen').insert(nieuw); if (error) throw new Error(error.message) }
@@ -517,7 +534,9 @@ export async function POST(req: NextRequest) {
       const inst = await leesInstellingenCp(admin)
       let q = admin.from('cp_klanten').select('*').eq('actief', true)
       if (enkel) q = q.eq('client_id', enkel)
-      const [{ data: kl }, { data: clients }, { data: batches }, { data: bordRijen }] = await Promise.all([q, admin.from('clients').select('id, batch_id, company_name'), admin.from('batches').select('id, start_month'), admin.from('cp_maand_reeksen').select('client_id, reeks, actief').eq('maand', maand)])
+      const antwoorden = await Promise.all([q, admin.from('clients').select('id, batch_id, company_name'), admin.from('batches').select('id, start_month'), admin.from('cp_maand_reeksen').select('client_id, reeks, actief').eq('maand', maand)])
+      stopBijLeesfout(...antwoorden) // een leeg bord of een lege batch zou taken van de verkeerde klanten klaarzetten
+      const [{ data: kl }, { data: clients }, { data: batches }, { data: bordRijen }] = antwoorden
       // Klantenbatches-bord van deze maand: gaat voor op ritme en batch.
       // Eén ✓ op het bord = het bord is in gebruik → niet aangevinkt betekent "deze maand niet".
       const bordAlle = (bordRijen ?? []) as { client_id: string; reeks: Reeks; actief: boolean }[]
@@ -529,7 +548,7 @@ export async function POST(req: NextRequest) {
         const bid = batchVan.get(k.client_id) ?? null
         const ki = { ritme: k.ritme, activiteiten: k.activiteiten ?? {}, batch_start_maand: bid ? (batchStart.get(bid) ?? null) : null }
         // Bestaande cyclus: haar eigen momentopname telt (een wijziging "alleen deze cyclus").
-        let { data: cyc } = await admin.from('cp_cycli').select('*').eq('client_id', k.client_id).eq('maand', maand).maybeSingle()
+        let cyc = rijOfFout(await admin.from('cp_cycli').select('*').eq('client_id', k.client_id).eq('maand', maand).maybeSingle())
         if (cyc && cyc.status !== 'actief') continue   // gepauzeerd of gearchiveerd: niets bijmaken
         const eff = cyc ? { ...ki, ...(cyc.instellingen as Record<string, unknown>) } as typeof ki : ki
         const bt = beurtenMetBord(maand, inst.onderdelen, eff, bordVanKlant(bordAlle, k.client_id))
@@ -539,7 +558,7 @@ export async function POST(req: NextRequest) {
         if (!cyc) {
           const { data: c, error } = await admin.from('cp_cycli').upsert({ client_id: k.client_id, maand, instellingen: { ritme: ki.ritme, activiteiten: ki.activiteiten, batch_id: bid }, created_by: ik }, { onConflict: 'client_id,maand', ignoreDuplicates: true }).select('*').maybeSingle()
           if (error) throw new Error(error.message)
-          cyc = c ?? (await admin.from('cp_cycli').select('*').eq('client_id', k.client_id).eq('maand', maand).maybeSingle()).data
+          cyc = c ?? rijOfFout(await admin.from('cp_cycli').select('*').eq('client_id', k.client_id).eq('maand', maand).maybeSingle())
           if (c) cycliNieuw++
         }
         if (!cyc) continue

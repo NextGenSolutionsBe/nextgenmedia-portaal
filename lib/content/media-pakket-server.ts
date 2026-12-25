@@ -1,9 +1,10 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { logAudit } from '@/lib/audit'
+import { rijOfFout } from '@/lib/leesfout'
 import { leesInhoud } from '@/lib/offerte-fiche'
 import { pakketUitFiche } from '@/lib/offerte-pakket'
-import { leesMedia } from './stil-akkoord-server'
+import { mediaOfFout } from './stil-akkoord-server'
 
 /**
  * Na het akkoord op een offerte van NextGenMedia met een pakket social media
@@ -13,11 +14,11 @@ import { leesMedia } from './stil-akkoord-server'
  * van de dienst blijven staan; een dienst die uit stond, blijft uit.
  */
 export async function pakketNaAkkoord(admin: SupabaseClient, offerteId: string): Promise<{ pakket: string | null }> {
-  const { data: o } = await admin.from('offertes').select('id, client_id, merk, status, inhoud, bron').eq('id', offerteId).maybeSingle()
+  const o = rijOfFout(await admin.from('offertes').select('id, client_id, merk, status, inhoud, bron').eq('id', offerteId).maybeSingle())
   if (!o || o.status !== 'geaccepteerd' || !o.client_id || o.merk === 'nextgensolutions' || o.bron !== 'opgemaakt') return { pakket: null }
   const inhoud = leesInhoud(o.inhoud)
   if (!inhoud.diensten.includes('social_media')) return { pakket: null }
-  const media = await leesMedia(admin)
+  const media = await mediaOfFout(admin)
   const { pakket, community } = pakketUitFiche(inhoud.fiches.social_media, media.pakketten)
   if (!pakket) return { pakket: null }
   // Eén keer per offerte: wie een oude offerte nog eens aanvaardt, zet een nieuwer of met de hand aangepast pakket niet terug.

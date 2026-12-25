@@ -9,6 +9,7 @@ import { contentMaandenControle } from '@/lib/team/nakijken-server'
 import { naContentWijziging } from '@/lib/content/agenda-sync-server'
 import { haalTerugVoorVerwijderen } from '@/lib/content/metricool-plannen-server'
 import { alleRijen } from '@/lib/alle-rijen'
+import { metInterneNotities } from '@/lib/content/interne-notities'
 import { intussenGewijzigd, INTUSSEN_GEWIJZIGD } from '@/lib/content/item-verschil'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -43,16 +44,7 @@ export async function GET(req: NextRequest) {
       if (clientId) q = q.eq('client_id', clientId)
       return q.order('planned_date', { ascending: true }).order('id').range(van, tot)
     })
-    // Interne notities staan in een aparte tabel (nooit zichtbaar voor de klant).
-    const notities = new Map<string, string | null>()
-    try {
-      const ids = items.map((i) => String(i.id))
-      for (let i = 0; i < ids.length; i += 200) {
-        const { data: n } = await admin.from('social_content_interne_notities').select('item_id, notitie').in('item_id', ids.slice(i, i + 200))
-        for (const r of (n ?? []) as { item_id: string; notitie: string | null }[]) notities.set(r.item_id, r.notitie)
-      }
-    } catch { /* tabel nog niet gemigreerd */ }
-    return NextResponse.json({ items: items.map((i) => ({ ...i, interne_notitie: notities.get(String(i.id)) ?? null })) })
+    return NextResponse.json({ items: await metInterneNotities(admin, items) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
@@ -155,9 +147,10 @@ export async function PATCH(req: NextRequest) {
     if (Object.keys(clean).length) {
       const { data: rij, error } = await admin.from('social_content_items').update(clean).eq('id', id).select('id, client_id').maybeSingle()
       if (error) throw new Error(error.message)
+      if (!rij) return NextResponse.json({ error: 'Item niet gevonden.' }, { status: 404 })
       const velden = Object.keys(clean).filter((k) => k !== 'platform')
-      if (rij) await logContentActiviteit(admin, { item_id: rij.id, client_id: rij.client_id, door: user.email ?? null, rol: 'nextgenmedia', actie: velden.every((v) => v === 'planned_date' || v === 'planned_time') ? 'verplaatst' : 'aangepast', details: { velden } })
-      if (rij) naContentWijziging(admin, rij.client_id)
+      await logContentActiviteit(admin, { item_id: rij.id, client_id: rij.client_id, door: user.email ?? null, rol: 'nextgenmedia', actie: velden.every((v) => v === 'planned_date' || v === 'planned_time') ? 'verplaatst' : 'aangepast', details: { velden } })
+      naContentWijziging(admin, rij.client_id)
     } else if (interne_notitie !== undefined) {
       // Enkel de interne notitie: geen klantzichtbare activiteit.
     }

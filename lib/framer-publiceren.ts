@@ -59,7 +59,8 @@ export type GepubliceerdeRij = { id: string; framer_item_id: string | null; slug
  * `updated_at` gaat terug zoals de databank het gaf; via Date vallen de microseconden weg.
  *
  * Geeft `true` als de klant een nieuw item intussen verwijderde: de rij is er niet meer,
- * maar het item staat wel al in Framer.
+ * maar het item staat wel al in Framer. Raakt het nummer van een nieuw item niet bewaard,
+ * dan een fout: de rij blijft dan nieuw, en de volgende keer zou het er nog eens bij komen.
  */
 export async function rondRijAf(admin: SupabaseClient, row: GepubliceerdeRij, slug: string, nieuwId: string | undefined): Promise<boolean> {
   const patch: Record<string, unknown> = { status: 'synced' }
@@ -72,7 +73,8 @@ export async function rondRijAf(admin: SupabaseClient, row: GepubliceerdeRij, sl
 
   if (!row.slug) await admin.from('cms_items').update({ slug }).eq('id', row.id).or('slug.is.null,slug.eq.""')
   if (!row.framer_item_id && nieuwId) {
-    await admin.from('cms_items').update({ framer_item_id: nieuwId }).eq('id', row.id).is('framer_item_id', null)
+    const { error: idFout } = await admin.from('cms_items').update({ framer_item_id: nieuwId }).eq('id', row.id).is('framer_item_id', null)
+    if (idFout) throw new Error(idFout.message)
     // Het item staat nu in Framer: de volgende keer bijwerken, niet nog eens toevoegen.
     await admin.from('cms_items').update({ status: 'dirty' }).eq('id', row.id).eq('status', 'new')
     const { data: nogDaar, error } = await admin.from('cms_items').select('id').eq('id', row.id)
