@@ -171,6 +171,9 @@ const SHARED_API: Array<{ test: (p: string) => boolean; modules: string[] }> = [
   { test: (p) => p === '/api/admin/offertes' || p.startsWith('/api/admin/offertes/') || p.startsWith('/api/admin/offertes?'), modules: ['offertes', 'opdrachten', 'clients'] },
   // Kosten (cost_entries): in Financiën én in Financiële planning → Kosten (24 dec 2026).
   { test: (p) => p === '/api/admin/costs' || p.startsWith('/api/admin/costs/') || p.startsWith('/api/admin/costs?'), modules: ['finance', 'financiele_planning'] },
+  // Excel van een scherm dat zijn cijfers al toont: de route leest zelf niets, ze maakt enkel het bestand.
+  // Het recht "exporteren" op één van die modules geldt (actieVoorMethode).
+  { test: (p) => p === '/api/admin/export/xlsx', modules: ['formulieren', 'invoices', 'sales', 'finance', 'kantoor'] },
   // Mail-composer: content (scripts/shoot), klanten (hub), contracten, blogs, partners.
   {
     test: (p) => p.startsWith('/api/admin/email/send') || p.startsWith('/api/admin/email/context') || p.startsWith('/api/admin/email/templates'),

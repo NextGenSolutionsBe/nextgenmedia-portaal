@@ -4,7 +4,7 @@ import { appPersonen, deadlineVan, kiesPersoon, notitieBijAppTaak } from '@/lib/
 import { leesWerking, verantwoordelijkeVanDomein } from '@/lib/werking/instellingen'
 import {
   MODULE_START, afdrukVan, bijwerking, controleerWijziging, dimona, dividend, eindstatus, factuurOpvolging, genereer, isAfgewerkt,
-  isVervallen, leesInstellingen, nieuweRij, spiegelVan, uboWijziging, isDatum, UBO_WIJZIGINGEN,
+  isUboBevestiging, isVervallen, leesInstellingen, nieuweRij, spiegelVan, uboNaHeropenen, uboNaIndienen, uboWijziging, isDatum, UBO_WIJZIGINGEN,
   type FiscaleTaak, type Instellingen, type Onderneming, type Sjabloon, type Status,
 } from '@/lib/fiscaal/model'
 
@@ -28,7 +28,9 @@ const LIJST_NAMEN: Record<Onderneming, string> = { eenmanszaak: 'Eenmanszaak', b
 // ── Instellingen ─────────────────────────────────────────────────────────────
 
 export async function leesFiscaal(admin: Admin): Promise<Instellingen> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', 'fiscaal').maybeSingle()
+  const { data, error } = await admin.from('app_settings').select('value').eq('key', 'fiscaal').maybeSingle()
+  // Nooit verder met de beginwaarden na een leesfout: wie daarna bewaart, zou de instellingen wissen.
+  if (error) throw new Error(error.message)
   return leesInstellingen(data?.value)
 }
 
@@ -305,11 +307,42 @@ export async function naAgendaStatus(admin: Admin, itemId: string, klaar: boolea
   if (klaar && !isAfgewerkt(t)) status = t.soort !== 'betaling' && t.soort !== 'opvolging' && (t.bedrag_te_betalen ?? 0) > 0 ? 'betaald' : eindstatus(t.soort)
   if (!klaar && isAfgewerkt(t) && t.status !== 'niet_van_toepassing') status = t.soort === 'opvolging' ? 'openstaand' : 'nog_te_doen'
   if (!status) return
-  const nieuw: FiscaleTaak = { ...t, status }
-  await admin.from('fiscale_taken').update({
+  const ubo = isUboBevestiging(t)
+  // De dag van afvinken is de dag van indienen. Dezelfde dag terug open (Ongedaan maken) = die datum weer weg.
+  const vandaag = vandaagBrussel()
+  let indieningsdatum = t.indieningsdatum
+  if (ubo && status === 'ingediend') indieningsdatum = t.indieningsdatum ?? vandaag
+  else if (ubo && t.status === 'ingediend' && t.indieningsdatum === vandaag) indieningsdatum = null
+  const nieuw: FiscaleTaak = { ...t, status, indieningsdatum }
+  // Eerst de datum: lukt dat niet, dan blijft de taak zichtbaar openstaan in Boekhouding & Fiscaal.
+  // De taak voor volgend jaar komt vanzelf bij de volgende synchronisatie (elk uur).
+  if (ubo && status === 'ingediend') await uboIngediend(admin, nieuw)
+  else if (ubo && t.status === 'ingediend') await uboHeropend(admin, t)
+  const { error } = await admin.from('fiscale_taken').update({
     status, bijgewerkt_door: door ?? 'Agenda', updated_at: nu(),
+    ...(indieningsdatum !== t.indieningsdatum ? { indieningsdatum } : {}),
     agenda_afdruk: afdrukVan(spiegelVoor(nieuw)),
   }).eq('id', t.id)
+  if (error) throw new Error(error.message)
+}
+
+/** UBO: een ingediende bevestiging wordt de nieuwe "laatste bevestiging" (de volgende komt vanzelf). */
+async function uboIngediend(admin: Admin, taak: FiscaleTaak): Promise<void> {
+  if (!isUboBevestiging(taak)) return
+  const inst = await leesFiscaal(admin)
+  const dag = uboNaIndienen(taak, inst.bv.ubo_laatste, vandaagBrussel())
+  if (dag) await bewaarSetting(admin, 'fiscaal', { ...inst, bv: { ...inst.bv, ubo_laatste: dag } })
+}
+
+/** Per ongeluk afgevinkt in de agenda en teruggezet: ook de laatste bevestiging gaat terug naar wat ze was. */
+async function uboHeropend(admin: Admin, taak: FiscaleTaak): Promise<void> {
+  const [inst, { data, error }] = await Promise.all([
+    leesFiscaal(admin),
+    admin.from('fiscale_taken').select('serie, sleutel, indieningsdatum').in('serie', ['ubo:bv', 'ubow:bv']).eq('status', 'ingediend').neq('id', taak.id),
+  ])
+  if (error) throw new Error(error.message)
+  const vorige = uboNaHeropenen(taak, inst.bv.ubo_laatste, (data ?? []) as FiscaleTaak[])
+  if (vorige !== undefined) await bewaarSetting(admin, 'fiscaal', { ...inst, bv: { ...inst.bv, ubo_laatste: vorige } })
 }
 
 // ── Acties vanuit Boekhouding & Fiscaal ──────────────────────────────────────
@@ -327,18 +360,9 @@ export async function wijzigTaak(admin: Admin, id: string, b: Record<string, unk
   const { data: na, error } = await admin.from('fiscale_taken').update({ ...patch, bijgewerkt_door: door, updated_at: nu() }).eq('id', id).select(TAAK_VELDEN).single()
   if (error || !na) throw new FiscaalFout(error?.message ?? 'Bewaren mislukt.')
   const taak = naarTaak(na as Record<string, unknown>)
-  // UBO: een ingediende jaarlijkse bevestiging wordt de nieuwe "laatste bevestiging" (de volgende komt vanzelf).
-  if (taak.serie === 'ubo:bv' && taak.status === 'ingediend' && t.status !== 'ingediend') {
-    const dag = taak.indieningsdatum ?? vandaagBrussel()
-    const inst = await leesFiscaal(admin)
-    if (!inst.bv.ubo_laatste || dag > inst.bv.ubo_laatste) await bewaarSetting(admin, 'fiscaal', { ...inst, bv: { ...inst.bv, ubo_laatste: dag } })
-  }
-  if (taak.sleutel === 'ubow:bv:oprichting' && taak.status === 'ingediend' && t.status !== 'ingediend') {
-    const inst = await leesFiscaal(admin)
-    if (!inst.bv.ubo_laatste) await bewaarSetting(admin, 'fiscaal', { ...inst, bv: { ...inst.bv, ubo_laatste: taak.indieningsdatum ?? vandaagBrussel() } })
-  }
+  if (taak.status === 'ingediend' && t.status !== 'ingediend') await uboIngediend(admin, taak)
   // Wat er van de generator afhangt (UBO, neerlegging na goedkeuring) en de agenda zelf.
-  const afhankelijk = taak.serie === 'ubo:bv' || taak.sleutel === 'ubow:bv:oprichting' || /^jr:bv:.*:goedkeuren$/.test(taak.sleutel)
+  const afhankelijk = isUboBevestiging(taak) || /^jr:bv:.*:goedkeuren$/.test(taak.sleutel)
   if (afhankelijk) await synchroniseer(admin)
   else await zetAgenda(admin, [taak]).catch(() => null)
   const { data: vers } = await admin.from('fiscale_taken').select(TAAK_VELDEN).eq('id', id).single()

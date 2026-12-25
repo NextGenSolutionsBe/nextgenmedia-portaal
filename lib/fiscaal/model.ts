@@ -1072,6 +1072,31 @@ export function nieuweRij(s: Sjabloon, verantwoordelijke: string | null): Record
   }
 }
 
+// ── UBO: de laatste bevestiging ──────────────────────────────────────────────
+
+/** Bepaalt deze taak de datum van de laatste UBO-bevestiging? De jaarlijkse bevestiging en de registratie na de oprichting. */
+export const isUboBevestiging = (t: Pick<FiscaleTaak, 'serie' | 'sleutel'>): boolean => t.serie === 'ubo:bv' || t.sleutel === 'ubow:bv:oprichting'
+
+/** De nieuwe "laatste bevestiging" nu deze taak ingediend is, of null = ze blijft zoals ze is. */
+export function uboNaIndienen(t: Pick<FiscaleTaak, 'serie' | 'sleutel' | 'indieningsdatum'>, laatste: string | null, vandaag: string): string | null {
+  if (!isUboBevestiging(t)) return null
+  const dag = t.indieningsdatum ?? vandaag
+  if (!laatste) return dag
+  return t.serie === 'ubo:bv' && dag > laatste ? dag : null
+}
+
+/**
+ * Een ingediende UBO-taak staat weer open (Ongedaan maken in de agenda): de laatste bevestiging
+ * van daarvoor. `undefined` = niets veranderen: de datum kwam niet van deze taak, of ook van een
+ * andere die nog ingediend is. De datum van daarvoor staat in de sleutel van de jaarlijkse taak.
+ */
+export function uboNaHeropenen(t: Pick<FiscaleTaak, 'serie' | 'sleutel' | 'indieningsdatum'>, laatste: string | null, anderen: Pick<FiscaleTaak, 'serie' | 'sleutel' | 'indieningsdatum'>[]): string | null | undefined {
+  if (!isUboBevestiging(t) || !laatste || t.indieningsdatum !== laatste) return undefined
+  if (anderen.some((a) => isUboBevestiging(a) && a.indieningsdatum === laatste)) return undefined
+  const vorige = t.sleutel.split(':').pop()
+  return isDag(vorige) ? vorige : null
+}
+
 /** Een taak van de generator die er niet meer bij hoort (instelling veranderd): enkel als ze nog moet komen en niemand ze aanraakte. */
 export function isVervallen(t: FiscaleTaak, gemaakt: Set<string>, vandaag: string): boolean {
   if (t.bron !== 'generator' || !t.actief || gemaakt.has(t.sleutel) || t.aangepast.includes('actief')) return false
