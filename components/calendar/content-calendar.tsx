@@ -12,6 +12,7 @@ import { isIngepland, planningkleur, nuInBrussel, PLANNING_STIJL, type Planningk
 import { TypeKeuze } from './kalender-keuzes'
 import { KANAAL_SLUGS, KANALEN, kanaalLabel, normaliseerKanalen, publicatieKanalen } from '@/lib/social-platforms'
 import { KanaalLabels } from './kanaal-labels'
+import { maandVerder } from '@/lib/maand-verder'
 import {
   magBewerken, magVerwijderen, statusOvergangen, magBeoordelen, overgangLabel, magIngeplandMarkeren, type KalenderRechten,
 } from '@/lib/content/kalender-rol'
@@ -293,10 +294,8 @@ export function ContentCalendar({
   const title = cursor.toLocaleDateString('nl-BE', { month: 'long', year: 'numeric' })
 
   const navigate = (delta: number) => {
-    const d = new Date(cursor)
-    if (view === 'month') d.setMonth(d.getMonth() + delta)
-    else d.setDate(d.getDate() + delta * 7)
-    setCursor(d)
+    if (view === 'month') setCursor(maandVerder(cursor, delta))
+    else { const d = new Date(cursor); d.setDate(d.getDate() + delta * 7); setCursor(d) }
     setDag(null)
   }
 

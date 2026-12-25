@@ -48,7 +48,7 @@ export async function ClientHub({ clientId, btw }: { clientId: string; btw?: str
     { icon: Receipt, value: String(invoicesToSend), label: 'te versturen', href: '/admin/invoices', accent: invoicesToSend > 0 ? 'text-amber-600' : undefined },
     { icon: Users, value: String(subaccounts), label: 'gebruikers', href: `/admin/clients/${clientId}#gebruikers` },
     { icon: Globe, value: hasWebsite ? '1' : '0', label: 'website', href: '/admin/services/website' },
-    { icon: Calendar, value: hasSocial ? '1' : '0', label: 'social media', href: '/admin/services/social-media' },
+    { icon: Calendar, value: hasSocial ? '1' : '0', label: 'social media', href: `/admin/services/social-media?client=${clientId}` },
     { icon: ListChecks, value: String(openTasks), label: 'open taken', href: `/admin/clients/${clientId}#taken`, accent: openTasks > 0 ? 'text-amber-600' : undefined },
     { icon: Inbox, value: String(openAanvragen), label: 'open aanvragen', href: `/admin/aanvragen?klant=${clientId}`, accent: openAanvragen > 0 ? 'text-amber-600' : undefined },
   ]

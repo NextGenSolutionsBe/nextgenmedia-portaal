@@ -695,18 +695,29 @@ export async function afspraakAndereWeg(admin: Admin, leadId: string, ik: Ik, va
   if (lead.afspraak_op || lead.meeting_id) return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true }
   if (lead.geen_interesse_op) throw new BelFout('Deze lead staat in de prullenmand. Zet hem eerst terug in de lijst.', 409)
   if (lead.gearchiveerd_op) throw new BelFout('Deze lead is gearchiveerd. Zet hem eerst terug in de lijst.', 409)
-  const tekst = `Ingepland via een andere weg${uitleg ? `: ${uitleg}` : ''}`
-  const { opdrachtId, nieuweKaart, klantId } = await kaartVoorAfspraak(admin, lead, gekozen, ik, {
-    metKaart, kaartId: null, klantId: null,
-    regel: `Afspraak gezet door ${ik.naam} via een andere weg (bellijst${lead.lijst ? ` "${lead.lijst.naam}"` : ''}).${uitleg ? `\n${uitleg}` : ''}`,
-  })
-  await noteer(admin, lead.id, ik, { uitkomst: 'afspraak', tekst })
-  await sluitTerugbelTaak(admin, lead, ik)
-  await update(admin, lead.id, {
-    ...gebeldVelden(lead, ik), afspraak_op: nu(), afspraak_door: ik.naam, afspraak_door_id: ik.userId, opdracht_id: opdrachtId ?? lead.opdracht_id,
-    bedrijf: gekozen, client_id: klantId, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
-  })
-  return { opdrachtId, nieuweKaart, al: false }
+  // Eerst de lead claimen: twee klikken tegelijk geven zo één kaart en één belletje.
+  const op = nu()
+  const { data: mijn, error } = await admin.from('abm_bedrijven').update({ afspraak_op: op, updated_at: op }).eq('id', lead.id).is('afspraak_op', null).is('meeting_id', null).select('id')
+  if (error) throw new Error(error.message)
+  if (!mijn?.length) return { opdrachtId: (await laadLead(admin, leadId, vast)).opdracht_id, nieuweKaart: false, al: true }
+  try {
+    const tekst = `Ingepland via een andere weg${uitleg ? `: ${uitleg}` : ''}`
+    const { opdrachtId, nieuweKaart, klantId } = await kaartVoorAfspraak(admin, lead, gekozen, ik, {
+      metKaart, kaartId: null, klantId: null,
+      regel: `Afspraak gezet door ${ik.naam} via een andere weg (bellijst${lead.lijst ? ` "${lead.lijst.naam}"` : ''}).${uitleg ? `\n${uitleg}` : ''}`,
+    })
+    await noteer(admin, lead.id, ik, { uitkomst: 'afspraak', tekst })
+    await sluitTerugbelTaak(admin, lead, ik)
+    await update(admin, lead.id, {
+      ...gebeldVelden(lead, ik), afspraak_op: op, afspraak_door: ik.naam, afspraak_door_id: ik.userId, opdracht_id: opdrachtId ?? lead.opdracht_id,
+      bedrijf: gekozen, client_id: klantId, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
+    })
+    return { opdrachtId, nieuweKaart, al: false }
+  } catch (e) {
+    // Niet gelukt: de lead staat weer zoals ervoor, zodat je het opnieuw kan proberen.
+    await admin.from('abm_bedrijven').update({ afspraak_op: null }).eq('id', lead.id).eq('afspraak_op', op)
+    throw e
+  }
 }
 
 /**

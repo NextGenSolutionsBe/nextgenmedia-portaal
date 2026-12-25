@@ -15,6 +15,7 @@ import { FunctieprofielTab, StudentUrenKaart } from './functieprofiel'
 import { EenOpEenTab } from './een-op-een'
 import { WerkingTab } from './werking'
 import { EXPERTISES } from '@/lib/aanvragen/model'
+import { laadOpViaLink } from '@/lib/opladen-via-link'
 
 type Medewerker = Record<string, unknown> & {
   id: string; voornaam: string; achternaam: string | null; email: string | null; telefoon: string | null; type: string; functie: string | null; afdeling: string | null
@@ -300,8 +301,8 @@ function Documenten({ id, d, onKlaar }: { id: string; d: Dossier; onKlaar: () =>
     if (!f) return
     setBezig(vervang ?? 'nieuw')
     try {
-      const fd = new FormData(); fd.append('file', f); fd.append('map', mp ?? map); if (vervalt) fd.append('vervalt_op', vervalt); if (vervang) fd.append('vervang', vervang)
-      await api(`/api/admin/personeel/${id}/documenten`, { form: fd }); toast.success(vervang ? 'Document vervangen.' : 'Document toegevoegd.'); onKlaar()
+      await laadOpViaLink(`/api/admin/personeel/${id}/documenten`, f, { maxMb: 20, velden: { map: mp ?? map, ...(vervalt ? { vervalt_op: vervalt } : {}), ...(vervang ? { vervang } : {}) } })
+      toast.success(vervang ? 'Document vervangen.' : 'Document toegevoegd.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Uploaden mislukt') } finally { setBezig(null) }
   }
   const [bewerk, setBewerk] = useState<Doc | null>(null)

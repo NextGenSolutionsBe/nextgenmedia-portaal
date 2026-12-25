@@ -19,9 +19,12 @@ type Admin = ReturnType<typeof createAdminSupabaseClient>
  * zodat de bestaande berekening en export ongewijzigd werken.
  */
 async function zetSom(admin: Admin, contractId: string) {
-  const { data } = await admin.from('vesting_kosten').select('bedrag').eq('vesting_contract_id', contractId)
+  // Lukt het lezen niet, dan nooit € 0 bewaren: Marco's deel zou stil te hoog staan.
+  const { data, error } = await admin.from('vesting_kosten').select('bedrag').eq('vesting_contract_id', contractId)
+  if (error) throw new Error(error.message)
   const som = somKosten(((data ?? []) as { bedrag: unknown }[]).map((r) => ({ bedrag: Number(r.bedrag) || 0 })))
-  await admin.from('vesting_contracten').update({ uitgesloten_kosten: som, updated_at: new Date().toISOString() }).eq('id', contractId)
+  const { error: fout } = await admin.from('vesting_contracten').update({ uitgesloten_kosten: som, updated_at: new Date().toISOString() }).eq('id', contractId)
+  if (fout) throw new Error(fout.message)
   return som
 }
 

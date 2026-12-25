@@ -27,7 +27,8 @@ export default async function MetricoolPage({ searchParams }: { searchParams: Zo
   // Hoort enkel bij NextGenMedia: in de weergave van het andere bedrijf niet tonen.
   const blok = await bedrijfBlok('nextgenmedia')
   if (blok) return blok
-  if (!(await magIk('metricool', 'bekijken'))) redirect('/admin')
+  const ik = await magIk('metricool', 'bekijken')
+  if (!ik) redirect('/admin')
   const tab = searchParams.tab === 'planning' ? 'planning' : 'statistieken'
   const soort: PeriodeSoort = PERIODES.some((p) => p.key === searchParams.periode) ? (searchParams.periode as PeriodeSoort) : '30d'
 
@@ -49,7 +50,7 @@ export default async function MetricoolPage({ searchParams }: { searchParams: Zo
   )
 
   if (tab === 'planning') {
-    return <div className="space-y-6 animate-fade-in">{kop}{tabs}<MetricoolClient /></div>
+    return <div className="space-y-6 animate-fade-in">{kop}{tabs}<MetricoolClient magKoppelen={ik.isAdmin} /></div>
   }
 
   const admin = createAdminSupabaseClient()

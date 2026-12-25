@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Loader2, Link2, X, Check, AlertTriangle, RefreshCw, MessageSquare } from 'lucide-react'
+import { toast } from 'sonner'
 import { MetricoolCalendarView, colorFor, type MetricoolCalPost } from '@/components/metricool/calendar-view'
 
 type Brand = { blogId: string; name: string; picture?: string | null }
@@ -31,7 +32,7 @@ function bestBrand(clientName: string, brands: Brand[], used: Set<string>): Bran
   return score >= 0.8 ? best : null   // enkel zekere matches automatisch koppelen
 }
 
-export function MetricoolClient() {
+export function MetricoolClient({ magKoppelen }: { magKoppelen: boolean }) {
   const [configured, setConfigured] = useState<boolean | null>(null)
   const [migrated, setMigrated] = useState(true)
   const [clients, setClients] = useState<ClientRow[]>([])
@@ -125,13 +126,13 @@ export function MetricoolClient() {
           <button onClick={fetchPosts} disabled={loadingPosts} className="btn-secondary text-sm">
             {loadingPosts ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}Verversen
           </button>
-          <button onClick={() => setLinkOpen(true)} className="btn-secondary text-sm"><Link2 className="h-4 w-4" />Klanten koppelen</button>
+          {magKoppelen && <button onClick={() => setLinkOpen(true)} className="btn-secondary text-sm"><Link2 className="h-4 w-4" />Klanten koppelen</button>}
         </div>
       </div>
 
       {linkedClients.length === 0 && (
         <div className="card-base text-sm text-gray-500">
-          Nog geen klanten gekoppeld aan een Metricool-merk. Klik op <b>Klanten koppelen</b> om te starten.
+          Nog geen klanten gekoppeld aan een Metricool-merk.{magKoppelen ? <> Klik op <b>Klanten koppelen</b> om te starten.</> : ' Een zaakvoerder kan ze koppelen.'}
         </div>
       )}
 
@@ -150,6 +151,14 @@ export function MetricoolClient() {
   )
 }
 
+/** Eén koppeling bewaren; weigert de server, dan zegt de app dat. */
+async function koppel(clientId: string, blogId: string | null, brandName: string | null) {
+  const r = await fetch('/api/admin/metricool/link', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId, blogId, brandName }),
+  })
+  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'Koppelen mislukt')
+}
+
 function LinkDialog({
   clients, brands, migrated, onClose, onChanged,
 }: {
@@ -162,34 +171,30 @@ function LinkDialog({
     setSaving(client.id)
     try {
       const brand = brands.find((b) => b.blogId === blogId)
-      await fetch('/api/admin/metricool/link', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId: client.id, blogId: blogId || null, brandName: brand?.name ?? null }),
-      })
+      await koppel(client.id, blogId || null, brand?.name ?? null)
       onChanged()
-    } finally { setSaving(null) }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Koppelen mislukt') } finally { setSaving(null) }
   }
 
   // Koppelt automatisch enkel zekere naam-matches (nog niet-gekoppelde klanten).
   const autoMatch = async () => {
     setAutoRunning(true); setAutoDone(null)
+    let count = 0
     try {
       const used = new Set(clients.map((c) => c.metricool_blog_id).filter((v): v is string => !!v))
-      let count = 0
       for (const c of clients) {
         if (c.metricool_blog_id) continue
         const b = bestBrand(c.company_name, brands, used)
         if (!b) continue
         used.add(b.blogId)
-        await fetch('/api/admin/metricool/link', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ clientId: c.id, blogId: b.blogId, brandName: b.name }),
-        })
+        await koppel(c.id, b.blogId, b.name)
         count++
       }
       setAutoDone(count)
-      onChanged()
-    } finally { setAutoRunning(false) }
+    } catch (e) {
+      if (count) setAutoDone(count)
+      toast.error(e instanceof Error ? e.message : 'Koppelen mislukt')
+    } finally { setAutoRunning(false); if (count) onChanged() }
   }
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30">

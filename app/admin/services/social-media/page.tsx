@@ -8,23 +8,19 @@ export const dynamic = 'force-dynamic'
 async function getData(clientId?: string) {
   try {
     const admin = createAdminSupabaseClient()
+    const itemsVan = (id: string) => alleRijen<Record<string, unknown>>((a, b) => admin.from('social_content_items')
+      .select('*')
+      .eq('client_id', id)
+      .order('planned_date', { ascending: true }).order('id').range(a, b)).catch(() => [])
 
     // Fetch all clients AND their services separately — avoids FK join failures
-    const [{ data: allClients }, { data: socialServices }, items, contentClients] = await Promise.all([
+    const [{ data: allClients }, { data: socialServices }, gevraagd, contentClients] = await Promise.all([
       admin.from('clients').select('id, company_name').order('company_name'),
       admin.from('client_services')
         .select('client_id')
         .eq('service_slug', 'social-media')
         .eq('active', true),
-      clientId
-        ? alleRijen<Record<string, unknown>>((a, b) => admin.from('social_content_items')
-          .select('*')
-          .eq('client_id', clientId)
-          .order('planned_date', { ascending: true }).order('id').range(a, b)).catch(() => [])
-        : admin.from('social_content_items')
-          .select('*')
-          .order('planned_date', { ascending: false })
-          .limit(200).then(({ data }) => (data ?? []) as Record<string, unknown>[]),
+      clientId ? itemsVan(clientId) : null,
       // Klanten die al content hebben — zodat een klant met content NOOIT uit
       // het keuzemenu valt (voorkomt "verdwenen" content).
       alleRijen<{ client_id: string | null }>((a, b) => admin.from('social_content_items').select('client_id').order('id').range(a, b)).catch(() => []),
@@ -35,9 +31,13 @@ async function getData(clientId?: string) {
     for (const r of contentClients) if (r.client_id) socialClientIds.add(r.client_id)
     const clients = (allClients ?? []).filter((c) => socialClientIds.has(c.id))
 
-    return { clients, items }
+    // Zonder klant in het adres toont het scherm de eerste klant uit het menu: dan ook al zijn posts laden.
+    const gekozen = clientId || clients[0]?.id
+    const items = gevraagd ?? (gekozen ? await itemsVan(gekozen) : [])
+
+    return { clients, items, gekozen }
   } catch {
-    return { clients: [], items: [] }
+    return { clients: [], items: [], gekozen: clientId }
   }
 }
 
@@ -50,7 +50,7 @@ export default async function SocialMediaPage({
   const blok = await bedrijfBlok('nextgenmedia')
   if (blok) return blok
   const { client: clientId } = await searchParams
-  const { clients, items } = await getData(clientId)
+  const { clients, items, gekozen } = await getData(clientId)
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -64,7 +64,7 @@ export default async function SocialMediaPage({
           ...it,
           platforms: Array.isArray(it.platforms) ? it.platforms : it.platform ? [it.platform] : [],
         }))}
-        initialClientId={clientId}
+        initialClientId={gekozen}
       />
     </div>
   )

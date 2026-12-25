@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Loader2, Plus, Save, X, Trash2, Rocket, Pencil, Database, RefreshCw, Upload, ImageIcon, Settings2, Check } from 'lucide-react'
 import { toast } from 'sonner'
+import { MAX_UPLOAD_MB, fileTooBig, readJson } from '@/lib/upload'
 
 type Field = { id: string; name: string; type: string; editable?: boolean; options?: { id: string; name: string }[] }
 type Collection = { id: string; framer_collection_id: string; name: string; slug: string | null; fields: Field[]; item_count: number }
@@ -430,13 +431,13 @@ function MediaField({ field, value, onChange, inpClass }: { field: Field; value:
   const isImage = field.type === 'image'
 
   const upload = async (file: File) => {
+    if (fileTooBig(file)) { toast.error(`Dit bestand is te groot (max ${MAX_UPLOAD_MB} MB). Verklein het even of plak een URL.`); return }
     setUploading(true)
     try {
       const fd = new FormData()
       fd.append('file', file)
-      const res = await fetch('/api/portal/cms/upload', { method: 'POST', body: fd })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
-      onChange(j.url)
+      const j = await readJson(await fetch('/api/portal/cms/upload', { method: 'POST', body: fd }))
+      onChange(String(j.url))
       toast.success('Bestand geüpload.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Upload mislukt') } finally { setUploading(false) }
   }

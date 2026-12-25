@@ -11,11 +11,11 @@ export function FoundersSetup() {
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const load = () => fetch('/api/admin/founders').then(r => r.json()).then(j => setExisting(j.existing ?? [])).catch(() => {})
+  const load = () => fetch('/api/admin/founders').then(async r => { if (r.ok) setExisting((await r.json()).existing ?? []) }).catch(() => {})
   useEffect(() => { load() }, [])
 
-  const allExist = existing && existing.length >= FOUNDERS.length
-  if (allExist) return null // alle drie bestaan al → kaart verbergen
+  // Bestaan ze alle drie, dan is de kaart niet nodig. Zonder antwoord ook niet: enkel een zaakvoerder mag ze gebruiken.
+  if (!existing || existing.length >= FOUNDERS.length) return null
 
   const run = async () => {
     if (pw.length < 8) { setError('Wachtwoord van minstens 8 tekens'); return }
@@ -40,7 +40,7 @@ export function FoundersSetup() {
       </div>
       {msg && <div className="text-sm text-green-600 mt-2 flex items-center gap-1"><Check className="h-4 w-4" />{msg}</div>}
       {error && <div className="text-sm text-red-600 mt-2">{error}</div>}
-      {existing && existing.length > 0 && <div className="text-[11px] text-gray-400 mt-2">Reeds aangemaakt: {existing.join(', ')}</div>}
+      {existing.length > 0 && <div className="text-[11px] text-gray-400 mt-2">Reeds aangemaakt: {existing.join(', ')}</div>}
     </div>
   )
 }

@@ -171,14 +171,22 @@ export async function DELETE(req: NextRequest) {
     const singleId = req.nextUrl.searchParams.get('id')
 
     let bodyIds: string[] | null = null
+    let vanKlant: string | null = null
     try {
       const body = await req.json().catch(() => null)
       if (body && Array.isArray(body.ids) && body.ids.length > 0) {
         bodyIds = body.ids.filter((v: unknown): v is string => typeof v === 'string')
+        vanKlant = typeof body.clientId === 'string' && body.clientId ? body.clientId : null
       }
     } catch { /* geen body — enkel-delete via query param */ }
 
-    const gevraagd = bodyIds && bodyIds.length > 0 ? bodyIds : singleId ? [singleId] : []
+    let gevraagd = bodyIds && bodyIds.length > 0 ? bodyIds : singleId ? [singleId] : []
+    // Zegt het scherm van welke klant, dan gaat er nooit iets van een andere klant mee weg.
+    if (gevraagd.length && vanKlant) {
+      const { data, error: leesFout } = await admin.from('social_content_items').select('id').eq('client_id', vanKlant).in('id', gevraagd)
+      if (leesFout) throw new Error(leesFout.message)
+      gevraagd = ((data ?? []) as { id: string }[]).map((r) => r.id)
+    }
     if (gevraagd.length === 0) return NextResponse.json({ error: 'Geen ID(s)' }, { status: 400 })
 
     // Staat er iets ingepland in Metricool, dan eerst terug naar concept: anders verschijnt het toch.

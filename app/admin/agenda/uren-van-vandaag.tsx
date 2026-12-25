@@ -10,6 +10,7 @@ import { leesDuur } from '@/lib/duur'
 import type { MijnDag, DagRegel } from '@/lib/uitvoering/tijd-server'
 import { focusRing } from './gedeeld'
 import { UrenExcel } from '@/components/admin/uren-excel'
+import { bewaarRij } from '@/lib/bewaar-rij'
 
 const uurVan = (iso: string) => new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
 
@@ -104,26 +105,26 @@ function RegelRij({ r, metDag, onNotitie, onGestopt }: { r: DagRegel; metDag?: b
   const bewaard = useRef(r.notitie ?? '')
   const timer = useRef<number | null>(null)
 
-  const bewaar = useCallback(async (waarde: string) => {
+  const doe = useRef(async (_t: string) => {})
+  doe.current = async (waarde: string) => {
     const t = waarde.trim()
     if (t === bewaard.current.trim()) return
     setStand('bewaart')
-    try {
-      await post({ actie: 'tijd.wijzig', regel_id: r.id, notitie: t })
-      bewaard.current = t
-      onNotitie(t || null)
-      setStand('bewaard')
-    } catch (e) { setStand('stil'); toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
-  }, [r.id, onNotitie])
+    await post({ actie: 'tijd.wijzig', regel_id: r.id, notitie: t })
+    bewaard.current = t
+    onNotitie(t || null)
+    setStand('bewaard')
+  }
+  // Eén bewaring tegelijk: een trage of herhaalde oude versie komt zo nooit na de nieuwe toe.
+  const [rij] = useState(() => bewaarRij<string>((t) => doe.current(t)))
+  const bewaar = useCallback(async (waarde: string) => {
+    try { await rij.zet(waarde) } catch (e) { setStand('stil'); toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
+  }, [rij])
 
   // Wie typt en meteen sluit: wat nog niet bewaard is, gaat bij het sluiten nog mee.
   const laatste = useRef(tekst)
   laatste.current = tekst
-  useEffect(() => () => {
-    const t = laatste.current.trim()
-    if (t === bewaard.current.trim()) return
-    void fetch('/api/admin/projecten', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'tijd.wijzig', regel_id: r.id, notitie: t }) }).catch(() => {})
-  }, [r.id])
+  useEffect(() => () => { void bewaar(laatste.current) }, [bewaar])
 
   // Typen bewaart vanzelf na een seconde stilte; tijdens het inspreken wachten we tot het klaar is.
   useEffect(() => {

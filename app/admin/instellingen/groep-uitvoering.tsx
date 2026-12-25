@@ -4,6 +4,7 @@ import type { Dispatch, SetStateAction } from 'react'
 import type { WerkingInstellingen } from '@/lib/werking/instellingen'
 import { type UitvoeringInstellingen, type ShootSamen } from '@/lib/werking/uitvoering'
 import { Groep, Veld, Getal, INP } from './ui'
+import { maandVerder } from '@/lib/maand-verder'
 
 /**
  * Instellingen → Werking, versie 3 fase 6b: wie shoot (en tot wanneer samen
@@ -28,7 +29,7 @@ export function GroepUitvoering({ v, setV, uit, namen }: { v: WerkingInstellinge
       {namen.map((n) => <option key={n} value={n}>{n}</option>)}
     </>
   )
-  const tweeMaanden = () => { const d = new Date(); d.setMonth(d.getMonth() + 2); return d.toISOString().slice(0, 10) }
+  const tweeMaanden = () => maandVerder(new Date(), 2).toLocaleDateString('sv-SE')
 
   return (
     <>

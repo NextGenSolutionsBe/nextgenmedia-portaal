@@ -25,6 +25,7 @@ import type { PipelineKaart } from '@/lib/agenda/pipeline'
 import { PipelineVeld } from './pipeline-keuze'
 import { VerstuurdeMails } from '@/app/admin/bellijsten/verstuurde-mails'
 import { kanOmzetten, type OmzetNaar } from '@/lib/agenda/omzetten'
+import { bewaarRij } from '@/lib/bewaar-rij'
 
 // De editor (TipTap) pas laden als een taak opengaat.
 const RijkeEditor = dynamic(() => import('./rijke-editor').then((m) => m.RijkeEditor), {
@@ -518,14 +519,15 @@ function Beschrijving({ itemId, json, markdown, mag, context, opslaan }: { itemI
   const opslaanRef = useRef(opslaan)
   opslaanRef.current = opslaan
   const editorRef = useRef<Editor | null>(null)
+  // Eén bewaring tegelijk, altijd de laatste tekst; wat niet bewaard raakte, gaat mee bij de volgende poging of het sluiten.
+  const [rij] = useState(() => bewaarRij<DocNode>((j) => opslaanRef.current(j)))
   const flush = useCallback(async () => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null }
     const j = wacht.current
-    if (!j) return
     wacht.current = null
-    setStand('bezig')
-    try { await opslaanRef.current(j); setStand('ok') } catch (e) { setStand('fout'); toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
-  }, [])
+    if (j) setStand('bezig')
+    try { await (j ? rij.zet(j) : rij.rest()); if (j && !wacht.current) setStand('ok') } catch (e) { setStand('fout'); toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
+  }, [rij])
   // Venster dicht of andere taak: wat nog niet bewaard was, meteen bewaren.
   useEffect(() => () => { void flush() }, [flush])
   // Enkel wat iemand zelf doet telt (typen, afvinken, inspreken). Bij het openen zet de editor

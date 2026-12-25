@@ -105,7 +105,7 @@ export function KantoorClient() {
           </p>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <ExportKnop werkmap={() => kantoorWerkmap({ bedrijfNaam: actief?.naam ?? 'Kantoor', rijen: zichtbaar, alleRijen: rijen, cijfers, zoekterm: q.trim() || undefined })} />
+          <ExportKnop naar="/api/kantoor/export" werkmap={() => kantoorWerkmap({ bedrijfNaam: actief?.naam ?? 'Kantoor', rijen: zichtbaar, alleRijen: rijen, cijfers, zoekterm: q.trim() || undefined })} />
           <button onClick={() => setNieuw(true)} className="btn-primary text-sm" disabled={!actief}>
             <Plus className="h-4 w-4" />Nieuwe samenwerking
           </button>

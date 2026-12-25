@@ -1,7 +1,7 @@
 'use client'
 
 import { AgendaKoppeling } from './agenda-koppeling'
-import { useState, useCallback, useTransition, useEffect, useMemo } from 'react'
+import { useState, useCallback, useTransition, useEffect, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { ContentCalendar, type SocialContentItem, type SocialContentStatus, type KalenderStijlBeheer, type GoedkeuringInfo } from '@/components/calendar/content-calendar'
 import { leegStijl, type KalenderStijl } from '@/lib/content/kalender-stijl'
@@ -17,6 +17,7 @@ import { DeliverablesStand } from '@/components/admin/deliverables-stand'
 import { KanaalKeuze, TypeKeuze } from '@/components/calendar/kalender-keuzes'
 import { toast } from 'sonner'
 import { ROL_INFO, type KalenderRol } from '@/lib/content/kalender-rol'
+import { maandVerder, maandSleutel } from '@/lib/maand-verder'
 
 type Client = { id: string; company_name: string }
 
@@ -182,8 +183,8 @@ export function SocialMediaAdmin({
   const [bulkDeleting, setBulkDeleting] = useState(false)
 
   // Maand verzetten (hele maand content van X → Y)
-  const thisMonth = () => new Date().toISOString().slice(0, 7)
-  const nextMonthStr = () => { const d = new Date(); d.setMonth(d.getMonth() + 1); return d.toISOString().slice(0, 7) }
+  const thisMonth = () => maandSleutel(new Date())
+  const nextMonthStr = () => maandSleutel(maandVerder(new Date(), 1))
   const [shiftOpen, setShiftOpen] = useState(false)
   const [shiftFrom, setShiftFrom] = useState(thisMonth)
   const [shiftTo, setShiftTo] = useState(nextMonthStr)
@@ -225,7 +226,7 @@ export function SocialMediaAdmin({
       const res = await fetch('/api/admin/social-content', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids }),
+        body: JSON.stringify({ ids, clientId: selectedClient || undefined }),
       })
       const json = await res.json()
       // Een deel kon niet weg: enkel dat deel blijft staan en geselecteerd.
@@ -273,6 +274,8 @@ export function SocialMediaAdmin({
     }
   }
 
+  const getoond = useRef(selectedClient)
+  getoond.current = selectedClient
   const loadItems = useCallback(async (clientId: string) => {
     setLoading(true)
     try {
@@ -280,7 +283,8 @@ export function SocialMediaAdmin({
       const json = await res.json()
       // Bij een fout de lijst NIET leegmaken (voorkomt schijnbaar "verdwenen"
       // content); enkel vervangen als de server echt items teruggeeft.
-      if (res.ok && Array.isArray(json.items)) setItems(json.items)
+      // Een laat antwoord van de vorige klant mag de lijst van deze klant niet overschrijven.
+      if (res.ok && Array.isArray(json.items)) { if (getoond.current === clientId) setItems(json.items) }
       else if (!res.ok) alert(json.error || 'Kon content niet laden — probeer opnieuw.')
     } catch {
       alert('Kon content niet laden — controleer je verbinding en probeer opnieuw.')
@@ -342,7 +346,10 @@ export function SocialMediaAdmin({
   }), [stijl, selectedClient])
 
   const handleClientChange = (id: string) => {
+    // Wat bij de vorige klant aangevinkt stond, hoort niet bij deze: anders gaat het mee weg zonder dat je het ziet.
+    if (id !== selectedClient) { clearSelection(); setBulkDeleteOpen(false); setBulkDeleteInput('') }
     setSelectedClient(id)
+    getoond.current = id
     loadItems(id)
     startTransition(() => {
       router.replace(`/admin/services/social-media?client=${id}`, { scroll: false })

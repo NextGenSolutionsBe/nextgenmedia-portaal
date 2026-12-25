@@ -4,7 +4,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { schrijfWerkmap } from '@/lib/excel/xlsx-schrijf'
 import { xlsxAntwoord } from '@/lib/excel/antwoord'
-import type { Werkmap } from '@/lib/excel/spec'
+import { MAX_EXPORT_BYTES, valideerWerkmap } from '@/lib/excel/van-scherm'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -19,39 +19,15 @@ export const maxDuration = 60
  * de route rendert enkel wat de aanroeper zelf aanlevert en leest niets bij.
  */
 
-const MAX_BYTES = 8 * 1024 * 1024
-const MAX_BLADEN = 25
-const MAX_RIJEN = 60_000
-
-function valideer(w: unknown): Werkmap {
-  if (!w || typeof w !== 'object') throw new Error('Geen werkmap meegegeven.')
-  const m = w as Partial<Werkmap>
-  if (!m.titel || typeof m.titel !== 'string') throw new Error('Titel ontbreekt.')
-  if (!Array.isArray(m.bladen) || m.bladen.length === 0) throw new Error('Geen bladen om te exporteren.')
-  if (m.bladen.length > MAX_BLADEN) throw new Error(`Te veel bladen (max ${MAX_BLADEN}).`)
-  let rijen = 0
-  for (const b of m.bladen) {
-    if (!b || typeof b.naam !== 'string' || !Array.isArray(b.blokken)) throw new Error('Ongeldig blad.')
-    for (const blok of b.blokken) {
-      if (blok.soort === 'tabel') {
-        if (!Array.isArray(blok.kolommen) || !Array.isArray(blok.rijen)) throw new Error('Ongeldige tabel.')
-        rijen += blok.rijen.length
-      }
-    }
-  }
-  if (rijen > MAX_RIJEN) throw new Error(`Te veel rijen (${rijen}); maximaal ${MAX_RIJEN} per export.`)
-  return { ...m, bestandsnaam: typeof m.bestandsnaam === 'string' && m.bestandsnaam ? m.bestandsnaam : 'NextGenMedia_Export' } as Werkmap
-}
-
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireStaff()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const lengte = Number(req.headers.get('content-length') ?? 0)
-    if (lengte > MAX_BYTES) return NextResponse.json({ error: 'De export is te groot om in één keer te maken.' }, { status: 413 })
+    if (lengte > MAX_EXPORT_BYTES) return NextResponse.json({ error: 'De export is te groot om in één keer te maken.' }, { status: 413 })
 
     const body = await req.json() as { werkmap?: unknown }
-    const werkmap = valideer(body.werkmap)
+    const werkmap = valideerWerkmap(body.werkmap)
     const uit = schrijfWerkmap(werkmap)
 
     const meta = requestMeta(req)
