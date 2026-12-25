@@ -5,6 +5,7 @@ import { raadDiensten, projectVerantwoordelijke, type DienstKey } from '@/lib/op
 import { dienstenVoorSite } from '@/lib/sales/website-site'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenaarVanDomein } from '@/lib/werking/instellingen'
+import { bevatAdres, klantVoorLead } from '@/lib/leads/bestaand'
 import { geldigToken, leesBlad } from '@/lib/leads/google-sheets-server'
 import {
   leesMetaRijen, nieuwGenoeg, telSleutel, klantNaam, kaartTitel, contactRegels, leadNotitie, leadDag,
@@ -52,19 +53,7 @@ async function lopendeKaarten(admin: Admin): Promise<Lopend[]> {
 /** Een lopende kaart van dezelfde persoon (zelfde e-mail of telefoon). */
 export function zoekLopend(lopend: Lopend[], l: Pick<MetaLead, 'email' | 'telefoon'>): string | null {
   const tel = telSleutel(l.telefoon)
-  return lopend.find((o) => (l.email && o.email.includes(l.email)) || (tel && o.tel.includes(tel)))?.id ?? null
-}
-
-async function klantVoor(admin: Admin, l: MetaLead): Promise<string | null> {
-  if (l.email) {
-    const { data } = await admin.from('clients').select('id').ilike('email', l.email).is('archived_at', null).limit(1).maybeSingle()
-    if (data) return String((data as { id: string }).id)
-  }
-  if (l.bedrijf) {
-    const { data } = await admin.from('clients').select('id').ilike('company_name', l.bedrijf).is('archived_at', null).limit(1).maybeSingle()
-    if (data) return String((data as { id: string }).id)
-  }
-  return null
+  return lopend.find((o) => bevatAdres(o.email, l.email) || (tel && o.tel.includes(tel)))?.id ?? null
 }
 
 /** Eén lead op de Pipeline zetten. Geeft de kaart en of het een nieuwe kaart was. */
@@ -74,7 +63,7 @@ async function zetOpPipeline(admin: Admin, l: MetaLead, bron: LeadBron, lopend: 
     await voegNotitieToe(admin, bestaand, leadNotitie(l, true), 'systeem', null)
     return { opdrachtId: bestaand, nieuw: false }
   }
-  const clientId = await klantVoor(admin, l)
+  const clientId = await klantVoorLead(admin, l)
   const site = bron.bedrijf
   const diensten = dienstenVoorSite<DienstKey>(site, raadDiensten(l.antwoorden.map((a) => a.antwoord).join(' ')), 'ngs' as DienstKey)
   const rij: Record<string, unknown> = {
