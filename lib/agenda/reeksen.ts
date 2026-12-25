@@ -151,7 +151,7 @@ export function blokkenOpMoment(reeksen: Reeks[], persoonId: string, startIso: s
 }
 
 /** Een tijdvak (ms) uit een reeks, met wat nodig is om te weten wie de titel mag zien. */
-export type Blok = { start: number; end: number; titel: string } & Pick<Reeks, 'personen' | 'eigenaar_id' | 'prive' | 'lijst_id'>
+export type Blok = { start: number; end: number; titel: string } & Pick<Reeks, 'soort' | 'personen' | 'eigenaar_id' | 'prive' | 'lijst_id'>
 
 /**
  * Alle vaste blokken en herhalende afspraken (bv. een 1-op-1) van een persoon in een periode, als
@@ -164,7 +164,7 @@ export function blokIntervallen(reeksen: Reeks[], persoonId: string, vanMs: numb
     if (r.soort === 'taak' || !r.van || !r.tot || !r.personen.includes(persoonId)) continue
     for (const d of keren(r, van, tot)) {
       const start = Date.parse(zoneNaarIso(d, r.van)), end = Date.parse(zoneNaarIso(d, r.tot))
-      if (start < totMs && end > vanMs) uit.push({ start, end, titel: r.titel, personen: r.personen, eigenaar_id: r.eigenaar_id, prive: r.prive, lijst_id: r.lijst_id })
+      if (start < totMs && end > vanMs) uit.push({ start, end, titel: r.titel, soort: r.soort, personen: r.personen, eigenaar_id: r.eigenaar_id, prive: r.prive, lijst_id: r.lijst_id })
     }
   }
   return uit.sort((a, b) => a.start - b.start)

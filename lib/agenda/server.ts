@@ -11,6 +11,7 @@ import { getStaffRow } from '@/lib/supabase/server'
 import { magActie, rolVanStaff } from '@/lib/instellingen/model'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { bestandZichtbaar } from '@/lib/agenda/bijlagen'
+import { mappenOnder } from '@/lib/agenda/container-recht'
 
 type Admin = SupabaseClient
 
@@ -219,6 +220,21 @@ export async function toegewezenVan(admin: Admin, ids: string[]): Promise<Map<st
   const rijen = await rijenBijIds<{ item_id: string; persoon_id: string }>(ids, (s, a, b) => admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', s).order('item_id').order('persoon_id').range(a, b))
   for (const r of rijen) per.set(r.item_id, [...(per.get(r.item_id) ?? []), r.persoon_id])
   return per
+}
+
+/** Zit er in deze map of lijst (en alles eronder) een taak, doc of bestand dat niet van de kijker is? */
+export async function werkVanAnderen(admin: Admin, z: Zicht, soort: 'map' | 'lijst', id: string): Promise<boolean> {
+  const mappen = soort === 'map' ? [...mappenOnder(z, id)] : []
+  const lijsten = soort === 'lijst' ? [id] : z.lijsten.filter((l) => l.map_id && mappen.includes(l.map_id)).map((l) => l.id)
+  const plek = [lijsten.length ? `lijst_id.in.(${lijsten.join(',')})` : '', mappen.length ? `map_id.in.(${mappen.join(',')})` : ''].filter(Boolean).join(',')
+  const nietVanMij = (kolom: string) => `${kolom}.is.null,${kolom}.neq.${z.ik}`
+  const r = await Promise.all([
+    ...(lijsten.length ? [admin.from('ag_items').select('id').in('lijst_id', lijsten).is('verwijderd_op', null).or(nietVanMij('eigenaar_id')).limit(1)] : []),
+    admin.from('ag_docs').select('id').is('verwijderd_op', null).or(plek).or(nietVanMij('eigenaar_id')).limit(1),
+    admin.from('ag_bestanden').select('id').is('verwijderd_op', null).or(plek).or(nietVanMij('persoon_id')).limit(1),
+  ])
+  if (r.some((x) => x.error)) throw new Error(NIET_GELEZEN)
+  return r.some((x) => x.data?.length)
 }
 
 /** Bestanden in een space, map of lijst (5 dec 2026): regel in lib/agenda/bijlagen.ts. */

@@ -31,7 +31,7 @@ export type KalenderData = {
   bronnen: { google: { ok: boolean; fout: string | null }; clickup: { ok: boolean; fout: string | null } }
   syncWaarschuwing: string | null
   regels: { slotMin: number; duurMin: number; tijdzone: string }
-  /** Vaste blokken uit de teamagenda (verbeterplan fase 3): niet boekbaar, intern een waarschuwing. */
+  /** Vaste blokken en herhalende afspraken uit de teamagenda: niet boekbaar, intern een waarschuwing (`titel` = de tekst daarvan). */
   blokken?: { start: string; eind: string; titel: string }[]
 }
 
@@ -153,17 +153,24 @@ export async function kalenderData(admin: Admin, opts: {
   const adres = opts.kijker?.email.trim().toLowerCase()
   const eigenAgenda = !!adres && [(agenda as KalenderAgenda).signature_email, agenda.account_email].some((e) => String(e ?? '').trim().toLowerCase() === adres)
   const meetingPer = new Map(meetings.map((m) => [m.id, m]))
+  const afspraakPer = new Map((cal?.appointments ?? []).map((a) => [a.id, a]))
   const items = !zicht ? alle : verbergItems(alle, (i) => {
     if (i.bron === 'clickup') return !zicht.taken.has(i.id)
     if (!zicht.beperkt) return false
     if (i.bron === 'google') return !eigenAgenda
-    const m = i.bron === 'afspraak' || i.id === opts.negeer?.meetingId ? null : meetingPer.get(i.id)
+    if (i.bron === 'afspraak') {
+      // Zonder Verkoop-recht staat er toch al geen naam bij.
+      if (eigenAgenda || opts.verkoopDetails === false || i.id === opts.negeer?.afspraakId) return false
+      const p = afspraakPer.get(i.id)?.pipeline_id
+      return !p || p !== zicht.pipeline
+    }
+    const m = i.id === opts.negeer?.meetingId ? null : meetingPer.get(i.id)
     return !!m && !zicht.meeting(m)
   })
 
   return {
     agendas, agendaId: agenda.id, items,
-    blokken: blokken.filter((b) => b.end > opts.van && b.start < opts.tot).map((b) => ({ start: new Date(b.start).toISOString(), eind: new Date(b.end).toISOString(), titel: zicht && !zicht.blok(b) ? 'Bezet' : b.titel })),
+    blokken: blokken.filter((b) => b.end > opts.van && b.start < opts.tot).map((b) => ({ start: new Date(b.start).toISOString(), eind: new Date(b.end).toISOString(), titel: zicht && !zicht.blok(b) ? 'Bezet' : `${b.soort === 'blok' ? 'Vast blok' : 'Herhalende afspraak'}: ${b.titel}` })),
     segmenten: betrouwbaar && opts.vrij !== false ? segmenten : [],
     beschikbaarheid: { ok: betrouwbaar, fout: betrouwbaar ? null : `Vrije momenten kunnen nu niet betrouwbaar berekend worden. ${fouten.join(' ')}`.trim() },
     bronnen: {
@@ -184,20 +191,22 @@ async function kalenderZicht(admin: Admin, kijker: KalenderKijker, clickupP: Pro
     const { kijkerVan, laadZicht, itemZichtbaar, meetingVanKijker, toegewezenVan } = await import('@/lib/agenda/server')
     const k = await kijkerVan(admin as never, kijker)
     if (!k) throw new Error('niet gekend in de agenda')
-    const [z, { taken, wie }] = await Promise.all([
+    const [z, { taken, wie }, pipeline] = await Promise.all([
       laadZicht(admin as never, k),
       // Alle toegewezenen: de bezette taken zelf kennen enkel de persoon van deze agenda.
       clickupP.then(async (cu) => ({ taken: cu.taken, wie: await toegewezenVan(admin as never, cu.taken.map((t) => t.ag.id)) })),
+      // Het merk van een verkoopafspraak, enkel nodig voor wie aan één bedrijf vastzit.
+      k.vast ? admin.from('sales_pipelines').select('id').eq('key', k.vast).maybeSingle().then((r: { data: { id: string } | null }) => r.data?.id ?? null) as Promise<string | null> : null,
     ])
     return {
-      beperkt: !!k.vast,
+      beperkt: !!k.vast, pipeline,
       taken: new Set(taken.filter((t) => itemZichtbaar(t.ag, wie.get(t.ag.id) ?? [], z)).map((t) => t.id)),
       meeting: (m: object) => meetingVanKijker(k, m),
       blok: (b: Parameters<typeof reeksZichtbaar>[0]) => reeksZichtbaar(b, z),
     }
   } catch (e) {
     console.error('[kalender:zicht]', e instanceof Error ? e.message : e)
-    return { beperkt: !kijker.isAdmin, taken: new Set<string>(), meeting: (m: object) => meetingVanVast('onbekend', { id: kijker.userId, email: kijker.email }, m), blok: () => false }
+    return { beperkt: !kijker.isAdmin, pipeline: null, taken: new Set<string>(), meeting: (m: object) => meetingVanVast('onbekend', { id: kijker.userId, email: kijker.email }, m), blok: () => false }
   }
 }
 
@@ -231,8 +240,8 @@ export async function controleerConflicten(admin: Admin, opts: { agendaId: strin
     .filter((i) => !(opts.negeer?.afspraakId && i.id === opts.negeer.afspraakId && i.bron === 'afspraak'))
     .filter((i) => Date.parse(i.start) < opts.eind && opts.start < Date.parse(i.eind))
     .map((i) => ({ titel: i.titel, start: i.start, eind: i.eind, bron: i.bron as string }))
-  // Een vast blok (Sales, Focuswerk …) is geen verbod intern, wel een waarschuwing met de reden.
-  for (const b of d.blokken ?? []) if (Date.parse(b.start) < opts.eind && opts.start < Date.parse(b.eind)) lijst.push({ titel: `Vast blok: ${b.titel}`, start: b.start, eind: b.eind, bron: 'blok' })
+  // Een vast blok (Sales, Focuswerk …) of herhalende afspraak is geen verbod intern, wel een waarschuwing met de reden.
+  for (const b of d.blokken ?? []) if (Date.parse(b.start) < opts.eind && opts.start < Date.parse(b.eind)) lijst.push({ titel: b.titel, start: b.start, eind: b.eind, bron: 'blok' })
   const fouten = [d.bronnen.google.fout, d.bronnen.clickup.fout].filter(Boolean) as string[]
   return { betrouwbaar: fouten.length === 0, fout: fouten.length ? fouten.join(' ') : null, lijst }
 }

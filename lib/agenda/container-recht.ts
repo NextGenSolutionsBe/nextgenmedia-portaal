@@ -4,6 +4,8 @@
  *  · Zie je hem enkel omdat een collega zijn agenda met jou deelt, dan beslis je niet wie hem ziet, waar hij
  *    staat of dat hij weg mag. Ook niet als zaakvoerder. Naam, kleur en klant wel.
  *  · Een space voor iedereen maakt enkel een zaakvoerder of de verantwoordelijke privé.
+ *  · Een map of lijst voor iedereen met werk van collega's erin maakt enkel een zaakvoerder privé: anders is ze
+ *    voor alle anderen weg en kan niemand dat nog terugdraaien.
  *  · Vast aan één bedrijf: niet aan een mapje boven je eigen mappen (daar zit ook werk van het andere in).
  */
 import type { Zicht } from './server'
@@ -47,7 +49,7 @@ export function nieuweLeden(z: Z, soort: ContainerSoort, id: string, prive: bool
   return { leden, anders: leden.length !== nu.length || leden.some((x) => !nu.includes(x)) }
 }
 
-export type ContainerVraag = { wat: 'wijzig' | 'verwijder' | 'herstel'; verplaatst?: boolean; leden?: { leden: string[]; anders: boolean }; verantwoordelijke?: string | null }
+export type ContainerVraag = { wat: 'wijzig' | 'verwijder' | 'herstel'; verplaatst?: boolean; leden?: { leden: string[]; anders: boolean }; verantwoordelijke?: string | null; werkVanAnderen?: boolean }
 
 /** Waarom mag dit niet (null = mag)? Gaat ervan uit dat je hem ziet. */
 export function redenContainerNiet(z: Z, k: { isAdmin: boolean }, soort: ContainerSoort, id: string, v: ContainerVraag): string | null {
@@ -67,5 +69,6 @@ export function redenContainerNiet(z: Z, k: { isAdmin: boolean }, soort: Contain
     if (v.verantwoordelijke && v.verantwoordelijke === z.ik && nu !== z.ik) return 'Enkel een zaakvoerder kan jou verantwoordelijk maken voor deze space.'
     if (ledenAnders && !ledenVan(z, 'space', id).length && nu !== z.ik) return 'Enkel een zaakvoerder of de verantwoordelijke kan deze space privé maken.'
   }
+  if (soort !== 'space' && !k.isAdmin && v.werkVanAnderen && ledenAnders && !ledenVan(z, soort, id).length) return `Hier zit ook werk van collega's in. Enkel een zaakvoerder kan deze ${soort} privé maken.`
   return null
 }

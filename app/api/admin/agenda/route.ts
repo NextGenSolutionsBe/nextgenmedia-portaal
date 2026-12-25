@@ -23,7 +23,7 @@ import { vinkShootAf, zetShootTeam, zetShootLijst, ShootFout } from '@/lib/shoot
 import { kaartVanItem, kaartenOmTeKoppelen, koppelItemAanKaart } from '@/lib/agenda/pipeline-server'
 import { magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import {
-  kijkerVan, laadZicht, boomVoor, metToegewezen, meetingsInBereik, shootsInBereik, metMeetingStatus, itemsInBereik, itemZichtbaar, docZichtbaar, zichtbareDocs, meetingsVoorKijker, meetingVanKijker, bestandZichtbaar, laadPersonen, laadLabels, alleRijen,
+  kijkerVan, laadZicht, boomVoor, metToegewezen, meetingsInBereik, shootsInBereik, metMeetingStatus, itemsInBereik, itemZichtbaar, docZichtbaar, zichtbareDocs, meetingsVoorKijker, meetingVanKijker, werkVanAnderen, bestandZichtbaar, laadPersonen, laadLabels, alleRijen,
   ITEM_VELDEN, type Kijker, type Zicht, type RuwItem,
 } from '@/lib/agenda/server'
 
@@ -680,7 +680,8 @@ async function containerActie(c: Ctx, actie: string, b: Record<string, unknown>)
   // Alles nakijken voor er iets geschreven wordt. Het venster van een space stuurt altijd mee wie hem ziet: enkel een echte wijziging telt.
   const wat = actie === 'container.wijzig' ? 'wijzig' as const : actie === 'container.verwijder' ? 'verwijder' as const : 'herstel' as const
   const wie = wat === 'wijzig' && 'prive' in b ? nieuweLeden(z, soort, id, b.prive === true, leden) : undefined
-  const reden = redenContainerNiet(z, k, soort, id, { wat, leden: wie, verantwoordelijke, verplaatst: wat === 'wijzig' && soort !== 'space' && ('map_id' in b || 'space_id' in b || 'parent_id' in b) })
+  const sluitAf = soort !== 'space' && !k.isAdmin && !!wie?.leden.length && !z.leden.get(`${soort}:${id}`)?.length
+  const reden = redenContainerNiet(z, k, soort, id, { wat, leden: wie, werkVanAnderen: sluitAf && await werkVanAnderen(admin, z, soort, id), verantwoordelijke, verplaatst: wat === 'wijzig' && soort !== 'space' && ('map_id' in b || 'space_id' in b || 'parent_id' in b) })
   if (reden) throw new Error(reden)
   if (actie === 'container.wijzig') {
     const upd: Record<string, unknown> = { updated_at: nu() }
@@ -755,11 +756,11 @@ async function docActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     const titel = typeof b.titel === 'string' && b.titel.trim() ? b.titel.trim().slice(0, 300) : 'Nieuw document'
     const rij: Record<string, unknown> = { titel, inhoud: typeof b.inhoud === 'string' ? b.inhoud.slice(0, 500_000) : '', eigenaar_id: k.persoonId, bijgewerkt_door: k.naam, prive: b.prive === true, in_app_gewijzigd_op: nu() }
     if (isUuid(b.item_id)) {
-      // Een doc bij een taak: zelfde lijst als de taak, dus dezelfde mensen zien het.
+      // Een doc bij een taak: wie de taak ziet, ziet het doc (zichtbareDocs). Dus ook bij een privé
+      // taak niet zelf privé, anders verdwijnt het voor wie er mee op staat.
       const it = await zichtbaarItem(admin, z, b.item_id)
       rij.item_id = it.id
       rij.lijst_id = it.lijst_id
-      rij.prive = it.prive
     } else if (isUuid(b.lijst_id)) { if (!z.zichtbaar.lijsten.has(b.lijst_id)) throw new Error('Onbekende lijst.'); rij.lijst_id = b.lijst_id }
     else if (isUuid(b.map_id)) { if (!z.zichtbaar.mappen.has(b.map_id)) throw new Error('Onbekende map.'); rij.map_id = b.map_id }
     else if (isUuid(b.space_id)) { if (!z.zichtbaar.spaces.has(b.space_id)) throw new Error('Onbekende space.'); rij.space_id = b.space_id }

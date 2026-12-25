@@ -186,6 +186,9 @@ export function verbergItems(items: KalenderItem[], verborgen: (i: KalenderItem)
   } : i))
 }
 
+/** Staat dit er enkel als "Bezet" (verbergItems)? */
+export const isVerborgen = (i: Pick<KalenderItem, 'id'>): boolean => i.id.startsWith('bezet-')
+
 /** Een Meet-link in een tekst (bv. de ClickUp-taaknaam), anders null. */
 export function meetLinkUit(tekst: string | null | undefined): string | null {
   const m = String(tekst ?? '').match(/https?:\/\/meet\.google\.com\/[a-z0-9-]+/i)

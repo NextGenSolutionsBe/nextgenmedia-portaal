@@ -1,14 +1,23 @@
 // Wie ziet wat in de agenda: privé blijft dicht als iets niet gelezen kan worden, een doc volgt zijn taak,
 // het abonnement (iCal) volgt het account, en wie beslist over een space, map of lijst.
 //   npx tsx --test tests/agenda-zicht.test.ts
-import './hulp-meetings-nep'
+import { nepDb as hulpDb, tabellen as hulpTabellen } from './hulp-meetings-nep'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import Module, { createRequire } from 'node:module'
 
 // `cache` van React bestaat enkel in de serveromgeving van Next.
 const react = createRequire(__filename)('react') as { cache?: unknown }
 react.cache ??= (f: unknown) => f
+// De nagebootste databank kent geen range(): alles past in één keer.
+const hulp = { from: (t: string) => { const q = (hulpDb as unknown as { from: (t: string) => Record<string, unknown> }).from(t); q.range ??= () => q; return q } }
+// Ook de medewerkersrij uit die databank, voor wie aan één bedrijf vastzit.
+const M = Module as unknown as { _load: (req: string, ...r: unknown[]) => unknown }
+const laad = M._load
+M._load = function (req, ...r) {
+  if (req !== '@/lib/supabase/server') return laad.call(this, req, ...r)
+  return { createAdminSupabaseClient: () => hulp, getStaffRow: async (id: string) => ((hulpTabellen as Record<string, { auth_user_id?: string }[]>).staff_members ?? []).find((x) => x.auth_user_id === id) ?? null }
+}
 
 const IK = 'p-ik', COL = 'p-col', DERDE = 'p-derde'
 type Rij = Record<string, unknown>
@@ -23,6 +32,11 @@ function nep(t: Record<string, Rij[]>, o: { fout?: string[]; max?: number; user?
       is: (k: string, v: unknown) => { rijen = rijen.filter((r) => (r[k] ?? null) === v); return q },
       eq: (k: string, v: unknown) => { rijen = rijen.filter((r) => r[k] === v); return q },
       in: (k: string, v: unknown[]) => { rijen = rijen.filter((r) => v.includes(r[k])); return q },
+      or: (f: string) => {
+        const delen = [...f.matchAll(/(\w+)\.(is\.null|neq\.([\w-]+)|in\.\(([^)]*)\))/g)]
+        rijen = rijen.filter((r) => delen.some(([, kol, op, ne, lijst]) => (op === 'is.null' ? (r[kol] ?? null) === null : ne ? r[kol] != null && r[kol] !== ne : lijst.split(',').includes(String(r[kol])))))
+        return q
+      },
       range: (a: number, b: number) => { van = a; tot = b; return q },
       maybeSingle: () => { een = true; return q },
       then: (ok: (x: unknown) => unknown) => Promise.resolve(uit()).then(ok),
@@ -128,6 +142,13 @@ test('space, map of lijst: wie beslist wie hem ziet', async () => {
   assert.equal(redenContainerNiet(open, gewoon, 'space', 's', { ...prive(open, 'space', 's', false), verantwoordelijke: null }), null)
   assert.equal(redenContainerNiet(open, gewoon, 'map', 'm', prive(open, 'map', 'm', true)), null)
 
+  // Een map voor iedereen met werk van collega's: enkel een zaakvoerder maakt ze privé.
+  const metWerk = { ...prive(open, 'map', 'm', true), werkVanAnderen: true }
+  assert.ok(redenContainerNiet(open, gewoon, 'map', 'm', metWerk))
+  assert.equal(redenContainerNiet(open, admin, 'map', 'm', metWerk), null)
+  const vanMij = z({ 'map:m': [IK, COL] })
+  assert.equal(redenContainerNiet(vanMij, gewoon, 'map', 'm', { ...prive(vanMij, 'map', 'm', true), werkVanAnderen: true }), null)
+
   // Vast aan één bedrijf: niet aan een mapje erboven of een space, wel aan de eigen map; alles eronder moet mee zichtbaar zijn.
   const vast = (x: Rij) => z({}, { vast: 'nextgensolutions', ...x })
   const mapje = vast({ volledig: new Set(['sub']) })
@@ -138,6 +159,20 @@ test('space, map of lijst: wie beslist wie hem ziet', async () => {
   assert.equal(redenContainerNiet(half, gewoon, 'map', 'm', { wat: 'wijzig' }), null)
   assert.ok(redenContainerNiet(half, gewoon, 'map', 'm', { wat: 'wijzig', verplaatst: true }))
   assert.ok(redenContainerNiet(half, gewoon, 'map', 'm', prive(half, 'map', 'm', true)))
+})
+
+test('werk van collega\'s in een map: taken, docs en bestanden, ook in submappen', async () => {
+  const { laadZicht, werkVanAnderen } = await import('../lib/agenda/server')
+  const basis = { ag_spaces: [space('s')], ag_mappen: [map('m'), map('sub', { parent_id: 'm' })], ag_lijsten: [lijst('l', { map_id: 'sub' }), lijst('los')] }
+  const kijk = async (t: Record<string, Rij[]>, soort: 'map' | 'lijst', id: string, o = {}) => { const db = nep({ ...basis, ...t }, o); return werkVanAnderen(db, await laadZicht(nep(basis), k), soort, id) }
+  assert.equal(await kijk({}, 'map', 'm'), false)
+  assert.equal(await kijk({ ag_items: [{ id: 'i', lijst_id: 'l', eigenaar_id: IK }] }, 'map', 'm'), false)
+  for (const eigenaar_id of [COL, null]) assert.equal(await kijk({ ag_items: [{ id: 'i', lijst_id: 'l', eigenaar_id }] }, 'map', 'm'), true)
+  assert.equal(await kijk({ ag_items: [{ id: 'i', lijst_id: 'l', eigenaar_id: COL }] }, 'lijst', 'los'), false)
+  assert.equal(await kijk({ ag_items: [{ id: 'i', lijst_id: 'l', eigenaar_id: COL, verwijderd_op: '2026-12-01' }] }, 'map', 'm'), false)
+  assert.equal(await kijk({ ag_docs: [{ id: 'd', map_id: 'sub', eigenaar_id: COL }] }, 'map', 'm'), true)
+  assert.equal(await kijk({ ag_bestanden: [{ id: 'b', lijst_id: 'los', persoon_id: COL }] }, 'lijst', 'los'), true)
+  await assert.rejects(kijk({}, 'map', 'm', { fout: ['ag_items'] }))
 })
 
 test('reeksen: een herhalende afspraak neemt ook tijd in, een taak niet', async () => {
@@ -165,7 +200,7 @@ test('Calendar: wat je niet mag zien blijft staan als Bezet, zonder iets van de 
 })
 
 test('Calendar van een collega: zelfde regels als in de agenda, en een storing toont niets te veel', async () => {
-  const { nepDb, tabellen, agendaKlaarzetten, agendaItem, AG } = await import('./hulp-meetings-nep')
+  const { tabellen, agendaKlaarzetten, agendaItem, AG } = await import('./hulp-meetings-nep')
   const { kalenderData } = await import('../lib/meetings/kalender-server')
   agendaKlaarzetten()
   tabellen.sales_clients = [{ id: 'o', name: 'Test', status: 'active', timezone: 'Europe/Brussels' }]
@@ -175,11 +210,30 @@ test('Calendar van een collega: zelfde regels als in de agenda, en een storing t
   agendaItem(AG.BRAM, 'Geheime taak', u(11), u(12), { prive: true, eigenaar_id: AG.BRAM })
   const samen = agendaItem(AG.BRAM, 'Prive met ons twee', u(13), u(14), { prive: true, eigenaar_id: AG.BRAM })
   tabellen.ag_toegewezen.push({ item_id: samen.id, persoon_id: AG.MARCO })
-  // De nagebootste databank kent geen range(): alles past in één keer.
-  const db = { from: (t: string) => { const q = (nepDb as unknown as { from: (t: string) => Record<string, unknown> }).from(t); q.range ??= () => q; return q } }
-  const titels = async (kijker?: unknown) => (await kalenderData(db as never, { agendaId: 'cal', van: Date.parse(u(0)), tot: Date.parse(u(24)), kijker: kijker as never })).items.map((i) => i.titel)
+  const titels = async (kijker?: unknown) => (await kalenderData(hulp as never, { agendaId: 'cal', van: Date.parse(u(0)), tot: Date.parse(u(24)), kijker: kijker as never })).items.map((i) => i.titel)
   const marco = { userId: 'u-marco', naam: 'M', email: ['m', 'voorbeeld.test'].join('@'), isAdmin: true }
   assert.deepEqual(await titels(marco), ['Gewone taak', 'Bezet', 'Prive met ons twee'])
   assert.deepEqual(await titels({ ...marco, userId: 'u-onbekend' }), ['Bezet', 'Bezet', 'Bezet'])
   assert.deepEqual(await titels(), ['Gewone taak', 'Geheime taak', 'Prive met ons twee']) // zonder kijker (planner, klantboeking)
+})
+
+test('Calendar: een verkoopafspraak van het andere bedrijf is Bezet voor wie aan één bedrijf vastzit, en de waarschuwing noemt een vast blok en een herhalende afspraak apart', async () => {
+  const { tabellen, agendaKlaarzetten, AG } = await import('./hulp-meetings-nep')
+  const { kalenderData, controleerConflicten } = await import('../lib/meetings/kalender-server')
+  agendaKlaarzetten()
+  tabellen.sales_clients = [{ id: 'o', name: 'Test', status: 'active', timezone: 'Europe/Brussels' }]
+  tabellen.sales_calendar_connections = [{ id: 'cal', name: 'Bram', sales_client_id: 'o', status: 'connected', active: true, provider: 'google', clickup_assignee_id: 200511713 }]
+  tabellen.sales_pipelines = [{ id: 'p-ngm', key: 'nextgenmedia' }, { id: 'p-ngs', key: 'nextgensolutions' }]
+  const u = (h: number) => new Date(Date.parse('2026-12-01T00:00:00Z') + h * 3600_000).toISOString()
+  tabellen.sales_appointments = [['a-ngm', 'p-ngm', 9], ['a-ngs', 'p-ngs', 11], ['a-geen', null, 13]].map(([id, pipeline_id, h]) => ({ id, pipeline_id, sales_client_id: 'o', calendar_id: 'cal', lead_id: null, status: 'scheduled', titel: `Gesprek ${id}`, starts_at: u(h as number), ends_at: u((h as number) + 1) }))
+  tabellen.staff_members = [{ id: 'st', auth_user_id: 'u-marco', active: true, verwijderd_at: null, permissions: ['agenda', 'sales'], rol: 'medewerker', bedrijven: ['nextgensolutions'] }]
+  const reeks = (id: string, soort: string, x: Rij = {}) => ({ id, soort, blok_type: null, titel: id, kleur: null, personen: [AG.BRAM], lijst_id: null, prive: false, dagen: [2], interval_weken: 1, van: '17:00', tot: '18:00', start_datum: '2026-12-01', eind_datum: null, uitzonderingen: [], eigenaar_id: AG.BRAM, verwijderd_op: null, ...x })
+  tabellen.ag_reeksen = [reeks('Sales', 'blok'), reeks('Weekreview', 'afspraak'), reeks('Geheim', 'afspraak', { prive: true })]
+  const marco = { userId: 'u-marco', naam: 'M', email: ['m', 'voorbeeld.test'].join('@'), isAdmin: false }
+  const titels = async (kijker: unknown, verkoopDetails = true) => (await kalenderData(hulp as never, { agendaId: 'cal', van: Date.parse(u(0)), tot: Date.parse(u(24)), verkoopDetails, kijker: kijker as never })).items.map((i) => i.titel)
+  assert.deepEqual(await titels(marco), ['Bezet', 'Gesprek a-ngs', 'Bezet'])
+  assert.deepEqual(await titels({ ...marco, isAdmin: true }), ['Gesprek a-ngm', 'Gesprek a-ngs', 'Gesprek a-geen'])
+  assert.deepEqual(await titels(marco, false), ['Verkoopafspraak', 'Verkoopafspraak', 'Verkoopafspraak'])
+  const c = await controleerConflicten(hulp as never, { agendaId: 'cal', start: Date.parse(u(16)), eind: Date.parse(u(17)), kijker: { ...marco, isAdmin: true } })
+  assert.deepEqual(c.lijst.map((x) => x.titel).sort(), ['Bezet', 'Herhalende afspraak: Weekreview', 'Vast blok: Sales'])
 })
