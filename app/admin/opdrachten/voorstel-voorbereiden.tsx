@@ -29,21 +29,28 @@ export function VoorstelVoorbereiden({ opdrachtId, onGewijzigd }: { opdrachtId: 
   const [stand, setStand] = useState<Stand | null>(null)
   const [bijlagen, setBijlagen] = useState<Bijlage[]>([])
   const [geladen, setGeladen] = useState(false)
+  const [fout, setFout] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [door, setDoor] = useState('')
   const [briefing, setBriefing] = useState('')
   const [deadline, setDeadline] = useState('')
   const [bezig, setBezig] = useState(false)
 
+  const haal = useCallback(async (): Promise<Stand | null> => {
+    const r = await fetch(`/api/admin/opdrachten/voorstel?opdracht=${opdrachtId}`, { cache: 'no-store' })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(j.error || 'Laden mislukt')
+    setBijlagen(j.bijlagen ?? [])
+    return j.voorstel ?? null
+  }, [opdrachtId])
   const laad = useCallback(async () => {
     try {
-      const r = await fetch(`/api/admin/opdrachten/voorstel?opdracht=${opdrachtId}`, { cache: 'no-store' })
-      const j = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error(j.error || 'Laden mislukt')
-      setStand(j.voorstel ?? null); setBijlagen(j.bijlagen ?? [])
-      setDoor(j.voorstel?.door ?? ''); setBriefing(j.voorstel?.briefing ?? ''); setDeadline(j.voorstel?.deadline ?? '')
-    } catch { /* stil: het blok is een extra */ } finally { setGeladen(true) }
-  }, [opdrachtId])
+      const s = await haal()
+      setStand(s); setDoor(s?.door ?? ''); setBriefing(s?.briefing ?? ''); setDeadline(s?.deadline ?? ''); setFout(null)
+    } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') } finally { setGeladen(true) }
+  }, [haal])
+  // Na een bestand of link enkel de bijlagen: wat je net invulde en nog niet bewaarde, blijft staan.
+  const laadBijlagen = async () => { try { await haal() } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } }
   useEffect(() => { void laad() }, [laad])
 
   const bewaar = async () => {
@@ -61,6 +68,8 @@ export function VoorstelVoorbereiden({ opdrachtId, onGewijzigd }: { opdrachtId: 
   }
 
   if (!geladen) return null
+  // Zonder de stand geen leeg formulier: bewaren zou schrijven over een voorstel dat er al is.
+  if (fout) return <p className="px-5 py-4 border-b border-gray-100 text-xs text-red-700">Voorstel voorbereiden: {fout} <button type="button" onClick={() => void laad()} className="underline">Opnieuw</button></p>
   const namen = (team ?? []).map((l) => [l.voornaam, l.achternaam].filter(Boolean).join(' ').trim()).filter(Boolean)
   const bewerken = open || !stand
 
@@ -115,7 +124,7 @@ export function VoorstelVoorbereiden({ opdrachtId, onGewijzigd }: { opdrachtId: 
         </div>
       )}
 
-      <WerkBijlagen bijlagen={bijlagen} post={(b) => post({ ...b, opdracht_id: opdrachtId })} open={(id) => `/api/admin/opdrachten/voorstel?bijlage=${id}`} onVernieuw={laad} />
+      <WerkBijlagen bijlagen={bijlagen} post={(b) => post({ ...b, opdracht_id: opdrachtId })} open={(id) => `/api/admin/opdrachten/voorstel?bijlage=${id}`} onVernieuw={laadBijlagen} />
     </section>
   )
 }
