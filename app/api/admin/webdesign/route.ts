@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { minutenUit } from '@/lib/website-onderhoud'
+import { padOnder } from '@/lib/veilig-pad'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -82,7 +83,8 @@ export async function DELETE(req: NextRequest) {
       .maybeSingle()
     if (error) throw new Error(error.message)
 
-    const paths: string[] = Array.isArray(deleted?.image_paths) ? deleted.image_paths : []
+    // Enkel de afbeeldingen van deze aanvraag: in deze bucket staan ook alle contracten.
+    const paths: string[] = (Array.isArray(deleted?.image_paths) ? deleted.image_paths : []).filter((p: unknown) => padOnder(p, `webdesign/${deleted?.client_id}/`))
     if (paths.length > 0) {
       try { await admin.storage.from(STORAGE_BUCKET).remove(paths) } catch { }
     }

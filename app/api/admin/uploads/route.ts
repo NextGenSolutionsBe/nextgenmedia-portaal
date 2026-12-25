@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { vastVoor, klantenVanBedrijf, magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { vastVoor, klantenVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient, insertResilient, requireStaff, signedUrlMap } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
     const klant = String(req.nextUrl.searchParams.get('client') ?? '').trim()
     // Wie aan één bedrijf vastzit (2 dec 2026): enkel uploads van klanten van dat bedrijf.
     const vast = await vastVoor(ik.id)
-    const mijn = vast ? [...(await klantenVanBedrijf(vast))] : null
+    const mijn = vast ? [...(await klantenVoor(ik.id, vast))] : null
     if (mijn && (klant ? !mijn.includes(klant) : !mijn.length)) return NextResponse.json({ uploads: [], clients: [] })
 
     const KOLOMMEN = 'id, client_id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, grootte, status, admin_notitie, door_naam, door_email, created_at, map_id'

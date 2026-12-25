@@ -2,6 +2,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { WebsiteAdmin } from './website-admin'
 import { MaintenanceOverview } from './maintenance-overview'
 import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
+import { padOnder } from '@/lib/veilig-pad'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,9 +43,9 @@ async function getData() {
     // fall back to whatever image_urls were stored (may be expired but still usable).
     const requests = await Promise.all(
       (requestRows ?? []).map(async (r) => {
-        let imageUrls: string[] = Array.isArray(r.image_urls) ? r.image_urls : []
+        let imageUrls: string[] = (Array.isArray(r.image_urls) ? r.image_urls : []).filter((u: unknown) => typeof u === 'string' && u.startsWith('https://'))
 
-        const paths: string[] = Array.isArray(r.image_paths) ? r.image_paths : []
+        const paths: string[] = (Array.isArray(r.image_paths) ? r.image_paths : []).filter((p: unknown) => padOnder(p, `webdesign/${r.client_id}/`))
         if (paths.length > 0) {
           const freshUrls = await Promise.all(
             paths.map(async (path) => {

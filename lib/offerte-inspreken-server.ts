@@ -2,7 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { OfferteFout } from './offertes-server'
 import { leesWerking } from './werking/instellingen'
-import { klantenVanBedrijf, vastVoor } from './bedrijven/afscherming-server'
+import { klantenVoor, vastVoor } from './bedrijven/afscherming-server'
 import { jsonUitAntwoord, leesOfferteVoorstel, offerteInspraakPrompt, type OfferteInspraakContext, type OfferteVoorstel } from './offerte-inspreken'
 
 /**
@@ -22,7 +22,7 @@ export async function leesOfferteInspraak(admin: SupabaseClient, tekst: unknown,
   const [klantRes, werkingRes, toegestaan] = await Promise.all([
     admin.from('clients').select('id, company_name').is('archived_at', null).order('company_name').limit(1000),
     admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle(),
-    vast ? klantenVanBedrijf(vast) : Promise.resolve(null),
+    vast ? klantenVoor(o.userId, vast) : Promise.resolve(null),
   ])
   const w = leesWerking(werkingRes.data?.value)
   const ctx: OfferteInspraakContext = {

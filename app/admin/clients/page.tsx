@@ -9,7 +9,7 @@ import { ClientsSearch } from './clients-search'
 import { leesVerantwoordelijken } from '@/lib/verkoop/verantwoordelijken'
 import { leesPersoon } from '@/lib/instellingen/laden'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
-import { vastVoor, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
+import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
 import { klantBedrijven, klantBedrijfLabel, MEDIA, SOLUTIONS } from '@/lib/bedrijven/model'
 
 /** Bij welk van onze bedrijven is elke klant klant? Uit de bedrijven van zijn projecten, contracten en facturen, en wat hij bij NextGenSolutions afneemt. */
@@ -60,7 +60,7 @@ export default async function ClientsPage({
   // Klant bij: Media, Solutions of beide (verbeterplan fase 1). Zonder eigen keuze volgt het de weergave in de zijbalk.
   const [weergave, vast] = await Promise.all([leesBedrijfFilter(persoon?.userId), persoon?.isAdmin ? null : vastVoor(persoon?.userId)])
   // Wie aan één bedrijf vastzit (2 dec 2026): enkel de klanten van dat bedrijf, zonder keuze.
-  const mijnKlanten = vast ? await klantenVanBedrijf(vast) : null
+  const mijnKlanten = vast && persoon ? await klantenVoor(persoon.userId, vast) : null
   const bijKeuze = bij === 'media' || bij === 'solutions' || bij === 'beide' || bij === 'alle'
     ? bij : weergave === MEDIA ? 'media' : weergave === SOLUTIONS ? 'solutions' : 'alle'
   // Een klant met lopende diensten in de app (social media, website …) is klant bij Media, ook zonder project of contract met een bedrijf.

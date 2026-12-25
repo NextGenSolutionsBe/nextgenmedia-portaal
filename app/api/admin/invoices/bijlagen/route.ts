@@ -53,7 +53,8 @@ export async function POST(req: NextRequest) {
     const { data: factuur } = await admin.from('invoices').select('id').eq('id', inv).maybeSingle()
     if (!factuur) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     const naam = veiligeBestandsnaam(file.name || 'bijlage')
-    const pad = `facturen/${inv}/${randomUUID()}-${naam}`
+    // Onder verkoopfacturen/: die map van de (gedeelde) bucket is enkel van deze app.
+    const pad = `verkoopfacturen/bijlagen/${inv}/${randomUUID()}-${naam}`
     const { error: up } = await admin.storage.from(BUCKET).upload(pad, Buffer.from(await file.arrayBuffer()), { contentType: file.type || 'application/octet-stream', upsert: false })
     if (up) throw new Error(up.message)
     const { data, error } = await admin.from('invoice_bijlagen').insert({ invoice_id: inv, naam: file.name.slice(0, 200) || naam, pad, grootte: file.size, mime: file.type || null, created_by: actor.email ?? null }).select('id, naam, grootte, mime, created_by, created_at').single()

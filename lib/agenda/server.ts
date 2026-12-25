@@ -5,6 +5,7 @@ import { dag } from '@/lib/meetings/model'
 import { shootAlsItem, zichtVoorBedrijf, type ShootRij } from '@/lib/agenda/model'
 import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
 import { vastVoor, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
+import { alleRijen } from '@/lib/alle-rijen'
 import { bestandZichtbaar } from '@/lib/agenda/bijlagen'
 
 type Admin = SupabaseClient
@@ -283,16 +284,7 @@ export async function laadLabels(admin: Admin): Promise<Label[]> {
 }
 
 /** Alle rijen van een vraag, per 1000 (de databank geeft er nooit meer per keer). */
-export async function alleRijen<T>(maak: (van: number, tot: number) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>, max = 20_000): Promise<T[]> {
-  const uit: T[] = []
-  for (let van = 0; van < max; van += 1000) {
-    const { data, error } = await maak(van, van + 999)
-    if (error) throw new Error(error.message)
-    uit.push(...((data ?? []) as T[]))
-    if (!data || data.length < 1000) break
-  }
-  return uit
-}
+export { alleRijen }
 
 /** Alle items die een periode raken (met begin en einde, enkel een einde, enkel een begin of enkel een deadline). */
 export async function itemsInBereik(admin: Admin, van: string, tot: string, extra = ''): Promise<RuwItem[]> {

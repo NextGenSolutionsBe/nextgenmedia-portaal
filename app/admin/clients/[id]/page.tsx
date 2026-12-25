@@ -4,7 +4,7 @@ import { PasBijOpenen } from '@/components/admin/pas-bij-openen'
 import { notFound, redirect } from 'next/navigation'
 import { statusInfo } from '@/lib/contract-status'
 import { createAdminSupabaseClient, getSessionUser, requireAdmin } from '@/lib/supabase/server'
-import { vastVoor, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
+import { vastVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { formatDate, formatEuro, SERVICE_LABELS, daysUntil } from '@/lib/utils'
 import Link from 'next/link'
 import { ChevronDown, ChevronLeft, Globe, Calendar, FileText } from 'lucide-react'
@@ -73,16 +73,17 @@ async function getClient(id: string) {
 
 export default async function ClientDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const [{ client, services: allServices, contracts: alleContracten, scontracts }, vast, zaakvoerder] = await Promise.all([
+  const [{ client, services: allServices, contracts: alleContracten, scontracts }, ik, zaakvoerder] = await Promise.all([
     getClient(id),
-    getSessionUser().then((u) => vastVoor(u?.id)).catch(() => null),
+    getSessionUser(),
     requireAdmin().then((u) => !!u).catch(() => false),
   ])
 
   if (!client) notFound()
+  const vast = await vastVoor(ik?.id)
   // Wie aan één bedrijf vastzit (2 dec 2026): enkel klanten van dat bedrijf, en op de fiche enkel wat van dat
   // bedrijf is (contactgegevens, klantapp, contracten van dat bedrijf, het blok van Solutions). De rest niet.
-  if (vast && !(await klantenVanBedrijf(vast)).has(id)) notFound()
+  if (vast && !(await magKlantZien(ik?.id, id))) notFound()
   const volledig = !vast
   const contracts = vast ? alleContracten.filter((c: { bedrijf?: string | null }) => c.bedrijf === vast) : alleContracten
   // De contractbibliotheek (algemene contracten) is enkel voor de zaakvoerders.

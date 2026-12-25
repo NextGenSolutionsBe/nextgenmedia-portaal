@@ -1,8 +1,11 @@
 import 'server-only'
 import { cache } from 'react'
+import { NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { alleRijen } from '@/lib/alle-rijen'
 import { vastBedrijfVan } from './weergave'
 import { MEDIA, SOLUTIONS } from './model'
+import { rijVanVast, meetingVanVast } from './afscherming'
 
 /**
  * Wie aan één bedrijf vastzit (staff_members.bedrijven, 2 dec 2026) ziet enkel
@@ -28,43 +31,76 @@ export function vanVast(vast: string | null | undefined, bedrijf: string | null 
 /**
  * Klanten van een bedrijf: een kaart in de Pipeline, een contract, offerte of
  * factuur van dat bedrijf; bij Solutions ook een deal of de aanduiding op de klant; bij Media ook lopende
- * diensten (social media, website …). Per verzoek één keer gelezen.
+ * diensten (social media, website …). Per verzoek één keer gelezen. Lukt het lezen niet, dan een fout:
+ * met een halve lijst zou iemand klanten van het andere bedrijf kunnen zien.
  */
 export const klantenVanBedrijf = cache(async (bedrijf: Vast): Promise<Set<string>> => {
   const admin: Admin = createAdminSupabaseClient()
-  const lees = async (tabel: string) => {
-    try {
-      const { data } = await admin.from(tabel).select('client_id').eq('bedrijf', bedrijf).not('client_id', 'is', null).limit(10000)
-      return ((data ?? []) as { client_id: string }[]).map((r) => r.client_id)
-    } catch { return [] }
-  }
+  const lees = async (tabel: string) =>
+    (await alleRijen<{ client_id: string }>((a, b) => admin.from(tabel).select('client_id').eq('bedrijf', bedrijf).not('client_id', 'is', null).order('id').range(a, b))).map((r) => r.client_id)
   const extra = async (): Promise<string[]> => {
-    try {
-      if (bedrijf === SOLUTIONS) {
-        const [{ data }, { data: aangeduid }] = await Promise.all([
-          admin.from('ngs_deals').select('client_id').not('client_id', 'is', null).is('verwijderd_op', null).limit(5000),
-          // Aangeduid als klant van NextGenSolutions (13 dec 2026).
-          admin.from('clients').select('id, ngs_diensten').limit(5000).then((r: { data: unknown }) => r, () => ({ data: [] })),
-        ])
-        return [
-          ...((data ?? []) as { client_id: string }[]).map((r) => r.client_id),
-          ...((aangeduid ?? []) as { id: string; ngs_diensten: string[] | null }[]).filter((c) => (c.ngs_diensten ?? []).length > 0).map((c) => c.id),
-        ]
-      }
-      const { data } = await admin.from('client_services').select('client_id, active').limit(10000)
-      return ((data ?? []) as { client_id: string; active: boolean | null }[]).filter((r) => r.active !== false).map((r) => r.client_id)
-    } catch { return [] }
+    if (bedrijf === SOLUTIONS) {
+      const [deals, aangeduid] = await Promise.all([
+        alleRijen<{ client_id: string }>((a, b) => admin.from('ngs_deals').select('client_id').not('client_id', 'is', null).is('verwijderd_op', null).order('id').range(a, b)),
+        // Aangeduid als klant van NextGenSolutions (13 dec 2026).
+        alleRijen<{ id: string; ngs_diensten: string[] | null }>((a, b) => admin.from('clients').select('id, ngs_diensten').order('id').range(a, b)),
+      ])
+      return [...deals.map((r) => r.client_id), ...aangeduid.filter((c) => (c.ngs_diensten ?? []).length > 0).map((c) => c.id)]
+    }
+    return (await alleRijen<{ client_id: string; active: boolean | null }>((a, b) => admin.from('client_services').select('client_id, active').order('id').range(a, b)))
+      .filter((r) => r.active !== false).map((r) => r.client_id)
   }
   const delen = await Promise.all([lees('opdrachten'), lees('contracts'), lees('offertes'), lees('invoices'), extra()])
   return new Set(delen.flat().filter(Boolean))
+})
+
+/**
+ * De klanten die DEZE gebruiker mag zien: die van zijn vaste bedrijf, en wie hij zelf aanmaakte
+ * zolang die klant niet bij het andere bedrijf hoort (een nieuwe klant heeft nog geen kaart).
+ */
+export const klantenVoor = cache(async (userId: string, vast: Vast): Promise<Set<string>> => {
+  const [mijn, andere, zelf] = await Promise.all([
+    klantenVanBedrijf(vast),
+    klantenVanBedrijf(vast === MEDIA ? SOLUTIONS : MEDIA),
+    alleRijen<{ id: string }>((a, b) => createAdminSupabaseClient().from('clients').select('id').eq('created_by', userId).order('id').range(a, b)),
+  ])
+  return new Set([...mijn, ...zelf.map((r) => r.id).filter((id) => !andere.has(id))])
 })
 
 /** Mag deze gebruiker deze klant zien? Zonder vast bedrijf altijd. */
 export async function magKlantZien(userId: string | null | undefined, clientId: string | null | undefined): Promise<boolean> {
   const vast = await vastVoor(userId)
   if (!vast) return true
-  if (!clientId) return false
-  return (await klantenVanBedrijf(vast)).has(clientId)
+  if (!clientId || !userId) return false
+  return (await klantenVoor(userId, vast)).has(clientId)
+}
+
+const MAKER: Record<string, string> = { contracts: 'created_by', offertes: 'merk, created_by', invoices: 'created_by', recurring_invoices: 'created_by', shoot_briefings: 'created_by', opleveringen: 'aangemaakt_door' }
+
+/**
+ * Mag deze gebruiker dit contract, deze offerte, factuur, maandreeks, shoot of oplevering zien?
+ * Zonder vast bedrijf altijd, zonder iets te lezen. Bestaat de rij niet: ja (de route zegt dat dan
+ * zelf). Lukt het lezen niet: nee.
+ */
+export async function magRijZien(userId: string | null | undefined, tabel: 'contracts' | 'offertes' | 'invoices' | 'recurring_invoices' | 'shoot_briefings' | 'opleveringen', id: string | null | undefined): Promise<boolean> {
+  const vast = await vastVoor(userId)
+  if (!vast) return true
+  if (!id) return false
+  const { data, error } = await createAdminSupabaseClient().from(tabel).select(`bedrijf, ${MAKER[tabel]}`).eq('id', id).maybeSingle()
+  if (error) return false
+  return !data || rijVanVast(vast, userId, data as unknown as Parameters<typeof rijVanVast>[2])
+}
+
+/** Mag deze gebruiker deze meeting zien (de volledige rij uit klant_meetings)? Zelfde regel als de lijst in de Meeting Inplanner. */
+export async function magMeetingZien(ik: { id: string; email?: string | null }, meeting: Parameters<typeof meetingVanVast>[2]): Promise<boolean> {
+  return meetingVanVast(await vastVoor(ik.id), ik, meeting)
+}
+
+/** Voor een route die enkel bij één bedrijf hoort (zoals een pagina met vastBlok): een 403 voor wie aan het andere vastzit, anders null. */
+export async function andersBedrijfFout(userId: string | null | undefined, bedrijf: Vast): Promise<NextResponse | null> {
+  const vast = await vastVoor(userId)
+  if (!vast || vast === bedrijf) return null
+  return NextResponse.json({ error: `Dit hoort bij ${bedrijf === SOLUTIONS ? 'NextGenSolutions' : 'NextGenMedia'}.` }, { status: 403 })
 }
 
 /**

@@ -3,7 +3,7 @@ import { soortLabel as eventSoortLabel, type EventSoort } from '@/lib/events'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { getActor, actorCanSee } from '@/lib/actor-modules'
-import { vastVoor, klantenVanBedrijf } from '@/lib/bedrijven/afscherming-server'
+import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
 import { FEATURES } from '@/lib/features'
 import { kolomInfo, kolomVan } from '@/lib/opdrachten-kanban'
 import { dienstLabel } from '@/lib/formulieren/model'
@@ -66,7 +66,7 @@ export async function GET(req: NextRequest) {
     // Vast aan één bedrijf (2 dec 2026): enkel klanten, kaarten en meetings van dat bedrijf.
     const vast = actor.isAdmin ? null : await vastVoor(actor.userId)
     if (vast) {
-      const mijn = await klantenVanBedrijf(vast)
+      const mijn = await klantenVoor(actor.userId, vast)
       const houd = <T,>(lijst: T[], ok: (x: T) => boolean) => { const k = lijst.filter(ok); lijst.length = 0; lijst.push(...k) }
       houd(clients, (c) => mijn.has(c.id))
       houd(tasks, (t) => !!t.client_id && mijn.has(t.client_id))

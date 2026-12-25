@@ -1,5 +1,5 @@
 import 'server-only'
-import { encryptSecret, decryptSecret } from '@/lib/crypto'
+import { encryptSecret, decryptSecret, isOnleesbaar } from '@/lib/crypto'
 import { redirectUri } from '@/lib/sales/google-calendar'
 import { fetchMetLimiet } from '@/lib/fetch-met-limiet'
 
@@ -82,6 +82,7 @@ export type GmailTokens = { access_token: string | null; refresh_token: string |
 
 /** Een geldig toegangstoken; ververst het als het (bijna) verlopen is. `nieuw` = wat bewaard moet worden. */
 export async function gmailToken(t: GmailTokens): Promise<{ token: string; nieuw?: { access_token: string; token_verloopt_op: string } }> {
+  if (isOnleesbaar(t.access_token) || isOnleesbaar(t.refresh_token)) throw new Error('De koppeling met Gmail is in deze omgeving niet leesbaar.')
   const nog = t.token_verloopt_op ? new Date(t.token_verloopt_op).getTime() - Date.now() : 0
   if (t.access_token && nog > 120_000) return { token: decryptSecret(t.access_token) }
   if (!t.refresh_token) throw new Error('De koppeling met Gmail is verlopen. Koppel Gmail opnieuw.')

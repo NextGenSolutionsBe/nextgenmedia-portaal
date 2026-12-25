@@ -357,9 +357,6 @@ CREATE POLICY "shoot admin all" ON public.shoot_briefings
   FOR ALL TO authenticated
   USING      (EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = auth.uid() AND role = 'admin'))
   WITH CHECK (EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = auth.uid() AND role = 'admin'));
-CREATE POLICY "shoot client read own" ON public.shoot_briefings
-  FOR SELECT TO authenticated
-  USING (client_id IN (SELECT id FROM public.clients WHERE owner_user_id = auth.uid()));
 
 DO $$
 BEGIN
@@ -388,9 +385,6 @@ CREATE POLICY "shoot fb admin all" ON public.shoot_briefing_feedback
   FOR ALL TO authenticated
   USING      (EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = auth.uid() AND role = 'admin'))
   WITH CHECK (EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = auth.uid() AND role = 'admin'));
-CREATE POLICY "shoot fb client read own" ON public.shoot_briefing_feedback
-  FOR SELECT TO authenticated
-  USING (client_id IN (SELECT id FROM public.clients WHERE owner_user_id = auth.uid()));
 
 -- ── month_planning_overrides: handmatige uitzonderingen op de maandplanning ────
 -- Interne NextGenMedia-planning. Standaard blijft automatisch (op werkdagen);
@@ -604,9 +598,6 @@ CREATE POLICY "shoot ideas admin all" ON public.shoot_ideas
   FOR ALL TO authenticated
   USING      (EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = auth.uid() AND role = 'admin'))
   WITH CHECK (EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = auth.uid() AND role = 'admin'));
-CREATE POLICY "shoot ideas client read own" ON public.shoot_ideas
-  FOR SELECT TO authenticated
-  USING (client_id IN (SELECT id FROM public.clients WHERE owner_user_id = auth.uid()));
 
 -- ── batches: productiebatches (naam/kleur/contentperiode) + klant-koppeling ────
 CREATE TABLE IF NOT EXISTS public.batches (
@@ -699,9 +690,6 @@ CREATE POLICY "partner payments admin all" ON public.partner_payments
 CREATE POLICY "partner payments partner read" ON public.partner_payments
   FOR SELECT TO authenticated
   USING (freelancer_id IN (SELECT id FROM public.freelancers WHERE user_id = auth.uid()));
-CREATE POLICY "partner payments partner insert" ON public.partner_payments
-  FOR INSERT TO authenticated
-  WITH CHECK (freelancer_id IN (SELECT id FROM public.freelancers WHERE user_id = auth.uid()) AND status = 'pending');
 
 DO $$
 BEGIN
@@ -824,9 +812,6 @@ CREATE POLICY "client tasks admin all" ON public.client_tasks
   FOR ALL TO authenticated
   USING      (EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = auth.uid() AND role = 'admin'))
   WITH CHECK (EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = auth.uid() AND role = 'admin'));
-CREATE POLICY "client tasks read own" ON public.client_tasks
-  FOR SELECT TO authenticated
-  USING (client_id IN (SELECT id FROM public.clients WHERE owner_user_id = auth.uid()));
 
 DO $$
 BEGIN
@@ -1026,9 +1011,6 @@ CREATE POLICY "blog accounts admin all" ON public.blog_accounts
   FOR ALL TO authenticated
   USING      (EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = auth.uid() AND role = 'admin'))
   WITH CHECK (EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = auth.uid() AND role = 'admin'));
-CREATE POLICY "blog accounts client read" ON public.blog_accounts
-  FOR SELECT TO authenticated
-  USING (client_id IN (SELECT id FROM public.clients WHERE owner_user_id = auth.uid()));
 
 -- framer_logs kan ook per blogaccount gelogd worden (zonder klant-FK).
 ALTER TABLE public.framer_logs ADD COLUMN IF NOT EXISTS account_id uuid;
@@ -1042,13 +1024,9 @@ CREATE INDEX IF NOT EXISTS idx_blogs_account ON public.blogs (account_id);
 ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS laatst_bewerkt_door text;
 ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS laatst_bewerkt_op   timestamptz;
 
--- Klant mag enkel de blogs van zijn eigen (gekoppelde) blogaccount LEZEN.
--- Bewerken loopt via de server-API (service role) zodat push-naar-Framer + logging
--- centraal en gecontroleerd gebeurt.
+-- Lezen en bewerken door de klant loopt via de server (service role), zie de
+-- security review van 25 dec 2026 onderaan.
 DROP POLICY IF EXISTS "blogs client read" ON public.blogs;
-CREATE POLICY "blogs client read" ON public.blogs
-  FOR SELECT TO authenticated
-  USING (client_id IN (SELECT id FROM public.clients WHERE owner_user_id = auth.uid()));
 
 DO $$
 BEGIN
@@ -11429,3 +11407,33 @@ do $$ begin
     alter table public.vennoot_budget_extra add constraint vennoot_budget_extra_soort_check check (soort in ('eenmalig', 'vanaf'));
   end if;
 end $$;
+
+-- ── Security review (25 dec 2026): rechtstreekse toegang met een klant- of partnerlogin dicht ──
+-- De klantapp en de partnerapp lezen en schrijven deze tabellen enkel via de server
+-- (service role). Deze oude policies lieten een klant met zijn eigen login rechtstreeks
+-- alle kolommen lezen (ook Framer-sleutel, tekenlink van een concept, interne velden)
+-- en onderhoudsaanvragen schrijven buiten de app om. Terugdraaien:
+-- supabase/terugdraaien/security-20261225.sql.
+DROP POLICY IF EXISTS "clients_own_webdesign"         ON public.webdesign_change_requests;
+DROP POLICY IF EXISTS "wd_changes owner insert"       ON public.webdesign_change_requests;
+DROP POLICY IF EXISTS "clients_own_contracts"         ON public.contracts;
+DROP POLICY IF EXISTS "clients_own_service_contracts" ON public.service_contracts;
+DROP POLICY IF EXISTS "clients_own_services"          ON public.client_services;
+DROP POLICY IF EXISTS "clients_own_content"           ON public.social_content_items;
+DROP POLICY IF EXISTS "blogs client read"             ON public.blogs;
+DROP POLICY IF EXISTS "blog accounts client read"     ON public.blog_accounts;
+DROP POLICY IF EXISTS "client tasks read own"         ON public.client_tasks;
+DROP POLICY IF EXISTS "shoot client read own"         ON public.shoot_briefings;
+DROP POLICY IF EXISTS "shoot fb client read own"      ON public.shoot_briefing_feedback;
+DROP POLICY IF EXISTS "shoot ideas client read own"   ON public.shoot_ideas;
+DROP POLICY IF EXISTS "clients_own_read"              ON public.clients;
+DROP POLICY IF EXISTS "partner payments partner insert" ON public.partner_payments;
+-- claim_lead draait als eigenaar van de databank en wordt enkel door de server gebruikt.
+REVOKE EXECUTE ON FUNCTION public.claim_lead(uuid, uuid, text, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_lead(uuid, uuid, text, integer) TO service_role;
+-- De bucket documenten deelt deze app met een andere app op dezelfde databank, waarvan het
+-- team in die bucket mag lezen en schrijven. Onze facturen en materiaalfoto's: enkel de server.
+DROP POLICY IF EXISTS "portaal documenten enkel server" ON storage.objects;
+CREATE POLICY "portaal documenten enkel server" ON storage.objects AS RESTRICTIVE FOR ALL TO authenticated
+  USING (NOT (bucket_id = 'documenten' AND (name LIKE 'verkoopfacturen/%' OR name LIKE 'materiaal/%')))
+  WITH CHECK (NOT (bucket_id = 'documenten' AND (name LIKE 'verkoopfacturen/%' OR name LIKE 'materiaal/%')));

@@ -1,6 +1,6 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { encryptSecret, decryptSecret } from '@/lib/crypto'
+import { encryptSecret, decryptSecret, isOnleesbaar } from '@/lib/crypto'
 import { baseUrl } from '@/lib/email'
 import type { Interval } from '@/lib/sales/availability'
 import { fetchMetLimiet, TijdslimietFout } from '@/lib/fetch-met-limiet'
@@ -248,6 +248,9 @@ async function accessToken(
   if (error) throw new Error(`${DATABANK_TIJDELIJK}: Google-koppeling niet gelezen`)
   const conn = data
   if (!conn?.access_token) return null
+
+  // Hier niet te lezen (bv. een preview zonder de sleutel) is niet hetzelfde als verlopen: niets wijzigen.
+  if (isOnleesbaar(conn.access_token) || isOnleesbaar(conn.refresh_token)) throw new Error('Google-koppeling niet leesbaar in deze omgeving')
 
   const calendarId = conn.calendar_id || 'primary'
   const busyCalendarIds = Array.isArray(conn.busy_calendar_ids) ? conn.busy_calendar_ids : []
