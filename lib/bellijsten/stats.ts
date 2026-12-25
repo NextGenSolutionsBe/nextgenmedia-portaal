@@ -3,6 +3,7 @@
 // Alles komt uit de belnotities (abm_notities met een uitkomst) en de kaarten
 // in de Pipeline waar een afspraak op landde. Niets wordt apart bijgehouden.
 
+import { normalizeInvoiceStatus } from '@/lib/invoices'
 import { kolomVan } from '@/lib/opdrachten-kanban'
 import { isGesprek } from './model'
 
@@ -170,7 +171,8 @@ export function verkoopStats(input: {
 // ── Klantwaarde over de hele looptijd ───────────────────────────────────────
 
 export type LtvFactuur = { client_id: string | null; amount_excl: number | null; status: string | null; kind: string | null }
-export type LtvReeks = { id: string; client_id: string | null; start_month: string | null; end_month: string | null; amount_excl: number | null; active: boolean | null; deleted_at: string | null }
+/** `wacht`: het contract van de reeks is niet getekend of ging niet door, dus wat nog open staat telt niet. */
+export type LtvReeks = { id: string; client_id: string | null; start_month: string | null; end_month: string | null; amount_excl: number | null; active: boolean | null; deleted_at: string | null; wacht?: boolean }
 export type LtvMaand = { recurring_id: string; month: string; status: string | null; amount_excl: number | null; invoice_id: string | null; verwijderd_op: string | null }
 export type Ltv = { gefactureerd: number; teFactureren: number; totaal: number }
 
@@ -219,8 +221,10 @@ export function lifetimeWaarden(input: { facturen: LtvFactuur[]; reeksen: LtvRee
     for (let i = 0; i < 240 && m <= laatste; i++, m = volgendeMaand(m)) {
       const rij = maanden.get(m)
       if (rij && (rij.verwijderd_op || rij.invoice_id)) continue // weggehaald, of een eigen factuur (die telt hierboven)
+      const status = normalizeInvoiceStatus(rij?.status)
+      if (status !== 'verstuurd' && (status !== 'te_versturen' || r.wacht)) continue // geannuleerd, of er is nog niets te factureren
       const bedrag = rij && rij.amount_excl !== null ? Number(rij.amount_excl) : Number(r.amount_excl) || 0
-      tel(r.client_id, bedrag, rij?.status === 'verstuurd')
+      tel(r.client_id, bedrag, status === 'verstuurd')
     }
   }
   for (const w of uit.values()) { w.gefactureerd = rond2(w.gefactureerd); w.teFactureren = rond2(w.teFactureren); w.totaal = rond2(w.totaal) }

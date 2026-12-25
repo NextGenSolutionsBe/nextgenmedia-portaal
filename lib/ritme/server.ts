@@ -12,7 +12,7 @@ import { isDomein, eigenaarVanDomein, isEigenaar, domeinLabel, eindUur } from '@
 import { klantcallScorecard } from '@/lib/klantcall-server'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { gefactureerdeMaanden, laadMaandreeksen, openMaanden } from './maandreeksen'
-import { zonderWachtend } from '@/lib/facturen/wacht-op-contract'
+import { metReeksContract, zonderWachtend } from '@/lib/facturen/wacht-op-contract'
 import {
   CIJFERS, EIGENAAR_DOMEIN, leesScorecard, weken, perWeek, maandagVan, leesActies, leesNotities, notitiesSamen, controleerActie, controleerDoel, isStem, uitslag, werkvoorraad, beslisWijze, startStatus, grootteVan, statusLabel, leesBeslisBedrag, BEDRAG_FOUT,
   type CijferKey, type ScorecardInstellingen, type Week, type Actiepunt, type Belofte, type Stem,
@@ -139,10 +139,8 @@ export async function werkvoorraadPerBedrijf(admin: Admin) {
     veilig<Rij>(admin.from('invoices').select('amount_excl, bedrijf, kind').in('status', UITGEREIKT).gte('invoice_date', van).limit(5000)),
     laadMaandreeksen(admin),
   ])
-  // Een maand met een eigen factuur volgt het contract van haar reeks. Zijn de contracten niet te lezen, dan telt alles mee.
-  const reeksContract = new Map(reeksen.map((r) => [r.id, r.contract_id ?? null]))
-  const perFactuur = new Map(maanden.filter((m) => m.invoice_id).map((m) => [m.invoice_id!, reeksContract.get(m.recurring_id) ?? null]))
-  const facturen = ruwOpen.map((f) => ({ ...f, contract_id: f.contract_id ?? perFactuur.get(f.id) ?? null }))
+  // Zijn de contracten niet te lezen, dan telt alles mee.
+  const facturen = metReeksContract(ruwOpen, reeksen, maanden)
   const [teVersturen, lopend] = await Promise.all([zonderWachtend(admin, facturen).catch(() => facturen), zonderWachtend(admin, reeksen).catch(() => reeksen)])
   // De maandreeksen aan beide kanten: enkel bij gefactureerd zou de voorraad te kort lijken.
   const open: Rij[] = [...teVersturen, ...openMaanden(lopend, maanden, vandaag.slice(0, 7))]

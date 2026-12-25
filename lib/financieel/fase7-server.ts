@@ -2,7 +2,7 @@ import 'server-only'
 import { projectOnderwerp } from '@/lib/opdrachten-kanban'
 import { maandIsGefactureerd } from '@/lib/invoices'
 import { stopBijLeesfout } from '@/lib/leesfout'
-import { zonderWachtend } from '@/lib/facturen/wacht-op-contract'
+import { metReeksContract, zonderWachtend } from '@/lib/facturen/wacht-op-contract'
 import { klantWaarde, margePerProject, kostTotaal, type GeldRij, type Waarde } from './fase7'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -55,9 +55,7 @@ export async function klantWaardeVan(admin: Admin, clientId: string): Promise<Kl
   stopBijLeesfout(vanMaanden)
   const maanden = (vanMaanden.data ?? []) as { recurring_id: string; month: string; status: string | null; amount_excl: number | null; invoice_id: string | null; verwijderd_op: string | null }[]
   const per = new Map(rs.map((r) => [r.id, r]))
-  // Een maand met een eigen factuur volgt het contract van haar reeks.
-  const reeksContract = new Map(maanden.filter((m) => m.invoice_id).map((m) => [m.invoice_id!, per.get(m.recurring_id)?.contract_id ?? null]))
-  const alle = ((inv ?? []) as Factuur[]).map((f) => ({ ...f, contract_id: f.contract_id ?? reeksContract.get(f.id) ?? null }))
+  const alle = metReeksContract((inv ?? []) as Factuur[], rs, maanden)
   const isOpen = (f: Factuur) => f.status === 'te_versturen'
   const facturen: GeldRij[] = [], gepland: GeldRij[] = []
   for (const f of [...alle.filter((x) => !isOpen(x)), ...await zonderWachtend(admin, alle.filter(isOpen))]) {

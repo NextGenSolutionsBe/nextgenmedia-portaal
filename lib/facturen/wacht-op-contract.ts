@@ -12,3 +12,10 @@ export async function zonderWachtend<T extends { contract_id?: string | null; vo
   const wacht = new Set<string | null>(contracten.filter((c) => contractStand(c.status) !== 'vrij').map((c) => c.id))
   return rijen.filter((r) => !wacht.has(contractVan(r)))
 }
+
+/** Een maand van een reeks met een eigen factuur volgt het contract van haar reeks. */
+export function metReeksContract<F extends { id: string; contract_id: string | null }>(facturen: F[], reeksen: { id: string; contract_id?: string | null }[], maanden: { recurring_id: string; invoice_id?: string | null }[]): F[] {
+  const vanReeks = new Map(reeksen.map((r) => [r.id, r.contract_id ?? null]))
+  const vanFactuur = new Map(maanden.filter((m) => m.invoice_id).map((m) => [m.invoice_id, vanReeks.get(m.recurring_id) ?? null]))
+  return facturen.map((f) => ({ ...f, contract_id: f.contract_id ?? vanFactuur.get(f.id) ?? null }))
+}

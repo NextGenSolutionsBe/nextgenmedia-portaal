@@ -6,6 +6,7 @@ import { maakAppTaak, sluitAppTaak, heropenAppTaak, lijstVoor, appPersonen, kies
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { bedrijfVanKaart, kolomInfo, kolomVan, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { inBlokken } from '@/lib/alle-rijen'
+import { metReeksContract, zonderWachtend } from '@/lib/facturen/wacht-op-contract'
 import { rijOfFout } from '@/lib/leesfout'
 import { klantenVanBedrijf, magKaartZien, magKlantKoppelen, magMeetingZien } from '@/lib/bedrijven/afscherming-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
@@ -930,22 +931,28 @@ type KlokRij = { user_id: string; naam: string; lijst_id: string | null; start_o
 /** Klantwaarde over de hele looptijd van deze klanten (zelfde bronnen als Facturen). */
 async function lifetimeVan(admin: Admin, klanten: string[]): Promise<Map<string, Ltv>> {
   if (!klanten.length) return new Map()
-  const facturen: LtvFactuur[] = [], reeksen: LtvReeks[] = []
+  type Factuur = LtvFactuur & { id: string; contract_id: string | null; voorstel_sleutel: string | null }
+  const alleFacturen: Factuur[] = [], ruweReeksen: (LtvReeks & { contract_id: string | null })[] = []
   for (let i = 0; i < klanten.length; i += 150) {
     const stuk = klanten.slice(i, i + 150)
     const [f, r] = await Promise.all([
-      alle<LtvFactuur>((a, b) => admin.from('invoices').select('client_id, amount_excl, status, kind').in('client_id', stuk).order('id').range(a, b)),
-      alle<LtvReeks>((a, b) => admin.from('recurring_invoices').select('id, client_id, start_month, end_month, amount_excl, active, deleted_at').in('client_id', stuk).order('id').range(a, b)),
+      alle<Factuur>((a, b) => admin.from('invoices').select('id, client_id, amount_excl, status, kind, contract_id, voorstel_sleutel').in('client_id', stuk).order('id').range(a, b)),
+      alle<LtvReeks & { contract_id: string | null }>((a, b) => admin.from('recurring_invoices').select('id, client_id, start_month, end_month, amount_excl, active, deleted_at, contract_id').in('client_id', stuk).order('id').range(a, b)),
     ])
-    facturen.push(...f)
-    reeksen.push(...r)
+    alleFacturen.push(...f)
+    ruweReeksen.push(...r)
   }
   const maanden: LtvMaand[] = []
-  for (let i = 0; i < reeksen.length; i += 150) {
-    const stuk = reeksen.slice(i, i + 150).map((x) => x.id)
+  for (let i = 0; i < ruweReeksen.length; i += 150) {
+    const stuk = ruweReeksen.slice(i, i + 150).map((x) => x.id)
     maanden.push(...await alle<LtvMaand>((a, b) => admin.from('recurring_invoice_months').select('recurring_id, month, status, amount_excl, invoice_id, verwijderd_op').in('recurring_id', stuk).order('id').range(a, b)))
   }
-  return lifetimeWaarden({ facturen, reeksen, maanden, huidigeMaand: brusselDag().slice(0, 7) })
+  // Wat nog open staat voor een contract zonder handtekening, telt nog niet (zoals in Facturen).
+  const isOpen = (f: Factuur) => f.status === 'te_versturen'
+  const metContract = metReeksContract(alleFacturen, ruweReeksen, maanden)
+  const [open, lopend] = await Promise.all([zonderWachtend(admin, metContract.filter(isOpen)), zonderWachtend(admin, ruweReeksen)])
+  const facturen = [...metContract.filter((f) => !isOpen(f)), ...open], loopt = new Set(lopend.map((r) => r.id))
+  return lifetimeWaarden({ facturen, reeksen: ruweReeksen.map((r) => ({ ...r, wacht: !loopt.has(r.id) })), maanden, huidigeMaand: brusselDag().slice(0, 7) })
 }
 
 /**
