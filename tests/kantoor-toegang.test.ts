@@ -7,12 +7,12 @@ import Module from 'node:module'
 
 const eigen = { id: 'b-eigen', naam: 'Wij', is_eigen: true, email: null, actief: true }
 const partner = { id: 'b-partner', naam: 'Partner', is_eigen: false, email: null, actief: true }
-let staat = { rol: null as string | null, staff: false, stap: false }
+let staat = { rol: null as string | null, staff: false, stap: false, fout: '' }
 
 const nepAdmin = () => ({
   from: (naam: string) => {
     const data = naam === 'kantoor_leden' ? [{ id: 'l1', bedrijf_id: partner.id, auth_user_id: 'u1', kantoor_bedrijven: partner }] : [eigen]
-    const q: any = { select: () => q, or: () => q, eq: () => q, order: () => q, then: (ok: any) => Promise.resolve({ data, error: null }).then(ok) }
+    const q: any = { select: () => q, or: () => q, eq: () => q, order: () => q, maybeSingle: async () => naam === staat.fout ? { data: null, error: { message: 'timeout' } } : { data: naam === 'user_roles' ? (staat.rol ? { role: staat.rol } : null) : (staat.staff ? { active: true } : null), error: null }, then: (ok: any) => Promise.resolve({ data, error: null }).then(ok) }
     return q
   },
 })
@@ -21,23 +21,30 @@ const origineel = M._load
 M._load = function (req: string, parent: unknown, isMain: boolean) {
   if (req === 'server-only') return {}
   if (req === 'react') return { cache: (f: unknown) => f }
-  if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: nepAdmin, getSessionUser: async () => ({ id: 'u1', email: null }), getUserRole: async () => staat.rol, isActiveStaff: async () => staat.staff }
+  if (req === '@/lib/supabase/server') return { createAdminSupabaseClient: nepAdmin, getSessionUser: async () => ({ id: 'u1', email: null }) }
   if (req === '@/lib/twofa/server') return { tweedeStapVoltooid: async () => staat.stap }
   return origineel.call(this, req, parent, isMain)
 }
 const { resolveKantoorSessie } = require('../lib/kantoor/auth') as typeof import('../lib/kantoor/auth')
 
 test('beheerder en medewerker: enkel na de tweede stap', async () => {
-  staat = { rol: 'admin', staff: false, stap: false }
+  staat = { rol: 'admin', staff: false, stap: false, fout: '' }
   assert.equal(await resolveKantoorSessie(), null)
   staat.stap = true
   assert.equal((await resolveKantoorSessie())?.isAdmin, true)
-  staat = { rol: null, staff: true, stap: false }
+  staat = { rol: null, staff: true, stap: false, fout: '' }
   assert.equal(await resolveKantoorSessie(), null)
 })
 
 test('partner: met zijn wachtwoord, enkel zijn eigen bedrijf', async () => {
-  staat = { rol: null, staff: false, stap: false }
+  staat = { rol: null, staff: false, stap: false, fout: '' }
   const s = await resolveKantoorSessie()
   assert.deepEqual([s?.isAdmin, s?.bedrijven.map((b) => b.id)], [false, ['b-partner']])
+})
+
+test('rol of medewerker niet te lezen: geen toegang, ook niet als partner', async () => {
+  staat = { rol: 'admin', staff: false, stap: false, fout: 'user_roles' }
+  assert.equal(await resolveKantoorSessie(), null)
+  staat = { rol: null, staff: true, stap: false, fout: 'staff_members' }
+  assert.equal(await resolveKantoorSessie(), null)
 })

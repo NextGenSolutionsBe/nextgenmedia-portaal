@@ -106,6 +106,7 @@ async function main() {
     assert.equal(kaartVoorProspect({ email: null, bedrijf: null, van: 'tom@garagevos.be' }, kaarten)?.id, 'b')
     assert.equal(kaartVoorProspect({ email: 'an@slagerij.be', bedrijf: 'Slagerij An' }, kaarten), null)
     assert.equal(kaartVoorProspect({ email: null, bedrijf: 'BV' }, kaarten), null, 'te korte naam')
+    assert.equal(kaartVoorProspect({ email: 'om@garagevos.be', bedrijf: null, van: 'tom@garagevos.b' }, kaarten), null, 'een deel van een adres is een ander adres')
   })
 
   await test('Tekst op de kaart: contact en eerste notitie', () => {
