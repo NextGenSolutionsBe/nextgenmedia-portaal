@@ -5,6 +5,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { plannerRechten, magMeeting } from '@/lib/meetings/rechten'
 import { bevestigingOpnieuw } from '@/lib/meetings/klantboeking-server'
 import { safeMessage } from '@/lib/api-error'
+import { samenLijst } from '@/lib/samen-wijzigen'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { clickupTaakIdUit } from '@/lib/clickup'
 import { haalMeetingEvent, zetGsmMelding } from '@/lib/sales/google-calendar'
@@ -157,11 +158,17 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       if (m.status !== 'ingepland') return NextResponse.json({ error: 'Een geannuleerde meeting kan je niet meer aanpassen.' }, { status: 400 })
       if (new Date(m.starts_at).getTime() <= Date.now()) return NextResponse.json({ error: 'Deze meeting is al begonnen of voorbij.' }, { status: 400 })
       const tz = String(b.tijdzone ?? m.tijdzone ?? 'Europe/Brussels')
+      // `gezien` = de mensen die het venster toonde: wie een collega intussen toevoegde of weghaalde, blijft zo.
+      const gezien = (b.gezien && typeof b.gezien === 'object' ? b.gezien : {}) as Record<string, unknown>
+      const personen = (veld: 'klant_ontvangers' | 'deelnemers') => {
+        const nu = m![veld] ?? [], nieuw = b[veld], toonde = gezien[veld]
+        return Array.isArray(nieuw) && Array.isArray(toonde) ? samenLijst(nu, toonde as typeof nu, nieuw as typeof nu, (p) => String(p?.email ?? '').trim().toLowerCase()) : nieuw ?? nu
+      }
       const invoer = {
         titel: b.titel ?? m.titel, beschrijving: b.beschrijving !== undefined ? b.beschrijving : m.beschrijving, tijdzone: tz,
         dag: b.dag ?? dag(m.starts_at, m.tijdzone), uur: b.uur ?? uur(m.starts_at, m.tijdzone),
         duur_minuten: b.duur_minuten ?? duurMinuten(m.starts_at, m.ends_at), eind_uur: b.eind_uur,
-        klant_ontvangers: b.klant_ontvangers ?? m.klant_ontvangers, deelnemers: b.deelnemers ?? m.deelnemers,
+        klant_ontvangers: personen('klant_ontvangers'), deelnemers: personen('deelnemers'),
         herinnering_aan: b.herinnering_aan !== undefined ? b.herinnering_aan : m.herinnering_aan,
         vorm: b.vorm !== undefined ? b.vorm : m.vorm ?? 'online',
         locatie: b.locatie !== undefined ? b.locatie : m.locatie,
@@ -176,7 +183,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       if (b.client_id !== undefined) {
         clientId = b.client_id ? String(b.client_id) : null
         if (clientId && !UUID.test(clientId)) return NextResponse.json({ error: 'Ongeldige klant.' }, { status: 400 })
-        // Enkel bij een andere klant: het venster stuurt de huidige altijd mee.
+        // Enkel bij een andere klant: de huidige mag altijd meekomen.
         if (clientId && clientId !== (m.client_id ?? null) && !(await magKlantKoppelen(user.id, clientId))) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
       }
       if (clientId) {

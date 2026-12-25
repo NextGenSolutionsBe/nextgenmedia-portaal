@@ -19,7 +19,7 @@ async function eigenCollectie(admin: ReturnType<typeof createAdminSupabaseClient
 }
 
 // POST — item aanmaken of bijwerken in de werkkopie (nog niet naar Framer).
-// body: { id?, collectionId, slug, values }
+// body: { id?, collectionId, slug, values } · bij een bestaand item enkel wat veranderde
 export async function POST(req: NextRequest) {
   const g = await requirePortalPermission('cms', 'edit')
   if (!g.ok) return g.response
@@ -41,8 +41,10 @@ export async function POST(req: NextRequest) {
       // Staat het item al op de website, dan onthouden we welk veld de klant leegmaakte:
       // enkel dat gaat bij het publiceren ook echt leeg door.
       const velden = (Array.isArray(collectie.fields) ? collectie.fields : []) as FramerField[]
-      const waarden = existing.framer_item_id ? metLeeggemaakt(velden, (existing.field_data ?? {}) as Record<string, unknown>, fieldData) : fieldData
-      const { error } = await admin.from('cms_items').update({ slug: slug ?? null, field_data: waarden, status: nextStatus }).eq('id', id)
+      const vorige = (existing.field_data ?? {}) as Record<string, unknown>
+      // Een veld (of de slug) dat niet meekomt, blijft zoals het bewaard is.
+      const waarden = { ...vorige, ...(existing.framer_item_id ? metLeeggemaakt(velden, vorige, fieldData) : fieldData) }
+      const { error } = await admin.from('cms_items').update({ ...(slug !== undefined ? { slug } : {}), field_data: waarden, status: nextStatus }).eq('id', id)
       if (error) throw new Error(error.message)
       await logPortalAction(g.session, 'cms.item.update', { type: 'cms_item', id }, { req })
       return NextResponse.json({ ok: true, id })

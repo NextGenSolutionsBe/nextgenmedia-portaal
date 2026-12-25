@@ -8,6 +8,7 @@ import type { Actie } from '@/lib/instellingen/model'
 import { controleerItem, isUuid, isKleur, vandaag, enkelBedrijfPerKlant, type Item } from '@/lib/agenda/model'
 import { rateLimit } from '@/lib/rate-limit'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { samenIds } from '@/lib/samen-wijzigen'
 import { inspreekPrompt, leesInspreekVoorstel, type InspreekContext } from '@/lib/agenda/inspreken'
 import { mijnDeadlines } from '@/lib/agenda/deadlines-server'
 import { metReistijd, berekenReistijden } from '@/lib/agenda/reistijd-server'
@@ -709,10 +710,13 @@ async function containerActie(c: Ctx, actie: string, b: Record<string, unknown>)
   }
   if (!isUuid(b.id) || !zicht.has(b.id)) throw new Error('Die bestaat niet of je kan ze niet zien.')
   const id = b.id
-  // Alles nakijken voor er iets geschreven wordt. Het venster van een space stuurt altijd mee wie hem ziet: enkel een echte wijziging telt.
+  // Alles nakijken voor er iets geschreven wordt. Komt mee wie hem ziet, dan telt enkel een echte wijziging. `gezien` = wie het
+  // venster toonde: wie een collega intussen toevoegde of weghaalde, blijft zo.
   const wat = actie === 'container.wijzig' ? 'wijzig' as const : actie === 'container.verwijder' ? 'verwijder' as const : 'herstel' as const
-  const wie = wat === 'wijzig' && 'prive' in b ? nieuweLeden(z, soort, id, b.prive === true, leden) : undefined
-  const sluitAf = soort !== 'space' && !k.isAdmin && !!wie?.leden.length && !z.leden.get(`${soort}:${id}`)?.length
+  const ledenNu = z.leden.get(`${soort}:${id}`) ?? []
+  const gekozen = Array.isArray(b.gezien) && ledenNu.length ? samenIds(ledenNu, b.gezien.filter(isUuid), leden) : leden
+  const wie = wat === 'wijzig' && 'prive' in b ? nieuweLeden(z, soort, id, b.prive === true, gekozen) : undefined
+  const sluitAf = soort !== 'space' && !k.isAdmin && !!wie?.leden.length && !ledenNu.length
   const verplaatst = wat === 'wijzig' && soort !== 'space' && ('map_id' in b || 'space_id' in b || 'parent_id' in b)
   const doelMap = soort === 'map' ? b.parent_id : b.map_id
   const naarPrive = verplaatst && !k.isAdmin && gaatNaarPrive(z, soort, id, isUuid(doelMap) ? { map_id: doelMap } : { space_id: isUuid(b.space_id) ? b.space_id : null })
@@ -864,10 +868,11 @@ async function instellingActie(c: Ctx, actie: string, b: Record<string, unknown>
   const { admin } = c
   if (actie === 'label.bewaar') {
     const naam = typeof b.naam === 'string' ? b.naam.trim().slice(0, 60) : ''
-    if (!naam) throw new Error('Geef het label een naam.')
+    if (!naam && ('naam' in b || !isUuid(b.id))) throw new Error('Geef het label een naam.')
     const kleur = isKleur(b.kleur) ? b.kleur : '#6e6e6e'
     if (isUuid(b.id)) {
-      const { error } = await admin.from('ag_labels').update({ naam, kleur }).eq('id', b.id)
+      // Een bestaand label: enkel wat meekomt (de naam of de kleur).
+      const { error } = await admin.from('ag_labels').update({ ...(naam ? { naam } : {}), ...('kleur' in b ? { kleur } : {}) }).eq('id', b.id)
       if (error) throw new Error(error.code === '23505' ? 'Dat label bestaat al.' : error.message)
       return { ok: true, id: b.id }
     }
@@ -1250,7 +1255,7 @@ async function shootActie(c: Ctx, actie: string, b: Record<string, unknown>) {
       await zetShootLijst(c.admin, b.id, b.lijst_id ?? null, c.k.naam)
       return { ok: true }
     }
-    return { ok: true, ...(await zetShootTeam(c.admin, b.id, b.toegewezen, c.k.naam)) }
+    return { ok: true, ...(await zetShootTeam(c.admin, b.id, b.toegewezen, c.k.naam, b.gezien)) }
   } catch (e) {
     if (e instanceof ShootFout && e.status === 409) throw new Error(`Conflict: ${e.message}`)
     throw e

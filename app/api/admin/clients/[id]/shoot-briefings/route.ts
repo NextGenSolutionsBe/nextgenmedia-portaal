@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { vastVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { rijOfFout } from '@/lib/leesfout'
 import { revalidatePath } from 'next/cache'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -70,9 +71,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const patch = cleanPayload(body)
     if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
 
+    // Een nieuwe versie: wie deze shoot in de Shoot planner open heeft, hoort bij bewaren dat er iets veranderde.
+    const oud = rijOfFout(await admin.from('shoot_briefings').select('versie').eq('id', shoot_id).eq('client_id', id).maybeSingle())
     const { error } = await admin
       .from('shoot_briefings')
-      .update(patch)
+      .update({ ...patch, versie: (Number(oud?.versie ?? 1) || 1) + 1 })
       .eq('id', shoot_id)
       .eq('client_id', id)
     if (error) throw new Error(error.message)

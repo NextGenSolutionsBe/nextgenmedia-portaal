@@ -46,20 +46,23 @@ export async function PATCH(req: NextRequest) {
     if (b.meta_title !== undefined) fields.meta_title = b.meta_title
     if (b.meta_description !== undefined) fields.meta_description = b.meta_description
     if (b.thumbnail_url !== undefined) fields.thumbnail_url = b.thumbnail_url || null
-    if (Object.keys(fields).length === 0) return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
+    // Niets veranderd is geen fout: een gepubliceerde blog gaat dan opnieuw naar de website (bv. na een mislukte keer).
+    const veranderd = Object.keys(fields).length > 0
 
     // Versiegeschiedenis: huidige toestand bewaren vóór de wijziging.
-    await snapshotBlogVersion(admin, blog.id, blog, user.email ?? user.id, describeChanges(blog, fields))
+    if (veranderd) await snapshotBlogVersion(admin, blog.id, blog, user.email ?? user.id, describeChanges(blog, fields))
 
-    const patch: Record<string, unknown> = {
+    const patch: Record<string, unknown> = veranderd ? {
       ...fields,
       laatst_bewerkt_door: user.email ?? user.id,
       laatst_bewerkt_op: new Date().toISOString(),
-    }
+    } : {}
     if (blog.status === 'gepubliceerd') patch.sync_status = 'pending'
 
-    const { error } = await admin.from('blogs').update(patch).eq('id', b.id)
-    if (error) throw new Error(error.message)
+    if (Object.keys(patch).length) {
+      const { error } = await admin.from('blogs').update(patch).eq('id', b.id)
+      if (error) throw new Error(error.message)
+    }
 
     const merged = { ...blog, ...patch }
 

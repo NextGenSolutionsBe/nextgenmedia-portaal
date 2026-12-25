@@ -209,7 +209,8 @@ export async function PATCH(req: NextRequest) {
         .map((t: unknown) => String(t ?? '').trim().slice(0, 40)).filter(Boolean)
       patch.tags = [...new Set(lijst)].slice(0, 12)
     }
-    if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
+    // Het venster stuurt enkel wat veranderde: niets is geen fout.
+    if (Object.keys(patch).length === 0) return NextResponse.json({ ok: true })
 
     await snapshotBlogVersion(admin, blog.id, blog, actor.email ?? actor.id, describeChanges(blog, patch))
     patch.laatst_bewerkt_door = actor.email ?? actor.id

@@ -8,10 +8,12 @@ import { planningEigenaars } from '@/lib/werking/uitvoering'
 import { zetShootVast } from '@/lib/contentplanning/kwartaal-server'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { samenLijst, samenObject } from '@/lib/samen-wijzigen'
 import {
   leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, FASE_KEYS, STANDAARD_CP,
   batchNr, startmaandVoorBatch, leesKlantTaken, BORD_BATCHES, BORD_MAANDELIJKS, ritmeNaVerplaatsen, type BordKolom,
-  type ActiviteitRitme, type CpInstellingen, type Ritme, type Reeks,
+  type ActiviteitRitme, type CpInstellingen, type KlantTaak, type Ritme, type Reeks,
   SHOOT_STATUSSEN, shootStatusSleutel, type ShootStatus,
 } from '@/lib/contentplanning/model'
 
@@ -59,6 +61,18 @@ const bordBatch = (v: unknown): number | null | undefined => (v === null ? null 
 
 async function leesInstellingenCp(admin: Admin): Promise<CpInstellingen> {
   return leesCp(await leesOmTeWijzigen(admin, SLEUTEL))
+}
+/** Wat in het instellingenpaneel veranderde (tegenover wat het toonde), op de instellingen van nu. */
+function metWijzigingen(nu: CpInstellingen, gezien: CpInstellingen, nieuw: CpInstellingen): CpInstellingen {
+  return {
+    ...nu, ...enkelGewijzigd(nieuw, gezien),
+    onderdelen: samenLijst(nu.onderdelen, gezien.onderdelen, nieuw.onderdelen, (o) => o.key),
+    statussen: samenLijst(nu.statussen, gezien.statussen, nieuw.statussen, (s) => s.key),
+    vaste_taken: samenLijst(nu.vaste_taken, gezien.vaste_taken, nieuw.vaste_taken, (t) => t.key),
+    fase_reeks: samenObject(nu.fase_reeks, gezien.fase_reeks, nieuw.fase_reeks),
+    reeks_detail: samenObject(nu.reeks_detail, gezien.reeks_detail, nieuw.reeks_detail),
+    reeks_rol: samenObject(nu.reeks_rol, gezien.reeks_rol, nieuw.reeks_rol),
+  }
 }
 
 /** Wie mag wat? Hoofdbeheerder altijd; anders via de rechtenmatrix van module "info". */
@@ -176,8 +190,9 @@ export async function POST(req: NextRequest) {
       const id = uuid(b.id); if (!id) return NextResponse.json({ error: 'Onbekende taak.' }, { status: 400 })
       const { velden, fout } = taakVelden(b)
       if (fout) return NextResponse.json({ error: fout }, { status: 400 })
-      // Een werkdatum geven aan een taak die nog in te plannen was → ingepland (tenzij de status zelf meegegeven is).
-      if (velden.werkdatum && !('status' in b)) {
+      // Een werkdatum geven aan een taak die nog in te plannen was → ingepland (tenzij de status zelf meegegeven is,
+      // of in het taakvenster bewust op Nog in te plannen bleef staan).
+      if (velden.werkdatum && !('status' in b) && b.status_blijft !== true) {
         const { data: oud } = await admin.from('cp_taken').select('status').eq('id', id).maybeSingle()
         if (oud?.status === 'nog_in_te_plannen') velden.status = 'ingepland'
       }
@@ -420,16 +435,23 @@ export async function POST(req: NextRequest) {
       if ('extra_taken' in b) v.extra_taken = leesKlantTaken(b.extra_taken)
       if ('contactpersonen' in b && Array.isArray(b.contactpersonen)) v.contactpersonen = (b.contactpersonen as Record<string, unknown>[]).slice(0, 20).map((c) => ({ naam: tekst(c.naam, 120) ?? '', rol: tekst(c.rol, 120), email: tekst(c.email, 200), telefoon: tekst(c.telefoon, 40) })).filter((c) => c.naam)
       if ('links' in b && Array.isArray(b.links)) v.links = (b.links as Record<string, unknown>[]).slice(0, 30).map((l) => ({ label: tekst(l.label, 120) ?? '', url: tekst(l.url, 800) ?? '' })).filter((l) => /^https?:\/\//i.test(l.url))
+      // Het venster stuurt mee wat het toonde (gezien): enkel wat daar veranderde telt, de rest blijft zoals het nu is.
+      type Act = Record<string, ActiviteitRitme>
+      const gezien = (b.gezien && typeof b.gezien === 'object' ? b.gezien : {}) as { activiteiten?: Act; extra_taken?: unknown }
+      const cp = (gezien.activiteiten || gezien.extra_taken ? rijOfFout(await admin.from('cp_klanten').select('activiteiten, extra_taken').eq('client_id', id).maybeSingle()) : null) as { activiteiten?: Act; extra_taken?: unknown } | null
+      const activiteiten = (huidig: Act) => (gezien.activiteiten ? samenObject(huidig, gezien.activiteiten, v.activiteiten as Act) : v.activiteiten)
+      if ('extra_taken' in v && gezien.extra_taken) v.extra_taken = samenLijst(leesKlantTaken(cp?.extra_taken), leesKlantTaken(gezien.extra_taken), v.extra_taken as KlantTaak[], (t) => t.key)
       // Ritme en activiteiten zijn terugkerende instellingen: "alleen deze cyclus" of "ook toekomstige".
       const terugkerend = 'ritme' in v || 'activiteiten' in v
       if (terugkerend && scope === 'cyclus') {
         const cid = uuid(b.cyclus_id); if (!cid) return NextResponse.json({ error: 'Kies de cyclus.' }, { status: 400 })
         const c = rijOfFout(await admin.from('cp_cycli').select('instellingen').eq('id', cid).maybeSingle())
-        const inst = { ...((c?.instellingen ?? {}) as Record<string, unknown>), ...('ritme' in v ? { ritme: v.ritme } : {}), ...('activiteiten' in v ? { activiteiten: v.activiteiten } : {}) }
+        const inst = { ...((c?.instellingen ?? {}) as Record<string, unknown>), ...('ritme' in v ? { ritme: v.ritme } : {}), ...('activiteiten' in v ? { activiteiten: activiteiten({ ...cp?.activiteiten, ...(c?.instellingen as { activiteiten?: Act } | null)?.activiteiten }) } : {}) }
         const { error } = await admin.from('cp_cycli').update({ instellingen: inst, updated_at: nu }).eq('id', cid)
         if (error) throw new Error(error.message)
         delete v.ritme; delete v.activiteiten
       }
+      if ('activiteiten' in v) v.activiteiten = activiteiten(cp?.activiteiten ?? {})
       if (Object.keys(v).length) {
         const { error } = await admin.from('cp_klanten').upsert({ client_id: id, ...v, updated_at: nu }, { onConflict: 'client_id' })
         if (error) throw new Error(error.message)
@@ -584,7 +606,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (actie === 'instellingen.opslaan') {
-      const nieuw = leesCp(b.instellingen)
+      const nieuw = b.gezien ? metWijzigingen(await leesInstellingenCp(admin), leesCp(b.gezien), leesCp(b.instellingen)) : leesCp(b.instellingen)
       // Statussen: de vaste sleutels blijven bestaan (de logica rekent erop); labels en kleuren zijn vrij.
       for (const s of STANDAARD_CP.statussen) if (!nieuw.statussen.some((x) => x.key === s.key)) nieuw.statussen.push(s)
       nieuw.onderdelen = nieuw.onderdelen.map((o) => ({ ...o, key: String(o.key).slice(0, 60).replace(/[^a-z0-9_]/gi, '_') || `onderdeel_${Date.now()}`, label: String(o.label).slice(0, 80) || 'Onderdeel' }))

@@ -1,9 +1,10 @@
 'use client'
 
 import { BedrijfLabel } from '@/components/admin/bedrijf-kiezer'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus, X, Loader2, Pencil, Trash2, Sparkles, FileText } from 'lucide-react'
 import { PLACEHOLDERS } from '@/lib/email-render'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { toast } from 'sonner'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { LaadFout } from '@/components/ui/laad-fout'
@@ -145,17 +146,22 @@ function TemplateDialog({ template, onClose, onSaved }: { template: Template | n
   const [bedrijf, setBedrijf] = useState<string>(template?.bedrijf ?? '')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const payload = { name, subject, body, kind, cta_text: ctaText || null, cta_link: ctaLink || null, bedrijf: bedrijf || null }
+  const begin = useRef(payload)
 
   const submit = async () => {
     if (!name.trim()) { setError('Naam is verplicht'); return }
     setLoading(true); setError(null)
     try {
-      const payload = { name, subject, body, kind, cta_text: ctaText || null, cta_link: ctaLink || null, bedrijf: bedrijf || null }
-      const res = await fetch('/api/admin/email/templates', {
-        method: isEdit ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isEdit ? { id: template!.id, ...payload } : payload),
-      })
-      const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || 'Opslaan mislukt')
+      // Een bestaande template: enkel wat je hier veranderde, de rest kan een collega intussen aangepast hebben.
+      const deel = isEdit ? enkelGewijzigd(payload, begin.current) : payload
+      if (!isEdit || Object.keys(deel).length) {
+        const res = await fetch('/api/admin/email/templates', {
+          method: isEdit ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(isEdit ? { id: template!.id, ...deel } : deel),
+        })
+        const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || 'Opslaan mislukt')
+      }
       toast.success(isEdit ? 'Template opgeslagen' : 'Template aangemaakt')
       onSaved()
     } catch (e) { setError(e instanceof Error ? e.message : 'Fout') } finally { setLoading(false) }

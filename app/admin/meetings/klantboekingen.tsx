@@ -36,7 +36,7 @@ export function KlantboekingenTab() {
   }, [])
   useEffect(() => { laad(true) }, [laad])
 
-  async function bewaar(w: { actief: boolean; agenda_id: string | null }) {
+  async function bewaar(w: Partial<Data['instellingen']>) {
     setBezig('bewaar')
     try {
       const r = await fetch('/api/admin/meetings/klantboeking', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(w) })
@@ -70,12 +70,12 @@ export function KlantboekingenTab() {
       <section className="card-base space-y-3">
         <h2 className="font-medium">Instellingen</h2>
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={d.instellingen.actief} disabled={!d.magAanpassen || !!bezig} onChange={(e) => bewaar({ ...d.instellingen, actief: e.target.checked })} />
+          <input type="checkbox" checked={d.instellingen.actief} disabled={!d.magAanpassen || !!bezig} onChange={(e) => bewaar({ actief: e.target.checked })} />
           Klanten kunnen online boeken
         </label>
         <div className="max-w-sm">
           <label className={lbl} htmlFor="kb-agenda">Agenda waarin klantboekingen komen</label>
-          <select id="kb-agenda" className={INP} value={d.instellingen.agenda_id ?? ''} disabled={!d.magAanpassen || !!bezig} onChange={(e) => bewaar({ ...d.instellingen, agenda_id: e.target.value || null })}>
+          <select id="kb-agenda" className={INP} value={d.instellingen.agenda_id ?? ''} disabled={!d.magAanpassen || !!bezig} onChange={(e) => bewaar({ agenda_id: e.target.value || null })}>
             {d.agendas.map((a) => <option key={a.id} value={a.id} disabled={!a.gekoppeld}>{a.naam}{a.gekoppeld ? '' : ' (koppeling verlopen)'}</option>)}
           </select>
           <p className="text-[11px] text-gray-500 mt-1">Werkuren stel je in via Calendar.</p>

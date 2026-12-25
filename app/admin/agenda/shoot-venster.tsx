@@ -61,7 +61,7 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
     const nieuw = wie.includes(p) ? wie.filter((x) => x !== p) : [...wie, p]
     setWie(nieuw); setBezig(true)
     try {
-      const r = await actie<{ ok: true; zonderAdres?: string[] }>({ actie: 'shoot.wie', id: item.id, toegewezen: nieuw })
+      const r = await actie<{ ok: true; zonderAdres?: string[] }>({ actie: 'shoot.wie', id: item.id, toegewezen: nieuw, gezien: vorig })
       if (r.zonderAdres?.length) {
         toast.error(`${r.zonderAdres.join(', ')} heeft geen e-mailadres in de agenda en kan niet op de shoot.`)
         setWie(nieuw.filter((x) => !r.zonderAdres?.includes(boom.personen.find((q) => q.id === x)?.naam ?? '')))

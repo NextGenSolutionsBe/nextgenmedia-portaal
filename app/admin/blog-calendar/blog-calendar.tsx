@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronLeft, ChevronRight, CalendarDays, Sparkles, Eye, Clock, CheckCircle2, X, Loader2, Save, RefreshCw, Trash2, UploadCloud, FileText, ImageIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -8,6 +8,7 @@ import { formatDate } from '@/lib/utils'
 import { postJson, patchJson } from '@/lib/api-client'
 import { maandVerder } from '@/lib/maand-verder'
 import { vandaagAlsDatum } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 export type CalBlog = {
   id: string; titel: string; slug: string; content: string | null
@@ -205,7 +206,10 @@ function BlogEditorModal({ blog, onClose }: { blog: CalBlog; onClose: () => void
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Fout') } finally { setBusy(null) }
   }
 
-  const save = () => call('save', { ...f, tags: tags.split(',').map((t) => t.trim()).filter(Boolean) }, 'Opgeslagen.')
+  // Enkel wat je hier veranderde gaat mee: de klant kan dezelfde blog intussen in de klantapp aangepast hebben.
+  const velden = { ...f, tags: tags.split(',').map((t) => t.trim()).filter(Boolean) }
+  const begin = useRef(velden)
+  const save = () => call('save', enkelGewijzigd(velden, begin.current), 'Opgeslagen.')
   const otherImage = async () => {
     setBusy('image')
     try {
