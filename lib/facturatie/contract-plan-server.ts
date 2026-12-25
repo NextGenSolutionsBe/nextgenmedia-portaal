@@ -1,6 +1,6 @@
 import 'server-only'
 import { revalidatePath } from 'next/cache'
-import { factuurBestaat, inclFromExcl } from '@/lib/invoices'
+import { billingDateFor, factuurBestaat, inclFromExcl, recurringActiveInMonth, type RecurringInvoice } from '@/lib/invoices'
 import { dagBrussel } from './planner-model'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { logAudit } from '@/lib/audit'
@@ -39,12 +39,16 @@ export type PlanResultaat =
 
 const TESTKLANT = /^test$/i
 
-/** Facturen en maandreeksen die al aan het contract hangen (geannuleerde tellen niet, samengevoegde wel). */
-async function bestaandeFacturatie(admin: Admin, id: string): Promise<number> {
+/**
+ * Facturen en maandreeksen die al aan het contract hangen (geannuleerde tellen niet, samengevoegde wel).
+ * Lukt het lezen niet, dan is dat een fout: nooit plannen alsof er nog niets staat.
+ */
+export async function bestaandeFacturatie(admin: Admin, id: string): Promise<number> {
   const [f, r] = await Promise.all([
     admin.from('invoices').select('id, status, gebundeld_in').eq('contract_id', id),
     admin.from('recurring_invoices').select('id, deleted_at').eq('contract_id', id),
   ])
+  if (f.error || r.error) throw new Error((f.error ?? r.error).message)
   const facturen = ((f.data ?? []) as { status: string; gebundeld_in: string | null }[]).filter(factuurBestaat).length
   const reeksen = ((r.data ?? []) as { deleted_at: string | null }[]).filter((x) => !x.deleted_at).length
   return facturen + reeksen
@@ -186,6 +190,24 @@ async function bewaarFacturen(admin: Admin, contract: Record<string, unknown>, c
   return ids
 }
 
+type ReeksMaandRij = { recurring_id: string; month: string; amount_excl?: number | string | null; billing_date?: string | null; invoice_id?: string | null; verwijderd_op?: string | null; cancelled_at?: string | null; status?: string | null }
+
+/** Wat een maandreeks van het contract in deze factuurmaanden al klaarzet, als `JJJJ-MM|centen`. Weggehaalde maanden tellen niet. */
+export function maandenVanReeksen(reeksen: RecurringInvoice[], rijen: ReeksMaandRij[], factuurmaanden: string[]): Set<string> {
+  const uit = new Set<string>()
+  for (const r of reeksen) for (const fm of new Set(factuurmaanden)) {
+    // De maand van januari kan op 31 december gefactureerd worden: ook de maand erna nakijken.
+    const [j, m] = fm.split('-').map(Number)
+    for (const maand of [fm, new Date(Date.UTC(j, m, 1)).toISOString().slice(0, 7)]) {
+      const rij = rijen.find((x) => x.recurring_id === r.id && String(x.month).slice(0, 7) === maand)
+      if (!recurringActiveInMonth(r, maand) || rij?.invoice_id || rij?.verwijderd_op || rij?.cancelled_at || rij?.status === 'geannuleerd') continue
+      if (String(rij?.billing_date ?? billingDateFor(maand, r.invoice_day)).slice(0, 7) !== fm) continue
+      uit.add(`${fm}|${Math.round(Number(rij?.amount_excl ?? r.amount_excl ?? 0) * 100)}`)
+    }
+  }
+  return uit
+}
+
 export type VoorstelFactuur = PlanFactuur & { bestaat: boolean }
 export type FactuurVoorstel = {
   facturen: VoorstelFactuur[]; totaal: number; ontbreekt: string[]; opmerkingen: string[]
@@ -194,17 +216,30 @@ export type FactuurVoorstel = {
 
 /**
  * Slim invullen: het contract lezen (ook als het nog niet getekend is of al
- * facturen heeft) en de facturen voorstellen. Wat er al staat (zelfde sleutel,
- * of dezelfde maand met hetzelfde bedrag) is aangeduid, zodat je het niet dubbel toevoegt.
+ * facturen heeft) en de facturen voorstellen. Wat er al staat (zelfde sleutel, of dezelfde maand
+ * met hetzelfde bedrag, ook uit een maandreeks) is aangeduid, zodat je het niet dubbel toevoegt.
  */
 export async function voorstelFacturen(admin: Admin, contractId: string): Promise<FactuurVoorstel> {
   const { plan, aiFout, contract } = await berekenPlan(admin, contractId, { terugvalVandaag: true })
-  const { data: bestaand } = await admin.from('invoices').select('voorstel_sleutel, invoice_month, invoice_date, amount_excl, status, gebundeld_in').eq('contract_id', contractId)
+  const [{ data: bestaand, error: fe }, { data: reeksen, error: re }] = await Promise.all([
+    admin.from('invoices').select('voorstel_sleutel, invoice_month, invoice_date, amount_excl, status, gebundeld_in').eq('contract_id', contractId),
+    admin.from('recurring_invoices').select('*').eq('contract_id', contractId).is('deleted_at', null),
+  ])
+  if (fe || re) throw new Error((fe ?? re).message)
+  const reeksIds = ((reeksen ?? []) as RecurringInvoice[]).map((r) => r.id)
+  const { data: reeksMaanden, error: me } = reeksIds.length
+    ? await admin.from('recurring_invoice_months').select('*').in('recurring_id', reeksIds)
+    : { data: [], error: null }
+  if (me) throw new Error(me.message)
   const rijen = ((bestaand ?? []) as { voorstel_sleutel: string | null; invoice_month: string | null; invoice_date: string | null; amount_excl: number | null; status: string; gebundeld_in: string | null }[])
     .filter(factuurBestaat)
   const sleutels = new Set(rijen.map((r) => r.voorstel_sleutel).filter(Boolean))
   const maandBedrag = new Set(rijen.map((r) => `${r.invoice_month ?? String(r.invoice_date ?? '').slice(0, 7)}|${Math.round(Number(r.amount_excl ?? 0) * 100)}`))
-  const facturen = plan.facturen.map((f) => ({ ...f, bestaat: sleutels.has(`${contractId}:${f.sleutel}`) || maandBedrag.has(`${f.datum.slice(0, 7)}|${Math.round(f.bedrag * 100)}`) }))
+  const inReeks = maandenVanReeksen((reeksen ?? []) as RecurringInvoice[], (reeksMaanden ?? []) as ReeksMaandRij[], plan.facturen.map((f) => f.datum.slice(0, 7)))
+  const facturen = plan.facturen.map((f) => {
+    const sleutel = `${f.datum.slice(0, 7)}|${Math.round(f.bedrag * 100)}`
+    return { ...f, bestaat: sleutels.has(`${contractId}:${f.sleutel}`) || maandBedrag.has(sleutel) || inReeks.has(sleutel) }
+  })
   return {
     facturen, totaal: plan.totaal, ontbreekt: plan.ontbreekt, opmerkingen: plan.opmerkingen,
     getekend: canonicalStatus(String(contract.status ?? '')) === 'getekend',

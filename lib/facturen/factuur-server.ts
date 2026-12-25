@@ -9,13 +9,16 @@ import { nummerAlGebruikt } from '@/lib/facturatie/factuurnummer-server'
 import { tabVan, vandaagBrussel, type PlannerStatus } from '@/lib/facturatie/planner-model'
 import type { ItemDetail } from '@/lib/facturatie/item-model'
 import { vertrokOpAnder } from '@/lib/facturen/nummer-vertrokken'
-import { bouwFactuur, isFactuurMerk, merkVanBedrijf, type FactuurDocument, type FactuurMerk } from '@/lib/facturen/factuur-document'
+import { berekenTotalen } from '@/lib/facturen/regels'
+import { bouwFactuur, euroBe, isFactuurMerk, merkVanBedrijf, type FactuurDocument, type FactuurMerk } from '@/lib/facturen/factuur-document'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
 export type FactuurItem = {
   id: string; status: PlannerStatus; detail: ItemDetail; invoice_id: string | null; recurring_id: string | null; maand: string | null
   verzonden_op: string | null; bedrijf: string | null
+  /** Het bedrag excl. btw zoals het bij het item staat (planner, omzet, contract). */
+  bedrag_excl?: number | null
 }
 
 const GEBLOKKEERD: Partial<Record<PlannerStatus, string>> = {
@@ -66,6 +69,13 @@ export async function bereidFactuur(admin: Admin, o: { id: string; veld?: string
     if (waar) fouten.push(`Factuurnummer ${nummer} staat al op ${waar}. Kies het volgende nummer.`)
     // Ook een factuur die al gemaild is maar nog bij Te factureren staat, heeft haar nummer.
     else if (vertrok) fouten.push(`Factuurnummer ${nummer} staat al op een factuur die per mail of via Peppol vertrok. Kies het volgende nummer.`)
+  }
+
+  // Wat de klant krijgt, is wat overal in de app als bedrag staat. Een lijn die enkel intern bedoeld was
+  // (Kosten en winst) mag dus nooit ongemerkt op de factuur komen.
+  const artikelen = berekenTotalen(item.detail.regels).excl
+  if (typeof item.bedrag_excl === 'number' && item.detail.regels.length > 0 && Math.abs(artikelen - item.bedrag_excl) > 0.02) {
+    fouten.push(`De artikelen tellen op tot ${euroBe(artikelen)}, maar de factuur staat op ${euroBe(item.bedrag_excl)} excl. btw. Zet eerst de artikelen of het bedrag juist (Factuur bewerken).`)
   }
 
   const datum = gefactureerd ? (item.verzonden_op ?? item.detail.datum) : vandaagBrussel()

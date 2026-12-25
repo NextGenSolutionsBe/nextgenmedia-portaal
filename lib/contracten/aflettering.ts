@@ -196,11 +196,14 @@ export function itemsUitReeks(r: RuweReeks, maanden: RuweMaand[], regels: RuweRe
   const eind = r.end_month ? String(r.end_month).slice(0, 7) : contractEindMaand
   const tot = eind ?? totMaand
   const eigenRegels = regels.filter((x) => x.recurring_id === r.id)
-  const perMaand = (bedrag: number) => {
-    if (!eigenRegels.length) return { contractCent: cent(bedrag), extraCent: 0 }
-    const c = eigenRegels.filter((x) => !x.is_extra).reduce((t, x) => t + regelCent(x), 0)
-    const e = eigenRegels.filter((x) => x.is_extra).reduce((t, x) => t + regelCent(x), 0)
-    return { contractCent: c, extraCent: e }
+  const extraRegels = eigenRegels.filter((x) => x.is_extra).reduce((t, x) => t + regelCent(x), 0)
+  const alleRegels = eigenRegels.reduce((t, x) => t + regelCent(x), 0)
+  // Het bedrag van de maand telt; de regels van de reeks zeggen enkel welk deel extra is. Een maand die al
+  // gefactureerd is, verandert dus niet als de reeks daarna een andere prijs of een interne lijn krijgt.
+  const perMaand = (bedrag: number | null) => {
+    const totaal = bedrag === null ? alleRegels : cent(bedrag)
+    const extraCent = alleRegels === totaal ? extraRegels : alleRegels ? Math.round((totaal * extraRegels) / alleRegels) : 0
+    return { contractCent: totaal - extraCent, extraCent }
   }
   const items: AflItem[] = []
   const eigen = maanden.filter((x) => x.recurring_id === r.id)
@@ -216,10 +219,11 @@ export function itemsUitReeks(r: RuweReeks, maanden: RuweMaand[], regels: RuweRe
     const status: AflStatus = rij?.verwijderd_op || rij?.cancelled_at || ruw === 'geannuleerd' || (r.deleted_at && !rij) ? 'geannuleerd'
       : ruw === 'gecrediteerd' ? 'gecrediteerd'
       : ruw === 'verstuurd' ? (rij?.betaald_op || rij?.status === 'betaald' ? 'betaald' : 'verstuurd') : 'te_factureren'
-    const bedrag = rij?.amount_excl !== null && rij?.amount_excl !== undefined ? Number(rij.amount_excl) : Number(r.amount_excl) || 0
+    const ruwBedrag = rij?.amount_excl ?? r.amount_excl
+    const bedrag = ruwBedrag === null || ruwBedrag === undefined ? null : Number(ruwBedrag) || 0
     items.push({
       sleutel: `rec:${r.id}:${m}`, bron: 'recurring_maand', invoice_id: null, recurring_id: r.id, maand: m, datum: rij?.billing_date ? String(rij.billing_date).slice(0, 10) : `${m}-01`,
-      referentie: rij?.extern_factuurnummer ?? null, omschrijving: r.description, status, ...perMaand(bedrag), verdelingOnbekend: false, gedeeld: false, creditnota: bedrag < 0,
+      referentie: rij?.extern_factuurnummer ?? null, omschrijving: r.description, status, ...perMaand(bedrag), verdelingOnbekend: false, gedeeld: false, creditnota: (bedrag ?? 0) < 0,
     })
   }
   return { items, doorlopend: !eind }

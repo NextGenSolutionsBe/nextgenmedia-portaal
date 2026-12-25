@@ -6,11 +6,11 @@
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { billingDateFor, btwOfStandaard, normalizeInvoiceStatus, termijnOfStandaard } from '@/lib/invoices'
 import { SERVICE_LABELS } from '@/lib/utils'
-import { normaliseerRegels, regelUitBedrag, type FactuurRegel } from '@/lib/facturen/regels'
+import { berekenTotalen, normaliseerRegels, regelUitBedrag, type FactuurRegel } from '@/lib/facturen/regels'
 import { bepaalStatus, ontleedSleutel, vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { aandachtspunten, ontbrekendeGegevens, type ItemDetail, type KlantInfo } from '@/lib/facturatie/item-model'
 import { verschuifMaanden, maandenTussen } from '@/lib/facturatie/maanden'
-import { heeftEigenBedrag } from '@/lib/facturatie/reeks'
+import { heeftEigenBedrag, lijnenDragenBedrag } from '@/lib/facturatie/reeks'
 import { uitgegevenNummer } from '@/lib/facturatie/factuurnummer-server'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
@@ -87,6 +87,7 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
       contract_id: contractId, contract_status: contractStatus, client_id: inv.client_id ?? null,
       verzonden_op: dag(inv.sent_at), verzonden_door: inv.sent_by_email ?? null, betaald_op: betaald ? dag(inv.betaald_op) : null,
       betaald_bedrag: Number(inv.betaald_bedrag) || 0, bedrag_incl: incl,
+      bedrag_excl: inv.amount_excl === null || inv.amount_excl === undefined ? null : Number(inv.amount_excl) || 0,
       km_ritten: (inv as { km_ritten?: unknown }).km_ritten ?? null,
       bedrijf: (inv.bedrijf as string | null) ?? (contract as { bedrijf?: string | null } | null)?.bedrijf ?? null,
     })
@@ -109,11 +110,13 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
   const contractStatus = (contract as { status?: string | null } | null)?.status ?? null
   const btw = btwOfStandaard(rij?.vat_pct ?? rec.vat_pct)
   // Een eigen bedrag voor deze maand gaat voor de reeksregels. Een gefactureerde maand bewaart ook
-  // het gewone reeksbedrag: dat is geen eigen bedrag, dus dan blijven de artikelen staan.
-  let regels: FactuurRegel[] = heeftEigenBedrag(rij, rec)
-    ? [regelUitBedrag(String(rec.description ?? 'Maandfactuur'), Number(rij!.amount_excl) || 0, btw)]
-    : normaliseerRegels((lijnen ?? []).map(lijnNaarRegel), btw)
+  // het gewone reeksbedrag: dat is geen eigen bedrag, dus dan blijven de artikelen staan zolang ze
+  // samen dat bedrag geven (na een andere prijs of een interne lijn bij de reeks niet meer).
   const maandBedrag = Number(rij?.amount_excl ?? rec.amount_excl) || 0
+  const artikelen = normaliseerRegels((lijnen ?? []).map(lijnNaarRegel), btw)
+  let regels: FactuurRegel[] = heeftEigenBedrag(rij, rec) || (artikelen.length > 0 && !lijnenDragenBedrag(berekenTotalen(artikelen).excl, maandBedrag))
+    ? [regelUitBedrag(String(rec.description ?? 'Maandfactuur'), maandBedrag, btw)]
+    : artikelen
   if (regels.length === 0 && maandBedrag > 0) regels = [regelUitBedrag(String(rec.description ?? 'Maandfactuur'), maandBedrag, btw)]
   // Maandnamen in titel, regels en mededeling schuiven mee met de maand ("… oktober" → "… november").
   const stap = maandenTussen(String(rec.start_month ?? maand).slice(0, 7), maand)
@@ -135,7 +138,7 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
     detail, ontbrekend: ontbrekendeGegevens(detail), aandacht: aandachtspunten(detail), bijlagen: [],
     contract_id: rec.contract_id ?? null, contract_status: contractStatus, client_id: rec.client_id ?? null,
     verzonden_op: dag(rij?.sent_at), verzonden_door: rij?.sent_by_email ?? null, betaald_op: ruwe === 'betaald' ? dag(rij?.betaald_op) : null,
-    betaald_bedrag: 0, bedrag_incl: 0,
+    betaald_bedrag: 0, bedrag_incl: 0, bedrag_excl: maandBedrag,
     bedrijf: (rec.bedrijf as string | null) ?? (contract as { bedrijf?: string | null } | null)?.bedrijf ?? null,
   })
 }

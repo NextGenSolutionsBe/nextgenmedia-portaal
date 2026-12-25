@@ -113,6 +113,12 @@ export function heeftEigenBedrag(rij: { amount_excl?: Getal; vat_pct?: Getal } |
   return anders(n0(rij.amount_excl), n0(reeks.amount_excl)) || (rij.vat_pct !== null && rij.vat_pct !== undefined && n0(rij.vat_pct) !== n0(reeks.vat_pct))
 }
 
+/**
+ * Horen de artikelen van de reeks bij deze maand? Enkel als ze samen het bedrag van die maand geven. Kwam er na het
+ * factureren een andere prijs of een interne lijn bij de reeks, dan telt het bedrag van de maand zelf.
+ */
+export const lijnenDragenBedrag = (somExcl: number, bedrag: Getal): boolean => !anders(somExcl, n0(bedrag))
+
 export type ReeksLijnPatch = { aantal?: number; prijs_excl?: number; korting_pct?: number; korting_eur?: number; btw_pct?: number }
 
 /**
