@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import {
   Loader2, KeyRound, Copy, Check, Trash2, Plug, ShieldAlert, History, Save,
 } from 'lucide-react'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 /**
  * De koppeling met Harrie, ons acquisitiesysteem.
@@ -30,6 +31,7 @@ const tijd = (iso: string | null) =>
 
 export function KoppelingClient({ basisUrl }: { basisUrl: string }) {
   const [laden, setLaden] = useState(true)
+  const [geladen, setGeladen] = useState(false)
   const [tokens, setTokens] = useState<Token[]>([])
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
   const [events, setEvents] = useState<Gebeurtenis[]>([])
@@ -51,6 +53,7 @@ export function KoppelingClient({ basisUrl }: { basisUrl: string }) {
       setEvents(j.events ?? [])
       setOmvang(j.omvang ?? { leads: 0, klanten: 0, kantoorbedrijven: 0 })
       setPipelineId(j.instellingen?.pipeline_id ?? '')
+      setGeladen(true)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
     finally { setLaden(false) }
   }, [])
@@ -103,6 +106,8 @@ export function KoppelingClient({ basisUrl }: { basisUrl: string }) {
   if (laden) {
     return <div className="card-base py-12 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
   }
+  // Nooit een lege instelling die iemand kan bewaren.
+  if (!geladen) return <LaadFout opnieuw={laad} />
 
   const actieveTokens = tokens.filter((t) => !t.ingetrokken_op)
 

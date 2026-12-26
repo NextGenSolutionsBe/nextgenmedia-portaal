@@ -78,11 +78,11 @@ export function AgendaDialog({ existing, pipelines = [], owners = [], isAdmin = 
     setAgendasLaden(true)
     setAgendas([]); setGoogleCalId('')
     fetch(`/api/admin/sales/calendar/calendars?connection=${bronId}`)
-      .then((r) => r.json())
+      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j })
       .then((j) => setAgendas(((j.calendars ?? []) as GoogleAgenda[])
         // Enkel agenda's waarin we kunnen schrijven: daar komt de afspraak in.
         .filter((c) => c.accessRole === 'owner' || c.accessRole === 'writer')))
-      .catch(() => setAgendas([]))
+      .catch(() => toast.error('De agenda\'s konden niet geladen worden. Probeer het opnieuw.'))
       .finally(() => setAgendasLaden(false))
   }, [existing, modus, bronId])
 

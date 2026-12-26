@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, Layers, FileText, ArrowRight } from 'lucide-react'
@@ -10,6 +10,7 @@ import type { Deal } from '@/lib/ngs/model'
 import { lbl } from './ui'
 import { lever } from './levering/care'
 import { haalKlanten } from '@/lib/klanten-lijst'
+import { Laden } from '@/components/ui/laad-fout'
 
 /**
  * Fase 5 in het dealvenster: de deal aan een klant in de app koppelen (bestaand
@@ -21,15 +22,20 @@ export function DealLevering({ deal, onVernieuw }: { deal: Deal; onVernieuw: () 
   const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
   const [klant, setKlant] = useState<string>(deal.client_id ?? '')
   const [project, setProject] = useState<{ id: string; fase: ProjectFase } | null | undefined>(undefined)
+  const [projectMislukt, setProjectMislukt] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
 
   useEffect(() => {
     void haalKlanten().then(setKlanten)
   }, [])
-  useEffect(() => {
+  const haalProject = useCallback(() => {
     if (deal.fase !== 'won') return
-    fetch(`/api/admin/nextgensolutions/levering?deal=${deal.id}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : { project: null })).then((j) => setProject(j.project ?? null)).catch(() => setProject(null))
+    setProjectMislukt(false)
+    fetch(`/api/admin/nextgensolutions/levering?deal=${deal.id}`, { cache: 'no-store' })
+      .then((r) => { if (r.status >= 500) throw new Error(); return r.ok ? r.json() : { project: null } })
+      .then((j) => setProject(j.project ?? null)).catch(() => setProjectMislukt(true))
   }, [deal.id, deal.fase])
+  useEffect(() => { haalProject() }, [haalProject])
 
   const koppel = async (k: KlantOptie | null) => {
     const vorige = klant
@@ -62,7 +68,7 @@ export function DealLevering({ deal, onVernieuw }: { deal: Deal; onVernieuw: () 
         <div className="rounded-xl bg-green-50/60 border border-green-100 p-3 space-y-2">
           <div className="text-sm font-semibold text-green-900">Volgende stappen na Closed Won</div>
           <div className="flex flex-wrap gap-2">
-            {project === undefined ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
+            {project === undefined ? <Laden mislukt={projectMislukt} opnieuw={haalProject} klein />
               : project ? <Link href={`/admin/nextgensolutions/levering?project=${project.id}`} className="btn-primary !py-1.5 !text-sm">Project openen · {projectFaseLabel(project.fase)}<ArrowRight className="h-4 w-4" /></Link>
                 : <button type="button" onClick={overnemen} disabled={!!bezig} className="btn-primary !py-1.5 !text-sm">{bezig === 'start' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Layers className="h-4 w-4" />}Workflows uit het rapport overnemen</button>}
             {klant

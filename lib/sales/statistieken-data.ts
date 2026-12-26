@@ -10,6 +10,7 @@ import {
 import { laadAlleLopende, laadBeltijd } from '@/lib/sales/beltijd-data'
 import { laadOpdrachtenPerLead } from '@/lib/sales/lead-opdrachten'
 import { leadWaardeCents } from '@/lib/sales/opdrachten-model'
+import { lijstOfFout } from '@/lib/leesfout'
 
 /**
  * Het ophaalwerk achter de statistiekenpagina. Het rekenen zelf gebeurt in
@@ -136,10 +137,10 @@ export async function laadStatistieken(filter: Filter): Promise<Uitkomst> {
   // terugval zou de historiek van vóór de activiteitenregistratie wegvallen.
   const historiek: StatActiviteit[] = []
   if (legacyTot > vanIso) {
-    const { data: afs } = await admin.from('sales_appointments')
+    const afs = await lijstOfFout(admin.from('sales_appointments')
       .select('id, lead_id, setter_id, created_at, status')
-      .gte('created_at', vanIso).lt('created_at', legacyTot).not('lead_id', 'is', null).limit(MAX_RIJEN)
-    for (const a of (afs ?? []) as { id: string; lead_id: string; setter_id: string | null; created_at: string; status: string }[]) {
+      .gte('created_at', vanIso).lt('created_at', legacyTot).not('lead_id', 'is', null).limit(MAX_RIJEN))
+    for (const a of afs as { id: string; lead_id: string; setter_id: string | null; created_at: string; status: string }[]) {
       if (qMedewerker && a.setter_id !== qMedewerker) continue
       historiek.push({ id: `legacy-afspraak-${a.id}`, lead_id: a.lead_id, medewerker_id: a.setter_id, type: 'afspraak_gepland', duur_seconden: null, uitkomst: null, afspraak_id: a.id, created_at: a.created_at, verwijderd_op: null })
     }
@@ -148,8 +149,8 @@ export async function laadStatistieken(filter: Filter): Promise<Uitkomst> {
       .eq('kind', 'stage').in('to_stage', ['won', 'gewonnen', 'lost', 'not_interested', 'verloren'])
       .gte('created_at', vanIso).lt('created_at', legacyTot).limit(MAX_RIJEN)
     if (qMedewerker) q = q.eq('actor_id', qMedewerker)
-    const { data: sluit } = await q
-    for (const e of (sluit ?? []) as { id: string; lead_id: string; actor_id: string | null; actor_email: string | null; to_stage: string; created_at: string }[]) {
+    const sluit = await lijstOfFout(q)
+    for (const e of sluit as { id: string; lead_id: string; actor_id: string | null; actor_email: string | null; to_stage: string; created_at: string }[]) {
       historiek.push({ id: `legacy-fase-${e.id}`, lead_id: e.lead_id, medewerker_id: e.actor_id, medewerker_email: e.actor_email, type: e.to_stage === 'won' || e.to_stage === 'gewonnen' ? 'deal_gewonnen' : 'deal_verloren', duur_seconden: null, uitkomst: null, afspraak_id: null, created_at: e.created_at, verwijderd_op: null })
     }
   }
@@ -204,9 +205,9 @@ export async function laadStatistieken(filter: Filter): Promise<Uitkomst> {
   const afspraakIds = [...new Set(eigen.map((a) => a.afspraak_id).filter((x): x is string => !!x))]
   const geannuleerd: string[] = []
   for (let i = 0; i < afspraakIds.length; i += BLOK) {
-    const { data } = await admin.from('sales_appointments')
-      .select('id, status').in('id', afspraakIds.slice(i, i + BLOK))
-    for (const r of (data ?? []) as { id: string; status: string }[]) {
+    const data = await lijstOfFout(admin.from('sales_appointments')
+      .select('id, status').in('id', afspraakIds.slice(i, i + BLOK)))
+    for (const r of data as { id: string; status: string }[]) {
       if (r.status === 'cancelled') geannuleerd.push(r.id)
     }
   }

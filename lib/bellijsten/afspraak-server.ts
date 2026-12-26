@@ -16,7 +16,7 @@ import {
   type AanvraagInvoer, type Interval,
 } from './mail'
 import type { BelBedrijf } from './model'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Afspraak aanvragen (16 dec 2026). De prospect opent de persoonlijke link uit de mail
@@ -216,7 +216,9 @@ export async function vraagAan(admin: Admin, l: LinkRij, invoer: AanvraagInvoer,
   const laatste = ((eerder ?? []) as { id: string; status: string; meeting_id: string | null }[])[0]
   if (laatste?.status === 'bevestigd') {
     // Staat de meeting nog? Dan niets nieuws; werd ze geannuleerd, dan mag een nieuw moment.
-    const { data: m } = laatste.meeting_id ? await admin.from('klant_meetings').select('status').eq('id', laatste.meeting_id).maybeSingle() : { data: null }
+    const { data: m, error: mFout } = laatste.meeting_id ? await admin.from('klant_meetings').select('status').eq('id', laatste.meeting_id).maybeSingle() : { data: null, error: null }
+    // Niet te lezen is niet "staat al vast": anders wacht iemand op een afspraak die geannuleerd is.
+    if (mFout) throw new AfspraakFout('Aanvragen lukt nu niet. Probeer het zo opnieuw.', 500, mFout.message)
     if (!m || (m as { status: string }).status === 'ingepland') throw new AfspraakFout('Je afspraak staat al vast. Wil je ze verplaatsen? Antwoord gewoon op de mail.', 409)
   }
   const t = Date.parse(w.startsAt)
@@ -258,9 +260,8 @@ export async function openAanvragen(admin: Admin, vast: string | null): Promise<
   let q = admin.from('bel_afspraak_aanvragen').select('id, link_id, lead_id, agenda_id, bedrijf, starts_at, ends_at, naam, email, telefoon, bericht, created_at')
     .eq('status', 'aangevraagd').order('starts_at', { ascending: true }).limit(100)
   if (vast) q = q.eq('bedrijf', vast)
-  const { data, error } = await q
-  if (error) return { aanvragen: [], agendaLijsten: { nextgenmedia: null, nextgensolutions: null } }
-  const rijen = (data ?? []) as { id: string; link_id: string; lead_id: string; agenda_id: string | null; bedrijf: BelBedrijf; starts_at: string; ends_at: string; naam: string; email: string; telefoon: string | null; bericht: string | null; created_at: string }[]
+  // Niet te lezen is niet "geen aanvragen": een prospect die op ons wacht, mag niet stil van de lijst verdwijnen.
+  const rijen = await lijstOfFout<unknown>(q) as { id: string; link_id: string; lead_id: string; agenda_id: string | null; bedrijf: BelBedrijf; starts_at: string; ends_at: string; naam: string; email: string; telefoon: string | null; bericht: string | null; created_at: string }[]
   const [leads, links, agendas, media, solutions] = await Promise.all([
     rijen.length ? admin.from('abm_bedrijven').select('id, naam, lijst_id').in('id', [...new Set(rijen.map((r) => r.lead_id))]) : Promise.resolve({ data: [] }),
     rijen.length ? admin.from('bel_afspraak_links').select('id, afzender_naam, afzender_id').in('id', [...new Set(rijen.map((r) => r.link_id))]) : Promise.resolve({ data: [] }),

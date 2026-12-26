@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Save, CalendarRange } from 'lucide-react'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Cal = { id: string; summary: string; primary: boolean; accessRole: string }
 
@@ -21,6 +22,7 @@ export function BusyCalendarsPanel({ connectionId, ownerName, onClose, onSaved }
   const [cals, setCals] = useState<Cal[]>([])
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [writeTarget, setWriteTarget] = useState<string | null>(null)
+  const [mislukt, setMislukt] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -29,8 +31,8 @@ export function BusyCalendarsPanel({ connectionId, ownerName, onClose, onSaved }
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       setCals(j.calendars ?? [])
       setPicked(new Set(j.selected ?? []))
-      setWriteTarget(j.writeTarget ?? null)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Agenda’s laden mislukt') } finally { setLoading(false) }
+      setWriteTarget(j.writeTarget ?? null); setMislukt(false)
+    } catch (e) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Agenda’s laden mislukt') } finally { setLoading(false) }
   }, [connectionId])
   useEffect(() => { load() }, [load])
 
@@ -70,6 +72,8 @@ export function BusyCalendarsPanel({ connectionId, ownerName, onClose, onSaved }
 
         {loading ? (
           <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+        ) : mislukt ? (
+          <div className="p-5"><LaadFout klein opnieuw={load} /></div>
         ) : cals.length === 0 ? (
           <div className="p-5 text-sm text-gray-600">
             We krijgen de agenda&apos;s van dit account niet te zien. Meestal is de koppeling vervallen —

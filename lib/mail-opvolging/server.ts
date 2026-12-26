@@ -30,8 +30,8 @@ export async function laadOpvolgingen(admin: Admin, opts: { opdrachtId?: string;
   const ids0 = alle.filter((o) => ACTIEF.has(kolomVan(o.status)))
   if (!ids0.length) return []
   const clientIds = [...new Set(ids0.map((o) => o.client_id).filter(Boolean))] as string[]
-  const { data: kl } = clientIds.length ? await admin.from('clients').select('id, company_name').in('id', clientIds) : { data: [] }
-  const naam = new Map(((kl ?? []) as { id: string; company_name: string }[]).map((k) => [k.id, k.company_name]))
+  const kl = clientIds.length ? await lijstOfFout(admin.from('clients').select('id, company_name').in('id', clientIds)) : []
+  const naam = new Map((kl as { id: string; company_name: string }[]).map((k) => [k.id, k.company_name]))
   const projecten: Project[] = ids0.map((o) => ({ id: o.id, client_id: o.client_id, lead_id: o.lead_id, contract_id: o.contract_id, status: o.status, kolom: kolomVan(o.status), updated_at: o.updated_at, titel: o.titel, klant: o.client_id ? naam.get(o.client_id) ?? o.klant_vrij : o.klant_vrij, diensten: o.diensten ?? [] }))
 
   // Voor mails die enkel aan een klant hangen: het lopende project van die klant (ook als we er maar één opvragen).
@@ -104,6 +104,6 @@ export type SyncStand = { gekoppeld: boolean; mailboxen: { mailbox: string; map:
 /** Welke mailboxen zijn gekoppeld en wanneer werden ze gelezen (zonder geheimen). */
 export async function syncStand(admin: Admin): Promise<SyncStand> {
   const lijst = mailboxen().map((m) => m.gebruiker)
-  const { data } = await admin.from('mail_sync_status').select('mailbox, map, laatst_gelezen_op, fout')
-  return { gekoppeld: lijst.length > 0, mailboxen: ((data ?? []) as SyncStand['mailboxen']).filter((r) => lijst.includes(r.mailbox)) }
+  const data = await lijstOfFout(admin.from('mail_sync_status').select('mailbox, map, laatst_gelezen_op, fout'))
+  return { gekoppeld: lijst.length > 0, mailboxen: (data as SyncStand['mailboxen']).filter((r) => lijst.includes(r.mailbox)) }
 }

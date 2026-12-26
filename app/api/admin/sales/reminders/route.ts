@@ -6,6 +6,7 @@ import { listPipelines } from '@/lib/sales/pipelines'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { dueAt } from '@/lib/sales/reminders'
 import { magAfspraak, vasteVerkoop } from '@/lib/sales/afscherming-server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -78,7 +79,10 @@ export async function GET(req: NextRequest) {
         .order('starts_at', { ascending: true })
         .limit(300)
       apptRows = (fallback.data ?? []).map((r) => ({ ...r, mail_hidden_at: null }))
+      apptErr = fallback.error
     }
+    // Niet te lezen is niet "er vertrekt niets".
+    stopBijLeesfout({ error: apptErr })
 
     const v = await vasteVerkoop(actor.id)
     const appts = ((apptRows ?? []) as {
@@ -98,6 +102,7 @@ export async function GET(req: NextRequest) {
       admin.from('sales_calendar_connections').select('id, name'),
     ])
 
+    stopBijLeesfout({ error: remErr })
     const reminders = new Map(
       ((reminderRows ?? []) as {
         appointment_id: string; resend_id: string | null

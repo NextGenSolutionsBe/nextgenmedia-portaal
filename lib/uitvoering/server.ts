@@ -3,7 +3,7 @@ import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { kolomVan } from '@/lib/opdrachten-kanban'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { opNieuwste, zelfde } from '@/lib/op-nieuwste'
 import {
   KIEZEN, FASES_SLEUTEL, SOORTEN, BEDRIJF_NAAM, isNgsSoort, isUitvoeringBedrijf, fasesVan, faseVanKaart, beginFase, kaartenVoorProject,
@@ -162,6 +162,8 @@ export async function laadBord(admin: Admin, bedrijf: UitvoeringBedrijf, opties:
     if (MIST.test(kaartenR.error.message)) return { klaar: false, bedrijf, soorten, kaarten: [], lopend: [], team: [] }
     throw new Error(kaartenR.error.message)
   }
+  // Niet te lezen is niet "nog niemand in Personeel" of "alles staat al op het bord".
+  stopBijLeesfout(teamR, pipelineR)
   let kaarten = (kaartenR.data ?? []) as UitvoeringKaart[]
   const team = ((teamR.data ?? []) as { voornaam: string | null; achternaam: string | null; actief: boolean | null }[])
     .filter((p) => p.actief !== false).map((p) => [p.voornaam, p.achternaam].filter(Boolean).join(' ').trim()).filter(Boolean)
@@ -170,8 +172,8 @@ export async function laadBord(admin: Admin, bedrijf: UitvoeringBedrijf, opties:
   const pipeline = ((pipelineR.data ?? []) as PipelineKaart[]).filter((k) => kolomVan(k.status) === 'uitvoering')
   const metKaart = new Set<string>()
   if (pipeline.length) {
-    const { data: al } = await admin.from('uitvoering_kaarten').select('opdracht_id').in('opdracht_id', pipeline.map((k) => k.id)).limit(5000)
-    for (const r of (al ?? []) as { opdracht_id: string | null }[]) if (r.opdracht_id) metKaart.add(r.opdracht_id)
+    const al = await lijstOfFout(admin.from('uitvoering_kaarten').select('opdracht_id').in('opdracht_id', pipeline.map((k) => k.id)).limit(5000))
+    for (const r of al as { opdracht_id: string | null }[]) if (r.opdracht_id) metKaart.add(r.opdracht_id)
   }
   let kandidaten = pipeline.filter((k) => !metKaart.has(k.id) && kaartenVoorProject({ merk: k.merk, bedrijf: k.bedrijf, diensten: k.diensten }).bedrijf === bedrijf)
   // Solutions (2 dec 2026): alles wat In uitvoering staat, komt vanzelf op het bord, in de wachtrij.
@@ -214,6 +216,7 @@ export async function kaartDetail(admin: Admin, id: string): Promise<{ kaart: Ui
       ? admin.from('ngs_projecten').select('id').eq('client_id', kaart.client_id).is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(1)
       : Promise.resolve({ data: [] }),
   ])
+  stopBijLeesfout(notsR, contractR, leveringR)
   const c = (contractR as { data: { id: string; title: string | null; ngs_soort: string | null } | null }).data
   const lev = (((leveringR as { data: { id: string }[] | null }).data) ?? [])[0] ?? null
   return { kaart, notities: (notsR.data ?? []) as UitvoeringNotitie[], contract: c ? { id: c.id, titel: c.title ?? 'Contract', ngs_soort: c.ngs_soort } : null, levering: lev ? { id: lev.id } : null }
@@ -327,8 +330,7 @@ export async function voegLopendeToe(admin: Admin, bedrijf: UitvoeringBedrijf, o
   if (bedrijf === 'nextgensolutions' && ngsSoort !== undefined && ngsSoort !== null && !isNgsSoort(ngsSoort)) throw new UitvoeringFout('Kies audit, implementatie of anders.')
   let n = 0
   for (const id of ids) {
-    const { data } = await admin.from('opdrachten').select('status, merk, bedrijf, diensten, contract_id').eq('id', id).maybeSingle()
-    const k = data as Pick<PipelineKaart, 'status' | 'merk' | 'bedrijf' | 'diensten' | 'contract_id'> | null
+    const k = rijOfFout(await admin.from('opdrachten').select('status, merk, bedrijf, diensten, contract_id').eq('id', id).maybeSingle()) as Pick<PipelineKaart, 'status' | 'merk' | 'bedrijf' | 'diensten' | 'contract_id'> | null
     if (!k?.status || kolomVan(k.status) !== 'uitvoering') continue
     // Enkel kaarten die op dit bord horen (zelfde regel als de lijst waaruit je kiest).
     if (kaartenVoorProject(k).bedrijf !== bedrijf) continue

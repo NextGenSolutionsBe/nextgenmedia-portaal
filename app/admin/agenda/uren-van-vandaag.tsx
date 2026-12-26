@@ -10,6 +10,7 @@ import { leesDuur } from '@/lib/duur'
 import type { MijnDag, DagRegel } from '@/lib/uitvoering/tijd-server'
 import { focusRing } from './gedeeld'
 import { UrenExcel } from '@/components/admin/uren-excel'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { bewaarRij } from '@/lib/bewaar-rij'
 
 const uurVan = (iso: string) => new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
@@ -31,14 +32,16 @@ const timerVeranderd = () => { try { window.dispatchEvent(new Event('ngm-timer')
 export function UrenVanVandaag({ onGewijzigd }: { onGewijzigd: () => void }) {
   const [data, setData] = useState<(MijnDag & { zaakvoerder?: boolean }) | null>(null)
   const [geenToegang, setGeenToegang] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const [, tik] = useState(0)
 
   const laad = useCallback(async () => {
     try {
       const r = await fetch('/api/admin/projecten?mijndag=1', { cache: 'no-store' })
-      if (!r.ok) { setGeenToegang(true); return }
+      if (r.status === 401 || r.status === 403) { setGeenToegang(true); return }
+      if (!r.ok) throw new Error()
       setData(await r.json())
-    } catch { setGeenToegang(true) }
+    } catch { setMislukt(true) }
   }, [])
   useEffect(() => { void laad() }, [laad])
   const lopend = data?.regels.some((r) => r.lopend)
@@ -48,7 +51,8 @@ export function UrenVanVandaag({ onGewijzigd }: { onGewijzigd: () => void }) {
     return () => window.clearInterval(i)
   }, [lopend])
 
-  if (geenToegang || !data) return null
+  if (geenToegang) return null
+  if (!data) return mislukt ? <LaadFout klein tekst="Je uren van vandaag konden even niet geladen worden." opnieuw={laad} /> : null
   if (!data.regels.length && !data.eerder.length && !data.projecten.length) return null
 
   // De stand van het scherm zelf: een notitie die net bewaard werd, telt meteen mee.

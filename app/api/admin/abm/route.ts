@@ -6,7 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { dubbelSleutel, normaliseerRij, controleerNotitie, uitkomstLabel, type AbmBedrijf, type AbmNotitie } from '@/lib/abm'
 import { valideerSnelleKlant, zoekDubbel, type BestaandeKlant } from '@/lib/clients/snel'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f-]{36}$/i
@@ -47,19 +47,21 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ notities: data ?? [], sms })
     }
     // Tegelijk: de bedrijven en per bedrijf de laatste notitie (voor de kaart).
-    const [{ data, error }, { data: nots }] = await Promise.all([
+    const [{ data, error }, notsR] = await Promise.all([
       admin.from('abm_bedrijven').select('*').order('created_at', { ascending: false }).limit(3000),
       admin.from('abm_notities').select('id, abm_id, soort, uitkomst, telefoon, tekst, door, created_at').order('created_at', { ascending: false }).limit(10000),
     ])
     if (error) return NextResponse.json(MIST.test(error.message) ? { bedrijven: [], hint: HINT } : { error: error.message }, { status: MIST.test(error.message) ? 200 : 400 })
+    // Niet te lezen is niet "nog niet gebeld".
+    stopBijLeesfout(notsR)
     const laatste = new Map<string, AbmNotitie>(), aantal = new Map<string, number>()
-    for (const n of (nots ?? []) as AbmNotitie[]) {
+    for (const n of (notsR.data ?? []) as AbmNotitie[]) {
       if (!laatste.has(n.abm_id)) laatste.set(n.abm_id, n)
       aantal.set(n.abm_id, (aantal.get(n.abm_id) ?? 0) + 1)
     }
     const ids = [...new Set(((data ?? []) as AbmBedrijf[]).map((b) => b.client_id).filter(Boolean))] as string[]
-    const { data: k } = ids.length ? await admin.from('clients').select('id, company_name').in('id', ids) : { data: [] }
-    const namen = new Map(((k ?? []) as { id: string; company_name: string }[]).map((x) => [x.id, x.company_name]))
+    const k = ids.length ? await lijstOfFout<{ id: string; company_name: string }>(admin.from('clients').select('id, company_name').in('id', ids)) : []
+    const namen = new Map(k.map((x) => [x.id, x.company_name]))
     return NextResponse.json({ bedrijven: ((data ?? []) as AbmBedrijf[]).map((b) => ({ ...b, klant_naam: b.client_id ? namen.get(b.client_id) ?? null : null, laatste_notitie: laatste.get(b.id) ?? null, aantal_notities: aantal.get(b.id) ?? 0 })) })
   } catch (e) { return NextResponse.json({ error: safeMessage(e) }, { status: 400 }) }
 }

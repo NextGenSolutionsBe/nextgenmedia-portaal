@@ -9,6 +9,7 @@ import { leesMailEnAgenda } from '@/lib/mail-opvolging/sync-server'
 import { moetOpvolgen } from '@/lib/mail-opvolging/regels'
 import { vastVoor, magKaartZien } from '@/lib/bedrijven/afscherming-server'
 import { bedrijfVanKaart } from '@/lib/opdrachten-kanban'
+import { lijstOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -40,8 +41,8 @@ export async function GET(req: NextRequest) {
     let lijst = alle
     if (vast) {
       const ids = alle.map((x) => x.project.id)
-      const { data } = ids.length ? await admin.from('opdrachten').select('id, merk, bedrijf, diensten').in('id', ids) : { data: [] }
-      const van = new Set(((data ?? []) as { id: string; merk: string | null; bedrijf: string | null; diensten: string[] | null }[]).filter((k) => bedrijfVanKaart(k) === vast).map((k) => k.id))
+      const kaarten = ids.length ? await lijstOfFout(admin.from('opdrachten').select('id, merk, bedrijf, diensten').in('id', ids)) : []
+      const van = new Set((kaarten as { id: string; merk: string | null; bedrijf: string | null; diensten: string[] | null }[]).filter((k) => bedrijfVanKaart(k) === vast).map((k) => k.id))
       lijst = alle.filter((x) => van.has(x.project.id))
     }
     return NextResponse.json({

@@ -1,6 +1,7 @@
 import 'server-only'
 import { leesWerking } from '@/lib/werking/instellingen'
 import { maakAppTaak, appPersonen, kiesPersoon, type LijstSoort } from '@/lib/agenda/app-taken-server'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { controleerDoorverwijzing, isDoorverwezen, cadeauTaak, cadeauDeadline } from './doorverwijzing'
 
 /**
@@ -31,11 +32,12 @@ export function waarbijVan(b: Record<string, unknown>): Waarbij {
 
 export async function leesDoorverwijzing(admin: Admin, w: Waarbij): Promise<DoorverwijzingRij | null> {
   const { data, error } = await admin.from('doorverwijzingen').select('id, door_client_id, door_naam, cadeau_taak_id, cadeau_op').eq(kolom(w), waarde(w)).maybeSingle()
-  if (error || !data) return null
+  nietTeLezen(error)
+  if (!data) return null
   const r = data as Omit<DoorverwijzingRij, 'door_klant'>
   let klant: string | null = null
   if (r.door_client_id) {
-    const { data: k } = await admin.from('clients').select('company_name').eq('id', r.door_client_id).maybeSingle()
+    const k = rijOfFout(await admin.from('clients').select('company_name').eq('id', r.door_client_id).maybeSingle())
     klant = (k as { company_name?: string } | null)?.company_name ?? null
   }
   return { ...r, door_klant: klant }
@@ -45,7 +47,7 @@ export async function leesDoorverwijzing(admin: Admin, w: Waarbij): Promise<Door
 export async function zetDoorverwijzing(admin: Admin, w: Waarbij, b: Record<string, unknown>, door: string | null): Promise<void> {
   const c = controleerDoorverwijzing(b)
   if (!c.ok) throw new DoorverwijzingFout(c.fout)
-  const { data: al } = await admin.from('doorverwijzingen').select('id').eq(kolom(w), waarde(w)).maybeSingle()
+  const al = rijOfFout(await admin.from('doorverwijzingen').select('id').eq(kolom(w), waarde(w)).maybeSingle())
   const nu = new Date().toISOString()
   const r = al
     ? await admin.from('doorverwijzingen').update({ ...c.waarde, updated_at: nu }).eq('id', (al as { id: string }).id)

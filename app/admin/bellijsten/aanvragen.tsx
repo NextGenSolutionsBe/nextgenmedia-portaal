@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic'
 import { toast } from 'sonner'
 import { CalendarClock, Check, Loader2, Mail, Phone, X } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { BEL_BEDRIJVEN } from '@/lib/bellijsten/model'
 import type { OpenAanvraag } from '@/lib/bellijsten/afspraak-server'
 import type { Opties, Meeting } from '@/app/admin/meetings/meetings-client'
@@ -35,9 +36,14 @@ export function AanvragenBlok({ open }: { open: string | null }) {
   const [data, setData] = useState<Antwoord | null>(null)
   const [bevestig, setBevestig] = useState<OpenAanvraag | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
+  const [mislukt, setMislukt] = useState(false)
 
   const laad = useCallback(() => {
-    api<Antwoord>('/api/admin/bellijsten?aanvragen=1').then(setData).catch(() => setData({ aanvragen: [], agendaLijsten: { nextgenmedia: null, nextgensolutions: null } }))
+    setMislukt(false)
+    api<Antwoord>('/api/admin/bellijsten?aanvragen=1').then(setData).catch((e) => {
+      if (e instanceof ApiFout && e.status < 500) setData(null)
+      else setMislukt(true)
+    })
   }, [])
   useEffect(() => { laad() }, [laad])
   useEffect(() => {
@@ -54,6 +60,7 @@ export function AanvragenBlok({ open }: { open: string | null }) {
     finally { setBezig(null) }
   }
 
+  if (mislukt) return <LaadFout klein tekst="De aangevraagde afspraken konden even niet geladen worden." opnieuw={laad} />
   if (!data?.aanvragen.length) return null
   return (
     <section className="card-base space-y-3">
