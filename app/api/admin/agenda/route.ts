@@ -7,7 +7,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import type { Actie } from '@/lib/instellingen/model'
 import { controleerItem, isUuid, isKleur, vandaag, enkelBedrijfPerKlant, type Item } from '@/lib/agenda/model'
 import { rateLimit } from '@/lib/rate-limit'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { samenIds } from '@/lib/samen-wijzigen'
 import { inspreekPrompt, leesInspreekVoorstel, type InspreekContext } from '@/lib/agenda/inspreken'
 import { mijnDeadlines } from '@/lib/agenda/deadlines-server'
@@ -79,8 +79,8 @@ async function personenKaart(admin: Admin): Promise<{ email: Map<string, string>
 }
 
 async function emailNaarPersoon(admin: Admin): Promise<Map<string, string>> {
-  const { data } = await admin.from('ag_personen').select('id, email').not('email', 'is', null)
-  return new Map(((data ?? []) as { id: string; email: string }[]).map((p) => [p.email.toLowerCase(), p.id]))
+  const rijen = await lijstOfFout(admin.from('ag_personen').select('id, email').not('email', 'is', null))
+  return new Map((rijen as { id: string; email: string }[]).map((p) => [p.email.toLowerCase(), p.id]))
 }
 
 // ── GET ─────────────────────────────────────────────────────────────────────
@@ -139,7 +139,9 @@ async function boom(c: Ctx) {
     // De takenlijst van elk bedrijf (2 dec 2026): standaard bij Nieuwe taak in de weergave Media of Solutions.
     Promise.all([lijstVoor(admin, 'nextgenmedia'), lijstVoor(admin, 'nextgensolutions')]).catch(() => [null, null] as (string | null)[]),
   ])
-  const klantBedrijf = enkelBedrijfPerKlant(bd.flatMap((r) => (r.data ?? []) as { client_id: string | null; bedrijf: string | null }[]))
+  stopBijLeesfout(klanten)
+  // Eén van de drie niet gelezen: dan bij niemand een bedrijf (die staan overal), anders lijkt een klant van beide er maar bij één te horen.
+  const klantBedrijf = bd.some((r) => r.error) ? {} : enkelBedrijfPerKlant(bd.flatMap((r) => (r.data ?? []) as { client_id: string | null; bedrijf: string | null }[]))
   // Vast aan één bedrijf: enkel de klanten van dat bedrijf in de keuzelijsten.
   const mijnKlanten = k.vast ? await klantenVoor(k.userId, k.vast as 'nextgensolutions') : null
   const vanMij = <T,>(o: Record<string, T>) => (mijnKlanten ? Object.fromEntries(Object.entries(o).filter(([id]) => mijnKlanten.has(id))) : o)
@@ -252,11 +254,11 @@ async function eenItem(admin: Admin, k: Kijker, id: string) {
   // Alles wat niet van elkaar afhangt tegelijk: zicht, de taak, subtaken, bijlagen en docs.
   // Wat je niet mag zien, wordt daarna weggefilterd (bijlagen en docs enkel als je de taak ziet).
   const haalItem = async () => {
-    const { data, error } = await admin.from('ag_items').select(`${ITEM_VELDEN}, beschrijving, beschrijving_json, velden, gemaakt_door, created_at, in_app_gewijzigd_op`).eq('id', id).maybeSingle()
-    if (error && /beschrijving_json/.test(error.message)) return (await admin.from('ag_items').select(`${ITEM_VELDEN}, beschrijving, velden, gemaakt_door, created_at, in_app_gewijzigd_op`).eq('id', id).maybeSingle()).data
-    return data
+    const r = await admin.from('ag_items').select(`${ITEM_VELDEN}, beschrijving, beschrijving_json, velden, gemaakt_door, created_at, in_app_gewijzigd_op`).eq('id', id).maybeSingle()
+    if (r.error && /beschrijving_json/.test(r.error.message)) return rijOfFout(await admin.from('ag_items').select(`${ITEM_VELDEN}, beschrijving, velden, gemaakt_door, created_at, in_app_gewijzigd_op`).eq('id', id).maybeSingle())
+    return rijOfFout(r)
   }
-  const [z, data, { data: subs }, { data: bijlagen }, { data: docs }, pipeline] = await Promise.all([
+  const [z, data, subs, bijlagen, docs, pipeline] = await Promise.all([
     laadZicht(admin, k),
     haalItem(),
     admin.from('ag_items').select(ITEM_VELDEN).eq('parent_id', id).is('verwijderd_op', null).order('created_at').limit(300),
@@ -270,11 +272,12 @@ async function eenItem(admin: Admin, k: Kijker, id: string) {
       // Niet gelezen = het veld blijft weg: anders biedt het venster een nieuwe kaart aan voor een taak die er al een heeft.
     }).catch(() => undefined),
   ])
+  stopBijLeesfout(subs, bijlagen, docs)
   if (!data) throw new Error('Dit item bestaat niet meer.')
   const ouderId = (data as unknown as { parent_id?: string | null }).parent_id ?? null
   const [[item], subtaken, ouders] = await Promise.all([
     metToegewezen(admin, [data as unknown as RuwItem], z, { subtaken: true }),
-    metToegewezen(admin, (subs ?? []) as unknown as RuwItem[], z),
+    metToegewezen(admin, (subs.data ?? []) as unknown as RuwItem[], z),
     ouderId
       ? admin.from('ag_items').select(ITEM_VELDEN).eq('id', ouderId).maybeSingle().then(({ data: o }) => (o ? metToegewezen(admin, [o as unknown as RuwItem], z) : []))
       : Promise.resolve([] as Item[]),
@@ -283,10 +286,10 @@ async function eenItem(admin: Admin, k: Kijker, id: string) {
   const ouder = ouders[0] ? { id: ouders[0].id, titel: ouders[0].titel } : null
   const extra = data as unknown as { gemaakt_door: string | null; created_at: string }
   // Een privé doc bij een taak: enkel voor wie het mag openen, ook de titel.
-  const mijnDocs = ((docs ?? []) as (DocPlek & { id: string; titel: string; updated_at: string; bijgewerkt_door: string | null })[])
+  const mijnDocs = ((docs.data ?? []) as (DocPlek & { id: string; titel: string; updated_at: string; bijgewerkt_door: string | null })[])
     .filter((d) => !d.prive || docZichtbaar(d, z)).map((d) => ({ id: d.id, titel: d.titel, updated_at: d.updated_at, bijgewerkt_door: d.bijgewerkt_door }))
   const opmaak = (data as unknown as { beschrijving_json?: DocNode | null }).beschrijving_json ?? null
-  return { item, beschrijving_json: opmaak, subtaken, ouder, gemaakt_door: extra.gemaakt_door, gemaakt_op: extra.created_at, bijlagen: bijlagen ?? [], docs: mijnDocs, pipeline }
+  return { item, beschrijving_json: opmaak, subtaken, ouder, gemaakt_door: extra.gemaakt_door, gemaakt_op: extra.created_at, bijlagen: bijlagen.data ?? [], docs: mijnDocs, pipeline }
 }
 
 async function afgevinkt(admin: Admin, k: Kijker, persoon: string | null, na: string | null, zoek: string | null) {
@@ -299,8 +302,7 @@ async function afgevinkt(admin: Admin, k: Kijker, persoon: string | null, na: st
     let q = admin.from('ag_items').select(ITEM_VELDEN).is('verwijderd_op', null).eq('status', 'klaar').not('afgerond_op', 'is', null).order('afgerond_op', { ascending: false }).limit(400)
     if (cursor) q = q.lt('afgerond_op', cursor)
     if (t.length >= 2) q = q.ilike('titel', `%${t}%`)
-    const { data } = await q
-    const rijen = (data ?? []) as unknown as RuwItem[]
+    const rijen = await lijstOfFout(q) as unknown as RuwItem[]
     if (!rijen.length) break
     let items = await metToegewezen(admin, rijen, z)
     if (isUuid(persoon)) items = items.filter((i) => i.toegewezen.includes(persoon))
@@ -360,15 +362,16 @@ async function prullenbak(admin: Admin, k: Kijker) {
   const spaces = weg(z.spaces as unknown as MetV[], z.zichtbaar.spaces)
   const mappen = weg(z.mappen as unknown as MetV[], z.zichtbaar.mappen)
   const lijsten = weg(z.lijsten as unknown as MetV[], z.zichtbaar.lijsten)
-  const [{ data: it }, { data: dc }, bs] = await Promise.all([
+  const [it, dc, bs] = await Promise.all([
     admin.from('ag_items').select(`${ITEM_VELDEN}, verwijderd_op, verwijderd_door`).not('verwijderd_op', 'is', null).order('verwijderd_op', { ascending: false }).limit(500),
     admin.from('ag_docs').select('id, titel, space_id, map_id, lijst_id, item_id, prive, eigenaar_id, kijkers, clickup_parent_id, verwijderd_op, verwijderd_door').not('verwijderd_op', 'is', null).order('verwijderd_op', { ascending: false }).limit(300),
     admin.from('ag_bestanden').select('id, naam, space_id, map_id, lijst_id, verwijderd_op, verwijderd_door').not('verwijderd_op', 'is', null).order('verwijderd_op', { ascending: false }).limit(300),
   ])
-  const ruw = (it ?? []) as unknown as (RuwItem & { verwijderd_door: string | null })[]
+  stopBijLeesfout(it, dc, bs)
+  const ruw = (it.data ?? []) as unknown as (RuwItem & { verwijderd_door: string | null })[]
   const [zichtbaar, mijnDocs] = await Promise.all([
     metToegewezen(admin, ruw, z),
-    zichtbareDocs(admin, (dc ?? []) as (DocPlek & { id: string; titel: string; item_id: string | null; verwijderd_op: string; verwijderd_door: string | null })[], z),
+    zichtbareDocs(admin, (dc.data ?? []) as (DocPlek & { id: string; titel: string; item_id: string | null; verwijderd_op: string; verwijderd_door: string | null })[], z),
   ])
   const per = new Map(ruw.map((r) => [r.id, r]))
   return {
@@ -382,19 +385,19 @@ async function prullenbak(admin: Admin, k: Kijker) {
 
 async function mailVoorstellen(admin: Admin, k: Kijker) {
   if (!k.isAdmin) return { voorstellen: [] }
-  const { data } = await admin.from('ag_mail_voorstellen')
+  const voorstellen = await lijstOfFout(admin.from('ag_mail_voorstellen')
     .select('id, mailbox, van, van_naam, onderwerp, ontvangen_op, titel, start_op, eind_op, locatie, meet_url, platform, deelnemers, organisator, beschrijving, bron, status, item_id, geannuleerd, vervangt_item_id, beslist_door, beslist_op')
     .or(`status.eq.voorstel,beslist_op.gte."${new Date(Date.now() - 14 * 86_400_000).toISOString()}"`)
-    .order('start_op', { ascending: true }).limit(200)
-  return { voorstellen: data ?? [] }
+    .order('start_op', { ascending: true }).limit(200))
+  return { voorstellen }
 }
 
 async function zoek(admin: Admin, k: Kijker, tekst: string) {
   const t = tekst.trim().replace(/[%_,()"\\]/g, ' ').slice(0, 80)
   if (t.length < 2) return { items: [] }
   const z = await laadZicht(admin, k)
-  const { data } = await admin.from('ag_items').select(ITEM_VELDEN).is('verwijderd_op', null).ilike('titel', `%${t}%`).order('eind_op', { ascending: false, nullsFirst: false }).limit(120)
-  return { items: (await metToegewezen(admin, (data ?? []) as unknown as RuwItem[], z)).slice(0, 50) }
+  const rijen = await lijstOfFout(admin.from('ag_items').select(ITEM_VELDEN).is('verwijderd_op', null).ilike('titel', `%${t}%`).order('eind_op', { ascending: false, nullsFirst: false }).limit(120))
+  return { items: (await metToegewezen(admin, rijen as unknown as RuwItem[], z)).slice(0, 50) }
 }
 
 // ── POST ────────────────────────────────────────────────────────────────────
@@ -463,8 +466,8 @@ async function zichtbaarItem(admin: Admin, z: Zicht, id: unknown, metVerwijderd 
   nietTeLezen(leesFout)
   if (!data) throw new Error('Dit item bestaat niet meer.')
   const r = data as unknown as RuwItem
-  const { data: tw } = await admin.from('ag_toegewezen').select('persoon_id').eq('item_id', id)
-  if (!itemZichtbaar(r, ((tw ?? []) as { persoon_id: string }[]).map((x) => x.persoon_id), z)) throw new Error('Je kan dit item niet zien.')
+  const tw = await lijstOfFout(admin.from('ag_toegewezen').select('persoon_id').eq('item_id', id))
+  if (!itemZichtbaar(r, (tw as { persoon_id: string }[]).map((x) => x.persoon_id), z)) throw new Error('Je kan dit item niet zien.')
   return r
 }
 
@@ -503,13 +506,13 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     if (!lijst.length) throw new Error('Niets om te verplaatsen.')
     if (lijst.length > MAX_VERPLAATS) throw new Error(`Hoogstens ${MAX_VERPLAATS} taken tegelijk.`)
     const ids = [...new Set(lijst.map((w) => w.id as string))]
-    const [{ data: rijen }, { data: tw }] = await Promise.all([
-      admin.from('ag_items').select(ITEM_VELDEN).in('id', ids).is('verwijderd_op', null),
-      admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', ids),
+    const [rijen, tw] = await Promise.all([
+      lijstOfFout(admin.from('ag_items').select(ITEM_VELDEN).in('id', ids).is('verwijderd_op', null)),
+      lijstOfFout(admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', ids)),
     ])
     const wie = new Map<string, string[]>()
-    for (const t of (tw ?? []) as { item_id: string; persoon_id: string }[]) wie.set(t.item_id, [...(wie.get(t.item_id) ?? []), t.persoon_id])
-    const mag = new Set(((rijen ?? []) as unknown as RuwItem[]).filter((r) => itemZichtbaar(r, wie.get(r.id) ?? [], z)).map((r) => r.id))
+    for (const t of tw as { item_id: string; persoon_id: string }[]) wie.set(t.item_id, [...(wie.get(t.item_id) ?? []), t.persoon_id])
+    const mag = new Set((rijen as unknown as RuwItem[]).filter((r) => itemZichtbaar(r, wie.get(r.id) ?? [], z)).map((r) => r.id))
     const updates: { id: string; velden: Record<string, unknown> }[] = []
     for (const w of lijst) {
       if (!mag.has(w.id as string)) continue
@@ -1026,7 +1029,7 @@ const VERBODEN = VERBODEN_BESTAND
 /** Bijlagen van een taak; zonder de kolom url (vóór de migratie) gewoon zonder links. */
 async function leesBijlagen(admin: Admin, itemId: string) {
   const r = await admin.from('ag_bijlagen').select('id, naam, type, grootte, geupload_door, created_at, url').eq('item_id', itemId).is('verwijderd_op', null).order('created_at')
-  if (!r.error) return r
+  if (!r.error || !/url/.test(r.error.message)) return r
   return admin.from('ag_bijlagen').select('id, naam, type, grootte, geupload_door, created_at').eq('item_id', itemId).is('verwijderd_op', null).order('created_at')
 }
 const veiligeNaam = (n: string) => n.normalize('NFKD').replace(/[^\w.\- ]+/g, '').replace(/\s+/g, '-').slice(-120) || 'bestand'
@@ -1118,7 +1121,7 @@ async function bestandOpenen(admin: Admin, k: Kijker, id: string, download: bool
   if (!isUuid(id)) return fout('Onbekend bestand')
   const z = await laadZicht(admin, k)
   let f
-  try { f = await zichtbaarBestand(admin, z, id) } catch { return fout('Dit bestand bestaat niet meer.', 404) }
+  try { f = await zichtbaarBestand(admin, z, id) } catch (e) { if (e instanceof Error && e.message === 'Dit bestand bestaat niet meer.') return fout(e.message, 404); throw e }
   if (!f.pad) {
     const url = leesLink(f.url)
     return url ? NextResponse.redirect(url) : fout('Deze link is niet geldig.', 400)
@@ -1149,7 +1152,7 @@ async function bestandActie(c: Ctx, actie: string, b: Record<string, unknown>) {
     const pad = typeof b.pad === 'string' && /^bestanden\/[0-9a-f-]{36}\/[^/]+$/i.test(b.pad) ? b.pad : null
     if (!pad) throw new Error('Laad het bestand eerst op.')
     // Nooit twee keer hetzelfde bestand bewaren.
-    const { data: al } = await admin.from('ag_bestanden').select('id').eq('pad', pad).maybeSingle()
+    const [al] = await lijstOfFout(admin.from('ag_bestanden').select('id').eq('pad', pad).limit(1))
     if (al) return { ok: true, id: (al as { id: string }).id }
     const map = pad.split('/').slice(0, 2).join('/')
     const { data: lijst } = await admin.storage.from(BIJLAGE_BUCKET).list(map, { limit: 5 })
@@ -1252,7 +1255,7 @@ async function shootActie(c: Ctx, actie: string, b: Record<string, unknown>) {
   if (!(await magIk('shoots', 'aanpassen'))) throw new Error('Je kan shoots niet aanpassen.')
   // Shoots zijn van NextGenMedia: wie aan het andere bedrijf vastzit, past enkel aan waar hij zelf bij is (zoals hij ze ook ziet).
   if (c.k.vast && c.k.vast !== 'nextgenmedia') {
-    const { data: s } = isUuid(b.id) ? await c.admin.from('shoot_briefings').select('created_by, betrokkenen').eq('id', b.id).maybeSingle() : { data: null }
+    const s = isUuid(b.id) ? rijOfFout(await c.admin.from('shoot_briefings').select('created_by, betrokkenen').eq('id', b.id).maybeSingle()) : null
     if (!s || !meetingVanKijker(c.k, { bedrijf: 'nextgenmedia', created_by: s.created_by, deelnemers: s.betrokkenen })) throw new Error('Deze shoot bestaat niet meer.')
   }
   try {

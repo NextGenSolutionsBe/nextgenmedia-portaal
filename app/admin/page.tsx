@@ -41,7 +41,7 @@ async function AgendaDeadlines({ userId }: { userId: string }) {
 
 /** Medewerkers (2 dec 2026): al hun open taken op één plek, met afvinken en "nog nodig". */
 async function MijnTaken({ userId }: { userId: string }) {
-  const lijst = await mijnTaken(createAdminSupabaseClient(), userId).catch(() => [])
+  const lijst = await mijnTaken(createAdminSupabaseClient(), userId).catch(() => null)
   return <MijnTakenBlok begin={lijst} />
 }
 

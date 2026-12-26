@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { vrijstellingGeldig } from '@/lib/two-factor'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,13 +33,16 @@ export async function GET() {
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
 
-    const [{ data: roles }, { data: staff }, { data: settings }, { data: totp }, { data: authUsers }] = await Promise.all([
+    const antwoorden = await Promise.all([
       admin.from('user_roles').select('user_id').eq('role', 'admin'),
       admin.from('staff_members').select('auth_user_id, name, email, active, verwijderd_at'),
       admin.from('login_settings').select('auth_user_id, two_factor_required, vrijgesteld_tot'),
       admin.from('user_totp').select('user_id').eq('actief', true),
       admin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
     ])
+    // Niet te lezen is nooit "nog geen app" of een lijst waar accounts in ontbreken.
+    stopBijLeesfout(...antwoorden)
+    const [{ data: roles }, { data: staff }, { data: settings }, { data: totp }, { data: authUsers }] = antwoorden
     const metApp = new Set(((totp ?? []) as { user_id: string }[]).map((r) => r.user_id))
     const instelling = new Map(((settings ?? []) as { auth_user_id: string; two_factor_required: boolean; vrijgesteld_tot: string | null }[]).map((r) => [r.auth_user_id, r]))
     const emailById = new Map((authUsers?.users ?? []).map((u) => [u.id, u.email ?? null]))

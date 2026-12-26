@@ -8,6 +8,7 @@ import { BORD_KOLOMMEN, WO_STATUS, deadlineTekst, duur, type WoStatus } from '@/
 import { Balk, Gezicht, MENS_RING, PRIORITEIT, maakApi, type Mens, type MensOp } from '@/components/werkopdrachten/gedeeld'
 import { zoekVeld } from '@/lib/zoekveld'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { NieuwVenster } from './nieuw-venster'
 
 type Wo = {
@@ -22,7 +23,9 @@ const API = maakApi(LIJST_URL)
 /** Werkopdrachten: het bord per status en per medewerker. */
 export function Overzicht({ magToevoegen }: { magToevoegen: boolean }) {
   const [data, setData] = useState<Antwoord | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [archief, setArchief] = useState<Wo[] | null>(null)
+  const [archiefMislukt, setArchiefMislukt] = useState(false)
   const [tab, setTab] = useState<'bord' | 'mensen' | 'archief'>('bord')
   const [zoek, setZoek] = useState('')
   const [wie, setWie] = useState('')
@@ -31,10 +34,11 @@ export function Overzicht({ magToevoegen }: { magToevoegen: boolean }) {
   const laad = useCallback(async () => {
     // Snel laden: meteen wat dit tabblad de vorige keer zag, daarna vers.
     const eerder = uitGeheugen<Antwoord>(LIJST_URL); if (eerder) setData(eerder)
-    try { const { ok, data: j } = await haalJson<Antwoord & { error?: string }>(LIJST_URL); if (!ok) throw new Error(j.error); setData(j) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    try { const { ok, data: j } = await haalJson<Antwoord & { error?: string }>(LIJST_URL); if (!ok) throw new Error(j.error); setData(j); setMislukt(false) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [])
   useEffect(() => { void laad() }, [laad])
-  useEffect(() => { if (tab === 'archief' && !archief) API.get<Antwoord>('?archief=1').then((j) => setArchief(j.werkopdrachten)).catch(() => setArchief([])) }, [tab, archief])
+  const laadArchief = useCallback(() => { API.get<Antwoord>('?archief=1').then((j) => { setArchief(j.werkopdrachten); setArchiefMislukt(false) }).catch(() => setArchiefMislukt(true)) }, [])
+  useEffect(() => { if (tab === 'archief' && !archief) laadArchief() }, [tab, archief, laadArchief])
 
   const lijst = useMemo(() => {
     const q = zoek.trim().toLowerCase()
@@ -82,9 +86,11 @@ export function Overzicht({ magToevoegen }: { magToevoegen: boolean }) {
         )}
       </div>
 
-      {!data ? <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+      {!data && mislukt ? <LaadFout opnieuw={laad} />
+        : !data ? <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
         : tab === 'bord' ? <Bord lijst={lijst} />
         : tab === 'mensen' ? <PerMedewerker data={data} lijst={lijst} />
+        : !archief && archiefMislukt ? <LaadFout opnieuw={laadArchief} />
         : <Lijst lijst={archief ?? []} laden={!archief} />}
 
       {nieuw && <NieuwVenster onDicht={() => setNieuw(false)} />}

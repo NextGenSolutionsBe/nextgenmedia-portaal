@@ -113,10 +113,11 @@ export async function PATCH(req: NextRequest) {
     const isAdmin = !!(await leesPersoon())?.isAdmin
     const [vast, magKaarten] = isAdmin ? [null, true] : await Promise.all([vastVoor(user.id), magIk('opdrachten', 'aanpassen').then((p) => !!p)])
     if (vast || !magKaarten) {
-      const [{ data: rij }, persoon] = await Promise.all([
+      const [{ data: rij, error: rijFout }, persoon] = await Promise.all([
         admin.from(soort === 'team' ? 'team_taken' : 'opdracht_taken').select('*').eq('id', id).maybeSingle(),
         persoonVanGebruiker(admin, user.id).catch(() => null),
       ])
+      nietTeLezen(rijFout)
       if (!rij || !magTaak(soort, rij, { userId: user.id, persoonId: persoon?.id ?? null, vast, magKaarten })) return NextResponse.json({ error: 'Taak niet gevonden.' }, { status: 404 })
     }
     if (b.actie === 'af') {

@@ -39,7 +39,7 @@ async function feed(admin: ReturnType<typeof createAdminSupabaseClient>, token: 
   const { van, tot } = icalPeriode()
   const vanIso = zoneNaarIso(van, '00:00'), totIso = zoneNaarIso(tot, '00:00')
   const [z, ruw] = await Promise.all([laadZicht(admin, k), itemsInBereik(admin, vanIso, totIso)])
-  const [items, reeksen] = await Promise.all([metToegewezen(admin, ruw, z), reeksenInBereik(admin, z, vanIso, totIso).catch(() => [])])
+  const [items, reeksen] = await Promise.all([metToegewezen(admin, ruw, z), reeksenInBereik(admin, z, vanIso, totIso, undefined, { streng: true })])
   const alles = [...items, ...reeksen]
   const mijn = link.team ? alles : alles.filter((i) => i.toegewezen.includes(persoon.id) || (!i.toegewezen.length && i.eigenaar_id === persoon.id))
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://app.nextgenmedia.be').replace(/\/$/, '')

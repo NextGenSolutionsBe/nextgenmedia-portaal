@@ -39,7 +39,8 @@ export interface TwofaOpslag {
   vervangHerstelcodes(userId: string, hashes: string[]): Promise<void>
   /** Code verbruiken: enkel als ze bestaat en nog niet gebruikt is. */
   gebruikHerstelcode(userId: string, hash: string, op: string): Promise<boolean>
-  aantalHerstelcodes(userId: string): Promise<number>
+  /** null = niet te lezen. */
+  aantalHerstelcodes(userId: string): Promise<number | null>
 }
 
 /** true = toegestaan. Telt de poging mee. */
@@ -181,7 +182,7 @@ export type FactorInvoer = { code?: string | null; herstelcode?: string | null }
  * Mislukt altijd met dezelfde melding. Een corrupt geheim laat de app-code
  * falen, maar herstelcodes blijven werken (die hebben het geheim niet nodig).
  */
-export async function controleerFactor(k: Kern, userId: string, invoer: FactorInvoer, opties: { herbevestiging?: boolean } = {}): Promise<Uitkomst<{ methode: 'totp' | 'herstelcode'; herstelcodesOver?: number }>> {
+export async function controleerFactor(k: Kern, userId: string, invoer: FactorInvoer, opties: { herbevestiging?: boolean } = {}): Promise<Uitkomst<{ methode: 'totp' | 'herstelcode'; herstelcodesOver?: number | null }>> {
   const basis = `2fa-factor:${userId}`, vensters: [number, number][] = [[5, 300], [20, 86400]]
   return raad(k, basis, vensters, async (mis) => {
     const rij = await k.opslag.lees(userId)

@@ -6,6 +6,7 @@ import { ClipboardList, Plus } from 'lucide-react'
 import { deadlineTekst, type WoStatus } from '@/lib/werkopdrachten/model'
 import { Gezicht, MENS_RING, StatusLabel, maakApi, type MensOp } from './gedeeld'
 import { NieuwVenster } from '@/app/admin/werkopdrachten/nieuw-venster'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 const API = maakApi('/api/admin/werkopdrachten')
 type Wo = { id: string; titel: string; status: WoStatus; deadline_op: string | null; taken: number; klaar: number; mensen: MensOp[] }
@@ -17,17 +18,22 @@ type Wo = { id: string; titel: string; status: WoStatus; deadline_op: string | n
  */
 export function WerkopdrachtenBijProject({ opdrachtId, clientId, contractId, titel }: { opdrachtId: string; clientId: string | null; contractId: string | null; titel: string }) {
   const [lijst, setLijst] = useState<Wo[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [nieuw, setNieuw] = useState(false)
-  const laad = useCallback(() => { API.get<{ werkopdrachten: Wo[] }>(`?opdracht=${opdrachtId}`).then((j) => setLijst(j.werkopdrachten)).catch(() => setLijst([])) }, [opdrachtId])
+  const laad = useCallback(() => {
+    API.get<{ werkopdrachten: Wo[] }>(`?opdracht=${opdrachtId}`).then((j) => { setLijst(j.werkopdrachten); setMislukt(false) })
+      // Wie werkopdrachten niet mag zien, krijgt een lege lijst. Lukt het lezen even niet, dan staat dat er.
+      .catch((e: { status?: number }) => { if (e.status === 403) setLijst([]); else { setLijst(null); setMislukt(true) } })
+  }, [opdrachtId])
   useEffect(() => { laad() }, [laad])
-  if (lijst === null) return null
+  if (lijst === null && !mislukt) return null
   return (
     <section className="px-5 py-4 space-y-3 border-b border-gray-100">
       <div className="flex items-center gap-2">
         <p className="text-sm font-semibold flex items-center gap-2 flex-1"><ClipboardList className="h-4 w-4" />Werkopdrachten</p>
         <button type="button" className="btn-secondary !py-1 text-xs" onClick={() => setNieuw(true)}><Plus className="h-3.5 w-3.5" />Werkopdracht maken</button>
       </div>
-      {lijst.length === 0 ? <p className="text-xs text-gray-500">Nog geen werkopdracht voor een medewerker.</p> : (
+      {lijst === null ? <LaadFout klein opnieuw={laad} /> : lijst.length === 0 ? <p className="text-xs text-gray-500">Nog geen werkopdracht voor een medewerker.</p> : (
         <ul className="space-y-1.5">
           {lijst.map((w) => (
             <li key={w.id}>

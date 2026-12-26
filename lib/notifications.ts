@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { followUp } from '@/lib/contract-status'
 import { factuurBestaat } from '@/lib/invoices'
 import { rijenBijIds } from '@/lib/alle-rijen'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { brandingDekt } from '@/lib/branding/model'
 import { dealFacturenVan } from '@/lib/facturatie/contract-facturen-server'
 import { KLANT_TEKENDE_IN_APP } from '@/lib/contracten/tegenhandtekening'
@@ -271,7 +272,7 @@ export async function buildNotifications(): Promise<Notif[]> {
       const rijen = await safe(admin.from('klant_meetings').select('id, titel, klant_naam, client_id, starts_at, created_at, status, google_status, meet_url, clickup_status, herinnering_aan, uitnodiging_status, bevestiging_status, klant_ontvangers')
         .eq('status', 'ingepland').gte('starts_at', new Date().toISOString()).order('starts_at').limit(60)) as ({ id: string; titel: string; klant_naam: string | null; client_id: string | null; starts_at: string; created_at: string; klant_ontvangers: unknown[] | null } & import('@/lib/meetings/model').MeetingStatusVelden)[]
       if (!rijen.length) return
-      const mails = await safe(admin.from('email_messages').select('related_id').eq('kind', 'meeting_mail').eq('status', 'sent').in('related_id', rijen.map((r) => r.id))) as { related_id: string }[]
+      const mails = await lijstOfFout<{ related_id: string }>(admin.from('email_messages').select('related_id').eq('kind', 'meeting_mail').eq('status', 'sent').in('related_id', rijen.map((r) => r.id)))
       const gemaild = new Set(mails.map((x) => x.related_id))
       for (const m of rijen) {
         const stand = klantMailStand(m, gemaild.has(m.id) ? 1 : 0)
@@ -763,8 +764,8 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
     try {
       let lijst = (await laadOpvolgingen(admin)).filter((x) => mailMoetOpvolgen(x.opvolging))
       if (lijst.length && weergave !== 'alles') {
-        const { data: bd } = await admin.from('opdrachten').select('id, bedrijf').in('id', lijst.map((x) => x.project.id))
-        const bedrijfVan = new Map(((bd ?? []) as { id: string; bedrijf: string | null }[]).map((r) => [r.id, r.bedrijf]))
+        const bd = await lijstOfFout<{ id: string; bedrijf: string | null }>(admin.from('opdrachten').select('id, bedrijf').in('id', lijst.map((x) => x.project.id)))
+        const bedrijfVan = new Map(bd.map((r) => [r.id, r.bedrijf]))
         lijst = lijst.filter((x) => past(bedrijfVan.get(x.project.id)))
       }
       if (!lijst.length) return null
@@ -800,14 +801,15 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
       const { klantMailStand, KLANT_MAIL_OPEN } = await import('@/lib/meetings/model')
       const [km, sa] = await Promise.all([
         opBedrijf(admin.from('klant_meetings').select('id, titel, klant_naam, starts_at, client_id, status, google_status, meet_url, clickup_status, herinnering_aan, uitnodiging_status, bevestiging_status, klant_ontvangers', { count: 'exact' }).eq('status', 'ingepland').gte('starts_at', nuIso)).order('starts_at').limit(60),
-        strikt ? Promise.resolve({ data: [], count: 0 }) : admin.from('sales_appointments').select('id, titel, starts_at', { count: 'exact' }).eq('status', 'scheduled').gte('starts_at', nuIso).order('starts_at').limit(OPVOLG_MAX),
+        strikt ? Promise.resolve({ data: [], count: 0, error: null }) : admin.from('sales_appointments').select('id, titel, starts_at', { count: 'exact' }).eq('status', 'scheduled').gte('starts_at', nuIso).order('starts_at').limit(OPVOLG_MAX),
       ])
+      stopBijLeesfout(km, sa) // anders telt het blok te weinig meetings
       type Km = { id: string; titel: string; klant_naam: string | null; starts_at: string; client_id: string | null; klant_ontvangers: unknown[] | null } & import('@/lib/meetings/model').MeetingStatusVelden
       const kmRijen = (km.data ?? []) as Km[]
       const gemaild = new Set<string>()
       if (kmRijen.length) {
-        const { data: mails } = await admin.from('email_messages').select('related_id').eq('kind', 'meeting_mail').eq('status', 'sent').in('related_id', kmRijen.map((m) => m.id))
-        for (const x of (mails ?? []) as { related_id: string }[]) gemaild.add(x.related_id)
+        const mails = await lijstOfFout<{ related_id: string }>(admin.from('email_messages').select('related_id').eq('kind', 'meeting_mail').eq('status', 'sent').in('related_id', kmRijen.map((m) => m.id)))
+        for (const x of mails) gemaild.add(x.related_id)
       }
       const geenMail = (m: Km) => { const st = klantMailStand(m, gemaild.has(m.id) ? 1 : 0); return st.soort === 'open' ? KLANT_MAIL_OPEN[st.waarom] : null }
       const items = [
@@ -1121,11 +1123,13 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
       const rijen = (ops ?? []) as { id: string; titel: string; client_id: string; max_revisies: number | null }[]
       if (!rijen.length) return null
       const ids = rijen.map((r) => r.id)
-      const [{ data: vs }, { data: bs }, { data: fb }] = await Promise.all([
+      const antwoorden = await Promise.all([
         admin.from('oplevering_versies').select('id, oplevering_id, nummer, is_finaal, bericht, gepubliceerd_op, verloopt_op, verwijderd_op').in('oplevering_id', ids),
         admin.from('oplevering_bestanden').select('versie_id').in('oplevering_id', ids),
         admin.from('oplevering_feedback').select('oplevering_id, versie_id, soort, created_at').in('oplevering_id', ids),
       ])
+      stopBijLeesfout(...antwoorden)
+      const [{ data: vs }, { data: bs }, { data: fb }] = antwoorden
       const versies = (vs ?? []) as (OpVersie & { oplevering_id: string })[]
       const perVersie = new Map<string, number>()
       for (const b of (bs ?? []) as { versie_id: string }[]) perVersie.set(b.versie_id, (perVersie.get(b.versie_id) ?? 0) + 1)
@@ -1163,11 +1167,11 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
   async function opvolgOffertes(): Promise<OpvolgGroep | null> {
     try {
       const week = new Date(Date.now() - 7 * 86_400_000).toISOString()
-      const [{ data: open, error }, { data: ok }] = await Promise.all([
+      const [{ data: open, error }, { data: ok, error: okFout }] = await Promise.all([
         opBedrijf(admin.from('offertes').select('id, client_id, klant_naam, titel, status, verstuurd_op, klant_geopend_op, geldig_tot, geaccepteerd_op, geaccepteerd_door').eq('status', 'verstuurd')).order('verstuurd_op', { ascending: true }).limit(300),
         opBedrijf(admin.from('offertes').select('id, client_id, klant_naam, titel, status, verstuurd_op, klant_geopend_op, geldig_tot, geaccepteerd_op, geaccepteerd_door').eq('status', 'geaccepteerd').gte('geaccepteerd_op', week)).order('geaccepteerd_op', { ascending: false }).limit(50),
       ])
-      if (error) return null
+      if (error || okFout) return null
       type R = Pick<Offerte, 'id' | 'client_id' | 'klant_naam' | 'titel' | 'status' | 'verstuurd_op' | 'klant_geopend_op' | 'geldig_tot' | 'geaccepteerd_op' | 'geaccepteerd_door'>
       const nu = new Date()
       const verstuurd = ((open ?? []) as R[]).map((o) => ({ o, dringend: moetOpvolgen(o, nu) })).sort((a, b) => Number(b.dringend) - Number(a.dringend))

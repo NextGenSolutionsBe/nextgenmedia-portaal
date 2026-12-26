@@ -6,6 +6,7 @@ import { baseUrl } from '@/lib/email'
 import { plannerRechten } from '@/lib/meetings/rechten'
 import { datumLang, uur } from '@/lib/meetings/model'
 import { leesKbInstellingen, bewaarKbInstellingen, berekenVrijeSlots, BoekingFout } from '@/lib/meetings/klantboeking-server'
+import { lijstOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest) {
     if (!r.persoon || !(r.meetings.bekijken || r.verkoop.bekijken)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const instellingen = await leesKbInstellingen(admin)
-    const { data: agendas } = await admin.from('sales_calendar_connections').select('id, name, status, active, provider, clickup_assignee_id').eq('active', true).order('name')
+    const agendas = await lijstOfFout(admin.from('sales_calendar_connections').select('id, name, status, active, provider, clickup_assignee_id').eq('active', true).order('name'))
     let controle: { ok: boolean; aantal?: number; eerste?: string[]; fout?: string; detail?: string } | null = null
     if (req.nextUrl.searchParams.get('controle')) {
       try {
@@ -38,7 +39,7 @@ export async function GET(req: NextRequest) {
     }
     return NextResponse.json({
       instellingen, link: `${baseUrl()}/boeken`, controle,
-      agendas: ((agendas ?? []) as { id: string; name: string; status: string; provider: string; clickup_assignee_id: number | null }[])
+      agendas: (agendas as { id: string; name: string; status: string; provider: string; clickup_assignee_id: number | null }[])
         .filter((a) => a.provider === 'google').map((a) => ({ id: a.id, naam: a.name, gekoppeld: a.status === 'connected', clickup: !!a.clickup_assignee_id })),
       magAanpassen: r.meetings.aanpassen || r.verkoop.aanpassen,
     })

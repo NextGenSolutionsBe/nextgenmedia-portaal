@@ -28,7 +28,7 @@ export function maakApi(basis: '/api/admin/werkopdrachten' | '/api/team/werkopdr
     async get<T>(qs = '') {
       const r = await fetch(`${basis}${qs}`, { cache: 'no-store' })
       const j = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error((j as { error?: string }).error || 'Laden mislukt')
+      if (!r.ok) throw Object.assign(new Error((j as { error?: string }).error || 'Laden mislukt'), { status: r.status })
       return j as T
     },
     async post<T>(body: Record<string, unknown>) {

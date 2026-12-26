@@ -23,7 +23,7 @@ import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import {
   stapGoogle, stapClickup, planHerinnering, bestaatGoogleAfspraak, controleerKoppelingen, type MeetingRij, type HerinneringRij,
 } from '@/lib/meetings/server'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -80,13 +80,16 @@ export async function GET(req: NextRequest) {
       // Vast aan één bedrijf: enkel de klanten en kaarten van dat bedrijf.
       const vast = await vastVoor(user.id)
       const mijnKlanten = vast ? await klantenVoor(user.id, vast) : null
-      const [{ data: alleKlanten }, { data: alleContacten }, { data: alleProjecten }, { data: agendas }, { data: pipes }] = await Promise.all([
+      const antwoorden = await Promise.all([
         admin.from('clients').select('id, company_name, contact_name, email, adres_straat, adres_postcode, adres_gemeente, adres_land').is('archived_at', null).order('company_name').limit(2000),
         admin.from('client_users').select('client_id, name, email').eq('active', true).limit(5000),
         admin.from('opdrachten').select('id, titel, client_id, klant_vrij, status, merk, bedrijf, diensten').order('created_at', { ascending: false }).limit(500),
         admin.from('sales_calendar_connections').select('id, name, status, active, provider, signature_email').eq('active', true).order('name'),
         admin.from('sales_pipelines').select('key, default_calendar_id'),
       ])
+      // Niet te lezen: het planvenster gaat dan niet open. Anders ontbreken klanten of komt de meeting in een andere agenda.
+      stopBijLeesfout(...antwoorden)
+      const [{ data: alleKlanten }, { data: alleContacten }, { data: alleProjecten }, { data: agendas }, { data: pipes }] = antwoorden
       const klanten = mijnKlanten ? (alleKlanten ?? []).filter((k) => mijnKlanten.has((k as { id: string }).id)) : alleKlanten
       const contacten = mijnKlanten ? (alleContacten ?? []).filter((k) => mijnKlanten.has((k as { client_id: string }).client_id)) : alleContacten
       const projecten = vast ? (alleProjecten ?? []).filter((p) => bedrijfVanKaart(p as Parameters<typeof bedrijfVanKaart>[0]) === vast) : alleProjecten
@@ -142,9 +145,9 @@ export async function GET(req: NextRequest) {
 /** Een nazorgcall vanuit Levering: de klant van dat Solutions-project mag altijd, ook als hij verder enkel bij Media staat. */
 async function klantVanWorkflow(admin: ReturnType<typeof createAdminSupabaseClient>, workflowId: unknown, clientId: string): Promise<boolean> {
   if (!UUID.test(String(workflowId ?? ''))) return false
-  const { data: wf } = await admin.from('ngs_workflows').select('project_id').eq('id', String(workflowId)).maybeSingle()
+  const wf = rijOfFout(await admin.from('ngs_workflows').select('project_id').eq('id', String(workflowId)).maybeSingle())
   if (!wf?.project_id) return false
-  const { data: p } = await admin.from('ngs_projecten').select('client_id').eq('id', wf.project_id).maybeSingle()
+  const p = rijOfFout(await admin.from('ngs_projecten').select('client_id').eq('id', wf.project_id).maybeSingle())
   return p?.client_id === clientId
 }
 
@@ -164,7 +167,7 @@ export async function POST(req: NextRequest) {
     if (!UUID.test(sleutel)) return NextResponse.json({ error: 'Ongeldige aanvraag. Ververs het scherm en probeer opnieuw.' }, { status: 400 })
 
     // Zelfde aanvraag opnieuw (dubbele klik, time-out): de bestaande meeting teruggeven.
-    const { data: bestaand } = await admin.from('klant_meetings').select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
+    const bestaand = rijOfFout(await admin.from('klant_meetings').select('*').eq('aanvraag_sleutel', sleutel).maybeSingle())
     if (bestaand) return NextResponse.json({ meeting: bestaand, herhaald: true })
 
     const v = valideerMeeting(b)
@@ -260,7 +263,7 @@ export async function POST(req: NextRequest) {
       const vastBel = await vastVoor(user.id)
       if (vastBel) {
         const lijstId = (lead as { lijst_id: string | null }).lijst_id
-        const lijstBedrijf = lijstId ? ((await admin.from('abm_lijsten').select('bedrijf').eq('id', lijstId).maybeSingle()).data as { bedrijf: string | null } | null)?.bedrijf ?? null : null
+        const lijstBedrijf = lijstId ? (rijOfFout(await admin.from('abm_lijsten').select('bedrijf').eq('id', lijstId).maybeSingle()) as { bedrijf: string | null } | null)?.bedrijf ?? null : null
         if (belBedrijf !== vastBel || lijstBedrijf !== vastBel) return NextResponse.json({ error: 'Deze lead hoort niet bij jouw bedrijf.' }, { status: 403 })
       }
     }
@@ -359,10 +362,10 @@ export async function POST(req: NextRequest) {
  */
 async function verkoopAfspraken(admin: ReturnType<typeof createAdminSupabaseClient>) {
   const sinds = new Date(Date.now() - 60 * 86400000).toISOString()
-  const { data } = await admin.from('sales_appointments')
+  const data = await lijstOfFout(admin.from('sales_appointments')
     .select('id, starts_at, ends_at, status, titel, attendee_email, meet_url, external_event_id, clickup_task_id, calendar_id, pipeline_id, lead_id, outcome, adres, sales_leads ( sales_companies ( name ), sales_contacts ( name ) )')
-    .gte('ends_at', sinds).order('starts_at', { ascending: true }).limit(500)
-  const rijen = (data ?? []) as unknown as {
+    .gte('ends_at', sinds).order('starts_at', { ascending: true }).limit(500))
+  const rijen = data as unknown as {
     id: string; starts_at: string; ends_at: string; status: string; titel: string | null; attendee_email: string | null; meet_url: string | null
     external_event_id: string | null; clickup_task_id: string | null; calendar_id: string | null; pipeline_id: string | null; lead_id: string | null
     outcome: string | null; adres: string | null

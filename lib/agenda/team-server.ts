@@ -6,7 +6,7 @@ import { keren, reeksItems, reeksItemId, blokIntervallen, type Reeks, type Blok 
 import type { Beschikbaarheid, Bezet } from './team'
 import type { Kijker, Zicht } from './server'
 import { persoonVanKoppeling } from './bezet-server'
-import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 type Admin = SupabaseClient
 
@@ -41,15 +41,15 @@ export async function laadReeksen(admin: Admin, vanDag: string, totDag: string, 
   return ((data ?? []) as Record<string, unknown>[]).map(naarReeks)
 }
 
-/** De keren van de reeksen als items (wat je ziet) en, voor de teamweergave, de privé blokken van anderen als Bezet. */
-export async function reeksenInBereik(admin: Admin, z: Zicht, vanIso: string, totIso: string, bezet?: Bezet[]): Promise<Item[]> {
+/** De keren van de reeksen als items (wat je ziet) en, voor de teamweergave, de privé blokken van anderen als Bezet. `streng` zoals bij laadReeksen. */
+export async function reeksenInBereik(admin: Admin, z: Zicht, vanIso: string, totIso: string, bezet?: Bezet[], opties: { streng?: boolean } = {}): Promise<Item[]> {
   const vanDag = dag(vanIso, TZ), totDag = dag(new Date(Date.parse(totIso) - 1).toISOString(), TZ)
-  const reeksen = await laadReeksen(admin, vanDag, totDag)
+  const reeksen = await laadReeksen(admin, vanDag, totDag, opties)
   if (!reeksen.length) return []
   // Een keer die al een eigen item werd (afgevinkt, aangepast of verwijderd), toont de reeks niet meer.
-  const { data: eigen } = await admin.from('ag_items').select('reeks_id, reeks_datum').in('reeks_id', reeksen.map((r) => r.id)).gte('reeks_datum', vanDag).lte('reeks_datum', totDag)
+  const eigen = await lijstOfFout(admin.from('ag_items').select('reeks_id, reeks_datum').in('reeks_id', reeksen.map((r) => r.id)).gte('reeks_datum', vanDag).lte('reeks_datum', totDag))
   const al = new Map<string, Set<string>>()
-  for (const e of (eigen ?? []) as { reeks_id: string; reeks_datum: string }[]) al.set(e.reeks_id, new Set([...(al.get(e.reeks_id) ?? []), e.reeks_datum]))
+  for (const e of eigen as { reeks_id: string; reeks_datum: string }[]) al.set(e.reeks_id, new Set([...(al.get(e.reeks_id) ?? []), e.reeks_datum]))
   const uit: Item[] = []
   for (const r of reeksen) {
     if (reeksZichtbaar(r, z)) { uit.push(...reeksItems(r, vanDag, totDag, al.get(r.id))); continue }

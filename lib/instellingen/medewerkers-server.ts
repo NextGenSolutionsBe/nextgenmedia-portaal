@@ -21,14 +21,15 @@ async function staffRijen(admin: any): Promise<{ data: unknown[] | null; error?:
 /** Alle interne accounts: hoofdbeheerders (user_roles admin) + werknemers (staff_members). */
 export async function lijstMedewerkers(): Promise<Medewerker[]> {
   const admin = createAdminSupabaseClient()
-  const [rollen, staffLijst, { data: login }, { data: totp }, au] = await Promise.all([
+  const antwoorden = await Promise.all([
     admin.from('user_roles').select('user_id').eq('role', 'admin'),
     staffRijen(admin),
     admin.from('login_settings').select('auth_user_id, two_factor_required, vrijgesteld_tot'),
     admin.from('user_totp').select('user_id').eq('actief', true),
-    admin.auth.admin.listUsers({ page: 1, perPage: 1000 }).catch(() => ({ data: { users: [] as AuthUser[] } })),
+    admin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
   ])
-  stopBijLeesfout(rollen, staffLijst)
+  stopBijLeesfout(...antwoorden)
+  const [rollen, staffLijst, { data: login }, { data: totp }, au] = antwoorden
   const users = new Map<string, AuthUser>(((au.data?.users ?? []) as AuthUser[]).map((u) => [u.id, u]))
   const instelling = new Map(((login ?? []) as { auth_user_id: string; two_factor_required: boolean; vrijgesteld_tot: string | null }[]).map((r) => [r.auth_user_id, r]))
   const metApp = new Set(((totp ?? []) as { user_id: string }[]).map((r) => r.user_id))

@@ -7,6 +7,7 @@ import { trekAlleSessiesIn, wachtwoordKlopt, wisAlleSessies } from '@/lib/twofa/
 import { eigenAccount, logSecurity } from '@/lib/twofa/route'
 import { trekConnectorsIn } from '@/lib/mcp/intrekken'
 import { stopSessiesVan } from '@/lib/remote/server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -45,11 +46,12 @@ export async function POST(req: NextRequest) {
 
     // Enkel interne accounts (admin of werknemer, niet gearchiveerd).
     const db = createAdminSupabaseClient()
-    const [{ data: rol }, { data: staff }, { data: au }] = await Promise.all([
+    const [{ data: rol, error: rolFout }, { data: staff, error: staffFout }, { data: au }] = await Promise.all([
       db.from('user_roles').select('role').eq('user_id', doel).maybeSingle(),
       db.from('staff_members').select('name, email, verwijderd_at').eq('auth_user_id', doel).maybeSingle(),
       db.auth.admin.getUserById(doel),
     ])
+    stopBijLeesfout({ error: rolFout }, { error: staffFout })
     const isAdmin = (rol as { role?: string } | null)?.role === 'admin'
     const st = staff as { name?: string | null; email?: string | null; verwijderd_at?: string | null } | null
     if (!isAdmin && (!st || st.verwijderd_at)) return NextResponse.json({ error: 'Dit is geen actief intern account.' }, { status: 400 })

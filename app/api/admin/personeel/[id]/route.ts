@@ -60,11 +60,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       admin.from('personeel_planning').select('*').eq('personeel_id', id).gte('datum', van).lte('datum', tot).order('datum').order('start_tijd'),
       admin.from('personeel_beschikbaarheid').select('*').eq('personeel_id', id).gte('datum', van).lte('datum', tot).order('datum').order('start_tijd'),
       admin.from('personeel_audit').select('id, entiteit, entiteit_id, actie, oud, nieuw, reden, actor_email, created_at').eq('personeel_id', id).order('created_at', { ascending: false }).limit(300),
-      financieel ? admin.from('personeel_kostenposten').select('*').eq('personeel_id', id).order('periode', { ascending: false }).order('versie', { ascending: false }).limit(200) : Promise.resolve({ data: [] }),
+      financieel ? admin.from('personeel_kostenposten').select('*').eq('personeel_id', id).order('periode', { ascending: false }).order('versie', { ascending: false }).limit(200) : Promise.resolve({ data: [], error: null }),
     ])
 
     // Een leeg formulier zou de bewaarde gegevens wissen zodra iemand bewaart: dan liever een foutmelding.
-    stopBijLeesfout(gev)
+    // En nooit "nog geen documenten" of "nog geen uren" terwijl ze er wel zijn.
+    stopBijLeesfout(gev, docs, sessies, planning, beschikbaar, logboek, posten)
 
     // Documenten: gevoelige mappen enkel voor bevoegden; tijdelijke links (1 uur).
     const zichtbareDocs = ((docs.data ?? []) as Record<string, unknown>[]).filter((d) => gevoelig || !GEVOELIGE_MAPPEN.includes(String(d.map)))
@@ -186,11 +187,13 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     let loginVerwijderd = false
     if (p.auth_user_id) {
       const uid = String(p.auth_user_id)
-      const [{ gekoppeld }, rolRij, { data: u }] = await Promise.all([
+      const [{ gekoppeld }, rolRij, { data: u, error: uFout }] = await Promise.all([
         internAccount(admin, { auth_user_id: uid, email: p.email ?? null }),
         admin.from('user_roles').select('role').eq('user_id', uid).maybeSingle(),
         admin.auth.admin.getUserById(uid),
       ])
+      // 404 = de login is al weg. Een andere fout: eerst kunnen nakijken, anders blijft een login zonder dossier achter.
+      if (uFout && uFout.status !== 404) throw new Error('De login kon niet nagekeken worden. Probeer het opnieuw.')
       const enkelDitDossier = !gekoppeld && !rijOfFout(rolRij) && String(u?.user?.user_metadata?.personeel_id ?? '') === id
       if (enkelDitDossier) {
         const { error: delErr } = await admin.auth.admin.deleteUser(uid)

@@ -1220,12 +1220,12 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
 
 /** Sparsessie (werking versie 3, fase 6b): aanduiden en, na de sessie, het rapport opmaken. */
 function SparRij({ m, kan, bezig, onOpen, onSoort }: { m: Meeting; kan: boolean; bezig: string | null; onOpen: () => void; onSoort: (soort: 'sparren' | null) => void }) {
-  const [rapport, setRapport] = useState<{ status: keyof typeof SPAR_STATUS } | null | undefined>(undefined)
+  const [rapport, setRapport] = useState<{ status: keyof typeof SPAR_STATUS } | 'fout' | null | undefined>(undefined)
   const spar = m.meeting_soort === 'sparren'
   useEffect(() => {
     if (!spar) return
     let weg = false
-    api<{ rapport: { status: keyof typeof SPAR_STATUS } | null }>(`/api/admin/meetings/sparrapport?meeting=${m.id}`).then((j) => { if (!weg) setRapport(j.rapport) }).catch(() => { if (!weg) setRapport(null) })
+    api<{ rapport: { status: keyof typeof SPAR_STATUS } | null }>(`/api/admin/meetings/sparrapport?meeting=${m.id}`).then((j) => { if (!weg) setRapport(j.rapport) }).catch(() => { if (!weg) setRapport('fout') })
     return () => { weg = true }
   }, [spar, m.id])
   if (!spar) {
@@ -1241,7 +1241,7 @@ function SparRij({ m, kan, bezig, onOpen, onSoort }: { m: Meeting; kan: boolean;
     <div className="rounded-lg border border-gray-200 p-3 flex items-center gap-3 flex-wrap">
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium">Maandelijks sparren</div>
-        <div className="text-xs text-gray-500">{!voorbij ? 'Na de sessie maak je hier het sparrapport.' : rapport === undefined ? 'Even kijken…' : rapport ? `Sparrapport: ${SPAR_STATUS[rapport.status].toLowerCase()}` : 'Nog geen sparrapport.'}</div>
+        <div className="text-xs text-gray-500">{!voorbij ? 'Na de sessie maak je hier het sparrapport.' : rapport === undefined ? 'Even kijken…' : rapport === 'fout' ? 'Het sparrapport kon even niet geladen worden.' : rapport ? `Sparrapport: ${SPAR_STATUS[rapport.status].toLowerCase()}` : 'Nog geen sparrapport.'}</div>
       </div>
       {voorbij && (rapport || kan) && <button type="button" onClick={onOpen} className={`btn-primary !px-3 !py-1.5 text-xs ${focusRing}`}><Pencil className="h-3.5 w-3.5" />{rapport ? 'Rapport openen' : 'Rapport opmaken'}</button>}
       {kan && !rapport && rapport !== undefined && <button type="button" disabled={!!bezig} onClick={() => onSoort(null)} className={`text-xs underline underline-offset-2 text-gray-500 ${focusRing}`}>Geen sparsessie</button>}

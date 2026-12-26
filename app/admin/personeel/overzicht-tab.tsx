@@ -10,6 +10,7 @@ import { api, Avatar, Chip, euro, uren, datumNl, kortUur, INP, LBL } from '@/com
 import { MEDEWERKER_TYPES, typeLabel, typeKleur, ACCOUNT_LABEL, type AccountStatus } from '@/lib/personeel/model'
 import { zoekVeld } from '@/lib/zoekveld'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Mw = {
   id: string; voornaam: string; achternaam: string | null; email: string | null; type: string; functie: string | null; actief: boolean; foto_url: string | null
@@ -33,11 +34,14 @@ export function OverzichtTab() {
   const [functie, setFunctie] = useState('')
   const [sorteer, setSorteer] = useState<'naam' | 'uren' | 'kost' | 'volgende'>('naam')
   const [nieuw, setNieuw] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
 
   const vraag = useLaatsteVraag()
   const laad = useCallback(async () => {
     const geldt = vraag()
-    try { const j = await api<Antwoord>(`/api/admin/personeel?van=${periode.van}&tot=${periode.tot}`); if (geldt()) setData(j) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    setMislukt(false)
+    // Niet geladen: de uren van de vorige maand mogen niet onder de nieuwe blijven staan.
+    try { const j = await api<Antwoord>(`/api/admin/personeel?van=${periode.van}&tot=${periode.tot}`); if (geldt()) setData(j) } catch (e) { if (geldt()) { setData(null); setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } }
   }, [periode.van, periode.tot, vraag])
   useEffect(() => { laad() }, [laad])
 
@@ -92,7 +96,7 @@ export function OverzichtTab() {
         </div>
       )}
 
-      {!data ? <div className="py-12 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div> : lijst.length === 0 ? (
+      {mislukt ? <LaadFout opnieuw={laad} /> : !data ? <div className="py-12 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div> : lijst.length === 0 ? (
         <div className="card-base text-center py-12 text-sm text-gray-400">Geen medewerkers voor deze filters.</div>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

@@ -113,7 +113,9 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   const versturenGedaan = useRef(false)
   useEffect(() => {
     void haalKlanten().then(setKlanten)
-    fetch('/api/admin/shoots?team=1', { cache: 'no-store' }).then((r) => r.json()).then((j) => { setTeam(j.team ?? []); setPloeg(j.ploeg ?? null) }).catch(() => setTeam([]))
+    // Niet geladen: dat zeggen we, anders staat wie je in de agenda koos er stil niet bij.
+    fetch('/api/admin/shoots?team=1', { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (!j.team) throw new Error(); setTeam(j.team); setPloeg(j.ploeg ?? null) })
+      .catch(() => toast.error('Het team kon even niet geladen worden. Ververs de pagina.'))
   }, [])
 
   // Nieuwe shoot: de voorgestelde ploeg bij "Wie is erbij" voor de dag van de shoot. Wie je zelf toevoegde of aanpaste, blijft staan.

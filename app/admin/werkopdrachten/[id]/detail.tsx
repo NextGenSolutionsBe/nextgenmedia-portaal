@@ -13,6 +13,7 @@ import { TakenBord } from '@/components/werkopdrachten/taken-bord'
 import { Bestanden } from '@/components/werkopdrachten/bestanden'
 import { Fases, Uren, Tijdlijn } from '@/components/werkopdrachten/onderdelen'
 import { Briefing } from '@/components/werkopdrachten/briefing'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 const API = maakApi('/api/admin/werkopdrachten')
 
@@ -38,12 +39,13 @@ const uurVan = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('
 export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean }) {
   const router = useRouter()
   const [d, setD] = useState<Detail | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
   const [mensenOpen, setMensenOpen] = useState(false)
   const [reden, setReden] = useState('')
 
   const laad = useCallback(async () => {
-    try { setD(await API.get<Detail>(`?id=${id}`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    try { setD(await API.get<Detail>(`?id=${id}`)); setMislukt(false) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [id])
   useEffect(() => { void laad() }, [laad])
 
@@ -54,6 +56,7 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
   }
   const wijzig = (velden: Record<string, unknown>) => doe('wijzig', velden)
 
+  if (!d && mislukt) return <LaadFout opnieuw={laad} />
   if (!d) return <div className="card-base flex justify-center py-12"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   const { wo } = d
   const mensen = d.mensen.map((m) => m.info).filter(Boolean) as Mens[]

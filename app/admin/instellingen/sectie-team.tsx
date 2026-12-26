@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { ArrowDown, ArrowUp, Camera, Loader2, Sparkles, Video } from 'lucide-react'
 import { zelfde } from '@/lib/op-nieuwste'
+import { Laden } from '@/components/ui/laad-fout'
 import { Kop, INP } from './ui'
 
 type Lid = {
@@ -32,8 +33,10 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 export function SectieTeam() {
   const [d, setD] = useState<Data | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const laad = useCallback(async () => {
-    try { setD(await api<Data>('/api/admin/instellingen/team')) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    setMislukt(false)
+    try { setD(await api<Data>('/api/admin/instellingen/team')) } catch (e) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [])
   useEffect(() => { laad() }, [laad])
 
@@ -72,7 +75,7 @@ export function SectieTeam() {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opladen mislukt') } finally { setBezig(null) }
   }
 
-  if (!d) return <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  if (!d) return <div className="card-base"><Laden mislukt={mislukt} opnieuw={laad} klein={mislukt} /></div>
   const zonderFoto = d.leden.filter((l) => (l.expert_zichtbaar || l.meeting_zichtbaar) && !l.foto_url)
 
   return (

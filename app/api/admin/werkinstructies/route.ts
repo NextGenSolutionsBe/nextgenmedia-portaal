@@ -6,7 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { laadSjablonen } from '@/lib/team/rollen-server'
 import { controleerInstructie, nieuweVersieNodig, geldtVoor, leesbaarVoor, type Werkinstructie } from '@/lib/team/werkinstructies'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 // soort (fase 7): 'afspraken' = de vaste pagina met gedragsafspraken en rolverdeling.
@@ -22,11 +22,11 @@ const magBeheren = (p: { isAdmin: boolean; rol: string }) => p.isAdmin || p.rol 
 /** Bedrijven en rolsjabloon van wie kijkt: daaraan zie je welke instructies voor hem gelden. */
 async function lezerVan(admin: ReturnType<typeof createAdminSupabaseClient>, p: { isAdmin: boolean; userId: string }) {
   if (p.isAdmin) return { isAdmin: true, bedrijven: [], sjabloon: null }
-  const [vast, { data: sj }] = await Promise.all([
+  const [vast, sj] = await Promise.all([
     vastVoor(p.userId), // kan het niet gelezen worden, dan een fout en nooit "alle bedrijven"
     admin.from('staff_members').select('rol_sjabloon').eq('auth_user_id', p.userId).maybeSingle(),
   ])
-  return { isAdmin: false, bedrijven: vast ? [vast] : [], sjabloon: (sj as { rol_sjabloon: string | null } | null)?.rol_sjabloon ?? null }
+  return { isAdmin: false, bedrijven: vast ? [vast] : [], sjabloon: (rijOfFout(sj) as { rol_sjabloon: string | null } | null)?.rol_sjabloon ?? null }
 }
 
 /** Kent de databank de kolommen van een concept nog niet? Bij een andere fout nooit zonder die kolommen lezen: dan lijkt een concept gepubliceerd. */
@@ -58,8 +58,8 @@ export async function GET(req: NextRequest) {
         const [i, ik] = await Promise.all([leesInstructie(admin, versiesVan), lezerVan(admin, p)])
         if (!i || !leesbaarVoor(i, ik)) return NextResponse.json({ error: 'Deze instructie bestaat niet (meer).' }, { status: 404 })
       }
-      const { data } = await admin.from('werkinstructie_versies').select('versie, titel, inhoud, opgeslagen_door, created_at').eq('instructie_id', versiesVan).order('versie', { ascending: false })
-      return NextResponse.json({ versies: data ?? [] })
+      const versies = await lijstOfFout(admin.from('werkinstructie_versies').select('versie, titel, inhoud, opgeslagen_door, created_at').eq('instructie_id', versiesVan).order('versie', { ascending: false }))
+      return NextResponse.json({ versies })
     }
     const ik = await lezerVan(admin, p)
 
@@ -75,14 +75,14 @@ export async function GET(req: NextRequest) {
       const r = await lees(VELDEN, true)
       return zonderConcept(r.error) ? lees(VELDEN_OUD, false) : r
     })()
-    const [{ data: rijen, error }, mijn, { data: diensten }, sjablonen] = await Promise.all([
+    const [{ data: rijen, error }, mijn, { data: diensten, error: dienstenFout }, sjablonen] = await Promise.all([
       instructies,
       admin.from('werkinstructie_gelezen').select('instructie_id, versie').eq('auth_user_id', p.userId),
       admin.from('diensten_catalogus').select('slug, naam, bedrijf').eq('actief', true).order('volgorde', { ascending: true }),
       laadSjablonen(admin, true),
     ])
     // "Nog niet beschikbaar" is enkel een tabel die er nog niet is; een hapering is een fout, dan kan je opnieuw proberen.
-    stopBijLeesfout({ error }, mijn)
+    stopBijLeesfout({ error }, mijn, { error: dienstenFout })
     if (error) return NextResponse.json({ instructies: [], gelezen: {}, magBeheren: beheer, diensten: [], sjablonen: [], fout: 'Werkinstructies zijn nog niet beschikbaar.' })
     const lijst = ((rijen ?? []) as unknown as Werkinstructie[]).filter((i) => beheer || (!i.concept && geldtVoor(i, ik)))
     const gelezen: Record<string, number[]> = {}
@@ -92,10 +92,10 @@ export async function GET(req: NextRequest) {
     // Voor beheerders: wie de huidige versie las.
     let lezers: Record<string, { naam: string; op: string }[]> = {}
     if (beheer && lijst.length) {
-      const { data: alle } = await admin.from('werkinstructie_gelezen').select('instructie_id, versie, naam, gelezen_op').in('instructie_id', lijst.map((i) => i.id))
+      const alle = await lijstOfFout<{ instructie_id: string; versie: number; naam: string | null; gelezen_op: string }>(admin.from('werkinstructie_gelezen').select('instructie_id, versie, naam, gelezen_op').in('instructie_id', lijst.map((i) => i.id)))
       const versie = new Map(lijst.map((i) => [i.id, i.versie]))
       lezers = {}
-      for (const r of (alle ?? []) as { instructie_id: string; versie: number; naam: string | null; gelezen_op: string }[]) {
+      for (const r of alle) {
         if (versie.get(r.instructie_id) !== r.versie) continue
         ;(lezers[r.instructie_id] ??= []).push({ naam: r.naam ?? 'Iemand', op: r.gelezen_op })
       }

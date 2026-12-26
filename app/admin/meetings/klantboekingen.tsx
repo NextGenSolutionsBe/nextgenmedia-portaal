@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Loader2, Copy, ExternalLink, Check, AlertTriangle, RotateCcw } from 'lucide-react'
 import { INP } from '@/app/admin/instellingen/ui'
 import { focusRing } from '@/app/admin/materiaal/dialogen'
+import { Laden } from '@/components/ui/laad-fout'
 
 /**
  * Klantboekingen — de publieke link waarmee klanten zelf een gratis meeting van
@@ -26,13 +27,15 @@ const lbl = 'block text-xs font-medium text-gray-700 mb-1'
 export function KlantboekingenTab() {
   const [d, setD] = useState<Data | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const laad = useCallback(async (controle = false) => {
+    setMislukt(false)
     if (controle) setBezig('controle')
     try {
       const r = await fetch(`/api/admin/meetings/klantboeking${controle ? '?controle=1' : ''}`, { cache: 'no-store' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Laden mislukt')
       setD(j)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setBezig(null) }
+    } catch (e) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setBezig(null) }
   }, [])
   useEffect(() => { laad(true) }, [laad])
 
@@ -45,7 +48,7 @@ export function KlantboekingenTab() {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); setBezig(null) }
   }
 
-  if (!d) return <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  if (!d) return <div className="card-base"><Laden mislukt={mislukt} opnieuw={() => laad(true)} klein={mislukt} /></div>
   const agenda = d.agendas.find((a) => a.id === d.instellingen.agenda_id)
 
   return (
