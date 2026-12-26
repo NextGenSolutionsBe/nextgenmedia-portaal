@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { naAntwoord } from '@/lib/na-antwoord'
 
 /**
  * OAuth 2.1 voor de MCP-connector.
@@ -157,10 +158,9 @@ export async function tokenNaarToegang(db: Db, token: string): Promise<Toegang |
 
   // Bijhouden wanneer een verbinding voor het laatst iets deed, zodat een
   // vergeten koppeling zichtbaar is in plaats van stilletjes te blijven bestaan.
-  void db.from('mcp_oauth_tokens')
+  naAntwoord(db.from('mcp_oauth_tokens')
     .update({ last_used_at: new Date().toISOString() })
-    .eq('access_token_hash', hash(token))
-    .then(() => undefined, () => undefined)
+    .eq('access_token_hash', hash(token)), 'token gebruikt')
 
   return { userId: data.user_id, clientId: data.client_id, scope: data.scope ?? SCOPE }
 }

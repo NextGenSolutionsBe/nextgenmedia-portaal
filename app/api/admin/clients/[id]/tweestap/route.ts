@@ -6,6 +6,7 @@ import { herbevestigAdmin } from '@/lib/twofa/kern'
 import { interneRol, trekAlleSessiesIn, wachtwoordKlopt } from '@/lib/twofa/server'
 import { csrfFout, eigenAccount } from '@/lib/twofa/route'
 import { stuurBeveiligingsmelding } from '@/lib/twofa/meldingen'
+import { naAntwoord } from '@/lib/na-antwoord'
 
 export const dynamic = 'force-dynamic'
 
@@ -111,7 +112,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       metadata: { client_id: id, reden, eigenaar: account.eigenaar, was_actief: actiefVoor },
       ip: meta.ip, userAgent: meta.userAgent,
     })
-    void stuurBeveiligingsmelding(doelEmail, 'admin_reset')
+    naAntwoord(stuurBeveiligingsmelding(doelEmail, 'admin_reset'), 'beveiligingsmail')
     // De reset staat er dan al: geen fout, wel een duidelijke waarschuwing in het scherm.
     return NextResponse.json({ ok: true, ...(uitgelogd ? {} : { waarschuwing: 'De tweestapsverificatie is gereset, maar wie nog ingelogd is kon niet uitgelogd worden. Stel ook een nieuw wachtwoord in, dat logt iedereen uit.' }) })
   } catch (err) {
