@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { vandaag, plusDagen, zoneNaarIso, plaatsVan, opDag, isUuid, type Item } from '@/lib/agenda/model'
 import { kijkerVan, laadZicht, metToegewezen, meetingsInBereik, meetingsVoorKijker, shootsInBereik, itemsInBereik, alleRijen, ITEM_VELDEN, type RuwItem } from '@/lib/agenda/server'
+import { laatsteDag } from '@/lib/agenda/dag-afsluiten'
 import { reeksenInBereik } from '@/lib/agenda/team-server'
 import { maakTakenlijstPdf, type PdfRegel } from '@/lib/agenda/pdf'
 import { stopBijLeesfout } from '@/lib/leesfout'
@@ -67,8 +68,8 @@ async function takenlijst(req: NextRequest) {
   const shoots = alleShoots.filter((s) => opDag(s, d) && (!k.vast || s.bedrijf === k.vast || s.toegewezen.includes(k.persoonId)))
   const metDeadline = [...ruw, ...dl.filter((r) => !ruw.some((x) => x.id === r.id))]
   const vandaagItems = [...await metToegewezen(admin, metDeadline.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z), ...meetingsVoorKijker(k, mt.items), ...shoots, ...reeksen]
-  // Tot middernacht = van gisteren (een taak zonder uur die vandaag eindigt niet).
-  const teLaatItems = await metToegewezen(admin, laat.filter((r) => !r.eind_op || Date.parse(r.eind_op) < Date.parse(van) || (!r.heel_dag && !!r.start_op && Date.parse(r.start_op) < Date.parse(van))), z)
+  // Te laat = de laatste dag van de taak ligt voor deze dag. Zoals in de kalender: 22:00 tot middernacht is van gisteren, een taak van maandag tot en met deze dag nog niet.
+  const teLaatItems = await metToegewezen(admin, laat.filter((r) => !r.eind_op || (laatsteDag(r) ?? '') < d), z)
   const voorWie = (i: Item) => !wie.length || i.toegewezen.some((p) => wie.includes(p))
 
   const [{ data: lijsten }, { data: mappen }] = await Promise.all([

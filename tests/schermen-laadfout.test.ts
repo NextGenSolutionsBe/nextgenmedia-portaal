@@ -76,6 +76,26 @@ for (const x of SCHERMEN) {
   })
 }
 
+test('logboek: opnieuw proberen na een andere filter vraagt pagina 1, niet de pagina waar je stond', async () => {
+  const rij = (n: number) => ({ id: `r${n}`, created_at: nu, actor_email: 'ann', actor_role: null, action: 'login', summary: `Regel ${n}`, entity_type: null, entity_id: null, ip: null, metadata: {} })
+  let stuk = false
+  server.antwoord = (v) => {
+    if (stuk) return new Error(STORING)
+    const q = new URL(v.url, 'http://x').searchParams, login = q.get('actie') === 'login', p = Number(q.get('pagina'))
+    return { rijen: login ? (p === 1 ? [rij(1)] : []) : [rij(p * 100)], totaal: login ? 1 : 120, perPagina: 50, groepen: ['login'] }
+  }
+  const s = await open(el(van('app/admin/instellingen/sectie-logboek').SectieLogboek))
+  await wacht(s)
+  for (const p of [2, 3]) { s.velden().filter((x) => x.type === 'button' && x.props.className?.includes('h-7 w-7'))[1].props.onClick({}); await wacht(s); assert.match(s.tekst(), new RegExp(`pagina ${p} van 3`)) }
+  stuk = true
+  s.velden().find((x) => x.type === 'select')!.props.onChange({ target: { value: 'login' } }); await wacht(s)
+  assert.equal(telt(s), 1)
+  stuk = false
+  await s.klik(OPNIEUW); await wacht(s)
+  assert.match(vragen[vragen.length - 1].url, /pagina=1&actie=login/)
+  assert.match(s.tekst(), /Regel 1/)
+})
+
 test('Projecten: is het archief niet te laden, dan staat het gewone bord er niet als archief', async () => {
   const { ProjectenBord } = van('app/admin/projecten/projecten-bord')
   const kaart = { id: 'k1', titel: 'Website', klant_naam: 'Atelier', soort: 'webdesign', fase: 'intake', bedrijf: 'nextgenmedia', wie: [], deadline: null, notities: 0, taken_open: 0, fase_sinds: nu, created_at: nu, gearchiveerd_op: null }

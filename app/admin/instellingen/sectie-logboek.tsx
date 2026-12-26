@@ -2,7 +2,7 @@
 
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Search, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
 import { Kop, INP, datumTijd } from './ui'
@@ -22,8 +22,11 @@ export function SectieLogboek() {
   const [open, setOpen] = useState<string | null>(null)
 
   const vraag = useLaatsteVraag()
+  // Welke pagina het laatst gevraagd werd: Opnieuw proberen vraagt die, niet de pagina die er vroeger stond.
+  const gevraagd = useRef(1)
   const laad = useCallback(async (p = pagina) => {
     const geldt = vraag()
+    gevraagd.current = p
     setLaden(true)
     try {
       const sp = new URLSearchParams({ pagina: String(p) })
@@ -57,7 +60,7 @@ export function SectieLogboek() {
         </div>
       </form>
 
-      {mislukt ? <LaadFout klein opnieuw={() => laad()} />
+      {mislukt ? <LaadFout klein opnieuw={() => laad(gevraagd.current)} />
         : !data ? <div className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
         : data.rijen.length === 0 ? <p className="text-sm text-gray-400 py-6 text-center">Geen activiteit gevonden voor deze filters.</p>
         : (

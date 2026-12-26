@@ -59,6 +59,17 @@ test('woensdag: de avondtaak van dinsdag bleef liggen (te laat), ze staat niet b
   assert.deepEqual(await van(WO), { deadlines: ['Later, deadline woensdag'], afspraken: ['Woensdag tien uur'], taken: ['Maandag tot woensdag', 'Zonder uur op woensdag'], teLaat: ['Montage tot middernacht', 'Zonder uur op dinsdag'], klaar: [] })
 })
 
+test('elke open taak staat er precies één keer: ook als ze om middernacht eindigt na een paar dagen, of enkel een einde heeft', async () => {
+  const meer = [taak(80, 'Maandag tot woensdag middernacht', uren(MA, '10:00', WO, '00:00')), taak(81, 'Enkel een einde om middernacht', { eind_op: zoneNaarIso(WO, '00:00') })]
+  db.tabellen.ag_items.push(...meer)
+  db.tabellen.ag_toegewezen.push(...meer.map((i) => ({ item_id: i.id, persoon_id: U(1) })))
+  for (const dag of [DI, WO, DO]) {
+    const l = await van(dag), alles = [...l.deadlines, ...l.afspraken, ...l.taken, ...l.teLaat]
+    for (const t of meer) assert.ok(alles.filter((x) => x === t.titel).length <= 1, `${t.titel} staat dubbel op ${dag}`)
+    if (dag !== DI) for (const t of meer) assert.ok(alles.includes(t.titel), `${t.titel} ontbreekt op ${dag}`)
+  }
+})
+
 test('een taak zonder uur van vandaag is nooit meteen te laat, en wat af is staat bij zijn eigen dag', async () => {
   const di = await van(DI, '&klaar=1'), wo = await van(WO, '&klaar=1')
   assert.deepEqual(di.klaar, ['Afgevinkt tot middernacht'])
