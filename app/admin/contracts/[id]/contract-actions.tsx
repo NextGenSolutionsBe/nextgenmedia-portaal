@@ -54,8 +54,9 @@ export function ContractActions({
     try {
       const res = await fetch(`/api/admin/contracts/${contract.id}/verwijder-info`, { cache: 'no-store' })
       const j = await res.json().catch(() => ({}))
-      if (res.ok) setInfo(j as VerwijderInfo)
-    } catch { /* de modal toont dan enkel titel/klant uit de props */ }
+      if (!res.ok) throw new Error()
+      setInfo(j as VerwijderInfo)
+    } catch { setDeleteError('Of er facturen aan dit contract hangen, kon niet nagekeken worden. Facturen blijven altijd behouden.') }
     finally { setInfoLaden(false) }
   }
 

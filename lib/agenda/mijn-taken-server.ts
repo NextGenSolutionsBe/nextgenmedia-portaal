@@ -1,8 +1,9 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import type { Notif } from '@/lib/notifications'
-import { GROEPEN, groepVan, type MijnTaak } from './mijn-taken'
+import { GROEPEN, groepVan, wanneerVan, type MijnTaak } from './mijn-taken'
 
 export { nodigErbij } from './mijn-taken'
 export type { MijnTaak } from './mijn-taken'
@@ -20,7 +21,7 @@ type Admin = SupabaseClient
  * agenda), dus geen verdere zichtbaarheidscontrole.
  */
 
-type Rij = { id: string; titel: string; deadline_op: string | null; start_op: string | null; eind_op: string | null; urgent: boolean; lijst_id: string | null; bron_ref: string | null; velden: Record<string, unknown> | null; gemaakt_door: string | null }
+type Rij = { id: string; titel: string; deadline_op: string | null; start_op: string | null; eind_op: string | null; heel_dag: boolean | null; urgent: boolean; lijst_id: string | null; bron_ref: string | null; velden: Record<string, unknown> | null; gemaakt_door: string | null }
 
 export async function mijnTaken(admin: Admin, userId: string, nu: Date = new Date()): Promise<MijnTaak[]> {
   const persoon = await persoonVanGebruiker(admin, userId)
@@ -28,19 +29,20 @@ export async function mijnTaken(admin: Admin, userId: string, nu: Date = new Dat
   // Eén vraag met een join op de taak: eerst alle toegewezen ids lezen geeft er hoogstens
   // 1000 (ook de afgevinkte), en dan vallen open taken weg. Ze begint bij de toewijzing:
   // vanaf ag_items leest de databank eerst alle taken van iedereen.
-  const { data } = await admin.from('ag_toegewezen')
-    .select('ag_items!inner(id, titel, deadline_op, start_op, eind_op, urgent, lijst_id, bron_ref, velden, gemaakt_door)')
+  const data = await lijstOfFout(admin.from('ag_toegewezen')
+    .select('ag_items!inner(id, titel, deadline_op, start_op, eind_op, heel_dag, urgent, lijst_id, bron_ref, velden, gemaakt_door)')
     .eq('persoon_id', persoon.id).is('ag_items.verwijderd_op', null).eq('ag_items.status', 'open').eq('ag_items.soort', 'taak')
-    .order('item_id').limit(1000)
-  const rijen = ((data ?? []) as unknown as { ag_items: Rij }[]).map((r) => r.ag_items)
+    .order('item_id').limit(1000))
+  const rijen = (data as unknown as { ag_items: Rij }[]).map((r) => r.ag_items)
   if (!rijen.length) return []
 
   const lijstIds = [...new Set(rijen.map((r) => r.lijst_id).filter(Boolean))] as string[]
   const kaartIds = [...new Set(rijen.map((r) => /^project:([0-9a-f-]{36}):/i.exec(r.bron_ref ?? '')?.[1]).filter(Boolean))] as string[]
   const [lj, kaarten] = await Promise.all([
-    lijstIds.length ? admin.from('ag_lijsten').select('id, naam, map_id').in('id', lijstIds) : Promise.resolve({ data: [] }),
-    kaartIds.length ? admin.from('uitvoering_kaarten').select('id, bedrijf, klant_naam, titel').in('id', kaartIds) : Promise.resolve({ data: [] }),
+    lijstIds.length ? admin.from('ag_lijsten').select('id, naam, map_id').in('id', lijstIds) : Promise.resolve({ data: [], error: null }),
+    kaartIds.length ? admin.from('uitvoering_kaarten').select('id, bedrijf, klant_naam, titel').in('id', kaartIds) : Promise.resolve({ data: [], error: null }),
   ])
+  stopBijLeesfout(lj, kaarten)
   const lijsten = (lj.data ?? []) as { id: string; naam: string; map_id: string | null }[]
   const mapIds = [...new Set(lijsten.map((l) => l.map_id).filter(Boolean))] as string[]
   const { data: mp } = mapIds.length ? await admin.from('ag_mappen').select('id, naam').in('id', mapIds) : { data: [] }
@@ -60,8 +62,7 @@ export async function mijnTaken(admin: Admin, userId: string, nu: Date = new Dat
     const n = r.velden?.nodig as { tekst?: unknown; op?: unknown } | undefined
     return {
       id: r.id, titel: r.titel,
-      wanneer: r.deadline_op ?? r.eind_op ?? r.start_op ?? null,
-      soortDatum: r.deadline_op ? 'deadline' : (r.eind_op || r.start_op) ? 'gepland' : null,
+      ...wanneerVan(r),
       groep: groepVan(r, vandaag, nu),
       urgent: !!r.urgent,
       pad: l ? [l.map_id ? mapNaam.get(l.map_id) : null, l.naam].filter(Boolean).join(' › ') : '',

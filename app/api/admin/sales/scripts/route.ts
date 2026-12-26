@@ -6,6 +6,7 @@ import { analyseerScript, lijstScripts, SCRIPTS_HINT } from '@/lib/sales/scripts
 import { extractText } from '@/lib/tekst-extract'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 // De AI-analyse van een lang script mag even duren.
@@ -158,9 +159,10 @@ export async function PATCH(req: NextRequest) {
 
     const admin = createAdminSupabaseClient()
     const org = await getOrCreateSalesOrg()
-    const { data: bestaand } = await admin
+    const { data: bestaand, error: leesFout } = await admin
       .from('sales_scripts').select('id, naam, ruwe_tekst, eigenaar_auth_id')
       .eq('id', id).eq('sales_client_id', org.id).maybeSingle()
+    nietTeLezen(leesFout)
     if (!bestaand) return NextResponse.json({ error: 'Script niet gevonden' }, { status: 404 })
     if (!(await magBeheren(bestaand as { eigenaar_auth_id: string | null }, actor.id))) {
       return NextResponse.json({
@@ -238,9 +240,10 @@ export async function DELETE(req: NextRequest) {
 
     const admin = createAdminSupabaseClient()
     const org = await getOrCreateSalesOrg()
-    const { data: bestaand } = await admin
+    const { data: bestaand, error: leesFout } = await admin
       .from('sales_scripts').select('id, naam, eigenaar_auth_id')
       .eq('id', id).eq('sales_client_id', org.id).maybeSingle()
+    nietTeLezen(leesFout)
     if (!bestaand) return NextResponse.json({ error: 'Script niet gevonden' }, { status: 404 })
     if (!(await magBeheren(bestaand as { eigenaar_auth_id: string | null }, actor.id))) {
       return NextResponse.json({

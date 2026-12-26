@@ -187,10 +187,10 @@ export function PdfVakken({ pdfUrl, vakken, velden = [], actief, onZone, onVeld,
         ) : (
           <div className="altijd-licht relative" style={{ width: maten.wPx, height: maten.hPx }}>
             <canvas ref={canvas} className="block" />
-            <div className="absolute inset-0" onPointerMove={beweeg} onPointerUp={los} onPointerLeave={los} style={{ touchAction: 'none' }}>
+            <div className="absolute inset-0" onPointerMove={beweeg} onPointerUp={los} onPointerLeave={los}>
               {velden.filter((v) => v.page === pagina).map((v) => (
                 <div key={v.key} onPointerDown={(e) => neerVeld(e, v)} data-vak="veld" title={v.bewerkbaar ? `${v.label} · sleep om te verplaatsen` : v.label}
-                  className={`absolute rounded-sm border select-none ${VELD_STIJL[v.kleur]} ${v.bewerkbaar ? 'cursor-move' : ''}`}
+                  className={`absolute rounded-sm border select-none ${VELD_STIJL[v.kleur]} ${v.bewerkbaar ? 'cursor-move touch-none' : ''}`}
                   style={{ left: `${(v.x / 100) * maten.wPx}px`, top: `${(v.y / 100) * maten.hPx}px`, width: `${Math.max(8, v.w * schaal)}px`, height: `${Math.max(10, v.h * schaal)}px` }}>
                   {v.kleur !== 'grijs' && (
                     <span className={`absolute left-0 top-0 whitespace-nowrap leading-none pointer-events-none ${v.waarde ? 'text-gray-900' : v.kleur === 'blauw' ? 'text-blue-800/70' : 'text-amber-800/70'}`} style={{ fontSize: `${FIELD_FONT_PT * schaal}px`, lineHeight: 1 }}>
@@ -204,7 +204,7 @@ export function PdfVakken({ pdfUrl, vakken, velden = [], actief, onZone, onVeld,
                 const regelsH = v.regels.length * REGEL * schaal
                 return (
                   <div key={v.key} onPointerDown={(e) => neer(e, v, 'move')} data-vak={v.key}
-                    className={`absolute rounded border-2 ${st.vak} flex flex-col select-none ${v.bewerkbaar ? 'cursor-move' : ''}`}
+                    className={`absolute rounded border-2 ${st.vak} flex flex-col select-none ${v.bewerkbaar ? 'cursor-move touch-none' : ''}`}
                     style={{ left: `${(v.zone.x / 100) * maten.wPx}px`, top: `${(v.zone.y / 100) * maten.hPx}px`, width: `${v.zone.w * schaal}px`, height: `${v.zone.h * schaal}px` }}>
                     <div className="flex-1 min-h-0 flex items-end justify-center">
                       {v.png

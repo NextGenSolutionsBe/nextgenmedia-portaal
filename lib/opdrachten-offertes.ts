@@ -31,10 +31,9 @@ const TESTKLANT = /^test$/i
 const nu = () => new Date().toISOString()
 
 async function leesOfferte(admin: Admin, id: string): Promise<OfferteRij | null> {
-  const { data } = await admin.from('offertes')
+  return rijOfFout<OfferteRij | null>(await admin.from('offertes')
     .select('id, client_id, klant_naam, opdracht_id, titel, bedrag_excl, merk, status, created_by_email, geaccepteerd_op, geaccepteerd_door, created_at')
-    .eq('id', id).maybeSingle()
-  return (data ?? null) as OfferteRij | null
+    .eq('id', id).maybeSingle())
 }
 
 /** De kaart naar Offerte gestuurd zetten (enkel vanuit Opvolging). Niets is verplicht: ontbreekt er iets, dan zegt de notitie wat nog aan te vullen is. */
@@ -47,13 +46,15 @@ async function naarOfferte(admin: Admin, kaartId: string, o: OfferteRij, auteur:
     status: doel, offerte_via: 'mail', offerte_op: vandaagISO(), status_bron: 'automatisch', status_gewijzigd_op: nu(), updated_at: nu(),
   }).eq('id', k.id).eq('status', k.status).select('id')
   if (!(gelukt ?? []).length) return false
-  let naam = k.klant_vrij, btw = k.btw_nummer
+  let naam = k.klant_vrij, btw = k.btw_nummer, gelezen = true
   if (k.client_id) {
-    const { data: c } = await admin.from('clients').select('company_name, btw_nummer').eq('id', k.client_id).maybeSingle()
+    const { data: c, error } = await admin.from('clients').select('company_name, btw_nummer').eq('id', k.client_id).maybeSingle()
+    gelezen = !error
     naam = (c as { company_name?: string | null } | null)?.company_name ?? naam
     btw = (c as { btw_nummer?: string | null } | null)?.btw_nummer ?? btw
   }
-  const mist = ontbreektVoorFase('offerte', { naam, btw, diensten: k.diensten ?? [] })
+  // De kaart is al verplaatst. Kon de klant niet gelezen worden, dan zegt de notitie niet dat er iets ontbreekt.
+  const mist = gelezen ? ontbreektVoorFase('offerte', { naam, btw, diensten: k.diensten ?? [] }) : []
   await voegNotitieToe(admin, k.id, `Offerte "${o.titel}": de kaart staat nu in Offerte gestuurd.${mist.length ? ` Nog aan te vullen: ${mist.join(', ')}.` : ''}`, 'systeem', auteur).catch(() => null)
   return true
 }
@@ -73,8 +74,10 @@ export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: 
 
   let klantNaam = o.klant_naam
   let verantwoordelijke: string | null = null
+  let klantFout: { message: string } | null = null
   if (o.client_id) {
-    const { data: c } = await admin.from('clients').select('company_name, sales_verantwoordelijke').eq('id', o.client_id).maybeSingle()
+    const { data: c, error } = await admin.from('clients').select('company_name, sales_verantwoordelijke').eq('id', o.client_id).maybeSingle()
+    klantFout = error
     const kl = c as { company_name?: string | null; sales_verantwoordelijke?: string | null } | null
     klantNaam = kl?.company_name ?? klantNaam
     verantwoordelijke = kl?.sales_verantwoordelijke ?? null
@@ -104,7 +107,9 @@ export async function kaartVoorOfferte(admin: Admin, offerteId: string, auteur: 
     }
   }
 
-  // 3. Een nieuwe kaart in Offerte gestuurd.
+  // 3. Een nieuwe kaart in Offerte gestuurd. Niet zonder de klant: dan kwam er een kaart zonder verantwoordelijke
+  // (of een voor de testklant). Het vangnet van het bord maakt ze later.
+  stopBijLeesfout({ error: klantFout })
   const geraden = raadDiensten(o.titel)
   const diensten = o.merk === 'nextgensolutions' && !geraden.includes('ngs') ? [...geraden, 'ngs'] : geraden
   const rij: Record<string, unknown> = {
@@ -198,11 +203,13 @@ export async function naOfferteAkkoord(admin: Admin, offerteId: string): Promise
   const o = await leesOfferte(admin, offerteId)
   if (!o || o.status !== 'geaccepteerd') return
   await naarGeaccepteerd(admin, opdrachtId, o).catch((e) => console.warn('[opdrachten] naar Offerte geaccepteerd mislukt:', e instanceof Error ? e.message : e))
-  const { data: k } = await admin.from('opdrachten').select('verantwoordelijke, merk, contract_id').eq('id', opdrachtId).maybeSingle()
+  const { data: k, error: kaartFout } = await admin.from('opdrachten').select('verantwoordelijke, merk, contract_id').eq('id', opdrachtId).maybeSingle()
+  let leesFout = !!kaartFout
   const kaart = k as { verantwoordelijke: string | null; merk: string | null; contract_id: string | null } | null
   // Kwam er na deze offerte al een contract en is het getekend, dan is er niets meer op te maken. Een ouder contract is vorig werk.
   if (kaart?.contract_id && o.created_at) {
-    const { data: c } = await admin.from('contracts').select('created_at, signed_at').eq('id', kaart.contract_id).maybeSingle()
+    const { data: c, error } = await admin.from('contracts').select('created_at, signed_at').eq('id', kaart.contract_id).maybeSingle()
+    leesFout = !!error
     if (c?.signed_at && Date.parse(c.created_at) > Date.parse(o.created_at)) return
   }
   let klant = o.klant_naam
@@ -212,6 +219,8 @@ export async function naOfferteAkkoord(admin: Admin, offerteId: string): Promise
   }
   const taak = contractTaak({ klant, titel: o.titel, bedrag: o.bedrag_excl === null ? null : Number(o.bedrag_excl), door: o.geaccepteerd_door ?? null, op: o.geaccepteerd_op ?? null })
   try {
+    // Niet te lezen voor wie de taak is, of of het contract al getekend is: dan geen taak maar de notitie hieronder.
+    if (leesFout) throw new Error('de kaart was even niet te lezen')
     const opties = await leadTaakOpties(admin, null, taakVoorWie(kaart?.verantwoordelijke, o.created_by_email))
         const assignee = opties.standaard ?? opties.leden.find((l) => /^bram\b/i.test(l.naam))?.id ?? null
     if (!assignee) throw new Error('niemand in de agenda gevonden om de taak aan toe te wijzen')

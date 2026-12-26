@@ -7,6 +7,7 @@ import { normaliseerKanalen } from '@/lib/social-platforms'
 import { revalidatePath } from 'next/cache'
 import { leesPlanInvoer } from '@/lib/content/plan-invoer'
 import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
     if (!(await magKlantZien(user.id, clientId))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
 
-    const [{ data: client }, { data: sc }, { data: punten }, { data: dienst }] = await Promise.all([
+    const antwoorden = await Promise.all([
       admin.from('clients').select('niche, company_name').eq('id', clientId).maybeSingle(),
       admin
         .from('service_contracts')
@@ -42,6 +43,9 @@ export async function GET(req: NextRequest) {
       admin.from('cp_notities').select('tekst, maand, tot_maand').eq('client_id', clientId).eq('soort', 'kalender').is('verwijderd_op', null).order('maand', { nullsFirst: true }).limit(50),
       admin.from('client_services').select('config').eq('client_id', clientId).eq('service_slug', 'social-media').maybeSingle(),
     ])
+    // Niet te lezen is niet "0 posts per maand" of "geen aandachtspunten".
+    stopBijLeesfout(...antwoorden)
+    const [{ data: client }, { data: sc }, { data: punten }, { data: dienst }] = antwoorden
 
     // Aantallen en kanalen staan bij de dienst zelf zolang service_contracts geen config heeft.
     const cfg = (sc?.config ?? dienst?.config ?? {}) as Record<string, unknown>

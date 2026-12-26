@@ -27,6 +27,7 @@ import { KaartActiviteit, KaartTaken, useKaartTaken } from './kaart-activiteit'
 import type { Gebeurtenis } from '@/lib/mail-opvolging/regels'
 import { OffertesBij } from '@/components/admin/offertes-bij'
 import { WerkopdrachtenBijProject } from '@/components/werkopdrachten/bij-project'
+import { useMagModule } from '@/components/admin/mijn-modules'
 import { VoorstelVoorbereiden } from './voorstel-voorbereiden'
 import { DubbelBlok } from './dubbel-blok'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
@@ -113,13 +114,16 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   onKlantNieuw: (k: Klant) => void
   onVernieuw?: () => void
 }) {
+  const magContracten = useMagModule()('contracts')
   const [c, setC] = useState<Concept>(() => (!o && standaardMerk ? { ...uit(o), merk: standaardMerk } : uit(o)))
   // Na een opvolgmail of een nieuwe taak: de activiteit opnieuw laden (er staat een regel bij).
   const [notitieVersie, setNotitieVersie] = useState(0)
   // Taken van de kaart (gedeeld door Taken en Activiteit) en de mails en meetings uit de opvolging.
-  const { taken, setTaken, statusFout: takenFout, laad: laadTaken } = useKaartTaken(o?.id ?? null)
+  const { taken, setTaken, statusFout: takenFout, mislukt: takenMislukt, laad: laadTaken } = useKaartTaken(o?.id ?? null)
   const [gebeurtenissen, setGebeurtenissen] = useState<Gebeurtenis[]>([])
   const aangeraakt = useRef(new Set<Veld>())
+  /** De verantwoordelijke die uit de gekozen klant kwam (niet zelf aangeklikt). */
+  const uitKlant = useRef<string | null>(null)
   // De diensten zoals ze er stonden toen je eraan begon: de server past enkel jouw keuzes toe, die van een collega blijven.
   const dienstenGezien = useRef<string[]>([])
   // Wat er nu in de velden staat: tijdens het bewaren kan je verder typen.
@@ -307,7 +311,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
               <p className={LBL}>Verantwoordelijke <span className="text-red-600">*</span></p>
               <div className="flex gap-1.5 flex-wrap">
                 {PROJECT_VERANTWOORDELIJKEN.map((n) => (
-                  <PersoonKnop key={n} naam={n} klein aan={c.verantwoordelijke === n} rol="button" onClick={() => zet('verantwoordelijke', n)} />
+                  <PersoonKnop key={n} naam={n} klein aan={c.verantwoordelijke === n} rol="button" onClick={() => { uitKlant.current = null; zet('verantwoordelijke', n) }} />
                 ))}
               </div>
               {!c.verantwoordelijke && <p className="text-[11px] text-amber-700 mt-1">Kies wie dit project opvolgt.</p>}
@@ -328,7 +332,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
 
           {/* Taken en activiteit (2 dec 2026): wat moet er gebeuren en wat gebeurde er al. */}
           {o && (
-            <KaartTaken opdrachtId={o.id} taken={taken} setTaken={setTaken} statusFout={takenFout} laad={laadTaken}
+            <KaartTaken opdrachtId={o.id} taken={taken} setTaken={setTaken} statusFout={takenFout} mislukt={takenMislukt} laad={laadTaken}
               merk={merkKaart} klant={klantNaam} context={dicteerContext}
               onGewijzigd={() => { setNotitieVersie((v) => v + 1); onVernieuw?.() }} />
           )}
@@ -340,7 +344,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
 
           {/* Opvolging: wat er na een meeting, offerte of contract nog moet gebeuren (uit mails en agenda). */}
           {o && <MailOpvolging opdrachtId={o.id} onNaarFase={(k) => onVerplaats(o, k)} onGebeurtenissen={setGebeurtenissen}
-            contractOpen={o.kolom === 'contract' && !!o.contract_id} offerteOpen={o.offerte?.status === 'verstuurd'} onMail={() => setNotitieVersie((v) => v + 1)} />}
+            contractOpen={magContracten && o.kolom === 'contract' && !!o.contract_id} offerteOpen={o.offerte?.status === 'verstuurd'} onMail={() => setNotitieVersie((v) => v + 1)} />}
 
           {/* Voorstel voorbereiden (2 dec 2026): wie maakt het, wat moet erin, tegen wanneer (taak in de agenda). */}
           {o && (['potentieel', 'offerte', 'geaccepteerd'] as string[]).includes(kolom) && <VoorstelVoorbereiden opdrachtId={o.id} onGewijzigd={() => { setNotitieVersie((v) => v + 1); onVernieuw?.() }} />}
@@ -351,8 +355,11 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
               <KlantKiezer id="opdracht-klant" klanten={klantOpties} waarde={c.client_id} leegLabel="Geen klant uit de lijst (prospect)"
                 onKies={(k) => {
                   zet('client_id', k?.id ?? '')
-                  const kl = klanten.find((x) => x.id === k?.id)
-                  if (kl?.verantwoordelijke && !c.verantwoordelijke && projectVerantwoordelijke(kl.verantwoordelijke)) zet('verantwoordelijke', projectVerantwoordelijke(kl.verantwoordelijke)!)
+                  // "Klant van" vult de verantwoordelijke in. Kwam die van de vorige klant, dan gaat ze mee; zelf gekozen blijft staan.
+                  if (c.verantwoordelijke && c.verantwoordelijke !== uitKlant.current) return
+                  const wie = projectVerantwoordelijke(klanten.find((x) => x.id === k?.id)?.verantwoordelijke) ?? ''
+                  if (wie !== c.verantwoordelijke) zet('verantwoordelijke', wie)
+                  uitKlant.current = wie || null
                 }}
                 onNieuw={(k) => onKlantNieuw({ id: k.id, naam: k.company_name, contact_name: k.contact_name ?? null, email: k.email ?? null })} bron="opdracht" />
               {!c.client_id && (
@@ -465,9 +472,9 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
                 <optgroup label={contractOpties.eigen.length ? 'Andere contracten' : 'Contracten'}>{contractOpties.rest.map((x) => <option key={x.id} value={x.id}>{x.titel} · {x.label}</option>)}</optgroup>
               </select>
               <div className="mt-1.5 flex gap-3 text-xs">
-                {c.contract_id && <Link href={`/admin/contracts/${c.contract_id}`} className="text-blue-700 underline inline-flex items-center gap-1">Contract openen<ExternalLink className="h-3 w-3" /></Link>}
+                {magContracten && c.contract_id && <Link href={`/admin/contracts/${c.contract_id}`} className="text-blue-700 underline inline-flex items-center gap-1">Contract openen<ExternalLink className="h-3 w-3" /></Link>}
                 {c.contract_id && o?.contract?.id === c.contract_id && <span className="text-gray-600">{geopendTekst(o.contract.klant_geopend_op) ?? 'Nog niet geopend door de klant'}</span>}
-                <Link href={`/admin/contracts/new${c.client_id ? `?client=${c.client_id}` : ''}`} target="_blank" className="text-gray-600 underline">Nieuw contract maken</Link>
+                {magContracten && <Link href={`/admin/contracts/new${c.client_id ? `?client=${c.client_id}` : ''}`} target="_blank" className="text-gray-600 underline">Nieuw contract maken</Link>}
               </div>
             </div>
             <div>
@@ -578,6 +585,7 @@ function Blok({ titel, icoon: I, standaardOpen = false, samenvatting, children }
  */
 function OfferteBevestigd({ o, onVernieuw }: { o: NonNullable<Parameters<typeof OpdrachtVenster>[0]['o']>; onVernieuw?: () => void }) {
   const [bezig, setBezig] = useState(false)
+  const magContracten = useMagModule()('contracts')
   const query = new URLSearchParams({ ...(o.client_id ? { client: String(o.client_id) } : {}), opdracht: o.id }).toString()
   const inGang = async () => {
     setBezig(true)
@@ -593,11 +601,11 @@ function OfferteBevestigd({ o, onVernieuw }: { o: NonNullable<Parameters<typeof 
   return (
     <section className="px-5 py-4 border-b border-emerald-200 bg-emerald-50">
       <p className="text-sm font-semibold text-emerald-900 flex items-center gap-2"><Check className="h-4 w-4" />{o.offerte?.status === 'geaccepteerd' ? `Offerte bevestigd${op ? ` op ${op}` : ''}` : 'De klant wil verder'}</p>
-      <p className="mt-0.5 text-xs text-emerald-900/80">{o.offerte?.status === 'geaccepteerd' && o.offerte.titel ? `"${o.offerte.titel}". ` : ''}Volstaat de offerte, zet het project in gang. Is er een contract nodig, maak het aan; het hangt dan aan deze kaart.</p>
+      <p className="mt-0.5 text-xs text-emerald-900/80">{o.offerte?.status === 'geaccepteerd' && o.offerte.titel ? `"${o.offerte.titel}". ` : ''}Volstaat de offerte, zet het project in gang.{magContracten ? ' Is er een contract nodig, maak het aan; het hangt dan aan deze kaart.' : ''}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" onClick={inGang} disabled={bezig} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}In gang zetten</button>
-        <Link href={`/admin/contracts/templates?${query}`} className="btn-secondary text-sm"><FileSignature className="h-4 w-4" />Contract aanmaken</Link>
-        <Link href={`/admin/contracts/new?${query}`} className="text-xs text-emerald-900/80 underline self-center">of een pdf opladen</Link>
+        {magContracten && <Link href={`/admin/contracts/templates?${query}`} className="btn-secondary text-sm"><FileSignature className="h-4 w-4" />Contract aanmaken</Link>}
+        {magContracten && <Link href={`/admin/contracts/new?${query}`} className="text-xs text-emerald-900/80 underline self-center">of een pdf opladen</Link>}
       </div>
     </section>
   )

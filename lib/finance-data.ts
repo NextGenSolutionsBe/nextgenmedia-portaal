@@ -9,6 +9,7 @@ import { normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice }
 import { kantoorPerMaand } from '@/lib/kantoor/finance'
 import { directeKostenPerJaar } from '@/lib/facturen/kosten-data'
 import { alleRijen } from '@/lib/alle-rijen'
+import { rijOfFout } from '@/lib/leesfout'
 import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 /**
@@ -224,8 +225,8 @@ export async function loadCore(year: number): Promise<FinanceCore> {
   const admin = createAdminSupabaseClient()
   // Per 1000 gelezen, en een leesfout is een fout: een half boekjaar toont verkeerde cijfers.
   type MaandRij = { recurring_id: string; month: string; status: string; invoice_id: string | null; verwijderd_op: string | null } & MaandBedrag
-  const [entries, clients, costs, { data: fiscalRow }, invoices, recurring, recMonths] = await Promise.all([
-    alleRijen<RevenueEntry>((a, b) => admin.from('revenue_entries').select('*').order('created_at', { ascending: false }).order('id').range(a, b)).catch(() => [] as RevenueEntry[]),
+  const [entries, clients, costs, fiscaal, invoices, recurring, recMonths] = await Promise.all([
+    alleRijen<RevenueEntry>((a, b) => admin.from('revenue_entries').select('*').order('created_at', { ascending: false }).order('id').range(a, b)),
     // ALLE klanten (ook gearchiveerde) zodat de klantnaam bij een prognose altijd
     // getoond wordt — anders lijkt een correct gekoppelde prognose "ontkoppeld".
     alleRijen<{ id: string; company_name: string }>((a, b) => admin.from('clients').select('id, company_name').order('id').range(a, b)),
@@ -237,7 +238,7 @@ export async function loadCore(year: number): Promise<FinanceCore> {
     alleRijen<RecurringInvoice>((a, b) => admin.from('recurring_invoices').select('*').order('id').range(a, b)),
     alleRijen<MaandRij>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status, invoice_id, verwijderd_op, amount_excl, vat_pct, amount_incl').like('month', `${year}-%`).order('id').range(a, b)),
   ])
-  const settings = mergeFiscalSettings(year, fiscalRow)
+  const settings = mergeFiscalSettings(year, rijOfFout(fiscaal))
   const clientMap = new Map(clients.map((c) => [c.id, c.company_name]))
   const recStatus = new Map(
     recMonths
@@ -245,29 +246,20 @@ export async function loadCore(year: number): Promise<FinanceCore> {
       .map((m) => [`${m.recurring_id}|${m.month}`, m.verwijderd_op ? 'geannuleerd' : m.invoice_id ? 'eigen_item' : m.status] as const),
   )
   const maandBedrag = new Map(recMonths.map((m) => [`${m.recurring_id}|${m.month}`, { amount_excl: m.amount_excl, amount_incl: m.amount_incl, vat_pct: m.vat_pct }] as const))
-  // Kost van de appointment setters. Faalt dit (bv. tabellen nog niet
-  // aangemaakt), dan tonen we de financiën gewoon zonder die post in plaats van
-  // het hele dashboard te laten stuklopen.
-  let setterPerMonth: number[] = []
-  try { setterPerMonth = await setterCostByMonth(year) } catch { setterPerMonth = [] }
-  const kantoor = await kantoorPerMaand(year)
-  // Kosten die bij facturen gelogd zijn. Haperen die tabellen, dan tonen we de
-  // financiën zonder die post in plaats van het dashboard te laten stuklopen.
+  // De kost van de setters, Kantoor en de kosten bij facturen: ook die niet te lezen is een fout, anders staat de winst te hoog.
+  const [setterPerMonth, kantoor, dk] = await Promise.all([setterCostByMonth(year), kantoorPerMaand(year), directeKostenPerJaar(admin, year)])
   const factuurKostRegels: FactuurKostRegel[] = []
-  try {
-    const dk = await directeKostenPerJaar(admin, year)
-    for (const f of dk.facturen) {
-      if (f.berekend.geannuleerd) continue
-      const maand = f.kop.invoice_month ?? ''
-      for (const k of f.kosten) {
-        if (k.status !== 'actief' || k.kostprijs_excl === null) continue
-        factuurKostRegels.push({
-          maand, invoice_id: f.kop.ref.invoice_id ?? null, recurring_id: f.kop.ref.recurring_id ?? null, client_id: f.kop.client_id,
-          factuur: f.kop.omschrijving, omschrijving: k.omschrijving, categorie: k.categorie, leverancier: k.leverancier, bedrag: Number(k.kostprijs_excl),
-        })
-      }
+  for (const f of dk.facturen) {
+    if (f.berekend.geannuleerd) continue
+    const maand = f.kop.invoice_month ?? ''
+    for (const k of f.kosten) {
+      if (k.status !== 'actief' || k.kostprijs_excl === null) continue
+      factuurKostRegels.push({
+        maand, invoice_id: f.kop.ref.invoice_id ?? null, recurring_id: f.kop.ref.recurring_id ?? null, client_id: f.kop.client_id,
+        factuur: f.kop.omschrijving, omschrijving: k.omschrijving, categorie: k.categorie, leverancier: k.leverancier, bedrag: Number(k.kostprijs_excl),
+      })
     }
-  } catch { /* laat leeg */ }
+  }
 
   return computeCore(
     entries, costs, settings, year, clientMap, invoices, recurring, recStatus,

@@ -5,7 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { loadCore, readPeriodParams } from '@/lib/finance-data'
 import { laadVestingData } from '@/lib/vesting-data-server'
 import { statsFor, payoutsFor, monthPeriod } from '@/lib/sales/setters'
-import { laadStatistieken } from '@/lib/sales/statistieken-data'
+import { laadStatistieken, leesPeriode } from '@/lib/sales/statistieken-data'
 import { financienWerkmap } from '@/lib/excel/rapporten/financien'
 import { vestingWerkmap } from '@/lib/excel/rapporten/vesting'
 import { resultatenWerkmap } from '@/lib/excel/rapporten/resultaten'
@@ -15,6 +15,7 @@ import { directeKostenPerJaar } from '@/lib/facturen/kosten-data'
 import { schrijfWerkmap } from '@/lib/excel/xlsx-schrijf'
 import { xlsxAntwoord } from '@/lib/excel/antwoord'
 import type { Werkmap, Blad } from '@/lib/excel/spec'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -33,19 +34,18 @@ export async function GET(req: NextRequest) {
     const sp = Object.fromEntries(req.nextUrl.searchParams.entries())
     const { year, period, quarter, month } = readPeriodParams(sp)
     const admin = createAdminSupabaseClient()
-    const nu = new Date()
+    const nu = vandaagAlsDatum()
 
-    const [core, vesting, stats, payouts, statistieken] = await Promise.all([
+    const [core, vesting, stats, payouts, statistieken, kostenlaag] = await Promise.all([
       loadCore(year),
       // Vesting: dezelfde data en berekening als het scherm (inkomsten en kosten via registraties).
       laadVestingData(admin),
-      statsFor(monthPeriod(nu)).catch(() => []),
-      payoutsFor(nu).catch(() => []),
-      laadStatistieken({ periode: { van: new Date(year, 0, 1), tot: new Date(year, 11, 31, 23, 59, 59) } }).catch(() => null),
+      statsFor(monthPeriod(nu)),
+      payoutsFor(nu),
+      laadStatistieken({ periode: leesPeriode(`${year}-01-01`, `${year}-12-31`) }),
+      directeKostenPerJaar(admin, year),
     ])
 
-    let kostenlaag = null
-    try { kostenlaag = await directeKostenPerJaar(admin, year) } catch { kostenlaag = null }
     const delen: Werkmap[] = [financienWerkmap({ core, year, period, quarter, month, kosten: kostenlaag })]
 
     const v = vesting.v

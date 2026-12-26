@@ -6,6 +6,7 @@ import { maakAppTaak, sluitAppTaak, heropenAppTaak, lijstVoor, appPersonen, kies
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { bedrijfVanKaart, kolomInfo, kolomVan, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { inBlokken } from '@/lib/alle-rijen'
+import { naAntwoord } from '@/lib/na-antwoord'
 import { metReeksContract, zonderWachtend } from '@/lib/facturen/wacht-op-contract'
 import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { klantenVanBedrijf, magKaartZien, magKlantKoppelen, magMeetingZien } from '@/lib/bedrijven/afscherming-server'
@@ -74,7 +75,7 @@ export type Ik = { userId: string; email: string; naam: string; persoonId: strin
 
 /** Naam uit de agenda (volledige naam), anders uit het account. */
 export async function wieBenIk(admin: Admin, p: { userId: string; email: string; naam: string | null }): Promise<Ik> {
-  const persoon = await persoonVanGebruiker(admin as never, p.userId).catch(() => null)
+  const persoon = await persoonVanGebruiker(admin as never, p.userId) // niet te lezen = een fout: anders staat een belletje op de verkeerde naam
   return { userId: p.userId, email: p.email, naam: (persoon?.naam || p.naam || p.email).trim(), persoonId: persoon?.id ?? null }
 }
 
@@ -111,6 +112,9 @@ export async function laadLijsten(admin: Admin, vast: string | null): Promise<Li
   if (error) throw new Error(error.message)
   return ((data ?? []) as BelLijst[]).filter((l) => magLijst(l, vast)).map((l) => ({ ...l, tellingen: t.get(l.id) ?? LEEG }))
 }
+
+/** Een lijst die weg is of niet van jouw bedrijf: geen lijst. Niet te lezen is een fout, anders komt de terugbeltaak in de verkeerde agendalijst. */
+const geenLijst = (e: unknown): null => { if (e instanceof BelFout) return null; throw e }
 
 export async function laadLijstRij(admin: Admin, id: string, vast: string | null): Promise<BelLijst> {
   const { data, error: leesFout } = await admin.from('abm_lijsten').select('id, naam, bedrijf, created_by, created_at').eq('id', id).is('verwijderd_op', null).maybeSingle()
@@ -209,7 +213,9 @@ async function oudeRefs(admin: Admin): Promise<Ref[]> {
     })
     oudCache = { tot: Date.now() + 10 * 60_000, data: uit }
     return uit
-  } catch {
+  } catch (e) {
+    // Enkel leeg als de oude belpipeline er niet (meer) is. Niet te lezen is niet "nooit gebeld".
+    stopBijLeesfout({ error: e as Error })
     return []
   }
 }
@@ -311,7 +317,7 @@ export async function laadLijst(admin: Admin, id: string, vast: string | null): 
     return { id: String(r.id), naam: String(r.naam), s }
   })
   if (zonder.length) {
-    void Promise.all(zonder.slice(0, 2000).map((r) => admin.from('abm_bedrijven').update(sleutelKolommen(sleutelsVan(r as never))).eq('id', String(r.id)))).catch(() => undefined)
+    naAntwoord(Promise.all(zonder.slice(0, 2000).map((r) => admin.from('abm_bedrijven').update(sleutelKolommen(sleutelsVan(r as never))).eq('id', String(r.id)))), 'zoeksleutels van de bellijst')
   }
   const [ctx, media, solutions] = await Promise.all([
     maakContext(admin, eigen, id, eigen.map((e) => e.s), id, vast),
@@ -333,7 +339,7 @@ export async function laadLead(admin: Admin, id: string, vast: string | null): P
   nietTeLezen(leesFout)
   if (!data) throw new BelFout('Deze lead bestaat niet (meer).', 404)
   const lead = data as unknown as BelLead
-  const lijst = lead.lijst_id ? await laadLijstRij(admin, lead.lijst_id, vast).catch(() => null) : null
+  const lijst = lead.lijst_id ? await laadLijstRij(admin, lead.lijst_id, vast).catch(geenLijst) : null
   if (vast && (!lijst || lijst.bedrijf !== vast)) throw new BelFout('Deze lead bestaat niet (meer).', 404)
   return { ...lead, gebeld_aantal: Number(lead.gebeld_aantal ?? 0), lijst }
 }
@@ -1016,8 +1022,8 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const klantNaam = new Map<string, string>()
   const kl = [...klantIds]
   for (let i = 0; i < kl.length; i += 200) {
-    const { data } = await admin.from('clients').select('id, company_name, contact_name').in('id', kl.slice(i, i + 200))
-    for (const c of (data ?? []) as { id: string; company_name: string | null; contact_name: string | null }[]) klantNaam.set(c.id, c.company_name || c.contact_name || 'Klant')
+    const data = await lijstOfFout(admin.from('clients').select('id, company_name, contact_name').in('id', kl.slice(i, i + 200)))
+    for (const c of data as { id: string; company_name: string | null; contact_name: string | null }[]) klantNaam.set(c.id, c.company_name || c.contact_name || 'Klant')
   }
   // Geclosed = het contract is getekend. Meestal zet de Pipeline de kaart dan zelf op Contract getekend; hing het
   // contract niet aan deze kaart, dan telt een getekend contract van dezelfde klant en hetzelfde bedrijf na de afspraak ook.
@@ -1063,8 +1069,8 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const echte = contractRuw.filter((c) => kaartVanContract.has(c.id) && (!o.vast || (c.bedrijf ?? kaartVanContract.get(c.id)?.bedrijf) === o.vast))
   const cKlanten = [...new Set(echte.map((c) => c.client_id).filter((x): x is string => !!x && !klantNaam.has(x)))]
   for (let i = 0; i < cKlanten.length; i += 200) {
-    const { data } = await admin.from('clients').select('id, company_name, contact_name').in('id', cKlanten.slice(i, i + 200))
-    for (const c of (data ?? []) as { id: string; company_name: string | null; contact_name: string | null }[]) klantNaam.set(c.id, c.company_name || c.contact_name || 'Klant')
+    const data = await lijstOfFout(admin.from('clients').select('id, company_name, contact_name').in('id', cKlanten.slice(i, i + 200)))
+    for (const c of data as { id: string; company_name: string | null; contact_name: string | null }[]) klantNaam.set(c.id, c.company_name || c.contact_name || 'Klant')
   }
   const omzet = omzetPerCollega(echte.map((c) => ({
     id: c.id, titel: c.title || 'Contract', klant: (c.client_id ? klantNaam.get(c.client_id) : null) || 'Klant', clientId: c.client_id,
@@ -1149,7 +1155,7 @@ export async function leadVoorMeeting(admin: Admin, meetingId: string, vast: str
   const { data } = await admin.from('abm_bedrijven').select(LEAD_VELDEN).eq('meeting_id', meetingId).is('verwijderd_op', null).order('afspraak_op', { ascending: false }).limit(1)
   const lead = ((data ?? []) as unknown as BelLead[])[0]
   if (!lead) return null
-  const lijst = lead.lijst_id ? await laadLijstRij(admin, lead.lijst_id, vast).catch(() => null) : null
+  const lijst = lead.lijst_id ? await laadLijstRij(admin, lead.lijst_id, vast).catch(geenLijst) : null
   if (vast && !lijst) return null
   const { data: n } = await admin.from('abm_notities').select('tekst, uitkomst, door, created_at').eq('abm_id', lead.id).order('created_at', { ascending: false }).limit(10)
   const leeg = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null)

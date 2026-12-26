@@ -8,6 +8,7 @@ import { voorschotTeOntvangen, WACHT_LABEL, type WachtOp } from '@/lib/branding/
 import { eur } from '@/lib/werking/presets'
 import { STATUS_INFO, type OpleveringStatus } from '@/lib/opleveringen'
 import type { BrandingTraject as Traject, TrajectKort } from '@/lib/branding/server'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /**
  * Branding als traject (werking versie 3, fase 6a): de starttoestand als
@@ -126,7 +127,7 @@ export function BrandingTraject({ offerteId, api = 'opleveringen' }: { offerteId
           <ul className="space-y-1">
             {t.opleveringen.map((o) => (
               <li key={o.id} className="flex flex-wrap items-center gap-2">
-                <Link href={`/admin/opleveringen?oplevering=${o.id}`} className="underline">{o.titel}</Link>
+                <PaginaLink href={`/admin/opleveringen?oplevering=${o.id}`} klik="underline">{o.titel}</PaginaLink>
                 <span className="text-xs text-gray-500">{o.fase === 'concept' ? 'concept' : 'eindoplevering'}</span>
                 <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${STATUS_INFO[o.status as OpleveringStatus]?.kleur ?? ''}`}>{STATUS_INFO[o.status as OpleveringStatus]?.team ?? o.status}</span>
               </li>

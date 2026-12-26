@@ -1,6 +1,7 @@
 import 'server-only'
 import { createHash, randomBytes } from 'node:crypto'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { naAntwoord } from '@/lib/na-antwoord'
 
 /**
  * De sleutelbos van de Harrie-koppeling.
@@ -59,8 +60,7 @@ export async function herkenToken(req: Request): Promise<HarrieToken | null> {
    * twee gelijktijdige verzoeken elkaars telling niet overschrijven. En bewust
    * zonder await: een teller mag nooit een sync vertragen of laten stranden.
    */
-  void admin.rpc('harrie_token_gebruikt', { p_token_id: rij.id })
-    .then(() => undefined, () => undefined)
+  naAntwoord(admin.rpc('harrie_token_gebruikt', { p_token_id: rij.id }), 'token gebruikt')
 
   return { id: rij.id, naam: rij.naam }
 }

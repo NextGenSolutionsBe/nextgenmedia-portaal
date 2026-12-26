@@ -55,20 +55,19 @@ export async function GET(req: NextRequest) {
     // Kosten en "wie maakte ze aan" hangen enkel van de momenten af: tegelijk.
     await Promise.all([
       // Per factuur de interne kosten erbij (Facturen → Kosten en winst), zodat de
-      // lijst omzet, kosten en winst per factuur toont. Best-effort.
+      // lijst omzet, kosten en winst per factuur toont. Niet te lezen is een fout: zonder kosten
+      // stond er € 0 en was de winst gelijk aan de omzet.
       (async () => {
-        try {
-          const inv = r.momenten.filter((m) => m.bron === 'invoice').map((m) => m.bronId)
-          const rec = r.momenten.filter((m) => m.bron === 'recurring').map((m) => ({ recurring_id: m.bronId, maand: m.maand }))
-          const per = await kostenPerFactuur(admin, inv, rec)
-          for (const m of r.momenten) {
-            const f = per.get(m.bron === 'invoice' ? rijSleutel({ invoice_id: m.bronId }) : m.bron === 'recurring' ? rijSleutel({ recurring_id: m.bronId, maand: m.maand }) : '')
-            if (!f) continue
-            m.kosten = f.berekend.directeKosten
-            m.kostenAantal = f.berekend.aantalKosten + f.berekend.kostenOnbekend
-            m.kostenOnbekend = f.berekend.kostenOnbekend
-          }
-        } catch { /* lijst werkt ook zonder kosten */ }
+        const inv = r.momenten.filter((m) => m.bron === 'invoice').map((m) => m.bronId)
+        const rec = r.momenten.filter((m) => m.bron === 'recurring').map((m) => ({ recurring_id: m.bronId, maand: m.maand }))
+        const per = await kostenPerFactuur(admin, inv, rec)
+        for (const m of r.momenten) {
+          const f = per.get(m.bron === 'invoice' ? rijSleutel({ invoice_id: m.bronId }) : m.bron === 'recurring' ? rijSleutel({ recurring_id: m.bronId, maand: m.maand }) : '')
+          if (!f) continue
+          m.kosten = f.berekend.directeKosten
+          m.kostenAantal = f.berekend.aantalKosten + f.berekend.kostenOnbekend
+          m.kostenOnbekend = f.berekend.kostenOnbekend
+        }
       })(),
       // Wie maakte de factuur aan? Best-effort.
       (async () => {
@@ -277,10 +276,11 @@ async function postHandler(req: NextRequest) {
     // ── Maand van een terugkerende facturatie ──
     if (sleutel.bron === 'recurring' && sleutel.maand) {
       // Reeks en maand tegelijk lezen (de maand hangt enkel af van het id uit de sleutel).
-      const [{ data: rec }, { data: rij, error: maandFout }] = await Promise.all([
+      const [{ data: rec, error: recFout }, { data: rij, error: maandFout }] = await Promise.all([
         admin.from('recurring_invoices').select('*').eq('id', sleutel.bronId).maybeSingle(),
         admin.from('recurring_invoice_months').select('*').eq('recurring_id', sleutel.bronId).eq('month', sleutel.maand).maybeSingle(),
       ])
+      nietTeLezen(recFout)
       if (!rec) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden.' }, { status: 404 })
       // Zonder de maand zou een gefactureerde maand hier als te factureren tellen.
       if (maandFout) throw new Error(maandFout.message)

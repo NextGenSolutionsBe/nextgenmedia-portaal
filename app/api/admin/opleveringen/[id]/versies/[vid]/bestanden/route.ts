@@ -5,7 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { magOpleveringZien } from '@/lib/opleveringen-toegang'
 import { BUCKET } from '@/lib/opleveringen-server'
 import { MAX_BESTAND, bestandPad, posterPad } from '@/lib/opleveringen'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v)
@@ -39,9 +39,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const bid = crypto.randomUUID()
     const pad = bestandPad(id, vid, bid, naam)
     const pPad = b.poster === true ? posterPad(id, vid, bid) : null
-    const { count } = await admin.from('oplevering_bestanden').select('id', { count: 'exact', head: true }).eq('versie_id', vid)
+    const tel = await admin.from('oplevering_bestanden').select('id', { count: 'exact', head: true }).eq('versie_id', vid)
+    stopBijLeesfout(tel) // anders kwam het bestand vooraan in plaats van achteraan
     const mimetype = String(b.mimetype ?? '').slice(0, 120) || 'application/octet-stream'
-    const { error } = await admin.from('oplevering_bestanden').insert({ id: bid, oplevering_id: id, versie_id: vid, pad, poster_pad: pPad, naam, mimetype, grootte: Math.round(grootte), status: 'upload', volgorde: (count ?? 0) + 1 })
+    const { error } = await admin.from('oplevering_bestanden').insert({ id: bid, oplevering_id: id, versie_id: vid, pad, poster_pad: pPad, naam, mimetype, grootte: Math.round(grootte), status: 'upload', volgorde: (tel.count ?? 0) + 1 })
     if (error) throw new Error(error.message)
     const { data: up, error: ue } = await admin.storage.from(BUCKET).createSignedUploadUrl(pad)
     if (ue || !up) { await admin.from('oplevering_bestanden').delete().eq('id', bid); throw new Error(ue?.message ?? 'Uploadlink maken mislukt') }

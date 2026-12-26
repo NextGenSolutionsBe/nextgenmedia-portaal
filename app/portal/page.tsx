@@ -84,7 +84,8 @@ export default async function PortalDashboard() {
   const pendingScripts = magGoedkeuren ? (scripts.count ?? 0) : 0
   const hasWebdesign = services.some((s) => s.service_slug === 'webdesign')
   // Wat op goedkeuring wacht, per aangevraagde termijn, met de aftelling — bovenaan.
-  const goedkeuringen = magGoedkeuren ? await goedkeuringenVoorKlant(admin, clientId) : []
+  // Extra overzicht (het aantal staat er ook zonder): even niet te lezen, dan valt enkel dit blok weg.
+  const goedkeuringen = magGoedkeuren ? await goedkeuringenVoorKlant(admin, clientId).catch(() => []) : []
   const pendingContracts = canContracts ? contracts.filter((c) => ['sent', 'viewed'].includes(c.status)) : []
 
   // Dashboard: uitgelicht nieuws, snelkoppelingen en partners, enkel voor modules met recht.
@@ -193,6 +194,7 @@ export default async function PortalDashboard() {
           </Link>
         )}
 
+        {canContracts && (
         <Link href="/portal/contracts" className="card-base hover:shadow-md transition-shadow">
           <FileText className="h-8 w-8 text-gray-400 mb-3" />
           <h2 className="font-semibold mb-1">{t(lang, 'card.contracts.title')}</h2>
@@ -203,8 +205,9 @@ export default async function PortalDashboard() {
             </div>
           )}
         </Link>
+        )}
 
-        {hasWebdesign && (
+        {hasWebdesign && magModule('website') && (
           <Link href="/portal/website" className="card-base hover:shadow-md transition-shadow">
             <Globe className="h-8 w-8 text-gray-400 mb-3" />
             <h2 className="font-semibold mb-1">{t(lang, 'card.website.title')}</h2>

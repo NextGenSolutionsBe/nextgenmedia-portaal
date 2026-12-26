@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { encryptSecret, isEncrypted } from '@/lib/crypto'
 import { firstGenerationDate } from '@/lib/blog-dates'
 import { validateFramerConfig } from '@/lib/framer'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -16,9 +17,10 @@ export async function GET(req: NextRequest) {
     const clientId = req.nextUrl.searchParams.get('client_id')
     if (!clientId) return NextResponse.json({ error: 'client_id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: c } = await admin.from('clients').select(
+    const { data: c, error: cFout } = await admin.from('clients').select(
       'id, blogs_inbegrepen, blog_startdatum, blog_frequentie_maanden, blog_aantal_per_cyclus, blog_volgende_generatie_datum, blog_brand_context, framer_project_url, framer_api_key, framer_blog_collection_id, framer_field_map'
     ).eq('id', clientId).maybeSingle()
+    nietTeLezen(cFout)
     if (!c) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
 
     const cfg = {

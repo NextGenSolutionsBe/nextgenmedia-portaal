@@ -1,3 +1,4 @@
+import { vandaagAlsDatum } from './personeel/tijd'
 // Instelbare fiscale parameters per boekjaar + pure (indicatieve) berekeningen.
 // GEEN hardcoded percentages in de business logic: alle waarden komen uit
 // FiscalSettings, die admin per boekjaar kan aanpassen. De defaults hieronder
@@ -143,16 +144,16 @@ export function costForMonth(costs: CostEntry[], y: number, m: number): number {
   return t
 }
 /** Huidige recurring omzet per maand (MRR) op datum. */
-export function currentMRR(entries: RevenueEntry[], at = new Date()): number {
+export function currentMRR(entries: RevenueEntry[], at = vandaagAlsDatum()): number {
   return entries.filter(e => e.type === 'recurring' && revActive(e, at.getFullYear(), at.getMonth()))
     .reduce((s, e) => s + toMonthly(e.amount_per_month ?? 0, e.billing_frequency), 0)
 }
-export function currentRecurringCost(costs: CostEntry[], at = new Date()): number {
+export function currentRecurringCost(costs: CostEntry[], at = vandaagAlsDatum()): number {
   return costs.filter(c => c.type === 'recurring' && costActive(c, at.getFullYear(), at.getMonth()))
     .reduce((s, c) => s + toMonthly(Number(c.amount_excl), c.billing_frequency), 0)
 }
 /** Resterende toekomstige recurring omzet (vanaf nu, niet-aflopende geplafonneerd op `cap` maanden). */
-export function remainingRecurringRevenue(entries: RevenueEntry[], at = new Date(), cap = 24): number {
+export function remainingRecurringRevenue(entries: RevenueEntry[], at = vandaagAlsDatum(), cap = 24): number {
   return entries.filter(e => e.type === 'recurring' && e.start_month).reduce((s, e) => {
     if (!e.amount_per_month) return s
     const m = toMonthly(e.amount_per_month, e.billing_frequency)

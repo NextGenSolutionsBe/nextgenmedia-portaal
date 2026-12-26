@@ -6,7 +6,7 @@ import { leesHandtekening } from '@/lib/contracten/tegenhandtekening'
 import { kanBonLezen, leesBonnetje } from '@/lib/vennoot-bon-ai'
 import { isGewoonPad } from '@/lib/veilig-pad'
 import { alleRijen } from '@/lib/alle-rijen'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import {
   VENNOTEN, controleerExtra, controleerReden, controleerRegels, controleerTerugkerend, controleerUitgave, extraTekst, isFrequentie, openAkkoorden, openAkkoordenTekst,
   regelsTekst, tekenStand, terugkerendTekst, uitgaveTekst, type BonVoorstel,
@@ -59,9 +59,10 @@ function naarRegels(r: Record<string, unknown>): RegelsVersie {
   }
 }
 
+/** Wie de vennoten zijn. Niet te lezen is een fout: anders hoort een vennoot dat hij er geen is. */
 async function vennotenInstelling(admin: Admin) {
-  const { data } = await admin.from('app_settings').select('value').eq('key', VENNOTEN_SLEUTEL).maybeSingle()
-  return leesVennoten((data as { value?: unknown } | null)?.value)
+  const rij = rijOfFout(await admin.from('app_settings').select('value').eq('key', VENNOTEN_SLEUTEL).maybeSingle())
+  return leesVennoten((rij as { value?: unknown } | null)?.value)
 }
 
 const isV = (v: unknown): v is Vennoot => (VENNOTEN as readonly string[]).includes(String(v))
@@ -110,8 +111,8 @@ export type VennotenData = {
 }
 
 /**
- * Alle uitgaven, regels en akkoorden. Kan iets waaruit het tegoed volgt niet gelezen worden, dan altijd een fout.
- * `streng`: ook als de handtekeningen onder de regels niet gelezen konden worden (de taken in de agenda).
+ * Alle uitgaven, regels en akkoorden. Kan iets daarvan niet gelezen worden, dan altijd een fout: ook de handtekeningen
+ * onder de regels, anders lijkt het alsof nog niemand tekende. `streng`: ook elke andere fout op deze tabellen (de taken in de agenda).
  */
 export async function laadVennotenData(admin: Admin, userId: string | null, { streng = false }: { streng?: boolean } = {}): Promise<VennotenData> {
   const inst = await vennotenInstelling(admin)
@@ -130,7 +131,7 @@ export async function laadVennotenData(admin: Admin, userId: string | null, { st
   let handtekeningen: RegelHandtekening[] = []
   if (regels) {
     const h = await admin.from('vennoot_regels_handtekeningen').select('vennoot, naam, getekend_op, inhoud_tekst, handtekening').eq('regels_id', regels.id)
-    if (streng) stopBijLeesfout(h)
+    stopBijLeesfout(h)
     handtekeningen = (h.data ?? []) as RegelHandtekening[]
   }
   const akkoord = (r: Record<string, unknown>) => ({ vennoot: r.vennoot as Vennoot, naam: tekstOfNull(r.naam), akkoord_op: String(r.akkoord_op), inhoud_tekst: String(r.inhoud_tekst) })
@@ -155,9 +156,10 @@ export async function regelsGeschiedenis(admin: Admin): Promise<RegelsMetHandtek
   if (error) { if (MIST.test(error.message)) return []; throw new Error(error.message) }
   const versies = ((data ?? []) as Record<string, unknown>[]).map(naarRegels)
   if (!versies.length) return []
-  const { data: h } = await admin.from('vennoot_regels_handtekeningen').select('regels_id, vennoot, naam, getekend_op, inhoud_tekst, handtekening').in('regels_id', versies.map((v) => v.id))
+  // Niet kunnen lezen is niet "door niemand getekend".
+  const h = await lijstOfFout(admin.from('vennoot_regels_handtekeningen').select('regels_id, vennoot, naam, getekend_op, inhoud_tekst, handtekening').in('regels_id', versies.map((v) => v.id)))
   const per = new Map<string, RegelHandtekening[]>()
-  for (const x of (h ?? []) as (RegelHandtekening & { regels_id: string })[]) {
+  for (const x of h as (RegelHandtekening & { regels_id: string })[]) {
     const { regels_id, ...rest } = x
     per.set(regels_id, [...(per.get(regels_id) ?? []), rest])
   }
@@ -208,12 +210,16 @@ export async function leesOpgeladenBon(admin: Admin, pad: unknown): Promise<BonV
 export async function bonLink(admin: Admin, pad: string): Promise<string | null> {
   if (!BON_PAD.test(pad)) return null
   // Enkel een bon die echt bij een uitgave of een terugkerende uitgave hoort.
-  const [{ data: rij }, { data: tk }, { data: ex }] = await Promise.all([
+  const plekken = await Promise.all([
     admin.from('vennoot_uitgaven').select('id').eq('bewijs_pad', pad).limit(1),
     admin.from('vennoot_terugkerend').select('id').eq('bewijs_pad', pad).limit(1),
-    admin.from('vennoot_budget_extra').select('id').eq('bewijs_pad', pad).limit(1).then((r: { data: unknown[] | null }) => r, () => ({ data: [] })),
+    admin.from('vennoot_budget_extra').select('id').eq('bewijs_pad', pad).limit(1),
   ])
-  if (!(rij ?? []).length && !(tk ?? []).length && !(ex ?? []).length) return null
+  if (!plekken.some((p) => p.data?.length)) {
+    // Niet kunnen nakijken is niet "dat bonnetje bestaat niet".
+    stopBijLeesfout(...plekken)
+    return null
+  }
   const { data } = await admin.storage.from(BON_BUCKET).createSignedUrl(pad, 120)
   return data?.signedUrl ?? null
 }
@@ -299,10 +305,11 @@ type AkkoordInvoer = { userId: string; naam: string | null; ip: string | null; u
  * aanpast gaat er zelf mee akkoord (`stil`: geen fout als het geen vennoot is).
  */
 async function voegAkkoordToe(admin: Admin, tabel: 'vennoot_budget_extra_akkoorden' | 'vennoot_terugkerend_akkoorden', kolom: 'extra_id' | 'terugkerend_id', id: string, tekst: string, inv: AkkoordInvoer, stil = false): Promise<void> {
-  const wie = vennootVan(inv.userId, await vennotenInstelling(admin))
+  // Stil: het budget of de uitgave staat al bewaard, een fout zou ze nog eens laten bewaren. Dan geeft hij zijn akkoord met de knop.
+  const inst = await vennotenInstelling(admin).catch((e: unknown) => { if (stil) return null; throw e })
+  const wie = inst && vennootVan(inv.userId, inst)
   if (!wie) { if (stil) return; throw new UitgaveFout('Enkel Marco, Bram en Chiara geven akkoord, elk met hun eigen account.', 403) }
   const { error } = await admin.from(tabel).insert({ [kolom]: id, vennoot: wie, user_id: inv.userId, naam: inv.naam, inhoud_tekst: tekst, ip: inv.ip, user_agent: inv.ua?.slice(0, 400) ?? null })
-  // Stil: het budget of de uitgave staat al bewaard, een fout zou ze nog eens laten bewaren. Dan geeft hij zijn akkoord met de knop.
   if (error && !stil && !/duplicate|23505/i.test(`${error.code} ${error.message}`)) throw new Error(error.message)
 }
 
@@ -435,7 +442,7 @@ export async function keurTerugkerendGoed(admin: Admin, id: string, inv: Akkoord
 export async function nieuweRegels(admin: Admin, b: Record<string, unknown>, door: string | null): Promise<RegelsVersie> {
   const v = controleerRegels(b)
   if (!v.ok) throw new UitgaveFout(v.fout)
-  const { data: laatste } = await admin.from('vennoot_regels').select('versie').order('versie', { ascending: false }).limit(1).maybeSingle()
+  const laatste = rijOfFout(await admin.from('vennoot_regels').select('versie').order('versie', { ascending: false }).limit(1).maybeSingle())
   const versie = Number((laatste as { versie?: number } | null)?.versie ?? 0) + 1
   const { data, error } = await admin.from('vennoot_regels').insert({ versie, regels: v.waarde.regels, maandbudget: v.waarde.maandbudget, start_maand: v.waarde.start_maand, created_by: door }).select('*').single()
   if (error) {
@@ -450,7 +457,7 @@ export async function tekenRegels(admin: Admin, regelsId: string, inv: { userId:
   const inst = await vennotenInstelling(admin)
   const vennoot = vennootVan(inv.userId, inst)
   if (!vennoot) throw new UitgaveFout('Enkel Marco, Bram en Chiara tekenen de regels, elk met hun eigen account.', 403)
-  const { data: laatste } = await admin.from('vennoot_regels').select('*').order('versie', { ascending: false }).limit(1).maybeSingle()
+  const laatste = rijOfFout(await admin.from('vennoot_regels').select('*').order('versie', { ascending: false }).limit(1).maybeSingle())
   if (!laatste || String((laatste as { id: string }).id) !== regelsId) throw new UitgaveFout('De regels werden intussen aangepast. Herlaad de pagina en lees ze opnieuw.', 409)
   const hand = leesHandtekening(inv.handtekening)
   if (!hand.ok) throw new UitgaveFout(hand.fout)

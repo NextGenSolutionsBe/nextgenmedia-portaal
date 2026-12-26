@@ -114,13 +114,11 @@ test('verplaatsen met een gekozen teamlid: niet te lezen = later opnieuw, niet m
   assert.equal(Date.parse(na.starts_at), Date.parse(slots[6]))
 })
 
-test('verlof en shoots: enkel wie er vrije momenten uit afleidt, krijgt een fout', async () => {
+test('verlof en shoots: niet te lezen is een fout, nooit "niemand weg" of een week zonder shoots', async () => {
   tabellen.personeel_afwezigheid = []; tabellen.shoot_briefings = []
   const van = new Date().toISOString(), tot = new Date(Date.now() + 7 * 86400e3).toISOString(), leeg = new Map<string, string>()
-  assert.deepEqual(await mislukt('personeel_afwezigheid', 1, () => afwezigheidInBereik(db, van, tot)), [])
-  await assert.rejects(mislukt('personeel_afwezigheid', 1, () => afwezigheidInBereik(db, van, tot, { streng: true })), /Timed out/)
-  assert.deepEqual(await mislukt('shoot_briefings', 1, () => shootsInBereik(db, van, tot, leeg, leeg)), [])
-  await assert.rejects(mislukt('shoot_briefings', 1, () => shootsInBereik(db, van, tot, leeg, leeg, { streng: true })), /Timed out/)
+  await assert.rejects(mislukt('personeel_afwezigheid', 1, () => afwezigheidInBereik(db, van, tot)), /Timed out/)
+  await assert.rejects(mislukt('shoot_briefings', 1, () => shootsInBereik(db, van, tot, leeg, leeg)), /Timed out/)
 })
 
 test('op shoot of met verlof kan een klant niets boeken, en niet te lezen = geen momenten', async () => {

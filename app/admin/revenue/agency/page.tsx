@@ -1,4 +1,4 @@
-import { dagBrussel } from '@/lib/personeel/tijd'
+import { brusselNaarIso, dagBrussel } from '@/lib/personeel/tijd'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,7 +12,7 @@ const cnt = (n: number | null | undefined) => String(n ?? 0)
 
 export default async function AgencyPage() {
   const admin = createAdminSupabaseClient()
-  const startMonth = new Date(); startMonth.setDate(1); startMonth.setHours(0, 0, 0, 0)
+  const startMonth = new Date(brusselNaarIso(`${dagBrussel(new Date()).slice(0, 7)}-01`, '00:00'))
   const todayISO = dagBrussel(new Date())
 
   const [

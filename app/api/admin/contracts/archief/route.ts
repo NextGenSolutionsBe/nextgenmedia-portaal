@@ -17,7 +17,8 @@ type Admin = ReturnType<typeof createAdminSupabaseClient>
 /** Contracten die buiten de app ondertekend werden: die krijgen geen archief/certificaat. Kolom ontbreekt → leeg. */
 async function manueelGetekend(admin: Admin): Promise<Set<string>> {
   const { data, error } = await admin.from('contracts').select('id').eq('ondertekening_wijze', 'manueel')
-  return new Set(error ? [] : ((data ?? []) as { id: string }[]).map((r) => r.id))
+  stopBijLeesfout({ error }) // anders krijgt een contract zonder handtekening in de app toch een certificaat
+  return new Set(((data ?? []) as { id: string }[]).map((r) => r.id))
 }
 
 /**

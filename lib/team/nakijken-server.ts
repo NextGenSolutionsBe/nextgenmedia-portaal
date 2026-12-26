@@ -33,23 +33,22 @@ export async function controleUitRef(admin: Admin, soort: unknown, ref: unknown)
   const doel = leesControleRef(soort, ref)
   if (!doel) return null
   if (doel.wat === 'content') {
-    const { data } = await admin.from('clients').select('company_name').eq('id', doel.clientId).maybeSingle()
-    return data ? contentWerk(doel.clientId, (data as { company_name?: string | null }).company_name ?? 'Klant', doel.maand) : null
+    const klant = rijOfFout(await admin.from('clients').select('company_name').eq('id', doel.clientId).maybeSingle())
+    return klant ? contentWerk(doel.clientId, (klant as { company_name?: string | null }).company_name ?? 'Klant', doel.maand) : null
   }
   if (doel.wat === 'audit') {
-    const { data } = await admin.from('ngs_deals').select('bedrijf').eq('id', doel.dealId).maybeSingle()
-    return data ? auditWerk(doel.dealId, (data as { bedrijf?: string | null }).bedrijf) : null
+    const deal = rijOfFout(await admin.from('ngs_deals').select('bedrijf').eq('id', doel.dealId).maybeSingle())
+    return deal ? auditWerk(doel.dealId, (deal as { bedrijf?: string | null }).bedrijf) : null
   }
   if (doel.wat === 'workflow') {
-    const { data } = await admin.from('ngs_workflows').select('naam, project_id').eq('id', doel.workflowId).maybeSingle()
-    return data ? workflowWerk(doel.workflowId, data as { naam?: string; project_id?: string | null }) : null
+    const wf = rijOfFout(await admin.from('ngs_workflows').select('naam, project_id').eq('id', doel.workflowId).maybeSingle())
+    return wf ? workflowWerk(doel.workflowId, wf as { naam?: string; project_id?: string | null }) : null
   }
   // Zelfde titel en link als de weigering in de route van Opleveringen (versies/[vid]).
-  const { data: v } = await admin.from('oplevering_versies').select('oplevering_id').eq('id', doel.versieId).maybeSingle()
+  const v = rijOfFout(await admin.from('oplevering_versies').select('oplevering_id').eq('id', doel.versieId).maybeSingle())
   const oid = (v as { oplevering_id?: string } | null)?.oplevering_id
   if (!oid) return null
-  const { data } = await admin.from('opleveringen').select('titel, bedrijf').eq('id', oid).maybeSingle()
-  const o = data as { titel?: string | null; bedrijf?: string | null } | null
+  const o = rijOfFout(await admin.from('opleveringen').select('titel, bedrijf').eq('id', oid).maybeSingle()) as { titel?: string | null; bedrijf?: string | null } | null
   if (!o || opleveringSoort(o.bedrijf) !== soort) return null
   return { soort, ref: `oplevering:${doel.versieId}`, titel: o.titel ?? 'Oplevering', href: `/admin/opleveringen?oplevering=${oid}` }
 }

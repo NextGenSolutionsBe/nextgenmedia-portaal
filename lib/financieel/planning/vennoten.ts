@@ -77,7 +77,9 @@ export function vennootBudgetKosten(d: {
   const uit: VennootBudgetMaand[] = []
   const eerste = d.maanden[0]
   const ervoor: string[] = []
-  for (let m = budget.start_maand; m < eerste; m = volgende(m)) ervoor.push(m)
+  // Wat vóór de start van het budget uitgegeven of toegekend werd, telt mee in het tegoed: dus ook in wat er doorschuift.
+  const vroegst = [budget.start_maand, ...alle.map((u) => u.datum.slice(0, 7)), ...extras.map((e) => e.maand)].sort()[0]
+  for (let m = vroegst; m < eerste; m = volgende(m)) ervoor.push(m)
   for (const v of VENNOTEN) {
     const besteedIn = (m: string) => rond(alle.filter((u) => u.datum.slice(0, 7) === m).reduce((t, u) => t + (delenVan(u).find((x) => x.vennoot === v)?.bedrag ?? 0), 0))
     const inKostenIn = (m: string) => rond(alle.filter((u) => u.datum.slice(0, 7) === m && d.inKosten?.has(u.id)).reduce((t, u) => t + (delenVan(u).find((x) => x.vennoot === v)?.bedrag ?? 0), 0))

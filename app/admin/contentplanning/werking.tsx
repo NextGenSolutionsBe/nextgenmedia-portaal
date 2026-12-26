@@ -72,7 +72,7 @@ function useWerk(data: CpData) {
     if (data.contentMaanden === null) return []
     const cp = new Map(data.cpKlanten.map((k) => [k.client_id, k]))
     const start = new Map(data.batches.map((b) => [b.id, b.start_month]))
-    const meeting = new Map(data.meetings.filter((m) => m.maand === ym).map((m) => [m.client_id, m.status]))
+    const meeting = new Map((data.meetings ?? []).filter((m) => m.maand === ym).map((m) => [m.client_id, m.status]))
     return werkwijze1Beurten(ym, data.instellingen.onderdelen, socialKlanten
       .filter((k) => cp.get(k.id)?.actief !== false)
       .map((k) => ({
@@ -88,7 +88,7 @@ function useWerk(data: CpData) {
    * (klantRijen: socialmediaklanten zonder de eigen merken, plus INN · K · J). Status per rij en maand.
    */
   const meetingRijen = (volgende: string): MeetingRij[] => {
-    const st = new Map(data.meetings.filter((m) => m.maand === volgende).map((m) => [m.client_id, m.status]))
+    const st = new Map((data.meetings ?? []).filter((m) => m.maand === volgende).map((m) => [m.client_id, m.status]))
     const stx = new Map((data.meetingsExtra ?? []).filter((m) => m.maand === volgende).map((m) => [m.sleutel, m.status]))
     return klantRijen({ klanten: data.klanten, socialKlanten: data.socialKlanten, bord_verborgen: data.instellingen.bord_verborgen, meeting_verborgen: data.instellingen.meeting_verborgen, meeting_extra: data.instellingen.meeting_extra })
       .map((r) => ({ ...r, status: (r.extra ? stx.get(r.sleutel) : st.get(r.sleutel)) ?? null }))
@@ -591,9 +591,9 @@ function MeetingPlanning({ data, doe, maand, kanSchrijven, onKlant }: { data: Cp
           <h2 className="text-cp-kop">Meetings inplannen</h2>
           <p className="text-cp-klein text-cp-zacht">Voor begin {MAAND_KORT(volgende)}</p>
         </div>
-        <span className="text-cp-klein text-cp-zacht">{beslist}/{rijen.length}</span>
+        {data.meetings && <span className="text-cp-klein text-cp-zacht">{beslist}/{rijen.length}</span>}
       </div>
-      <ul className="divide-y divide-cp-rand border-t border-cp-rand">
+      {!data.meetings ? <p className="px-5 pb-4 text-cp-basis text-cp-zacht">Even niet te lezen wat er al beslist is. Vernieuw de pagina.</p> : <ul className="divide-y divide-cp-rand border-t border-cp-rand">
         {rijen.map((r) => (
           <li key={r.sleutel} className="px-5 py-3 flex items-center gap-3 flex-wrap">
             {r.clientId
@@ -607,7 +607,7 @@ function MeetingPlanning({ data, doe, maand, kanSchrijven, onKlant }: { data: Cp
             </div>
           </li>
         ))}
-      </ul>
+      </ul>}
     </section>
   )
 }

@@ -4,6 +4,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import type { Kern } from './kern'
 import { accountRol, appActief, huidigeSessie, klantTweedeStapOk, maakKern, trekAndereSessiesIn, tweedeStapVoltooid, type Sessie } from './server'
 import { zelfdeOorsprong } from './sessie'
+import { naAntwoord } from '@/lib/na-antwoord'
 
 export type AccountRol = 'admin' | 'employee' | 'klant'
 
@@ -49,9 +50,9 @@ export async function anderenUitloggen(sessie: Sessie): Promise<string | undefin
 /** Securityactie in het logboek. Nooit codes, geheimen of wachtwoorden meegeven. */
 export function logSecurity(req: NextRequest, sessie: Sessie, rol: string, action: string, summary: string, extra?: { entityId?: string; metadata?: Record<string, unknown> }) {
   const meta = requestMeta(req)
-  void logAudit({
+  naAntwoord(logAudit({
     action, entityType: 'user', entityId: extra?.entityId ?? sessie.user.id, summary,
     actorUserId: sessie.user.id, actorEmail: sessie.user.email ?? null, actorRole: rol,
     metadata: extra?.metadata ?? {}, ip: meta.ip, userAgent: meta.userAgent,
-  }).catch(() => {})
+  }), 'logboek')
 }

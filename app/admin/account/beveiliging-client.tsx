@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, ShieldCheck, ShieldAlert, Smartphone, KeyRound, Copy, Download, Check } from 'lucide-react'
 import { CodeInvoer } from '@/components/ui/code-invoer'
+import { kopieer } from '@/lib/kopieer'
 import { Dialoog, INP } from '@/app/admin/instellingen/ui'
 
 type Status = {
@@ -134,7 +135,7 @@ export function BeveiligingClient({ verplichtMelding }: { verplichtMelding: bool
                 <div className="flex items-center gap-2 flex-wrap">
                   <code className="font-mono text-sm sm:text-base tracking-wider bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 break-all">{setup.geheim}</code>
                   <button type="button" className="btn-secondary !px-2.5" aria-label="Sleutel kopiëren"
-                    onClick={() => navigator.clipboard.writeText(setup.geheim.replace(/\s/g, '')).then(() => toast.success('Sleutel gekopieerd'))}>
+                    onClick={() => void kopieer(setup.geheim.replace(/\s/g, ''), 'Sleutel gekopieerd')}>
                     <Copy className="h-4 w-4" />
                   </button>
                 </div>
@@ -202,7 +203,7 @@ function Herstelcodes({ codes, onKlaar }: { codes: string[]; onKlaar: () => void
         {codes.map((c) => <li key={c} className="font-mono text-sm tracking-wider bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-center">{c}</li>)}
       </ul>
       <div className="flex gap-2 flex-wrap">
-        <button type="button" className="btn-secondary" onClick={() => navigator.clipboard.writeText(tekst).then(() => toast.success('Gekopieerd'))}><Copy className="h-4 w-4" />Kopiëren</button>
+        <button type="button" className="btn-secondary" onClick={() => void kopieer(tekst)}><Copy className="h-4 w-4" />Kopiëren</button>
         <button type="button" className="btn-secondary" onClick={() => {
           const url = URL.createObjectURL(new Blob([tekst], { type: 'text/plain' }))
           const a = document.createElement('a'); a.href = url; a.download = 'nextgen-herstelcodes.txt'; a.click(); URL.revokeObjectURL(url)

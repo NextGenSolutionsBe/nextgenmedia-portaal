@@ -1,7 +1,7 @@
 import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import type { ProjectFase } from './levering'
 import { AlViaContract } from './facturatie'
 import {
@@ -56,23 +56,25 @@ export type WorkflowsVanProject = {
 /** De workflows van een project, met hun nazorgcalls (Meeting Inplanner + zelf ingevuld). */
 export async function workflowsVanProject(admin: Admin, projectIdIn: unknown): Promise<WorkflowsVanProject> {
   const projectId = moetId(projectIdIn, 'Project')
-  const [{ data: p }, { data: w }, inst] = await Promise.all([
+  const [{ data: p, error: pFout }, w, inst] = await Promise.all([
     admin.from('ngs_projecten').select('id, deal_id').eq('id', projectId).maybeSingle(),
-    admin.from('ngs_workflows').select('*').eq('project_id', projectId).is('verwijderd_op', null).order('volgorde').order('created_at'),
+    lijstOfFout(admin.from('ngs_workflows').select('*').eq('project_id', projectId).is('verwijderd_op', null).order('volgorde').order('created_at')),
     leesInstellingen(),
   ])
+  nietTeLezen(pFout)
   if (!p) throw new WfFout('Project niet gevonden.', 404)
-  const ws = ((w ?? []) as Record<string, unknown>[]).map(naarWf)
+  const ws = (w as Record<string, unknown>[]).map(naarWf)
   const dealId = (p as { deal_id: string | null }).deal_id
-  const [{ data: m }, rapport] = await Promise.all([
-    ws.length ? admin.from('klant_meetings').select('id, titel, starts_at, status, ngs_workflow_id').in('ngs_workflow_id', ws.map((x) => x.id)).neq('status', 'geannuleerd') : Promise.resolve({ data: [] }),
+  const [m, rapport] = await Promise.all([
+    ws.length ? lijstOfFout(admin.from('klant_meetings').select('id, titel, starts_at, status, ngs_workflow_id').in('ngs_workflow_id', ws.map((x) => x.id)).neq('status', 'geannuleerd')) : Promise.resolve([]),
     dealId ? Promise.all([
       admin.from('ngs_workflows').select('id', { count: 'exact', head: true }).eq('deal_id', dealId).is('project_id', null).is('verwijderd_op', null).or('klant_gekozen.is.null,klant_gekozen.eq.true'),
       admin.from('ngs_deals').select('rapport_afgerond_op').eq('id', dealId).maybeSingle(),
     ]) : Promise.resolve(null),
   ])
+  if (rapport) stopBijLeesfout(...rapport)
   const perWf = new Map<string, WfCall[]>()
-  for (const r of (m ?? []) as { id: string; titel: string; starts_at: string; ngs_workflow_id: string }[]) {
+  for (const r of m as { id: string; titel: string; starts_at: string; ngs_workflow_id: string }[]) {
     const l = perWf.get(r.ngs_workflow_id) ?? []
     l.push({ id: r.id, op: r.starts_at, titel: r.titel, bron: 'meeting', notitie: null, index: null })
     perWf.set(r.ngs_workflow_id, l)
@@ -135,7 +137,7 @@ export async function overnemenUitRapport(admin: Admin, projectIdIn: unknown, do
     const { error } = await admin.from('ngs_workflows').update({ klant_gekozen: false, updated_at: nu() }).eq('deal_id', dealId).is('project_id', null).is('klant_gekozen', null).not('id', 'in', `(${gekozen.join(',')})`)
     if (error) throw new Error(error.message)
   }
-  const inst = await leesInstellingen()
+  const inst = await leesInstellingen(true) // de bouwer hieruit wordt bewaard
   const { data, error } = await admin.from('ngs_workflows')
     .update({ project_id: projectId, fase: 'gepland', fase_sinds: nu(), verantwoordelijke: inst.werking.levering.verantwoordelijke, updated_at: nu() })
     .eq('deal_id', dealId).is('project_id', null).is('verwijderd_op', null).or('klant_gekozen.is.null,klant_gekozen.eq.true').select('id')
@@ -153,11 +155,11 @@ export async function nieuweWorkflow(admin: Admin, projectIdIn: unknown, naamIn:
   const { data: p, error: pFout } = await admin.from('ngs_projecten').select('id, deal_id').eq('id', projectId).is('gearchiveerd_op', null).maybeSingle()
   nietTeLezen(pFout)
   if (!p) throw new WfFout('Project niet gevonden.', 404)
-  const [{ data: max }, inst] = await Promise.all([
-    admin.from('ngs_workflows').select('volgorde').eq('project_id', projectId).order('volgorde', { ascending: false }).limit(1),
-    leesInstellingen(),
+  const [max, inst] = await Promise.all([
+    lijstOfFout(admin.from('ngs_workflows').select('volgorde').eq('project_id', projectId).order('volgorde', { ascending: false }).limit(1)),
+    leesInstellingen(true),
   ])
-  const volgorde = Number(((max ?? [])[0] as { volgorde: number } | undefined)?.volgorde ?? 0) + 1
+  const volgorde = Number((max[0] as { volgorde: number } | undefined)?.volgorde ?? 0) + 1
   const dealId = (p as { deal_id: string | null }).deal_id
   const { data, error } = await admin.from('ngs_workflows')
     .insert({ project_id: projectId, deal_id: dealId, naam, volgorde, fase: 'gepland', fase_sinds: nu(), verantwoordelijke: inst.werking.levering.verantwoordelijke })
@@ -254,12 +256,13 @@ export async function workflowActie(admin: Admin, b: Record<string, unknown>, do
     // Enkel na een echte verzending uit het mailvenster (id uit het E-mail Center).
     const emailId = typeof b.email_id === 'string' && UUID.test(b.email_id) ? b.email_id : null
     if (!emailId) throw new WfFout('Geen verzonden mail gevonden.')
-    const [{ data: m }, { data: p }] = await Promise.all([
+    const [m, p] = await Promise.all([
       admin.from('email_messages').select('status, kind, to_client_id').eq('id', emailId).maybeSingle(),
       admin.from('ngs_projecten').select('client_id').eq('id', w.project_id!).maybeSingle(),
     ])
-    const mail = m as { status: string; kind: string | null; to_client_id: string | null } | null
-    const klant = (p as { client_id: string | null } | null)?.client_id ?? null
+    stopBijLeesfout(m, p) // het mailvenster vraagt dan nog eens op Versturen te klikken: er vertrekt geen tweede mail
+    const mail = m.data as { status: string; kind: string | null; to_client_id: string | null } | null
+    const klant = (p.data as { client_id: string | null } | null)?.client_id ?? null
     if (!mail || mail.status !== 'sent' || mail.kind !== 'ngs_workflow' || (mail.to_client_id && klant && mail.to_client_id !== klant)) throw new WfFout('Geen verzonden mail gevonden.')
     // Dezelfde mail nog eens (het antwoord ging verloren): ze staat er al.
     const al = rijOfFout<{ video_email_id: string | null } | null>(await admin.from('ngs_workflows').select('video_email_id').eq('id', w.id).maybeSingle())
@@ -281,12 +284,12 @@ export async function workflowActie(admin: Admin, b: Record<string, unknown>, do
 export async function videoMailVoorstel(admin: Admin, idIn: unknown, afzender: string | null): Promise<{ aan: string; onderwerp: string; tekst: string; knop: string; link: string; client_id: string | null }> {
   const w = await leesWf(admin, idIn)
   if (!w.video_link) throw new WfFout('Vul eerst de link naar de video in.')
-  const [{ data: p }, inst] = await Promise.all([
+  const [p, inst] = await Promise.all([
     admin.from('ngs_projecten').select('client_id').eq('id', w.project_id!).maybeSingle(),
     leesInstellingen(),
   ])
-  const clientId = (p as { client_id: string | null } | null)?.client_id ?? null
-  const { data: k } = clientId ? await admin.from('clients').select('contact_name, email').eq('id', clientId).maybeSingle() : { data: null }
+  const clientId = (rijOfFout(p) as { client_id: string | null } | null)?.client_id ?? null
+  const k = clientId ? rijOfFout(await admin.from('clients').select('contact_name, email').eq('id', clientId).maybeSingle()) : null
   const klant = k as { contact_name: string | null; email: string | null } | null
   const m = videoMail({ naam: w.naam, nazorgWeken: inst.werking.levering.nazorg_weken, afzender })
   const voornaam = (klant?.contact_name ?? '').trim().split(/\s+/)[0] || ''
@@ -301,14 +304,15 @@ export async function leveringOpvolgen(admin: Admin): Promise<{ id: string; naam
   const { data } = await admin.from('ngs_workflows').select('*').in('fase', ['bouw', 'nazorg']).is('verwijderd_op', null).not('project_id', 'is', null).limit(500)
   const ws = ((data ?? []) as Record<string, unknown>[]).map(naarWf)
   if (!ws.length) return []
-  const [inst, { data: m }, { data: p }] = await Promise.all([
+  const [inst, m, p] = await Promise.all([
     leesInstellingen(),
     admin.from('klant_meetings').select('starts_at, ngs_workflow_id').in('ngs_workflow_id', ws.map((w) => w.id)).neq('status', 'geannuleerd'),
     admin.from('ngs_projecten').select('id, client_id').in('id', [...new Set(ws.map((w) => w.project_id!))]).is('gearchiveerd_op', null),
   ])
+  stopBijLeesfout(m, p) // anders staat er "deze week nog geen call" terwijl ze er wel was
   const L = inst.werking.levering
   const d = vandaag()
-  const clientVan = new Map(((p ?? []) as { id: string; client_id: string | null }[]).map((x) => [x.id, x.client_id]))
+  const clientVan = new Map(((p.data ?? []) as { id: string; client_id: string | null }[]).map((x) => [x.id, x.client_id]))
   const ids = [...new Set([...clientVan.values()].filter((x): x is string => !!x))]
   const { data: c } = ids.length ? await admin.from('clients').select('id, company_name').in('id', ids) : { data: [] }
   const naam = new Map(((c ?? []) as { id: string; company_name: string }[]).map((x) => [x.id, x.company_name]))
@@ -319,7 +323,7 @@ export async function leveringOpvolgen(admin: Admin): Promise<{ id: string; naam
     const basis = { id: w.id, naam: w.naam, projectId: w.project_id!, klant: clientId ? naam.get(clientId) ?? null : null, clientId, wie: w.verantwoordelijke }
     if (w.fase === 'bouw' && bouwTeLaat(w, d, L)) out.push({ ...basis, soort: 'bouw', deadline: bouwDeadline(w, L)! })
     if (w.fase === 'nazorg') {
-      const calls = [...((m ?? []) as { starts_at: string; ngs_workflow_id: string }[]).filter((x) => x.ngs_workflow_id === w.id).map((x) => ({ op: x.starts_at })), ...w.nazorg_calls]
+      const calls = [...((m.data ?? []) as { starts_at: string; ngs_workflow_id: string }[]).filter((x) => x.ngs_workflow_id === w.id).map((x) => ({ op: x.starts_at })), ...w.nazorg_calls]
       const st = nazorgStand(w, calls, d, L)
       if (st.teLaat && st.volgendeTegen) out.push({ ...basis, soort: 'nazorg', deadline: st.volgendeTegen })
     }
@@ -330,8 +334,8 @@ export async function leveringOpvolgen(admin: Admin): Promise<{ id: string; naam
 /** Klantapp: de workflows van de projecten van deze klant, enkel de velden die de klant mag zien. */
 export async function klantWorkflows(admin: Admin, projectIds: string[]): Promise<Record<string, KlantWfLevering[]>> {
   if (!projectIds.length) return {}
-  const { data } = await admin.from('ngs_workflows').select('*').in('project_id', projectIds).is('verwijderd_op', null).order('volgorde').order('created_at')
+  const data = await lijstOfFout(admin.from('ngs_workflows').select('*').in('project_id', projectIds).is('verwijderd_op', null).order('volgorde').order('created_at'))
   const out: Record<string, KlantWfLevering[]> = {}
-  for (const w of ((data ?? []) as Record<string, unknown>[]).map(naarWf)) (out[w.project_id!] ??= []).push(klantWfLevering(w))
+  for (const w of (data as Record<string, unknown>[]).map(naarWf)) (out[w.project_id!] ??= []).push(klantWfLevering(w))
   return out
 }

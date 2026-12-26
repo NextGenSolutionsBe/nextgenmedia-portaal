@@ -271,6 +271,7 @@ export function ContractsClient({
     setFilterDuration('all')
     setFilterLinked('all')
     setFilterInvoice('all')
+    setFilterMail('all')
     setDateFrom('')
     setDateTo('')
     setQuery('')

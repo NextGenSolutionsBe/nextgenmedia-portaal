@@ -1,8 +1,9 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { totalSeconds, earnedCents, monthKey, type Interval, gewogenWaardeCents, roi } from '@/lib/sales/earnings'
+import { brusselNaarIso, dagBrussel } from '@/lib/personeel/tijd'
 
 /**
  * Appointment setters: wie ze zijn, hoeveel ze werkten en wat ze verdienden.
@@ -88,8 +89,8 @@ export async function getOrCreateSetter(
   const admin = createAdminSupabaseClient()
   const org = await getOrCreateSalesOrg()
 
-  const { data: existing } = await admin.from('sales_setters')
-    .select('*').eq('auth_user_id', authUserId).maybeSingle()
+  const existing = rijOfFout(await admin.from('sales_setters')
+    .select('*').eq('auth_user_id', authUserId).maybeSingle())
   if (existing) return existing as Setter
 
   const { data: created, error } = await admin.from('sales_setters').insert({
@@ -101,8 +102,8 @@ export async function getOrCreateSetter(
   if (error) {
     // Race: twee gelijktijdige verzoeken van dezelfde persoon. De unieke index
     // vangt dat af; we halen dan gewoon het bestaande profiel op.
-    const { data: again } = await admin.from('sales_setters')
-      .select('*').eq('auth_user_id', authUserId).maybeSingle()
+    const again = rijOfFout(await admin.from('sales_setters')
+      .select('*').eq('auth_user_id', authUserId).maybeSingle())
     return (again as Setter) ?? null
   }
   return created as Setter
@@ -111,18 +112,17 @@ export async function getOrCreateSetter(
 export async function listSetters(): Promise<Setter[]> {
   const admin = createAdminSupabaseClient()
   const org = await getOrCreateSalesOrg()
-  const { data } = await admin.from('sales_setters')
-    .select('*').eq('sales_client_id', org.id).order('name')
-  return (data ?? []) as Setter[]
+  return await lijstOfFout(admin.from('sales_setters')
+    .select('*').eq('sales_client_id', org.id).order('name')) as Setter[]
 }
 
 export type Period = { from: Date; to: Date }
 
 /** De maand waarin `d` valt, van de eerste dag tot en met de laatste. */
 export function monthPeriod(d = new Date()): Period {
-  const from = new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0)
-  const to = new Date(d.getFullYear(), d.getMonth() + 1, 1, 0, 0, 0, 0)
-  return { from, to }
+  const [jaar, maand] = dagBrussel(d).split('-').map(Number)
+  const eerste = (n: number) => new Date(brusselNaarIso(new Date(Date.UTC(jaar, maand - 1 + n, 1)).toISOString().slice(0, 10), '00:00'))
+  return { from: eerste(0), to: eerste(1) }
 }
 
 /**
@@ -367,11 +367,12 @@ export async function setterCostByMonth(year: number): Promise<number[]> {
   const rateById = new Map(setters.map((s) => [s.id, effectiefUurtarief(s)]))
   const ids = setters.map((s) => s.id)
 
-  const from = new Date(year, 0, 1)
-  const to = new Date(year + 1, 0, 1)
+  // De Belgische maanden, zoals in Resultaten en de uitbetaling: anders staan er twee bedragen voor dezelfde maand.
+  const grens = Array.from({ length: 13 }, (_, m) => Date.parse(brusselNaarIso(`${year + Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, '0')}-01`, '00:00')))
+  const from = new Date(grens[0]), to = new Date(grens[12])
   const now = Date.now()
 
-  const [{ data: times }, { data: appts }] = await Promise.all([
+  const [tijdR, afspraakR] = await Promise.all([
     admin.from('sales_time_entries')
       .select('setter_id, started_at, ended_at')
       .in('setter_id', ids)
@@ -382,6 +383,8 @@ export async function setterCostByMonth(year: number): Promise<number[]> {
       .in('setter_profile_id', ids)
       .eq('outcome', 'won'),
   ])
+  stopBijLeesfout(tijdR, afspraakR)
+  const times = tijdR.data, appts = afspraakR.data
 
   const centsPerMonth = Array.from({ length: 12 }, () => 0)
 
@@ -391,10 +394,8 @@ export async function setterCostByMonth(year: number): Promise<number[]> {
     // Per maand knippen: een blok dat over de maandgrens loopt hoort niet
     // volledig in één maand terecht te komen.
     for (let mi = 0; mi < 12; mi++) {
-      const mStart = new Date(year, mi, 1).getTime()
-      const mEnd = new Date(year, mi + 1, 1).getTime()
-      const s = Math.max(new Date(t.started_at).getTime(), mStart)
-      const e = Math.min(t.ended_at ? new Date(t.ended_at).getTime() : now, mEnd)
+      const s = Math.max(new Date(t.started_at).getTime(), grens[mi])
+      const e = Math.min(t.ended_at ? new Date(t.ended_at).getTime() : now, grens[mi + 1])
       if (e > s) centsPerMonth[mi] += earnedCents(Math.floor((e - s) / 1000), rate)
     }
   }
@@ -406,9 +407,9 @@ export async function setterCostByMonth(year: number): Promise<number[]> {
     if (a.status === 'cancelled' || !a.commission_cents) continue
     // De commissie valt in de maand waarin de deal is afgesloten; is dat niet
     // bekend, dan in de maand van de afspraak.
-    const when = new Date(a.outcome_at ?? a.starts_at)
-    if (when.getFullYear() !== year) continue
-    centsPerMonth[when.getMonth()] += a.commission_cents
+    const dag = dagBrussel(a.outcome_at ?? a.starts_at)
+    if (Number(dag.slice(0, 4)) !== year) continue
+    centsPerMonth[Number(dag.slice(5, 7)) - 1] += a.commission_cents
   }
 
   return centsPerMonth.map((c) => c / 100)

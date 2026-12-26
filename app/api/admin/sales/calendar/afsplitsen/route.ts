@@ -5,6 +5,7 @@ import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { listCalendars } from '@/lib/sales/google-calendar'
 import { listPipelines } from '@/lib/sales/pipelines'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -40,8 +41,8 @@ export async function POST(req: NextRequest) {
 
     // De bron moet een koppeling van ónszelf zijn — een id van buiten mag hier
     // niets mee kunnen.
-    const { data: bron } = await admin.from('sales_calendar_connections')
-      .select('*').eq('id', bronId).eq('sales_client_id', org.id).maybeSingle()
+    const bron = rijOfFout(await admin.from('sales_calendar_connections')
+      .select('*').eq('id', bronId).eq('sales_client_id', org.id).maybeSingle())
     if (!bron) return NextResponse.json({ error: 'Bronkoppeling niet gevonden' }, { status: 404 })
     const bronRij = bron as Record<string, unknown>
 
@@ -68,7 +69,7 @@ export async function POST(req: NextRequest) {
       let q = admin.from('sales_calendar_connections').select('id, name, active')
         .eq('sales_client_id', org.id).eq('provider', 'google').eq('calendar_id', googleCalendarId)
       q = pipelineId ? q.eq('pipeline_id', pipelineId) : q.is('pipeline_id', null)
-      const { data: dubbel } = await q.maybeSingle()
+      const dubbel = rijOfFout(await q.maybeSingle())
       if (dubbel && (dubbel as { active?: boolean | null }).active === false) {
         heractiveer = (dubbel as { id: string }).id
       } else if (dubbel) {

@@ -259,7 +259,7 @@ test('mail uit de bellijst: is de agenda niet te lezen, dan vertrekt de mail nie
     hapering.bij = (v) => v.soort === 'lees' && v.tabel === tabel
     await assert.rejects(stuur(), /niets verstuurd/)
     assert.deepEqual([mails.length, rijen('bel_afspraak_links').length], [0, 0])
-    assert.equal((await belMailContext(admin, await lead(), ik, null)).agenda.nextgenmedia, null, 'het voorbeeld blijft wel openen')
+    assert.equal((await belMailContext(admin, await lead(), ik, null)).agenda.nextgenmedia, undefined, 'het voorbeeld blijft wel openen, zonder te zeggen dat er geen agenda is')
   }
   hapering.bij = null
   await stuur()

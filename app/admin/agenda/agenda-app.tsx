@@ -17,6 +17,7 @@ import {
 import { pastBijFilter, BEDRIJF_FILTERS, type BedrijfFilter } from '@/lib/bedrijven/model'
 import { PlanVenster, DetailVenster, AnnuleerVenster, api as meetingApi, type Opties, type Meeting, type AgendaVelden } from '@/app/admin/meetings/meetings-client'
 import { Modal } from '@/app/admin/materiaal/dialogen'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { api, actie, kleurContext, padVan, Popover, PersonenLijst, WieKiezer, focusRing, type BoomData } from './gedeeld'
 import { Kalender, type Verplaatsing, type NieuwMoment } from './kalender'
 import { useVeeg } from './veeg'
@@ -45,6 +46,7 @@ import { binnenDeApp } from '@/lib/doorsturen'
 import { PipelineBijNieuw, maakPipelineKaart } from './pipeline-keuze'
 import { BestandenVenster, bestandenVan, type Plek } from './bestanden'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { wijzigingWacht } from '@/lib/wijziging-wacht'
 
 type Modus = Weergave | 'lijst'
 type Paneel = null | 'klaar' | 'prullenbak' | 'instellingen' | 'mail'
@@ -228,8 +230,13 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   }, [keuze, openItem, datum])
 
   // ── Laden ──────────────────────────────────────────────────────────────────
+  const boomStaat = useRef(false)
   const laadBoom = useCallback(async () => {
-    try { setBoom(await api<BoomData>('/api/admin/agenda?boom=1')); setFout(null) } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
+    try { setBoom(await api<BoomData>('/api/admin/agenda?boom=1')); boomStaat.current = true; setFout(null) } catch (e) {
+      const m = e instanceof Error ? e.message : 'Laden mislukt'
+      // Verversen na een actie: de agenda en wat je open hebt, blijven staan.
+      if (boomStaat.current) toast.error(m); else setFout(m)
+    }
   }, [])
   useEffect(() => { laadBoom() }, [laadBoom])
   // Bij het openen altijd eerst je eigen agenda (taken en meetings); collega's door op hun naam te klikken.
@@ -245,7 +252,9 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   const [voorraadVersie, setVoorraadVersie] = useState(0)
   // Voor welke periode de geladen lijst geldt (net na het vegen is dat nog even de vorige).
   const [itemsVan, setItemsVan] = useState('')
-  const sleutelVan = (b: { van: string; tot: string }) => `${b.van}|${b.tot}`
+  // De periode die niet te laden was: dan staat dat er, nooit een lege week ("Niets gepland").
+  const [nietGeladen, setNietGeladen] = useState('')
+  const sleutelVan = (b: { van: string; tot: string }, metTeam = false) => `${b.van}|${b.tot}${metTeam ? '|team' : ''}`
   const bewaarVoorraad = (k: string, l: Item[]) => {
     voorraad.current.set(k, { items: l, t: Date.now() })
     if (voorraad.current.size > 12) voorraad.current.delete(voorraad.current.keys().next().value as string)
@@ -267,18 +276,23 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       })
       .catch(() => null)
   }, [])
+  // Wat je net versleepte of afvinkte, springt niet terug door een antwoord dat al onderweg was.
+  const vernieuwNu = useRef<() => void>(() => undefined)
+  const [wacht] = useState(() => wijzigingWacht(() => vernieuwNu.current()))
   const laadItemsKeuze = useCallback(async () => {
     const n = ++vraag.current
-    const k = sleutelVan(bereik)
+    const geldt = wacht.vraag()
+    const k = sleutelVan(bereik, team)
     const al = !team ? voorraad.current.get(k) : undefined
     if (al) { setItems(al.items); setItemsVan(k) }
     setLaden(!al)
     try {
       const j = await api<{ items: Item[]; reisTeBerekenen?: string[] } & Partial<TeamData>>(`/api/admin/agenda?van=${encodeURIComponent(bereik.van)}&tot=${encodeURIComponent(bereik.tot)}${team ? '&team=1' : ''}`)
+      if (!geldt(n === vraag.current)) return
       if (!team) bewaarVoorraad(k, j.items)
-      if (n === vraag.current) { setItems(j.items); setItemsVan(k); if (team) setTeamData({ bezet: j.bezet ?? [], beschikbaarheid: j.beschikbaarheid ?? [] }) }
+      if (n === vraag.current) { setItems(j.items); setItemsVan(k); setNietGeladen(''); if (team) setTeamData({ bezet: j.bezet ?? [], beschikbaarheid: j.beschikbaarheid ?? [] }) }
       if (n === vraag.current) vraagReistijd(j.reisTeBerekenen)
-    } catch (e) { if (n === vraag.current) toast.error(e instanceof Error ? e.message : 'Agenda laden mislukt') } finally { if (n === vraag.current) setLaden(false) }
+    } catch (e) { if (n === vraag.current) { setNietGeladen(k); toast.error(e instanceof Error ? e.message : 'Agenda laden mislukt') } } finally { if (n === vraag.current) setLaden(false) }
     // De vorige en volgende periode alvast laden (voor het vegen), enkel als ze er nog niet (vers) zijn.
     if (!team && n === vraag.current) {
       for (const m of [1, -1]) {
@@ -291,20 +305,23 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     }
   }, [bereik, team, weergave, datum, reisTik]) // eslint-disable-line react-hooks/exhaustive-deps
   const laadItems = useNieuwste(laadItemsKeuze)
+  const periode = sleutelVan(bereik, team)
   // Wat je hier aanpast (verplaatsen, afvinken), staat ook in de voorraad van deze periode.
   useEffect(() => { if (items && !team && itemsVan === sleutelVan(bereik)) bewaarVoorraad(itemsVan, items) }, [items]) // eslint-disable-line react-hooks/exhaustive-deps
-  const burenItems = useCallback((d: string) => voorraad.current.get(sleutelVan(bereikVan(weergave, d)))?.items ?? [], [weergave, voorraadVersie]) // eslint-disable-line react-hooks/exhaustive-deps
+  const burenItems = useCallback((d: string) => voorraad.current.get(sleutelVan(bereikVan(weergave, d)))?.items ?? null, [weergave, voorraadVersie]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (modus !== 'lijst') laadItemsKeuze() }, [laadItemsKeuze, modus])
 
   const container = keuze && keuze.soort !== 'doc' ? keuze : null
   const vraagLijst = useLaatsteVraag()
+  const [lijstMislukt, setLijstMislukt] = useState(false)
   const laadLijstKeuze = useCallback(async () => {
-    const geldt = vraagLijst()
+    const geldt = vraagLijst(), vers = wacht.vraag()
     if (!container) { setLijstItems(null); return }
-    try { const j = await api<{ items: Item[] }>(`/api/admin/agenda?container=${container.soort}&id=${container.id}`); if (geldt()) setLijstItems(j.items) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Lijst laden mislukt') }
+    try { const j = await api<{ items: Item[] }>(`/api/admin/agenda?container=${container.soort}&id=${container.id}`); if (geldt() && vers()) { setLijstItems(j.items); setLijstMislukt(false) } } catch (e) { if (geldt()) { setLijstMislukt(true); toast.error(e instanceof Error ? e.message : 'Lijst laden mislukt') } }
   }, [container?.soort, container?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const laadLijst = useNieuwste(laadLijstKeuze)
-  useEffect(() => { setLijstItems(null); if (container && modus === 'lijst') laadLijstKeuze() }, [laadLijstKeuze, modus]) // eslint-disable-line react-hooks/exhaustive-deps
+  vernieuwNu.current = () => { if (modus === 'lijst') laadLijst(); else laadItems() }
+  useEffect(() => { setLijstItems(null); setLijstMislukt(false); if (container && modus === 'lijst') laadLijstKeuze() }, [laadLijstKeuze, modus]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Een lijst, map of space opent in de kalender (de lijst is een keuze); terug naar de volledige agenda = kalender.
   const vorigeKeuze = useRef<string | null>(null)
@@ -393,15 +410,15 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       const klaar = i.status !== 'klaar'
       pasLokaalAan(i.id, { status: klaar ? 'klaar' : 'open', afgerond_op: klaar ? new Date().toISOString() : null })
       try {
-        const r = await actie<{ ok: true; vorige?: string }>({ actie: 'shoot.klaar', id: i.id, klaar })
-        const terug = () => { pasLokaalAan(i.id, { status: i.status, afgerond_op: i.afgerond_op }); actie({ actie: 'shoot.klaar', id: i.id, klaar: !klaar, status: r.vorige }).catch(() => toast.error('Terugzetten mislukt')) }
+        const r = await wacht.tijdens(actie<{ ok: true; vorige?: string }>({ actie: 'shoot.klaar', id: i.id, klaar }))
+        const terug = () => { pasLokaalAan(i.id, { status: i.status, afgerond_op: i.afgerond_op }); wacht.tijdens(actie({ actie: 'shoot.klaar', id: i.id, klaar: !klaar, status: r.vorige })).catch(() => toast.error('Terugzetten mislukt')) }
         toast.success(klaar ? `Completed: ${i.titel}` : `Terug open: ${i.titel}`, { action: { label: 'Ongedaan maken', onClick: terug } })
       } catch (e) { pasLokaalAan(i.id, { status: i.status, afgerond_op: i.afgerond_op }); toast.error(e instanceof Error ? e.message : 'Mislukt') }
       return
     }
     const status = i.status === 'klaar' ? 'open' : 'klaar'
     // Een meeting uit de Meeting Inplanner: enkel het vinkje in de agenda (de meeting zelf verandert niet).
-    const zet = (s: 'open' | 'klaar') => (i.bron === 'meeting' ? actie({ actie: 'meeting.klaar', id: i.id, klaar: s === 'klaar' }) : actie({ actie: 'item.wijzig', id: i.id, status: s }))
+    const zet = (s: 'open' | 'klaar') => wacht.tijdens(i.bron === 'meeting' ? actie({ actie: 'meeting.klaar', id: i.id, klaar: s === 'klaar' }) : actie({ actie: 'item.wijzig', id: i.id, status: s }))
     pasLokaalAan(i.id, { status, afgerond_op: status === 'klaar' ? new Date().toISOString() : null })
     try {
       await zet(status)
@@ -415,10 +432,10 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     const oud = { start_op: i.start_op, eind_op: i.eind_op, heel_dag: i.heel_dag, ...('deadline_op' in v ? { deadline_op: i.deadline_op } : {}) }
     pasLokaalAan(i.id, v)
     try {
-      await actie({ actie: 'item.wijzig', id: i.id, ...v })
+      await wacht.tijdens(actie({ actie: 'item.wijzig', id: i.id, ...v }))
       const wanneerTekst = !v.start_op && v.deadline_op ? `deadline ${kortDag(dagVan(v.deadline_op))} ${uurVan(v.deadline_op)}`
         : v.heel_dag || !v.start_op ? kortDag(dagVan(v.eind_op ?? v.start_op ?? new Date().toISOString())) : `${kortDag(dagVan(v.start_op))} ${uurVan(v.start_op)}`
-      toast.success(`Verplaatst naar ${wanneerTekst}`, { action: { label: 'Ongedaan maken', onClick: () => { pasLokaalAan(i.id, oud); actie({ actie: 'item.wijzig', id: i.id, ...oud }).catch(() => toast.error('Terugzetten mislukt')) } } })
+      toast.success(`Verplaatst naar ${wanneerTekst}`, { action: { label: 'Ongedaan maken', onClick: () => { pasLokaalAan(i.id, oud); wacht.tijdens(actie({ actie: 'item.wijzig', id: i.id, ...oud })).catch(() => toast.error('Terugzetten mislukt')) } } })
     } catch (e) { pasLokaalAan(i.id, oud); toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt') }
   }
   const open = (i: Item) => {
@@ -427,7 +444,12 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     if (i.bron === 'reeks') { setReeksItem(i); return }
     if (i.bron === 'meeting') { laadOpties(); setMv({ soort: 'detail', id: i.id }) } else { setVoorlopig(i); setOpenItem(i.id) }
   }
-  const laadOpties = useCallback(() => { if (!opties) meetingApi<Opties>('/api/admin/meetings?opties=1').then(setOpties).catch(() => toast.error('De Meeting Inplanner kon niet laden.')) }, [opties])
+  const [optiesMis, setOptiesMis] = useState(false)
+  const laadOpties = useCallback(() => {
+    if (opties) return
+    setOptiesMis(false)
+    meetingApi<Opties>('/api/admin/meetings?opties=1').then(setOpties).catch(() => { setOptiesMis(true); toast.error('De Meeting Inplanner kon niet laden.') })
+  }, [opties])
 
   const nieuwDoc = async (waar: { space_id?: string; map_id?: string; lijst_id?: string }) => {
     try { const r = await actie({ actie: 'doc.nieuw', titel: 'Nieuw document', ...waar }); await laadBoom(); if (r.id) setKeuze({ soort: 'doc', id: r.id }) } catch (e) { toast.error(e instanceof Error ? e.message : 'Aanmaken mislukt') }
@@ -457,6 +479,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   const nieuwMoment = (m: NieuwMoment) => {
     if (!bel) { setNieuw(m); return }
     if (!m.heelDag && m.vanMin !== undefined) {
+      if (itemsVan !== periode) { toast.error('Deze dagen laden nog. Kies het moment zo meteen opnieuw.'); return }
       const van = Date.parse(zoneNaarIso(m.dag, hhmm(m.vanMin)))
       const tot = Date.parse(zoneNaarIso(m.dag, hhmm(m.totMin ?? m.vanMin + 60)))
       const bezet = zichtbaar.find((i) => !i.heel_dag && i.start_op && i.eind_op && Date.parse(i.start_op) < tot && Date.parse(i.eind_op) > van)
@@ -492,7 +515,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     }
   }, [boom, standaardLijst])
 
-  if (fout) return <div className="card-base text-sm text-red-700">{fout}</div>
+  if (fout) return <LaadFout opnieuw={vernieuw} tekst={fout} />
   if (!boom) return <div className="card-base flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div>
 
   // Ik eerst, dan de zaakvoerders, dan de rest met een account.
@@ -717,17 +740,20 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
             <DocWeergave key={keuze.id} id={keuze.id} boom={boom} onVernieuw={laadBoom} onVerwijderd={() => { setKeuze(null); laadBoom() }} onOpenItem={(id) => setOpenItem(id)} />
           ) : modus === 'lijst' && lijstenVanKeuze ? (
             <div className="h-full overflow-y-auto pb-6">
-              <LijstWeergave lijstIds={lijstenVanKeuze} items={lijstItems ? filter(lijstItems, true) : null} alles={container?.soort === 'alles'}
+              {lijstMislukt && !lijstItems ? <LaadFout opnieuw={laadLijst} /> : <LijstWeergave lijstIds={lijstenVanKeuze} items={lijstItems ? filter(lijstItems, true) : null} alles={container?.soort === 'alles'}
                 boom={boom} personen={personenMap} laden magToevoegen={!!boom.rechten.toevoegen}
-                onOpen={open} onKlaar={wisselKlaar} onToegevoegd={laadLijst} onDoc={(id) => setKeuze({ soort: 'doc', id })} />
+                onOpen={open} onKlaar={wisselKlaar} onToegevoegd={laadLijst} onDoc={(id) => setKeuze({ soort: 'doc', id })} />}
             </div>
+          ) : nietGeladen === periode && itemsVan !== periode ? (
+            // Deze periode was niet te laden: dat staat er dan, geen lege week.
+            <LaadFout opnieuw={laadItems} tekst="Deze periode kon even niet geladen worden." />
           ) : team && weergave !== 'maand' ? (
             // Teamagenda: op de dag een kolom per persoon, anders een rij per persoon met de capaciteit.
             (weergave === 'dag' ? <TeamDag {...teamProps} /> : <TeamWeek {...teamProps} />)
           ) : (
             // Carrousel: de vorige en volgende periode staan ernaast, zodat vegen meeschuift.
             <VeegSpoor weergave={weergave} datum={datum} render={(d, huidig, kant) => (
-              <Kalender weergave={weergave} datum={d} kant={kant} zicht={zicht} onZicht={(k) => { setZicht(k); bewaarVoorkeur({ zicht: k }) }} items={huidig && itemsVan === sleutelVan(bereik) ? zichtbaar : filter(burenItems(d))} kleur={kleur} herkomst={herkomst} personen={personenMap}
+              <Kalender weergave={weergave} datum={d} kant={kant} zicht={zicht} onZicht={(k) => { setZicht(k); bewaarVoorkeur({ zicht: k }) }} items={huidig && itemsVan === periode ? zichtbaar : filter(burenItems(d) ?? [])} geladen={(huidig && itemsVan === periode) || !!burenItems(d)} kleur={kleur} herkomst={herkomst} personen={personenMap}
                 magAanpassen={!!boom.rechten.aanpassen} magToevoegen={!!boom.rechten.toevoegen || !!bel} laatst={laatstVerplaatst.current}
                 onOpen={open} onKlaar={wisselKlaar} onVerplaats={verplaats} onNieuw={nieuwMoment}
                 onDag={(x) => { setDatum(x); kiesModus('dag') }} />
@@ -795,7 +821,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
         <ShootVenster boom={boom} item={items?.find((x) => x.bron === 'shoot' && x.id === shootOpen.id) ?? shootOpen}
           onSluit={() => setShootOpen(null)} onKlaar={wisselKlaar} onVeranderd={laadItems} />
       )}
-      {mv && !opties && <Modal titel="Meeting Inplanner" onSluit={() => setMv(null)}><div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Modal>}
+      {mv && !opties && <Modal titel="Meeting Inplanner" onSluit={() => setMv(null)}>{optiesMis ? <LaadFout klein opnieuw={laadOpties} /> : <div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}</Modal>}
       {mv?.soort === 'plan' && opties && (
         <PlanVenster opties={opties} bestaand={null} soort={mv.wat} controleerVrij agendaVelden={mv.bel && agendaVelden ? { ...agendaVelden, pipelineVeld: undefined, maakKaart: undefined } : agendaVelden}
           voorinvul={{ dag: mv.m.dag, uur: hhmm(mv.m.vanMin ?? 600), duur: Math.max(15, (mv.m.totMin ?? (mv.m.vanMin ?? 600) + 60) - (mv.m.vanMin ?? 600)),
@@ -871,7 +897,7 @@ function Zoeken({ boom, open, onOpen, onSluit, onKies }: { boom: BoomData; open:
   useEffect(() => {
     const geldt = vraag()
     if (q.trim().length < 2) { setRes(null); return }
-    const t = setTimeout(() => { api<{ items: Item[] }>(`/api/admin/agenda?zoek=${encodeURIComponent(q.trim())}`).then((j) => { if (geldt()) setRes(j.items) }).catch(() => { if (geldt()) setRes([]) }) }, 250)
+    const t = setTimeout(() => { api<{ items: Item[] }>(`/api/admin/agenda?zoek=${encodeURIComponent(q.trim())}`).then((j) => { if (geldt()) setRes(j.items) }).catch((e) => { if (geldt()) { setRes(null); toast.error(e instanceof Error ? e.message : 'Zoeken mislukt') } }) }, 250)
     return () => clearTimeout(t)
   }, [q, vraag])
   return (

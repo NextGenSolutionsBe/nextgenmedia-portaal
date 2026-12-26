@@ -14,6 +14,7 @@ import type { Batch, CpData, Doe, Notitie, Taak } from './types'
 import { MAANDEN, datumNl, maandNaam } from './types'
 import { START_SJABLONEN } from '@/lib/team/rollen'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { useMagPagina } from '@/components/admin/mijn-modules'
 
 const lbl = 'block text-xs font-medium text-gray-700 mb-1'
 
@@ -107,6 +108,7 @@ export function TaakPaneel({ taak, standaard, data, doe, onSluit }: {
 export function KlantFiche({ clientId, maand, data, doe, vandaag, onSluit, onTaak }: {
   clientId: string; maand: string; data: CpData; doe: Doe; vandaag: string; onSluit: () => void; onTaak: (t: Taak | null, standaard?: Partial<Taak>) => void
 }) {
+  const mag = useMagPagina()
   const inst = data.instellingen
   const klant = data.klanten.find((k) => k.id === clientId)
   const cp = data.cpKlanten.find((k) => k.client_id === clientId) ?? null
@@ -142,7 +144,7 @@ export function KlantFiche({ clientId, maand, data, doe, vandaag, onSluit, onTaa
 
   if (!klant) return null
   return (
-    <Paneel breed titel={klant.company_name} sub={<>{cp?.actief === false ? 'Niet (meer) in Planning Media' : `Planning Media · ${maandNaam(maand)}`} · <Link href={`/admin/clients/${clientId}`} className="underline">klanthub</Link></>} onSluit={onSluit}>
+    <Paneel breed titel={klant.company_name} sub={<>{cp?.actief === false ? 'Niet (meer) in Planning Media' : `Planning Media · ${maandNaam(maand)}`}{mag(`/admin/clients/${clientId}`) && <> · <Link href={`/admin/clients/${clientId}`} className="underline">klanthub</Link></>}</>} onSluit={onSluit}>
       {!cp?.actief && kanBeheren && <button type="button" onClick={() => doe('klant.voegtoe', { client_id: clientId }, { melding: 'Toegevoegd aan Planning Media.' })} className="btn-primary text-sm"><Plus className="h-4 w-4" />Aan Planning Media toevoegen</button>}
       {ontbreekt && <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">Nog in te vullen: {ontbreekt}</div>}
 

@@ -10,6 +10,8 @@ import {
 import { laadAlleLopende, laadBeltijd } from '@/lib/sales/beltijd-data'
 import { laadOpdrachtenPerLead } from '@/lib/sales/lead-opdrachten'
 import { leadWaardeCents } from '@/lib/sales/opdrachten-model'
+import { lijstOfFout } from '@/lib/leesfout'
+import { brusselNaarIso, dagBrussel, plusDagen } from '@/lib/personeel/tijd'
 
 /**
  * Het ophaalwerk achter de statistiekenpagina. Het rekenen zelf gebeurt in
@@ -26,19 +28,18 @@ export type Periode = { van: Date; tot: Date }
 
 /** De maand waarin `d` valt. */
 export function maandPeriode(d = new Date()): Periode {
-  return {
-    van: new Date(d.getFullYear(), d.getMonth(), 1),
-    tot: new Date(d.getFullYear(), d.getMonth() + 1, 1),
-  }
+  const [jaar, maand] = dagBrussel(d).split('-').map(Number)
+  const eerste = (n: number) => new Date(brusselNaarIso(new Date(Date.UTC(jaar, maand - 1 + n, 1)).toISOString().slice(0, 10), '00:00'))
+  return { van: eerste(0), tot: eerste(1) }
 }
+
+const isDag = (v: string | null): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
 
 /** Losse datums uit de URL (tot en met), met de huidige maand als terugval. */
 export function leesPeriode(van: string | null, tot: string | null): Periode {
-  const a = van ? new Date(`${van}T00:00:00`) : null
-  const b = tot ? new Date(`${tot}T00:00:00`) : null
-  if (!a || Number.isNaN(a.getTime()) || !b || Number.isNaN(b.getTime())) return maandPeriode()
-  const [start, eind] = a <= b ? [a, b] : [b, a]
-  return { van: start, tot: new Date(eind.getFullYear(), eind.getMonth(), eind.getDate() + 1) }
+  if (!isDag(van) || !isDag(tot)) return maandPeriode()
+  const [start, eind] = van <= tot ? [van, tot] : [tot, van]
+  return { van: new Date(brusselNaarIso(start, '00:00')), tot: new Date(brusselNaarIso(plusDagen(eind, 1), '00:00')) }
 }
 
 export type Filter = StatFilter & {
@@ -136,10 +137,10 @@ export async function laadStatistieken(filter: Filter): Promise<Uitkomst> {
   // terugval zou de historiek van vóór de activiteitenregistratie wegvallen.
   const historiek: StatActiviteit[] = []
   if (legacyTot > vanIso) {
-    const { data: afs } = await admin.from('sales_appointments')
+    const afs = await lijstOfFout(admin.from('sales_appointments')
       .select('id, lead_id, setter_id, created_at, status')
-      .gte('created_at', vanIso).lt('created_at', legacyTot).not('lead_id', 'is', null).limit(MAX_RIJEN)
-    for (const a of (afs ?? []) as { id: string; lead_id: string; setter_id: string | null; created_at: string; status: string }[]) {
+      .gte('created_at', vanIso).lt('created_at', legacyTot).not('lead_id', 'is', null).limit(MAX_RIJEN))
+    for (const a of afs as { id: string; lead_id: string; setter_id: string | null; created_at: string; status: string }[]) {
       if (qMedewerker && a.setter_id !== qMedewerker) continue
       historiek.push({ id: `legacy-afspraak-${a.id}`, lead_id: a.lead_id, medewerker_id: a.setter_id, type: 'afspraak_gepland', duur_seconden: null, uitkomst: null, afspraak_id: a.id, created_at: a.created_at, verwijderd_op: null })
     }
@@ -148,8 +149,8 @@ export async function laadStatistieken(filter: Filter): Promise<Uitkomst> {
       .eq('kind', 'stage').in('to_stage', ['won', 'gewonnen', 'lost', 'not_interested', 'verloren'])
       .gte('created_at', vanIso).lt('created_at', legacyTot).limit(MAX_RIJEN)
     if (qMedewerker) q = q.eq('actor_id', qMedewerker)
-    const { data: sluit } = await q
-    for (const e of (sluit ?? []) as { id: string; lead_id: string; actor_id: string | null; actor_email: string | null; to_stage: string; created_at: string }[]) {
+    const sluit = await lijstOfFout(q)
+    for (const e of sluit as { id: string; lead_id: string; actor_id: string | null; actor_email: string | null; to_stage: string; created_at: string }[]) {
       historiek.push({ id: `legacy-fase-${e.id}`, lead_id: e.lead_id, medewerker_id: e.actor_id, medewerker_email: e.actor_email, type: e.to_stage === 'won' || e.to_stage === 'gewonnen' ? 'deal_gewonnen' : 'deal_verloren', duur_seconden: null, uitkomst: null, afspraak_id: null, created_at: e.created_at, verwijderd_op: null })
     }
   }
@@ -204,9 +205,9 @@ export async function laadStatistieken(filter: Filter): Promise<Uitkomst> {
   const afspraakIds = [...new Set(eigen.map((a) => a.afspraak_id).filter((x): x is string => !!x))]
   const geannuleerd: string[] = []
   for (let i = 0; i < afspraakIds.length; i += BLOK) {
-    const { data } = await admin.from('sales_appointments')
-      .select('id, status').in('id', afspraakIds.slice(i, i + BLOK))
-    for (const r of (data ?? []) as { id: string; status: string }[]) {
+    const data = await lijstOfFout(admin.from('sales_appointments')
+      .select('id, status').in('id', afspraakIds.slice(i, i + BLOK)))
+    for (const r of data as { id: string; status: string }[]) {
       if (r.status === 'cancelled') geannuleerd.push(r.id)
     }
   }

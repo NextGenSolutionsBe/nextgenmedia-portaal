@@ -10,6 +10,7 @@ import { geplandMinuten, urenTekst } from '@/lib/agenda/team'
 import { actie, api, MapLabel, focusRing, type BoomData } from './gedeeld'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 type Rij = { i: Item; soort: 'zonder' | 'blijven' | 'week' }
 
@@ -21,7 +22,7 @@ type Rij = { i: Item; soort: 'zonder' | 'blijven' | 'week' }
 export function WeekPlannen({ boom, onSluit, onVernieuw }: { boom: BoomData; onSluit: () => void; onVernieuw: () => void }) {
   const v = vandaag()
   // In het weekend: standaard de volgende week.
-  const [volgende, setVolgende] = useState(() => [6, 0].includes(new Date().getDay()))
+  const [volgende, setVolgende] = useState(() => [6, 0].includes(vandaagAlsDatum().getDay()))
   const maandag = plusDagen(maandagVan(v), volgende ? 7 : 0)
   const dagen = useMemo(() => Array.from({ length: 5 }, (_, n) => plusDagen(maandag, n)), [maandag])
   const [weekItems, setWeekItems] = useState<Item[] | null>(null)

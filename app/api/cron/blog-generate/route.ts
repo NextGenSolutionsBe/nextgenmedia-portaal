@@ -20,7 +20,8 @@ export async function GET(req: NextRequest) {
   if (!authorized(req)) return NextResponse.json({ error: 'Niet geautoriseerd' }, { status: 401 })
   const res = await runBlogScheduler()
   const scheduled = await publishScheduledBlogs()
-  const monitor = await runWebsiteMonitor() // wekelijks per account (zelf-throttled)
+  // Wekelijks per account (zelf-throttled); lukt het niet, dan de volgende ronde.
+  const monitor = await runWebsiteMonitor().catch((e) => { console.error('[blog-generate]', e); return { checked: 0, changed: 0 } })
   await markCronRun()
   return NextResponse.json({ ok: true, ...res, scheduledPublished: scheduled.published, scheduledFailed: scheduled.failed, monitorChecked: monitor.checked, monitorChanged: monitor.changed })
 }

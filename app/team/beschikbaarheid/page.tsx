@@ -7,6 +7,7 @@ import { WeekKalender, WeekNavigatie, maandagVan, plusDagen, type WkItem, type W
 import { api, dagLang, kortUur, vandaagBE, verwijderBeschikbaarheid, INP, LBL } from '@/components/personeel/ui'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { Laden } from '@/components/ui/laad-fout'
 
 type Beschikbaar = { id: string; datum: string; start_tijd: string; eind_tijd: string; status: string }
 type Blok = { id: string; datum: string; start_tijd: string; eind_tijd: string; taak: string | null; project: string | null; klant: string | null; status: string; bevestiging: string | null }
@@ -26,6 +27,9 @@ export default function BeschikbaarheidPagina() {
   const vandaag = vandaagBE()
   const [maandag, setMaandag] = useState(maandagVan(vandaag))
   const [vrij, setVrij] = useState<Beschikbaar[] | null>(null)
+  // Welke week geladen is, en welke niet te laden was: een lege week staat er enkel als ze leeg is.
+  const [geladen, setGeladen] = useState('')
+  const [mislukt, setMislukt] = useState('')
   const [blokken, setBlokken] = useState<Blok[]>([])
   const [bezig, setBezig] = useState(false)
   const [open, setOpen] = useState<Beschikbaar | null>(null)
@@ -37,9 +41,10 @@ export default function BeschikbaarheidPagina() {
     try {
       const j = await api<{ beschikbaarheid: Beschikbaar[]; planning: Blok[] }>(`/api/team/planning?van=${maandag}&tot=${plusDagen(maandag, 6)}`)
       if (!geldt()) return
+      setMislukt(''); setGeladen(maandag)
       setVrij(j.beschikbaarheid.filter((b) => ['ingediend', 'goedgekeurd', 'gedeeltelijk'].includes(b.status)))
       setBlokken(j.planning.filter((p) => p.status !== 'geannuleerd' && p.bevestiging !== 'geweigerd'))
-    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    } catch (e) { if (geldt()) { setMislukt(maandag); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } }
   }, [maandag, vraag])
   const laad = useNieuwste(laadKeuze)
   useEffect(() => { laadKeuze() }, [laadKeuze])
@@ -75,7 +80,7 @@ export default function BeschikbaarheidPagina() {
         {bezig && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}
       </div>
 
-      {vrij === null ? <div className="py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div> : (
+      {geladen !== maandag ? <Laden mislukt={mislukt === maandag} opnieuw={() => { setMislukt(''); return laad() }} /> : (
         <WeekKalender maandag={maandag} items={items} vandaag={vandaag}
           onSelectie={(s: WkSelectie) => voegToe(s.datum, s.start, s.eind)} />
       )}

@@ -5,6 +5,7 @@ import { notFound, redirect } from 'next/navigation'
 import { statusInfo } from '@/lib/contract-status'
 import { createAdminSupabaseClient, getSessionUser, requireAdmin } from '@/lib/supabase/server'
 import { vastVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { magIk } from '@/lib/instellingen/laden'
 import { formatDate, formatEuro, SERVICE_LABELS, daysUntil } from '@/lib/utils'
 import Link from 'next/link'
 import { ChevronDown, ChevronLeft, Globe, Calendar, FileText } from 'lucide-react'
@@ -41,6 +42,7 @@ import { formulierKlant } from '@/lib/klanten/formulier'
 import { contractenVanKlant } from '@/lib/algemene-contracten/server'
 import { STATUS_INFO, statusLabel, statusVan } from '@/lib/algemene-contracten/model'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 async function getClient(id: string) {
   const admin = createAdminSupabaseClient()
@@ -76,11 +78,13 @@ async function getClient(id: string) {
 
 export default async function ClientDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const [{ client, services: allServices, contracts: alleContracten, scontracts }, ik, zaakvoerder, metOmzet] = await Promise.all([
+  const [{ client, services: allServices, contracts: alleContracten, scontracts }, ik, zaakvoerder, metOmzet, magContract, magPipeline] = await Promise.all([
     getClient(id),
     getSessionUser(),
     requireAdmin().then((u) => !!u).catch(() => false),
     magOmzetZien(),
+    magIk('contracts', 'toevoegen'),
+    magIk('opdrachten', 'toevoegen'),
   ])
 
   if (!client) notFound()
@@ -90,8 +94,8 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
   if (vast && !(await magKlantZien(ik?.id, id))) notFound()
   const volledig = !vast
   const contracts = vast ? alleContracten.filter((c: { bedrijf?: string | null }) => c.bedrijf === vast) : alleContracten
-  // De contractbibliotheek (algemene contracten) is enkel voor de zaakvoerders.
-  const bibliotheek = zaakvoerder && !vast ? await contractenVanKlant(createAdminSupabaseClient(), id).catch(() => []) : []
+  // De contractbibliotheek (algemene contracten) is enkel voor de zaakvoerders. Niet te lezen is een fout, geen "nog geen contracten".
+  const bibliotheek = zaakvoerder && !vast ? await contractenVanKlant(createAdminSupabaseClient(), id) : []
   const klantRijen: KlantContractRij[] = contracts.map((c: { id: string; title: string; status: string; service_slug: string | null; sent_at: string | null; signed_at: string | null; created_at: string }) => ({
     id: c.id, titel: c.title, created_at: c.created_at, status: statusInfo(c.status),
     dienst: c.service_slug ? SERVICE_LABELS[c.service_slug] ?? c.service_slug : null,
@@ -169,24 +173,27 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
         </div>
         <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
           {volledig && hasSocial && (
-            <Link href={`/admin/services/social-media?client=${id}`} className="btn-secondary">
+            <PaginaLink knop href={`/admin/services/social-media?client=${id}`} className="btn-secondary">
               <Calendar className="h-4 w-4" />
               Kalender
-            </Link>
+            </PaginaLink>
           )}
+          {/* Enkel de knoppen die je ook mag gebruiken: de rest gaf "Geen toegang" of bracht je naar het Command Center. */}
           {volledig && (<>
-          <Link href="/admin/contracts/new" className="btn-primary">
+          {magContract && (
+          <Link href={`/admin/contracts/new?client=${id}`} className="btn-primary">
             <FileText className="h-4 w-4" />
             Nieuw contract
           </Link>
-          <DoorgevenKnop clientId={id} van={null} />
-          <DeleteClientButton clientId={id} companyName={client.company_name} />
+          )}
+          {magPipeline && <DoorgevenKnop clientId={id} van={null} />}
+          {zaakvoerder && <DeleteClientButton clientId={id} companyName={client.company_name} />}
           </>)}
         </div>
       </div>
 
       {/* Centrale hub: klikbaar overzicht van alles wat aan deze klant hangt */}
-      {volledig && <ClientHub clientId={id} btw={client.btw_nummer ?? null} />}
+      {volledig && <ClientHub clientId={id} btw={client.btw_nummer ?? null} metGebruikers={zaakvoerder} />}
 
       <div className="grid lg:grid-cols-3 gap-6">
         {/* Left: Info */}
@@ -215,8 +222,9 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
             )}
           </div>
 
-          {/* Klantapp en toegang: account, login, gebruikers, rechten en tweestap. Ingeklapt: niet dagelijks nodig. */}
-          {volledig && (<>
+          {/* Klantapp en toegang: account, login, gebruikers, rechten en tweestap. Ingeklapt: niet dagelijks nodig.
+              Enkel de zaakvoerders, zoals op de server. */}
+          {volledig && zaakvoerder && (<>
           <OpenBijAnker id="gebruikers" />
           <details id="gebruikers" className="group scroll-mt-20">
             <summary className="card-base !py-3 cursor-pointer list-none flex items-center gap-2">
@@ -229,14 +237,11 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
               {/* Klantaccount: aanmaken en de login doorsturen (activatielink, zelf wachtwoord kiezen, 2FA). */}
               <KlantAccountKaart clientId={id} clientName={client.company_name} emailVoorstel={client.email ?? null} />
               {/* Login credentials */}
-              {volledig && (
               <CredentialsCard
                 endpoint={`/api/admin/clients/${id}/credentials`}
                 email={client.email ?? null}
               />
-              )}
-              {/* Subaccounts & rechten: enkel de zaakvoerders, zoals op de server. */}
-              {zaakvoerder && <ClientUsers clientId={id} clientName={client.company_name} ownerEmail={client.email ?? null} />}
+              <ClientUsers clientId={id} clientName={client.company_name} ownerEmail={client.email ?? null} />
               <KalenderRolInstelling clientId={id} />
               <KlantTweestap clientId={id} />
             </PasBijOpenen>
@@ -365,7 +370,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           </div>
 
           {/* Portal access management */}
-          {portalAccessServices.length > 0 && (
+          {zaakvoerder && portalAccessServices.length > 0 && (
             <PortalAccessCard clientId={id} services={portalAccessServices} />
           )}
           </>)}
@@ -374,7 +379,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
         {/* Right: Contracts + edit */}
         <div className="lg:col-span-2 space-y-6">
           {/* Contracten: klantovereenkomsten en (zaakvoerders) de contractbibliotheek, samen of apart. */}
-          <ClientContracten clientId={id} klant={klantRijen} bibliotheek={bibRijen} toonBibliotheek={zaakvoerder && !vast} nieuwContract={volledig} />
+          <ClientContracten clientId={id} klant={klantRijen} bibliotheek={bibRijen} toonBibliotheek={zaakvoerder && !vast} nieuwContract={volledig && !!magContract} />
 
           {volledig && (<>
           {/* Offertes: versturen vanuit de klant, met wanneer de klant opende of accepteerde. */}
@@ -390,10 +395,10 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
               <div className="card-base">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="font-semibold text-gray-900">Social Media</h2>
-                  <Link href={`/admin/services/social-media?client=${id}`} className="btn-secondary text-xs">
+                  <PaginaLink knop href={`/admin/services/social-media?client=${id}`} className="btn-secondary text-xs">
                     <Calendar className="h-3.5 w-3.5" />
                     Kalender openen
-                  </Link>
+                  </PaginaLink>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="text-center p-3 bg-gray-50 rounded-lg">

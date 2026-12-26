@@ -6,6 +6,7 @@ import { Check, ChevronDown, Loader2, Plus, Search, UserPlus, X, Building2, Spar
 import { naamSleutel } from '@/lib/clients/snel'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 import { zoekVeld as zoekVeldProps } from '@/lib/zoekveld'
+import { useMagModule } from '@/components/admin/mijn-modules'
 import { bestaandeKlant, hoortBijVoorstel, klantRegel, watErInStaat, type KlantUitDocument } from '@/lib/clients/uit-document'
 
 /**
@@ -82,6 +83,8 @@ export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron 
   /** Er is een document maar het is nog niet gelezen: link "Klantgegevens uit … halen". */
   onVoorstelLezen?: () => void
 }) {
+  // Een klant toevoegen hoort bij Klanten: zonder die module weigert de server, dus dan enkel kiezen.
+  const magNieuw = useMagModule()('clients')
   const [open, setOpen] = useState(false)
   const [zoek, setZoek] = useState('')
   const [actief, setActief] = useState(0)
@@ -111,8 +114,8 @@ export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron 
   const rijen = useMemo(() => [
     ...(leegLabel ? [{ soort: 'leeg' as const }] : []),
     ...treffers.map((k) => ({ soort: 'klant' as const, k })),
-    { soort: 'nieuw' as const },
-  ], [treffers, leegLabel])
+    ...(magNieuw ? [{ soort: 'nieuw' as const }] : []),
+  ], [treffers, leegLabel, magNieuw])
 
   useEffect(() => { setActief(0) }, [zoek])
   useEffect(() => {
@@ -140,7 +143,7 @@ export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron 
   }
   // Bestaat de voorgestelde klant al (btw, naam of e-mail) in wat je hier ziet?
   const match = useMemo(() => (voorstel ? bestaandeKlant(voorstel, (klanten ?? []).map((k) => ({ ...k, btw_nummer: k.btw_nummer ?? null }))) : null), [voorstel, klanten])
-  const toonVoorstel = !waarde && !!voorstel && genegeerd !== voorstel.company_name
+  const toonVoorstel = !waarde && !!voorstel && genegeerd !== voorstel.company_name && (magNieuw || !!match)
   function kiesRij(i: number) {
     const r = rijen[i]
     if (!r) return
@@ -243,7 +246,7 @@ export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron 
           <Building2 className="h-4 w-4 text-gray-400 shrink-0" />
           {gekozen
             ? <span id={`${id}-keuze`} className="min-w-0 flex-1"><span className="block truncate font-medium text-gray-900">{gekozen.company_name}</span>{(gekozen.contact_name || gekozen.email) && <span className="block truncate text-xs text-gray-500">{[gekozen.contact_name, gekozen.email].filter(Boolean).join(' · ')}</span>}</span>
-            : <span id={`${id}-keuze`} className="flex-1 text-gray-500">{waarde ? 'Huidige klant' : leegLabel ?? 'Kies of voeg een klant toe…'}</span>}
+            : <span id={`${id}-keuze`} className="flex-1 text-gray-500">{waarde ? 'Huidige klant' : leegLabel ?? (magNieuw ? 'Kies of voeg een klant toe…' : 'Kies een klant…')}</span>}
           <ChevronDown className="h-4 w-4 text-gray-400 shrink-0" />
         </button>
       ) : (

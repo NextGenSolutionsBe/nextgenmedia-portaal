@@ -40,7 +40,8 @@ export async function kopieerInstagramMedia(admin: Admin, id: string, o: { force
   q = o.forceer
     ? q.or(`media_status.is.null,media_status.neq.bezig,media_bezig_sinds.lt."${vijfMin}"`)
     : q.or(`media_status.is.null,and(media_status.eq.mislukt,media_opgehaald_op.lt."${halfUur}"),and(media_status.eq.bezig,media_bezig_sinds.lt."${vijfMin}")`)
-  const { data: claim } = await q.select('id, embed, media_poster_pad, media_video_pad')
+  const { data: claim, error: claimFout } = await q.select('id, embed, media_poster_pad, media_video_pad')
+  if (claimFout) return { ok: false, video: false, fout: 'Het ophalen kon niet starten. Probeer het opnieuw.' }
   const rij = ((claim ?? []) as Rij[])[0]
   if (!rij) return { ok: false, video: false, fout: 'Wordt al opgehaald.' }
 

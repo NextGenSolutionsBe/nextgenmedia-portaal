@@ -56,6 +56,8 @@ export async function open(element: React.ReactElement) {
     useRef: (v: unknown) => haak(() => ({ current: v })),
     useCallback: (f: unknown, d?: unknown[]) => useMemo(() => f, d),
     useMemo, useEffect, useLayoutEffect: useEffect,
+    // Een context zonder provider: haar beginwaarde.
+    useContext: (c: { _currentValue: unknown }) => c._currentValue,
     useTransition: () => [false, (f: () => void) => f()],
   }
 

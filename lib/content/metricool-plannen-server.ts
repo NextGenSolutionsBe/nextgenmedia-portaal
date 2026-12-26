@@ -375,7 +375,7 @@ export async function metricoolProblemen(admin: Admin): Promise<{ client_id: str
   const dag = vandaag()
   const { data, error } = await admin.from('social_content_items').select('client_id, planned_date, scheduled_date, metricool_status, metricool_fout, clients(company_name)')
     .eq('status', 'approved').in('metricool_status', ['geen_concept', 'twijfel', 'fout', 'te_laat']).limit(300)
-  if (error) return []
+  if (error) throw new Error(error.message)
   const tot = plusDagen(dag, 14)
   const per = new Map<string, { client_id: string; klant: string; aantal: number; eerste: string; reden: string }>()
   for (const r of (data ?? []) as { client_id: string; planned_date: string | null; scheduled_date: string | null; metricool_fout: string | null; clients: { company_name?: string } | null }[]) {

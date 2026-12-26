@@ -7,7 +7,7 @@ import { revalidatePath } from 'next/cache'
 import { notifyMaintenanceRequest } from '@/lib/admin-alerts'
 import { requirePortalPermission, logPortalAction, type PortalSession } from '@/lib/portal-auth'
 import { padOnder } from '@/lib/veilig-pad'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -164,11 +164,12 @@ async function loadEditableRequest(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   admin: any, session: PortalSession, id: string,
 ): Promise<{ ok: true; request: { id: string; status: string; image_paths?: string[] | null } } | { ok: false; status: number; error: string }> {
-  const { data: request } = await admin
+  const { data: request, error: leesFout } = await admin
     .from('webdesign_change_requests')
     .select('*')
     .eq('id', id)
     .maybeSingle()
+  nietTeLezen(leesFout)
 
   if (!request) return { ok: false, status: 404, error: 'Aanvraag niet gevonden' }
   if (request.client_id !== session.clientId) return { ok: false, status: 403, error: 'Geen toegang' }

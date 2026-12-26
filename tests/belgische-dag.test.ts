@@ -16,6 +16,9 @@ const { opvolgRedenen } = require('../lib/contracten/looptijd') as typeof import
 const { maintenanceStatus } = require('../lib/maintenance') as typeof import('../lib/maintenance')
 const { readPeriodParams } = require('../lib/finance-data') as typeof import('../lib/finance-data')
 const { thisMonthYM } = require('../lib/invoices') as typeof import('../lib/invoices')
+const { monthPeriod } = require('../lib/sales/setters') as typeof import('../lib/sales/setters')
+const { monthKey } = require('../lib/sales/earnings') as typeof import('../lib/sales/earnings')
+const { leesPeriode } = require('../lib/sales/statistieken-data') as typeof import('../lib/sales/statistieken-data')
 const { nextReportingDate } = require('../lib/lifecycle-data') as typeof import('../lib/lifecycle-data')
 const { buildLifecycle, daysUntil } = require('../lib/lifecycle') as typeof import('../lib/lifecycle')
 const { daysUntil: dagenOpDeFiche } = require('../lib/utils') as typeof import('../lib/utils')
@@ -27,15 +30,27 @@ const op = <T,>(moment: string, doe: () => T): T => {
   try { return doe() } finally { globalThis.Date = Echt }
 }
 
+/** Elk bestand van de app, als regels. */
+const bestanden = (map = join(__dirname, '..'), diep = false): [string, string[]][] => readdirSync(map, { withFileTypes: true }).flatMap((e): [string, string[]][] => {
+  if (e.isDirectory()) return diep || ['app', 'components', 'lib'].includes(e.name) ? bestanden(join(map, e.name), true) : []
+  return diep && /\.tsx?$/.test(e.name) ? [[join(map, e.name), readFileSync(join(map, e.name), 'utf8').split('\n')]] : []
+})
+
 test('nergens nog "vandaag" in UTC', () => {
-  const fout: string[] = []
-  const loop = (map: string) => { for (const e of readdirSync(map, { withFileTypes: true })) {
-    const pad = join(map, e.name)
-    if (e.isDirectory()) loop(pad)
-    else if (/\.tsx?$/.test(e.name)) readFileSync(pad, 'utf8').split('\n').forEach((r, i) => { if (/new Date\(\)\.toISOString\(\)\.(slice\(0, ?(7|10)\)|split)/.test(r)) fout.push(`${pad}:${i + 1}`) })
-  } }
-  for (const map of ['app', 'components', 'lib']) loop(join(__dirname, '..', map))
+  const fout = bestanden().flatMap(([pad, regels]) => regels.flatMap((r, i) => (/new Date\(\)\.toISOString\(\)\.(slice\(0, ?(7|10)\)|split)/.test(r) ? [`${pad}:${i + 1}`] : [])))
   assert.deepEqual(fout, [], 'gebruik dagBrussel(new Date()) uit lib/personeel/tijd')
+})
+
+test('nergens "deze maand" of "dit jaar" uit de klok van de server', () => {
+  const LEES = 'get(?:FullYear|Month|Date|Day|Hours|Minutes)\\(\\)'
+  const fout: string[] = []
+  for (const [pad, regels] of bestanden()) regels.forEach((r, i) => {
+    if (new RegExp(`new Date\\(\\)\\.${LEES}`).test(r)) fout.push(`${pad}:${i + 1}`)
+    // Ook via een naam: const nu = new Date(), en een paar regels verder nu.getMonth().
+    const naam = /(?:const|let) (\w+)(?:: Date)? = new Date\(\)/.exec(r)?.[1]
+    if (naam && regels.slice(i, i + 20).some((x) => new RegExp(`\\b${naam}\\.${LEES}`).test(x))) fout.push(`${pad}:${i + 1}`)
+  })
+  assert.deepEqual(fout, [], 'gebruik vandaagAlsDatum() of dagBrussel(new Date()) uit lib/personeel/tijd')
 })
 
 test('een halfuur na middernacht op 1 januari is het 2027, ook op de server', () => {
@@ -47,6 +62,13 @@ test('een halfuur na middernacht op 1 januari is het 2027, ook op de server', ()
     assert.ok(opvolgRedenen({ status: 'verstuurd', expires_at: '2026-12-31', client_id: 'k', created_at: '2026-12-30T10:00:00Z' } as any).includes('Tekenlink verlopen'))
     // Onderhoud dat op 31 december afliep, loopt niet "vandaag af".
     assert.equal(maintenanceStatus({ id: 'k', company_name: 'K', maintenance_included: true, maintenance_start_date: '2025-12-31', maintenance_months: 12 }).daysLeft, -1)
+    // De cijfers van de setters: januari, van middernacht tot middernacht in België.
+    const { from, to } = monthPeriod()
+    assert.deepEqual([from.toISOString(), to.toISOString()], ['2026-12-31T23:00:00.000Z', '2027-01-31T23:00:00.000Z'])
+    // Hun afrekening hoort bij diezelfde maand.
+    assert.equal(monthKey(from), '2027-01-01')
+    const { van, tot } = leesPeriode('2027-07-01', '2027-07-31')
+    assert.deepEqual([van.toISOString(), tot.toISOString()], ['2027-06-30T22:00:00.000Z', '2027-07-31T22:00:00.000Z'])
     // De omzet van deze maand en de volgende rapportering op de klantfiche.
     assert.equal(thisMonthYM(), '2027-01')
     assert.equal(nextReportingDate(), '2027-01-29')

@@ -2,12 +2,13 @@
 
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Search, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
 import { Kop, INP, datumTijd } from './ui'
 import { zoekVeld } from '@/lib/zoekveld'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Rij = { id: string; action: string; entity_type: string | null; entity_id: string | null; summary: string | null; actor_email: string | null; actor_role: string | null; metadata: unknown; ip: string | null; created_at: string }
 
@@ -16,19 +17,24 @@ export function SectieLogboek() {
   const [pagina, setPagina] = useState(1)
   const [data, setData] = useState<{ rijen: Rij[]; totaal: number; perPagina: number; groepen: string[] } | null>(null)
   const [laden, setLaden] = useState(false)
+  // Niet te laden: dat staat er dan, niet de resultaten van de vorige filter.
+  const [mislukt, setMislukt] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
 
   const vraag = useLaatsteVraag()
+  // Welke pagina het laatst gevraagd werd: Opnieuw proberen vraagt die, niet de pagina die er vroeger stond.
+  const gevraagd = useRef(1)
   const laad = useCallback(async (p = pagina) => {
     const geldt = vraag()
+    gevraagd.current = p
     setLaden(true)
     try {
       const sp = new URLSearchParams({ pagina: String(p) })
       if (q) sp.set('q', q); if (actie) sp.set('actie', actie); if (actor) sp.set('actor', actor); if (van) sp.set('van', van); if (tot) sp.set('tot', tot)
       const r = await fetch(`/api/admin/instellingen/logboek?${sp}`, { cache: 'no-store' })
       const j = await r.json(); if (!geldt()) return; if (!r.ok) throw new Error(j.error)
-      setData(j); setPagina(p)
-    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (geldt()) setLaden(false) }
+      setData(j); setPagina(p); setMislukt(false)
+    } catch (e) { if (geldt()) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } } finally { if (geldt()) setLaden(false) }
   }, [q, actie, actor, van, tot, pagina, vraag])
   useEffect(() => { laad(1) }, [actie]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -54,7 +60,8 @@ export function SectieLogboek() {
         </div>
       </form>
 
-      {!data ? <div className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      {mislukt ? <LaadFout klein opnieuw={() => laad(gevraagd.current)} />
+        : !data ? <div className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
         : data.rijen.length === 0 ? <p className="text-sm text-gray-400 py-6 text-center">Geen activiteit gevonden voor deze filters.</p>
         : (
           <div className="overflow-x-auto -mx-1">

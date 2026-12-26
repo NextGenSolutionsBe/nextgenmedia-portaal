@@ -43,7 +43,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     if (!(await magIk('onze_partners', 'verwijderen'))) return NextResponse.json({ error: 'Je mag partners niet verwijderen.' }, { status: 403 })
     const { id } = await params
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('onze_partners').select('logo_pad').eq('id', id).maybeSingle()
+    const oud = rijOfFout(await admin.from('onze_partners').select('logo_pad').eq('id', id).maybeSingle())
     const { error } = await admin.from('onze_partners').delete().eq('id', id)
     if (error) throw new Error(error.message)
     await verwijderMarketingBestand(admin, oud?.logo_pad)

@@ -19,7 +19,8 @@ async function anderenUitloggen(sessie: Sessie | null, uitweg = ''): Promise<str
 export async function GET() {
   const user = await requireStaff()
   if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-  return NextResponse.json({ profiel: await leesProfiel(user) })
+  try { return NextResponse.json({ profiel: await leesProfiel(user) }) }
+  catch (e) { return NextResponse.json({ error: safeMessage(e, 'account.profiel') }, { status: 500 }) }
 }
 
 export async function PATCH(req: NextRequest) {

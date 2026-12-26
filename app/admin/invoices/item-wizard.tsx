@@ -62,7 +62,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const bewerken = !!invoiceId
   const [stap, setStap] = useState(0)
   const [laden, setLaden] = useState(true)
-  /** Een bestaande factuur of maand die niet te lezen was: dan tonen we geen leeg formulier, want opslaan zou de echte gegevens wissen. */
+  /** Wat niet te lezen was (de keuzes, een bestaande factuur of maand): dan tonen we geen leeg formulier, want opslaan zou de echte gegevens wissen. */
   const [laadFout, setLaadFout] = useState('')
   const [poging, setPoging] = useState(0)
   const [bezig, setBezig] = useState(false)
@@ -116,6 +116,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
           fetch('/api/admin/invoices/artikelen', { cache: 'no-store' }).then((r) => r.json()),
         ])
         if (weg) return
+        if (k.error || a.error) throw new Error(k.error || a.error)
         setKlanten(k.klanten ?? []); setContracten(k.contracten ?? []); setArtikelen(a.artikelen ?? [])
         const i: Instellingen = k.instellingen ?? inst
         setInst(i)
@@ -158,7 +159,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
       } catch (e) {
         const m = e instanceof Error && e.name === 'Error' ? e.message : 'De verbinding viel weg.'
         toast.error(m)
-        if (!weg && (invoiceId || recurringMaand)) setLaadFout(m)
+        if (!weg) setLaadFout(m)
       } finally { if (!weg) setLaden(false) }
     })()
     return () => { weg = true }
@@ -199,6 +200,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
     if (i === 1 && !basis.datum) return 'Vul de geplande facturatiedatum in.'
     if (i === 1 && basis.prestatie_van && basis.prestatie_tot && basis.prestatie_tot < basis.prestatie_van) return 'De prestatieperiode eindigt vóór ze begint.'
     if (i === 2 && regels.length === 0) return 'Voeg minstens één artikel toe.'
+    // Een bedrag zonder waarvoor werd stil weggelaten bij het opslaan.
+    if (i === 2 && kosten.some((k) => (k.bedrag ?? 0) > 0 && !k.omschrijving.trim())) return 'Waarvoor is de interne kost? Vul het in, of haal die regel weg.'
     if (i === 2 && !bewerken) {
       const echte = kosten.filter((k) => k.omschrijving.trim())
       if (echte.some((k) => !((k.bedrag ?? 0) > 0))) return 'Vul het bedrag in van elke interne kost.'
@@ -309,7 +312,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
 
   return (
     <div className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center sm:p-6 bg-black/40" role="dialog" aria-modal="true">
-      <div className="bg-[#f7f7f5] sm:rounded-2xl shadow-xl w-full max-w-4xl h-dvh sm:h-auto sm:max-h-[94dvh] flex flex-col overflow-hidden">
+      <div className="bg-[#f7f7f5] dark:bg-gray-50 sm:rounded-2xl shadow-xl w-full max-w-4xl h-dvh sm:h-auto sm:max-h-[94dvh] flex flex-col overflow-hidden">
         {/* Kop + stappen */}
         <div className="bg-white border-b border-gray-200 px-4 sm:px-6 pt-4 pb-3">
           <div className="flex items-center justify-between gap-3">

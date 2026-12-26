@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, Loader2, Pencil } from 'lucide-react'
 import { toast } from 'sonner'
 import type { KlantWaardeAntwoord } from '@/lib/financieel/fase7-server'
+import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 const EUR = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 const NAAM: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgensolutions: 'NextGenSolutions', algemeen: 'Algemeen', onbekend: 'Nog geen bedrijf' }
@@ -18,14 +20,16 @@ export function KlantWaarde({ clientId }: { clientId: string }) {
   const [w, setW] = useState<KlantWaardeAntwoord | null>(null)
   const [kanTarief, setKanTarief] = useState(false)
   const [geen, setGeen] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const [tarief, setTarief] = useState<string | null>(null)
   const laad = useCallback(() => {
     fetch(`/api/admin/clients/waarde?client_id=${clientId}`, { cache: 'no-store' })
-      .then(async (r) => { if (r.status === 403) { setGeen(true); return } const j = await r.json(); if (!r.ok) throw new Error(j.error); setW(j.waarde); setKanTarief(!!j.kanTarief) })
-      .catch(() => setGeen(true))
+      .then(async (r) => { if (r.status === 403) { setGeen(true); return } const j = await r.json(); if (!r.ok) throw new Error(j.error); setW(j.waarde); setKanTarief(!!j.kanTarief); setMislukt(false) })
+      .catch(() => setMislukt(true))
   }, [clientId])
   useEffect(() => { laad() }, [laad])
   if (geen) return null
+  if (mislukt) return <div className="card-base"><LaadFout klein opnieuw={laad} tekst="De klantwaarde kon even niet geladen worden." /></div>
   if (!w) return <div className="card-base py-6 flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div>
   if (!w.gefactureerd && !w.teFactureren && !w.kosten) return null
 
@@ -74,7 +78,7 @@ export function KlantWaarde({ clientId }: { clientId: string }) {
             <div className="label-mono text-gray-500 mb-1">Per project</div>
             <div className="divide-y divide-gray-100">
               {w.projecten.map((p) => (
-                <a key={p.id} href={`/admin/opdrachten?opdracht=${p.id}`} className="flex items-center gap-2 py-1.5 text-xs hover:bg-gray-50"><span className="flex-1 truncate">{p.naam}</span><span className="tabular-nums w-24 text-right">{EUR(p.gefactureerd)}</span><span className="tabular-nums w-24 text-right text-gray-500">− {EUR(p.kosten)}</span><span className="tabular-nums w-24 text-right font-semibold">{EUR(p.marge)}{p.margePct !== null ? ` · ${p.margePct}%` : ''}</span></a>
+                <PaginaLink key={p.id} href={`/admin/opdrachten?opdracht=${p.id}`} className="flex items-center gap-2 py-1.5 text-xs" klik="hover:bg-gray-50"><span className="flex-1 truncate">{p.naam}</span><span className="tabular-nums w-24 text-right">{EUR(p.gefactureerd)}</span><span className="tabular-nums w-24 text-right text-gray-500">− {EUR(p.kosten)}</span><span className="tabular-nums w-24 text-right font-semibold">{EUR(p.marge)}{p.margePct !== null ? ` · ${p.margePct}%` : ''}</span></PaginaLink>
               ))}
             </div>
           </div>

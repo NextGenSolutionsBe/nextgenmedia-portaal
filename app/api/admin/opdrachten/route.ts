@@ -35,7 +35,7 @@ import { appTaakStanden } from '@/lib/agenda/app-taken-server'
 import { taakIsAf } from '@/lib/sales/lead-taken'
 import { gaatInUitvoering } from '@/lib/uitvoering/model'
 import { maakUitvoeringKaarten } from '@/lib/uitvoering/server'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { opNieuwste } from '@/lib/op-nieuwste'
 
 export const dynamic = 'force-dynamic'
@@ -96,14 +96,15 @@ async function laadFacturatie(admin: Admin, rijen: Rij[], koppelingen: Map<strin
  * Per uur (9 dec 2026): een kaart zonder eigen contract waarvan het project op Projecten wel
  * een contract heeft (bv. een onderaanneming), toont het balkje van dat contract. Enkel om te
  * tonen: de status van de kaart volgt dit niet, dus de werking van de Pipeline blijft dezelfde.
+ * Niet te lezen = null: dan toont zo'n kaart geen balkje, nooit "Gefactureerd € 0".
  */
-async function facturatieViaProject(admin: Admin, rijen: Rij[]): Promise<Map<string, Facturatie>> {
+async function facturatieViaProject(admin: Admin, rijen: Rij[]): Promise<Map<string, Facturatie> | null> {
   const uit = new Map<string, Facturatie>()
   const zonder = new Set(rijen.filter((r) => !r.contract_id).map((r) => r.id))
   if (!zonder.size) return uit
   try {
     const { data, error } = await admin.from('uitvoering_kaarten').select('opdracht_id, contract_id').not('contract_id', 'is', null).not('opdracht_id', 'is', null).limit(2000)
-    if (error) return uit
+    if (error) throw new Error(error.message)
     const paren = ((data ?? []) as { opdracht_id: string; contract_id: string }[]).filter((p) => zonder.has(p.opdracht_id))
     if (!paren.length) return uit
     const m = await laadAflettering(admin, [...new Set(paren.map((p) => p.contract_id))])
@@ -111,7 +112,7 @@ async function facturatieViaProject(admin: Admin, rijen: Rij[]): Promise<Map<str
       const a = m.get(p.contract_id)
       if (a && !uit.has(p.opdracht_id)) uit.set(p.opdracht_id, facturatieVan({ contractId: p.contract_id, aflettering: { effectiefCent: a.aflettering.effectiefCent, gefactureerdCent: a.aflettering.gefactureerdCent } }))
     }
-  } catch (e) { console.warn('[opdrachten] balkje via project:', e instanceof Error ? e.message : e) }
+  } catch (e) { console.warn('[opdrachten] balkje via project:', e instanceof Error ? e.message : e); return null }
   return uit
 }
 
@@ -151,6 +152,8 @@ type Rij = Record<string, unknown> & { id: string; status: OpdrachtStatus; contr
  * contract) én via een rechtstreeks gekoppelde factuur (voor werk zonder
  * contract). Een open facturatieopdracht van het contract waarvan de datum
  * bereikt is, betekent "te factureren".
+ *
+ * Niet te lezen is een fout: anders staat er "nog geen contract gekoppeld" of dat er niets gefactureerd is.
  */
 async function laadKoppelingen(admin: Admin, rijen: Rij[]): Promise<Map<string, Koppelingen>> {
   const contractIds = [...new Set(rijen.map((r) => r.contract_id).filter(Boolean))] as string[]
@@ -158,27 +161,28 @@ async function laadKoppelingen(admin: Admin, rijen: Rij[]): Promise<Map<string, 
   const uit = new Map<string, Koppelingen>()
   if (contractIds.length === 0 && invoiceIds.length === 0) return uit
 
-  const [{ data: contracten }, { data: perContract }, { data: los }, { data: opdrachtRijen }] = await Promise.all([
-    contractIds.length ? leesContracten(admin, contractIds) : { data: [] },
-    contractIds.length ? admin.from('invoices').select('id, status, invoice_date, amount_incl, amount_excl, description, contract_id').in('contract_id', contractIds) : { data: [] },
-    invoiceIds.length ? admin.from('invoices').select('id, status, invoice_date, amount_incl, amount_excl, description, contract_id').in('id', invoiceIds) : { data: [] },
-    contractIds.length ? admin.from('contract_facturatie_opdrachten').select('contract_id, status, factuurdatum').in('contract_id', contractIds).in('status', ['open', 'controle_vereist']) : { data: [] },
+  const [contractenR, perContractR, losR, openR] = await Promise.all([
+    contractIds.length ? leesContracten(admin, contractIds) : { data: [], error: null },
+    contractIds.length ? admin.from('invoices').select('id, status, invoice_date, amount_incl, amount_excl, description, contract_id').in('contract_id', contractIds) : { data: [], error: null },
+    invoiceIds.length ? admin.from('invoices').select('id, status, invoice_date, amount_incl, amount_excl, description, contract_id').in('id', invoiceIds) : { data: [], error: null },
+    contractIds.length ? admin.from('contract_facturatie_opdrachten').select('contract_id, status, factuurdatum').in('contract_id', contractIds).in('status', ['open', 'controle_vereist']) : { data: [], error: null },
   ])
+  stopBijLeesfout(contractenR, perContractR, losR, openR)
   const contractVan = new Map<string, ContractKoppeling>()
-  for (const c of (contracten ?? []) as { id: string; title: string | null; status: string | null; klant_geopend_op?: string | null }[]) {
+  for (const c of (contractenR.data ?? []) as { id: string; title: string | null; status: string | null; klant_geopend_op?: string | null }[]) {
     const key = canonicalStatus(c.status)
     contractVan.set(c.id, { id: c.id, title: c.title, status: key, label: contractStatusInfo(c.status).label, klant_geopend_op: c.klant_geopend_op ?? null })
   }
   type F = FactuurKoppeling & { contract_id: string | null }
   const facturenPerContract = new Map<string, F[]>()
-  for (const f of (perContract ?? []) as F[]) {
+  for (const f of (perContractR.data ?? []) as F[]) {
     if (!f.contract_id) continue
     facturenPerContract.set(f.contract_id, [...(facturenPerContract.get(f.contract_id) ?? []), f])
   }
-  const losVan = new Map(((los ?? []) as F[]).map((f) => [f.id, f]))
+  const losVan = new Map(((losR.data ?? []) as F[]).map((f) => [f.id, f]))
   const vandaag = vandaagISO()
   const facturatieOpen = new Set<string>()
-  for (const o of (opdrachtRijen ?? []) as { contract_id: string; factuurdatum: string | null }[]) {
+  for (const o of (openR.data ?? []) as { contract_id: string; factuurdatum: string | null }[]) {
     if (o.factuurdatum && String(o.factuurdatum).slice(0, 10) <= vandaag) facturatieOpen.add(o.contract_id)
   }
 
@@ -205,14 +209,14 @@ const isGelezen = (r: Rij, k: Koppelingen | null | undefined, f: Facturatie | nu
 
 // GET — alle opdrachten met klantnaam, koppelingen en (automatisch bijgewerkte) status.
 /** Contracten voor de kaarten, met de datum waarop de klant opende (vóór de migratie zonder). */
-/** De laatste verstuurde of geaccepteerde offerte per project (voor de kaart). Zonder tabel: niets. */
+/** De laatste verstuurde of geaccepteerde offerte per project (voor de kaart). Zonder tabel: niets; niet te lezen: een fout. */
 async function laatsteOffertes(admin: Admin): Promise<Map<string, OfferteOpKaart>> {
   const uit = new Map<string, OfferteOpKaart>()
   const { data, error } = await admin.from('offertes')
     .select('id, opdracht_id, titel, status, bedrag_excl, verstuurd_op, klant_geopend_op, geaccepteerd_op, geldig_tot')
     .not('opdracht_id', 'is', null).in('status', ['verstuurd', 'geaccepteerd'])
     .order('created_at', { ascending: false }).limit(1000)
-  if (error) return uit
+  stopBijLeesfout({ error })
   // Een bevestigde offerte gaat voor (groene label op de kaart), daarna de recentste.
   const rijen = ((data ?? []) as (OfferteOpKaart & { opdracht_id: string })[]).sort((a, b) => Number(b.status === 'geaccepteerd') - Number(a.status === 'geaccepteerd'))
   for (const r of rijen) {
@@ -249,7 +253,7 @@ async function solutionsEnTaken(admin: Admin): Promise<{ fase: Map<string, strin
       if (k) per.set(k, [...(per.get(k) ?? []), { ...t, kaart: k }])
     }
     const alle = [...per.values()].flat()
-    const standen = await appTaakStanden(admin as unknown as Parameters<typeof appTaakStanden>[0], alle.map((t) => t.ag_item_id ?? '').filter(Boolean)).catch(() => new Map())
+    const standen = await appTaakStanden(admin as unknown as Parameters<typeof appTaakStanden>[0], alle.map((t) => t.ag_item_id ?? '').filter(Boolean))
     for (const [kaart, lijst] of per) {
       const t = eersteOpenTaak(lijst.map((r): TaakVoorKaart => {
         const s = r.ag_item_id ? standen.get(r.ag_item_id) : null
@@ -279,7 +283,7 @@ function vangnet(admin: Admin): void {
   })())
 }
 
-async function leesContracten(admin: Admin, ids: string[]): Promise<{ data: unknown[] | null }> {
+async function leesContracten(admin: Admin, ids: string[]): Promise<{ data: unknown[] | null; error?: { message: string } | null }> {
   const met = await admin.from('contracts').select('id, title, status, klant_geopend_op').in('id', ids)
   if (!met.error) return met
   return admin.from('contracts').select('id, title, status').in('id', ids)
@@ -322,7 +326,7 @@ export async function GET() {
     const rijen = ((data ?? []) as Rij[]).filter((o) => !beperking?.vast || bedrijfVanKaart({ merk: o.merk as string | null | undefined, bedrijf: (o as { bedrijf?: string | null }).bedrijf, diensten: Array.isArray(o.diensten) ? o.diensten as string[] : [] }) === beperking.vast)
 
     const leadIds = [...new Set(rijen.map((r) => r.lead_id).filter(Boolean))] as string[]
-    const [{ data: klantRijen }, { data: contractRijen }, { data: factuurRijen }, koppelingen, notities, { data: leadRijen }, offerteVan, extra, ident, voorstelR, mijnKlanten] = await Promise.all([
+    const [klantR, contractR, factuurR, koppelingen, notities, { data: leadRijen }, offerteVan, extra, ident, voorstelR, mijnKlanten] = await Promise.all([
       admin.from('clients').select('id, company_name, contact_name, email, sales_verantwoordelijke, btw_nummer, adres_straat, adres_postcode, adres_gemeente').is('archived_at', null).order('company_name'),
       // Keuzelijsten voor het koppelen: recente contracten en facturen.
       admin.from('contracts').select('id, title, status, client_id, created_at, created_by, bedrijf, ngs_deal_id').neq('status', 'template').order('created_at', { ascending: false }).limit(400),
@@ -337,9 +341,12 @@ export async function GET() {
       admin.from('opdrachten').select('id, voorstel_door, voorstel_deadline, voorstel_klaar_op').not('voorstel_door', 'is', null).limit(1000),
       beperking?.vast ? klantenVoor(ik.id, beperking.vast as 'nextgensolutions') : Promise.resolve(null),
     ])
+    // Zonder de klanten, contracten of facturen zou er "nog geen klant gekoppeld" staan op kaarten die er wel een hebben.
+    stopBijLeesfout(klantR, contractR, factuurR, voorstelR)
+    const klantRijen = klantR.data, contractRijen = contractR.data, factuurRijen = factuurR.data
     const facturatie = nieuweKolommen ? await laadFacturatie(admin, rijen, koppelingen) : new Map<string, Facturatie>()
     const viaProject = nieuweKolommen ? await facturatieViaProject(admin, rijen) : new Map<string, Facturatie>()
-    const voorstelVan = new Map(((voorstelR.error ? [] : voorstelR.data ?? []) as { id: string; voorstel_door: string; voorstel_deadline: string | null; voorstel_klaar_op: string | null }[])
+    const voorstelVan = new Map(((voorstelR.data ?? []) as { id: string; voorstel_door: string; voorstel_deadline: string | null; voorstel_klaar_op: string | null }[])
       .map((v) => [v.id, { door: v.voorstel_door, deadline: v.voorstel_deadline, klaar_op: v.voorstel_klaar_op }]))
     const leadbronVan = new Map(((leadRijen ?? []) as { id: string; leadbron: string | null }[]).map((l) => [l.id, l.leadbron]))
 
@@ -402,7 +409,7 @@ export async function GET() {
         merk: bedrijfVanKaart({ merk: o.merk as string | null | undefined, bedrijf: (o as { bedrijf?: string | null }).bedrijf, diensten: Array.isArray(o.diensten) ? o.diensten as string[] : [] }),
         datum: (o.datum as string | null | undefined) || String(o.created_at ?? '').slice(0, 10),
         // Zonder eigen contract of facturen: het balkje van het contract van het project (enkel tonen).
-        facturatie: f && f.bron ? f : (viaProject.get(o.id) ?? f),
+        facturatie: f?.bron ? f : viaProject ? viaProject.get(o.id) ?? f : null,
         notities_aantal: notities.get(o.id)?.aantal ?? 0,
         laatste_notitie: notities.get(o.id)?.laatste ?? null,
         offerte: offerteVan.get(o.id) ?? null,
@@ -486,8 +493,8 @@ async function leesKoppelingen(admin: Admin, b: Record<string, unknown>, patch: 
       nietTeLezen(leesFout)
       if (!data || (id !== wie.nu?.contract_id && !contractVanVast(wie.vast, wie.userId, data))) return 'Dat contract bestaat niet.'
       // Eén contract hoort bij één kaart: zeg bij welke, in plaats van een vage fout van de databank.
-      const { data: al } = await admin.from('opdrachten').select('id, titel, verantwoordelijke').eq('contract_id', id).limit(1)
-      const andere = ((al ?? []) as { id: string; titel: string | null; verantwoordelijke: string | null }[]).find((o) => o.id !== eigenId)
+      const al = await lijstOfFout<{ id: string; titel: string | null; verantwoordelijke: string | null }>(admin.from('opdrachten').select('id, titel, verantwoordelijke').eq('contract_id', id).limit(1))
+      const andere = al.find((o) => o.id !== eigenId)
       if (andere && !(await magKaartZien(wie.userId, andere.id))) return 'Dit contract hangt al aan een andere kaart.'
       if (andere) return `Dit contract hangt al aan de kaart "${andere.titel ?? 'zonder titel'}"${andere.verantwoordelijke ? ` (${andere.verantwoordelijke})` : ''}. Zet Iedereen aan in de Pipeline om ze te zien.`
     }
@@ -757,7 +764,7 @@ export async function PATCH(req: NextRequest) {
 
     // Handmatig naar Offerte gestuurd of verder: niets verplicht (controleerVerplicht zet enkel een btw-nummer bij de klant).
     if ('status' in b && oud && kolomVan(String(patch.status)) !== kolomVan(String(oud.status))) {
-      const { data: huidig } = await admin.from('opdrachten').select('client_id, klant_vrij, diensten, btw_nummer').eq('id', id).maybeSingle()
+      const huidig = rijOfFout(await admin.from('opdrachten').select('client_id, klant_vrij, diensten, btw_nummer').eq('id', id).maybeSingle())
       const h = (huidig ?? {}) as { client_id?: string | null; klant_vrij?: string | null; diensten?: string[] | null; btw_nummer?: string | null }
       const verplicht = await controleerVerplicht(admin, patch.status as OpdrachtStatus, {
         client_id: 'client_id' in patch ? (patch.client_id as string | null) : (h.client_id ?? null),

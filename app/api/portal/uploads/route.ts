@@ -130,7 +130,8 @@ export async function POST(req: NextRequest) {
     // vertrouwen zou betekenen dat iemand een rij kan aanmaken zonder bestand.
     const map = pad.slice(0, pad.lastIndexOf('/'))
     const naam = pad.slice(pad.lastIndexOf('/') + 1)
-    const { data: gevonden } = await admin.storage.from(BUCKET).list(map, { search: naam, limit: 5 })
+    const { data: gevonden, error: lijstFout } = await admin.storage.from(BUCKET).list(map, { search: naam, limit: 5 })
+    if (lijstFout) throw new Error(lijstFout.message)
     const bestand = (gevonden ?? []).find((f) => f.name === naam)
     if (!bestand) {
       return NextResponse.json({ error: 'Het bestand is niet aangekomen. Probeer de upload opnieuw.' }, { status: 400 })

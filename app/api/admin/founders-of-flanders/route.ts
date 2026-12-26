@@ -6,6 +6,7 @@ import { safeMessage } from '@/lib/api-error'
 import { valideerFoundersVideo, valideerKanaal, naarFoundersVideo, KANAAL_SLEUTEL } from '@/lib/founders-of-flanders'
 import { waitUntil } from '@vercel/functions'
 import { kopieerInstagramMedia, ontbrekendeMedia } from '@/lib/founders-media-server'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -18,12 +19,13 @@ export const maxDuration = 60
 export async function GET() {
   if (!(await magIk('founders', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang.' }, { status: 403 })
   const admin = createAdminSupabaseClient()
-  const [{ data, error }, { count }, { data: kanaal }] = await Promise.all([
+  const [{ data, error }, { count, error: telFout }, { data: kanaal, error: kanaalFout }] = await Promise.all([
     admin.from('founders_videos').select('*').order('volgorde').order('created_at'),
     admin.from('klant_aanvragen').select('id', { count: 'exact', head: true }).eq('soort', 'founders').in('status', ['ontvangen', 'in_behandeling', 'offerte', 'aanvaard']),
     admin.from('app_settings').select('value').eq('key', KANAAL_SLEUTEL).maybeSingle(),
   ])
-  if (error) return NextResponse.json({ error: safeMessage(error, 'founders-of-flanders.GET') }, { status: 500 })
+  const fout = error ?? telFout ?? kanaalFout
+  if (fout) return NextResponse.json({ error: safeMessage(fout, 'founders-of-flanders.GET') }, { status: 500 })
   // Instagram-video's die nog niet in de eigen opslag staan: op de achtergrond ophalen.
   const teHalen = ontbrekendeMedia((data ?? []) as Record<string, unknown>[])
   if (teHalen.length) waitUntil(Promise.all(teHalen.map((vid) => kopieerInstagramMedia(admin, vid).catch(() => null))).then(() => revalidatePath('/portal/founders')))
@@ -36,7 +38,7 @@ export async function POST(req: NextRequest) {
     const v = valideerFoundersVideo(await req.json().catch(() => ({})))
     if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: laatste } = await admin.from('founders_videos').select('volgorde').order('volgorde', { ascending: false }).limit(1).maybeSingle()
+    const laatste = rijOfFout(await admin.from('founders_videos').select('volgorde').order('volgorde', { ascending: false }).limit(1).maybeSingle())
     const { data, error } = await admin.from('founders_videos').insert({ ...v.waarde, volgorde: (laatste?.volgorde ?? 0) + 1 }).select('*').single()
     if (error) throw new Error(error.message)
     // Instagram: miniatuur en video meteen naar de eigen opslag, zodat ze in de app speelt.

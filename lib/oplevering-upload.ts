@@ -101,6 +101,19 @@ export async function leesBeeld(f: File): Promise<{ poster: Blob | null; duur: n
   } catch { return leeg }
 }
 
+/** Het nakijken na de upload. Hapert dat even, dan nog twee keer: het bestand staat er al, dus nooit alles opnieuw opladen. */
+async function rondAf(bestandId: string, body: Record<string, unknown>): Promise<void> {
+  for (let poging = 0; ; poging++) {
+    const k = await fetch(`/api/admin/opleveringen/bestanden/${bestandId}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }).catch(() => null)
+    if (k?.ok) return
+    const jk = k ? await k.json().catch(() => ({})) as { error?: string } : {}
+    if (poging >= 2 || (k && k.status < 500)) throw new Error(jk.error || 'Afronden mislukt')
+    await new Promise((ok) => setTimeout(ok, poging ? 3000 : 1000))
+  }
+}
+
 export async function laadOpleveringBestandOp(o: { opleveringId: string; versieId: string; bestand: File; onVoortgang: (g: Voortgang) => void; signaal?: AbortSignal }): Promise<void> {
   const f = o.bestand
   o.onVoortgang({ geladen: 0, totaal: f.size, fase: 'voorbereiden' })
@@ -129,10 +142,5 @@ export async function laadOpleveringBestandOp(o: { opleveringId: string; versieI
     try { await gewoneUpload(f, j.bucket, j.pad, j.token, o.onVoortgang, o.signaal) } catch (e2) { await afbreken(); throw teGroot(e2) ? new Error(TE_GROOT) : e2 }
   }
   o.onVoortgang({ geladen: f.size, totaal: f.size, fase: 'afronden' })
-  const k = await fetch(`/api/admin/opleveringen/bestanden/${j.bestand_id}`, {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ klaar: true, duur: beeld.duur, breedte: beeld.breedte, hoogte: beeld.hoogte, poster_ok: posterOk }),
-  })
-  const jk = await k.json().catch(() => ({}))
-  if (!k.ok) throw new Error(jk.error || 'Afronden mislukt')
+  await rondAf(j.bestand_id, { klaar: true, duur: beeld.duur, breedte: beeld.breedte, hoogte: beeld.hoogte, poster_ok: posterOk })
 }

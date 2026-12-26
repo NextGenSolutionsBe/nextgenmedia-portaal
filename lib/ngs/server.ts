@@ -5,7 +5,7 @@ import {
   AUDIT_STAPPEN, type Deal, type TaakKort,
 } from '@/lib/ngs/model'
 import { leesInstellingen } from '@/lib/instellingen/laden'
-import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { auditPrijs, type WerkingInstellingen } from '@/lib/werking/instellingen'
 import { UITKOMSTEN } from '@/lib/abm'
 import { controleerBeslisser, waaromNietNaarFase, controleerBuitenApp, viaLabel } from './verkoop-v3'
@@ -63,16 +63,17 @@ export type NgsData = { deals: Deal[]; taken: TaakKort[]; ik: string | null; kla
 /** Alle deals (niet verwijderd) en de opvolgtaken zoals laatst gekend (voor het bord; live status in het dealvenster). */
 export async function laadNgs(admin: Admin, ik: string | null): Promise<NgsData> {
   const sinds = new Date(Date.now() - 12 * 3_600_000).toISOString()
-  const [{ data, error }, { data: t }, { data: mt }, inst] = await Promise.all([
+  const [{ data, error }, taken, meetings, inst] = await Promise.all([
     admin.from('ngs_deals').select('*').is('verwijderd_op', null).order('created_at', { ascending: false }).limit(5000),
     admin.from('ngs_deal_taken').select('deal_id, deadline, afgerond_op, clickup_status_type, sync_status').limit(20000),
     admin.from('klant_meetings').select('id, ngs_deal_id, starts_at, titel, status').not('ngs_deal_id', 'is', null).neq('status', 'geannuleerd').gte('starts_at', sinds).order('starts_at', { ascending: true }).limit(2000),
     leesInstellingen(),
   ])
   if (error) { if (MIST.test(error.message)) return { deals: [], taken: [], ik, klaar: false, vervolg: {}, verkoop: inst.werking.verkoop, klantcontact: inst.werking.klantcontact }; throw new Error(error.message) }
+  stopBijLeesfout(taken, meetings) // anders staat er "Geen opvolgtaak" of geen vervolgafspraak
   const vervolg: Record<string, Vervolg> = {}
-  for (const m of (mt ?? []) as { id: string; ngs_deal_id: string; starts_at: string; titel: string | null }[]) if (!vervolg[m.ngs_deal_id]) vervolg[m.ngs_deal_id] = { id: m.id, starts_at: m.starts_at, titel: m.titel }
-  return { deals: ((data ?? []) as Record<string, unknown>[]).map(naarDeal), taken: (t ?? []) as TaakKort[], ik, klaar: true, vervolg, verkoop: inst.werking.verkoop, klantcontact: inst.werking.klantcontact }
+  for (const m of (meetings.data ?? []) as { id: string; ngs_deal_id: string; starts_at: string; titel: string | null }[]) if (!vervolg[m.ngs_deal_id]) vervolg[m.ngs_deal_id] = { id: m.id, starts_at: m.starts_at, titel: m.titel }
+  return { deals: ((data ?? []) as Record<string, unknown>[]).map(naarDeal), taken: (taken.data ?? []) as TaakKort[], ik, klaar: true, vervolg, verkoop: inst.werking.verkoop, klantcontact: inst.werking.klantcontact }
 }
 
 /** Elke verplaatsing in de geschiedenis (trechter en scorecard). Mislukt het, dan geen fout: de deal zelf is al juist. */
@@ -92,8 +93,7 @@ export async function notities(admin: Admin, dealId: string): Promise<Notitie[]>
   if (!UUID.test(dealId)) return []
   const r = await admin.from('ngs_deal_notities').select('id, tekst, soort, door, created_at, uitkomst').eq('deal_id', dealId).order('created_at', { ascending: false }).limit(200)
   if (!r.error) return (r.data ?? []) as Notitie[]
-  const oud = await admin.from('ngs_deal_notities').select('id, tekst, soort, door, created_at').eq('deal_id', dealId).order('created_at', { ascending: false }).limit(200)
-  return (oud.data ?? []) as Notitie[]
+  return await lijstOfFout(admin.from('ngs_deal_notities').select('id, tekst, soort, door, created_at').eq('deal_id', dealId).order('created_at', { ascending: false }).limit(200)) as Notitie[]
 }
 
 async function systeem(admin: Admin, dealId: string, tekst: string, door: string | null) {

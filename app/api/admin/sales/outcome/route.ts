@@ -1,7 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { commissionCents } from '@/lib/sales/earnings'
 import { leesGetal } from '@/lib/getal'
@@ -36,9 +36,10 @@ export async function POST(req: NextRequest) {
 
     const admin = createAdminSupabaseClient()
     const org = await getOrCreateSalesOrg()
-    const { data: appt } = await admin.from('sales_appointments')
+    const { data: appt, error: apptFout } = await admin.from('sales_appointments')
       .select('id, setter_profile_id, setter_id, lead_id')
       .eq('id', id).eq('sales_client_id', org.id).maybeSingle()
+    nietTeLezen(apptFout)
     if (!appt) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
 
     // Wie krijgt de commissie? Het profiel van de setter die geboekt heeft. Lukt een lezing hieronder niet, dan leggen we

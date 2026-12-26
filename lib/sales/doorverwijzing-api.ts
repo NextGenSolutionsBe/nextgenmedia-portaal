@@ -46,7 +46,8 @@ export async function doorverwijzingPOST(req: NextRequest) {
     const ident = await leesAdminIdentiteit().catch(() => null)
     await zetDoorverwijzing(admin, w, b, ident?.naam ?? user.email ?? null)
     await logAudit({ action: 'doorverwijzing.zet', entityType: 'opdracht_id' in w ? 'opdracht' : 'ngs_deal', entityId: 'opdracht_id' in w ? w.opdracht_id : w.ngs_deal_id, summary: 'Wie ons aanraadde', actorUserId: user.id, actorEmail: user.email ?? null }).catch(() => null)
-    return NextResponse.json({ doorverwijzing: await leesDoorverwijzing(admin, w) })
+    // Het staat al bewaard: kan het net niet teruggelezen worden, dan is dat geen mislukking.
+    return NextResponse.json({ doorverwijzing: await leesDoorverwijzing(admin, w).catch(() => null) })
   } catch (e) {
     if (e instanceof DoorverwijzingFout) return NextResponse.json({ error: e.message }, { status: e.status })
     return NextResponse.json({ error: safeMessage(e, 'doorverwijzing.POST') }, { status: 500 })

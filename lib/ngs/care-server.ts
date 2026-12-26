@@ -4,7 +4,7 @@ import { leesInstellingen } from '@/lib/instellingen/laden'
 import { inclFromExcl } from '@/lib/invoices'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { veiligOphalen } from '@/lib/veilig-ophalen'
-import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { careReeksId } from './care-reeks'
 import {
   pakketVan, opslagStand, opslagMelding, urenDezeMaand, deadlineNaWerkuren, supportStatus, monitoringAlarm, leesOverdracht,
@@ -69,17 +69,18 @@ export async function careDetail(admin: Admin, idIn: unknown): Promise<CareDetai
   const inst = await careInst()
   const pakket = pakketVan(care.pakket, inst)
   const d = vandaag()
-  const [{ data: u }, { data: s }, { data: c }] = await Promise.all([
+  const [u, s, c] = await Promise.all([
     admin.from('ngs_care_uren').select('id, datum, uren, omschrijving, door').eq('care_id', care.id).is('verwijderd_op', null).gte('datum', `${d.slice(0, 7)}-01`).order('datum', { ascending: false }),
     admin.from('ngs_care_support').select('*').eq('care_id', care.id).order('binnen_op', { ascending: false }).limit(30),
     admin.from('ngs_care_checks').select('op, ok, status, ms, fout').eq('care_id', care.id).order('op', { ascending: false }).limit(12),
   ])
-  const rijen = ((u ?? []) as { id: string; datum: string; uren: number; omschrijving: string | null; door: string | null }[]).map((r) => ({ ...r, uren: Number(r.uren) }))
-  const checks = (c ?? []) as CareDetail['checks']
+  stopBijLeesfout(u, s, c)
+  const rijen = ((u.data ?? []) as { id: string; datum: string; uren: number; omschrijving: string | null; door: string | null }[]).map((r) => ({ ...r, uren: Number(r.uren) }))
+  const checks = (c.data ?? []) as CareDetail['checks']
   return {
     care, pakket, pakketten: inst.pakketten, bevestigd: inst.bevestigd, migratie_vanaf: inst.migratie_vanaf,
     opslag: opslagStand(care, pakket, inst), uren: { stand: urenDezeMaand(rijen, d, pakket), rijen },
-    support: ((s ?? []) as { id: string; binnen_op: string; kanaal: string; vraag: string; deadline: string; opgelost_op: string | null; door: string | null }[])
+    support: ((s.data ?? []) as { id: string; binnen_op: string; kanaal: string; vraag: string; deadline: string; opgelost_op: string | null; door: string | null }[])
       .map((x) => ({ ...x, ...supportStatus(x) })),
     checks, alarm: monitoringAlarm(checks), reactie: pakket ? reactieLabel(pakket.reactie_werkuren, inst) : null,
     beheerToken: !!process.env.SUPABASE_MANAGEMENT_TOKEN,
@@ -286,15 +287,16 @@ export async function klantCareStand(admin: Admin, careIds: string[]): Promise<R
   if (!careIds.length) return {}
   const inst = await careInst()
   const d = vandaag()
-  const [{ data: c }, { data: u }] = await Promise.all([
+  const [c, u] = await Promise.all([
     admin.from('ngs_care').select('*').in('id', careIds),
     admin.from('ngs_care_uren').select('care_id, datum, uren').in('care_id', careIds).is('verwijderd_op', null).gte('datum', `${d.slice(0, 7)}-01`),
   ])
+  stopBijLeesfout(c, u) // anders ziet de klant uren over die al gebruikt zijn
   const out: Awaited<ReturnType<typeof klantCareStand>> = {}
-  for (const r of ((c ?? []) as Record<string, unknown>[]).map(naarVol)) {
+  for (const r of ((c.data ?? []) as Record<string, unknown>[]).map(naarVol)) {
     const p = pakketVan(r.pakket, inst)
     if (!p) { out[r.id] = null; continue }
-    const st = urenDezeMaand(((u ?? []) as { care_id: string; datum: string; uren: number }[]).filter((x) => x.care_id === r.id).map((x) => ({ datum: x.datum, uren: Number(x.uren) })), d, p)
+    const st = urenDezeMaand(((u.data ?? []) as { care_id: string; datum: string; uren: number }[]).filter((x) => x.care_id === r.id).map((x) => ({ datum: x.datum, uren: Number(x.uren) })), d, p)
     out[r.id] = {
       pakket: p.naam, reactie: reactieLabel(p.reactie_werkuren, inst),
       db: { gebruikt: r.db_gb, limiet: p.db_gb }, bestanden: { gebruikt: r.bestanden_gb, limiet: p.bestanden_gb }, gemeten_op: r.gemeten_op,

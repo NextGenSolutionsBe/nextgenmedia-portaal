@@ -118,6 +118,22 @@ test('nieuwe klant: zonder rol komt er niets, en diensten of btw-nummer verdwijn
   assert.deepEqual([r.status, r.waarschuwing, bank.tabellen.clients[1].btw_nummer, bank.tabellen.client_services.length], [200, undefined, 'BE0123456749', 1])
 })
 
+test('klant toevoegen (volledig formulier): dezelfde onderneming nooit twee keer', async () => {
+  const al = { id: ID(9), company_name: 'Slagerij Voorbeeld', email: null, btw_nummer: 'BE 0123.456.749', archived_at: null as string | null }
+  zet([], { clients: [al] })
+  const r = await antwoord(await nieuweKlant.POST(post({ ...NIEUW, company_name: 'Voorbeeld Slagerij' })))
+  assert.deepEqual([r.status, r.bestaand, accounts, bank.tabellen.clients.length], [409, { id: ID(9), naam: 'Slagerij Voorbeeld' }, [], 1])
+  assert.match(r.error, /Er bestaat al een klant met hetzelfde btw-nummer: Slagerij Voorbeeld/)
+  // Niet te lezen wie er al is: dan ook niets aanmaken.
+  zet(['clients.select'], { clients: [al] })
+  assert.deepEqual([(await antwoord(await nieuweKlant.POST(post(NIEUW)))).status >= 400, accounts, bank.tabellen.clients.length], [true, [], 1])
+  // Een gearchiveerde klant, een ander nummer of geen nummer houdt niets tegen (zoals bij de snelle klant).
+  for (const [klant, body] of [[{ ...al, archived_at: '2026-01-01T00:00:00Z' }, NIEUW], [{ ...al, btw_nummer: 'BE0999999922' }, NIEUW], [al, { ...NIEUW, btw_nummer: '' }]] as const) {
+    zet([], { clients: [{ ...klant }] })
+    assert.deepEqual([(await antwoord(await nieuweKlant.POST(post(body)))).status, bank.tabellen.clients.length], [200, 2])
+  }
+})
+
 test('snelle klant: is niet te lezen wie er al is, dan komt er geen tweede bij', async () => {
   const al = { id: ID(9), company_name: 'Slagerij Voorbeeld', email: null, btw_nummer: 'BE0123456749', archived_at: null }
   zet(['clients.select'], { clients: [al] })

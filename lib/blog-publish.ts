@@ -47,7 +47,7 @@ export async function publishApprovedBlog(blog: BlogRow, account: AccountFramer,
 
   const live = blog.status === 'gepubliceerd'
   const { count: prevPublished } = await admin.from('blogs').select('id', { count: 'exact', head: true }).eq('account_id', blog.account_id).eq('status', 'gepubliceerd')
-  const firstPublish = (prevPublished ?? 0) === 0
+  const firstPublish = prevPublished === 0
 
   const result = await publishBlogToFramer(config, {
     id: blog.id, titel: blog.titel, slug: blog.slug, content: blog.content,

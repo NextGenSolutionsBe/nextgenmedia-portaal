@@ -50,12 +50,20 @@ function filter(kol: string, expr: string): (r: Rij) => boolean {
   if (op === 'neq') return (r) => !leeg(r[kol]) && String(r[kol]) !== w
   if (op === 'is') return (r) => (w === 'null' ? leeg(r[kol]) : String(r[kol]) === w)
   if (op === 'in') { const lijst = delen(w.slice(1, -1)).map(kaal); return (r) => !leeg(r[kol]) && lijst.includes(String(r[kol])) }
+  if (op === 'cs') { const lijst = delen(w.slice(1, -1)).map(kaal); return (r) => Array.isArray(r[kol]) && lijst.every((x) => r[kol].includes(x)) }
   if (op === 'like' || op === 'ilike') { const re = lijkt(); return (r) => !leeg(r[kol]) && re.test(String(r[kol])) }
   if (op === 'gt') return (r) => !leeg(r[kol]) && vergelijk(r[kol], w) > 0
   if (op === 'gte') return (r) => !leeg(r[kol]) && vergelijk(r[kol], w) >= 0
   if (op === 'lt') return (r) => !leeg(r[kol]) && vergelijk(r[kol], w) < 0
   if (op === 'lte') return (r) => !leeg(r[kol]) && vergelijk(r[kol], w) <= 0
   throw new Error(`filter niet gekend: ${kol}=${expr}`)
+}
+/** Eén voorwaarde binnen or(…): een kolom, of zelf weer and(…) of or(…). */
+function voorwaarde(d: string): (r: Rij) => boolean {
+  const g = /^(and|or)\((.*)\)$/.exec(d)
+  if (!g) return filter(d.split('.')[0], d.slice(d.indexOf('.') + 1))
+  const lijst = delen(g[2]).map(voorwaarde)
+  return g[1] === 'and' ? (r) => lijst.every((f) => f(r)) : (r) => lijst.some((f) => f(r))
 }
 const NIET_ALS_FILTER = new Set(['select', 'order', 'limit', 'offset', 'on_conflict', 'columns'])
 
@@ -81,10 +89,14 @@ async function databank(url: URL, init: RequestInit): Promise<Response> {
   const tabel = url.pathname.split('/').pop()!, methode = init.method ?? 'GET'
   const koppen = new Headers(init.headers), prefer = koppen.get('prefer') ?? ''
   const eisen = [...url.searchParams].filter(([k]) => !NIET_ALS_FILTER.has(k))
-    .map(([k, v]) => (k === 'or' ? ((mag) => (r: Rij) => mag.some((f) => f(r)))(delen(v.slice(1, -1)).map((d) => filter(d.split('.')[0], d.slice(d.indexOf('.') + 1)))) : filter(k, v)))
+    .map(([k, v]) => (k === 'or' ? voorwaarde(`or${v}`) : filter(k, v)))
   const past = (r: Rij) => eisen.every((e) => e(r))
   let geraakt: Rij[] = []
 
+  if (methode === 'HEAD') {
+    const f = db.leesfout?.(tabel)
+    return f ? fout(f, 500) : new Response(null, { status: 200, headers: { 'content-range': `*/${rijen(tabel).filter(past).length}` } })
+  }
   if (methode === 'GET') {
     const f = db.leesfout?.(tabel)
     if (f) return fout(f, 500)

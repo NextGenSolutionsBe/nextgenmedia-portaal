@@ -13,7 +13,8 @@ type Rij = { id: string; pad: string; poster_pad: string | null; naam: string; s
 
 async function bestaat(admin: ReturnType<typeof createAdminSupabaseClient>, pad: string): Promise<{ ok: boolean; grootte: number }> {
   const map = pad.slice(0, pad.lastIndexOf('/')), naam = pad.slice(pad.lastIndexOf('/') + 1)
-  const { data } = await admin.storage.from(BUCKET).list(map, { search: naam, limit: 10 })
+  const { data, error } = await admin.storage.from(BUCKET).list(map, { search: naam, limit: 10 })
+  if (error) throw new Error(error.message) // niet na te kijken is niet "niet aangekomen": anders laadt iemand alles opnieuw op
   const obj = ((data ?? []) as { name: string; metadata?: { size?: number } }[]).find((o) => o.name === naam)
   return { ok: !!obj, grootte: Number(obj?.metadata?.size ?? 0) }
 }

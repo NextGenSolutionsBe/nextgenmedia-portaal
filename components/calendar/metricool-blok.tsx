@@ -18,11 +18,13 @@ const OK = ['ingepland', 'al_ingepland']
  */
 export function MetricoolBlok({ itemId, itemStatus }: { itemId: string; itemStatus: string }) {
   const [stand, setStand] = useState<Stand | null>(null)
+  // Niet te lezen is niet "nog niet in Metricool".
+  const [mislukt, setMislukt] = useState(false)
   const [concepten, setConcepten] = useState<Concept[] | null>(null)
   const [kiezen, setKiezen] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
   const laad = useCallback(() => {
-    fetch(`/api/admin/social-content/metricool?item=${itemId}`).then((r) => r.json()).then((j) => { setStand(j.stand ?? null); setConcepten(j.concepten ?? []) }).catch(() => {})
+    fetch(`/api/admin/social-content/metricool?item=${itemId}`).then((r) => { if (!r.ok) throw new Error(); return r.json() }).then((j) => { setStand(j.stand ?? null); setConcepten(j.concepten ?? []); setMislukt(false) }).catch(() => setMislukt(true))
   }, [itemId])
   useEffect(() => { laad() }, [laad, itemStatus])
 
@@ -44,13 +46,13 @@ export function MetricoolBlok({ itemId, itemStatus }: { itemId: string; itemStat
   const probleem = !!s && PROBLEEM.includes(s)
   const ok = !!s && OK.includes(s)
   // Ingepland, maar het laatste verschuiven of terugzetten lukte niet.
-  const mislukt = ok && !!stand?.metricool_fout
+  const nietMee = ok && !!stand?.metricool_fout
   const moment = stand?.metricool_gepland_voor
   return (
-    <div className={`rounded-lg border p-3 text-xs space-y-2 ${probleem || mislukt ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-gray-200 bg-white text-gray-700'}`}>
+    <div className={`rounded-lg border p-3 text-xs space-y-2 ${probleem || nietMee ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-gray-200 bg-white text-gray-700'}`}>
       <div className="flex items-center gap-2 flex-wrap">
         <CalendarCheck className="h-3.5 w-3.5 shrink-0" />
-        <span className="font-medium">{s ? MC_LABEL[s] ?? s : 'Nog niet in Metricool'}</span>
+        <span className="font-medium">{s ? MC_LABEL[s] ?? s : mislukt ? 'Even niet te lezen of deze post in Metricool staat.' : 'Nog niet in Metricool'}</span>
         {ok && moment && <span className="text-gray-500">{datum(moment.slice(0, 10))} om {moment.slice(11, 16)}</span>}
         <span className="ml-auto flex gap-1.5">
           {(itemStatus === 'approved' || itemStatus === 'scheduled') && (

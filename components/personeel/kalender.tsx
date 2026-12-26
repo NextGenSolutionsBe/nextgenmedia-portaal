@@ -28,9 +28,11 @@ export function kalenderBereik(w: Weergave, anker: string): { van: string; tot: 
   return { van: v, tot: plus(v, 41) }
 }
 
-export function Kalender({ items, weergave, anker, onWeergave, onAnker, onDag, legenda = true }: {
+export function Kalender({ items, weergave, anker, onWeergave, onAnker, onDag, legenda = true, inPlaats = null }: {
   items: KalItem[]; weergave: Weergave; anker: string
   onWeergave: (w: Weergave) => void; onAnker: (d: string) => void; onDag?: (d: string) => void; legenda?: boolean
+  /** Zolang deze periode niet geladen is: dit in plaats van de dagen (bladeren blijft kunnen). */
+  inPlaats?: React.ReactNode
 }) {
   const vandaag = vandaagBE()
   const perDag = useMemo(() => {
@@ -73,7 +75,9 @@ export function Kalender({ items, weergave, anker, onWeergave, onAnker, onDag, l
         </div>
       </div>
 
-      {weergave === 'maand' && (
+      {inPlaats && <div className="p-3">{inPlaats}</div>}
+
+      {!inPlaats && weergave === 'maand' && (
         <>
           <div className="grid grid-cols-7 border-b border-gray-100 bg-gray-50 text-[10px] font-medium text-gray-500 uppercase">{DAGEN.map((d) => <div key={d} className="px-1 py-1 text-center">{d}</div>)}</div>
           <div className="grid grid-cols-7">
@@ -92,7 +96,7 @@ export function Kalender({ items, weergave, anker, onWeergave, onAnker, onDag, l
         </>
       )}
 
-      {weergave === 'week' && (
+      {!inPlaats && weergave === 'week' && (
         <div className="grid grid-cols-1 sm:grid-cols-7 divide-y sm:divide-y-0 sm:divide-x divide-gray-100">
           {Array.from({ length: 7 }, (_, i) => plus(b.van, i)).map((d, i) => (
             <div key={d} className={`p-2 min-h-[80px] sm:min-h-[240px] ${d === vandaag ? 'bg-gray-100' : ''}`}>
@@ -103,7 +107,7 @@ export function Kalender({ items, weergave, anker, onWeergave, onAnker, onDag, l
         </div>
       )}
 
-      {weergave === 'dag' && (
+      {!inPlaats && weergave === 'dag' && (
         <div className="p-3 space-y-1.5">
           {(perDag.get(anker) ?? []).map((it) => <Blok key={it.id} it={it} />)}
           {!(perDag.get(anker) ?? []).length && <div className="text-sm text-gray-400 py-6 text-center">Niets gepland op deze dag.</div>}
@@ -111,7 +115,7 @@ export function Kalender({ items, weergave, anker, onWeergave, onAnker, onDag, l
         </div>
       )}
 
-      {weergave === 'lijst' && (
+      {!inPlaats && weergave === 'lijst' && (
         <div className="divide-y divide-gray-100">
           {Array.from({ length: 50 }, (_, i) => plus(b.van, i)).filter((d) => (perDag.get(d) ?? []).length).map((d) => (
             <div key={d} className="px-3 py-2">

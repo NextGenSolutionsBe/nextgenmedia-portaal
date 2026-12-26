@@ -6,6 +6,7 @@ import { Copy, ExternalLink, Loader2, RefreshCw, Check } from 'lucide-react'
 import { DAG_KORT } from '@/lib/agenda/reeksen'
 import { kortDag, dag, uur, TZ } from '@/lib/agenda/model'
 import type { Beschikbaarheid } from '@/lib/agenda/team'
+import { kopieer } from '@/lib/kopieer'
 import { api, PersonenLijst, Popover, focusRing, type BoomData } from './gedeeld'
 import { teamActie } from './reeks'
 
@@ -100,7 +101,7 @@ export function AbonnementTab() {
         {nieuw?.team === team && (
           <div className="flex items-center gap-1.5">
             <input readOnly value={nieuw.url} className="input-base !py-1 text-xs font-mono" aria-label="Link" onFocus={(e) => e.target.select()} />
-            <button type="button" onClick={() => { navigator.clipboard.writeText(nieuw.url).then(() => toast.success('Gekopieerd.')).catch(() => null) }} className="btn-secondary !py-1 !px-2" aria-label="Kopiëren"><Copy className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => void kopieer(nieuw.url)} className="btn-secondary !py-1 !px-2" aria-label="Kopiëren"><Copy className="h-3.5 w-3.5" /></button>
           </div>
         )}
       </div>

@@ -257,7 +257,7 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
           <div>
             <span className="block text-xs font-medium text-gray-600 mb-1">Je verplaatst</span>
             <div className="inline-flex rounded-full border border-gray-200 p-0.5 text-xs">
-              <button type="button" onClick={() => setActief('ons')} className={`px-3 py-1 rounded-full ${actief === 'ons' ? 'bg-amber-400 text-gray-900' : 'text-gray-600'}`}>Jouw handtekening</button>
+              <button type="button" onClick={() => setActief('ons')} className={`px-3 py-1 rounded-full ${actief === 'ons' ? 'bg-amber-400 text-[#0f0f0f]' : 'text-gray-600'}`}>Jouw handtekening</button>
               <button type="button" onClick={() => setActief('partij')} className={`px-3 py-1 rounded-full ${actief === 'partij' ? 'bg-blue-500 text-white' : 'text-gray-600'}`}>{tegenpartij || 'Andere partij'}</button>
             </div>
           </div>

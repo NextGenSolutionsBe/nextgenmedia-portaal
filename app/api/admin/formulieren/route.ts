@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { formulierGuard, migratieAntwoord } from '@/lib/formulieren/server'
+import { alleRijen } from '@/lib/alle-rijen'
 import {
   normaliseerVelden, normaliseerInstellingen, geldigeDienst, dienstLabel, SJABLONEN, STANDAARD_INSTELLINGEN,
 } from '@/lib/formulieren/model'
@@ -30,17 +31,17 @@ export async function GET(req: NextRequest) {
     for (const id of ids) tel.set(id, { totaal: 0, nieuw: 0, laatste: null, links: 0 })
 
     if (ids.length) {
-      const [{ data: inz }, { data: links }] = await Promise.all([
-        admin.from('formulier_inzendingen').select('formulier_id, status, created_at').in('formulier_id', ids).order('created_at', { ascending: false }).limit(20000),
-        admin.from('formulier_links').select('formulier_id').in('formulier_id', ids).is('ingetrokken_op', null).limit(20000),
+      const [inz, links] = await Promise.all([
+        alleRijen<{ formulier_id: string; status: string; created_at: string }>((a, b) => admin.from('formulier_inzendingen').select('formulier_id, status, created_at').in('formulier_id', ids).order('id').range(a, b)),
+        alleRijen<{ formulier_id: string }>((a, b) => admin.from('formulier_links').select('formulier_id').in('formulier_id', ids).is('ingetrokken_op', null).order('id').range(a, b)),
       ])
-      for (const r of (inz ?? []) as { formulier_id: string; status: string; created_at: string }[]) {
+      for (const r of inz) {
         const t = tel.get(r.formulier_id); if (!t) continue
         t.totaal++
         if (r.status === 'nieuw') t.nieuw++
         if (!t.laatste || r.created_at > t.laatste) t.laatste = r.created_at
       }
-      for (const r of (links ?? []) as { formulier_id: string }[]) { const t = tel.get(r.formulier_id); if (t) t.links++ }
+      for (const r of links) { const t = tel.get(r.formulier_id); if (t) t.links++ }
     }
 
     const formulieren = rijen.map(({ velden, ...r }) => ({

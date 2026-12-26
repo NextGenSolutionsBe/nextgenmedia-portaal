@@ -98,7 +98,7 @@ export function Scorecard({ compact = false }: { compact?: boolean }) {
                 {r.waarden.map((v, i) => {
                   // Het doel van de belletjes telt pas vanaf de startweek.
                   const k = r.vanaf && d.weken[i].van < r.vanaf ? null : kleurVan(v, r.doel, i === laatste, !!r.lagerBeter)
-                  return <td key={i} className={`px-1.5 text-right tabular-nums ${k === 'groen' ? 'text-[#166534] font-semibold' : k === 'rood' ? 'text-red-700' : ''}`}>{k === 'rood' ? '▼ ' : ''}{toon(r, v)}</td>
+                  return <td key={i} className={`px-1.5 text-right tabular-nums ${k === 'groen' ? 'text-green-800 font-semibold' : k === 'rood' ? 'text-red-700' : ''}`}>{k === 'rood' ? '▼ ' : ''}{toon(r, v)}</td>
                 })}
               </tr>
             ))}
@@ -223,7 +223,7 @@ function Weekoverleg({ perWeek }: { perWeek: MutableRefObject<OverlegPerWeek> })
         {week !== o.week && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}
         <div className="flex gap-1 ml-2">{MENSEN.map((m) => { const aan = o.aanwezig.includes(m); return <button key={m} type="button" aria-pressed={aan} onClick={() => post({ actie: 'overleg.bewaar', aanwezig_wijzig: { naam: m, aan: !aan } })} className={`rounded-full px-2.5 py-0.5 text-xs border ${aan ? 'bg-black text-white border-black' : 'border-gray-200 text-gray-600'}`}>{m}</button> })}</div>
         <span className="flex-1" />
-        {o.afgesloten_op ? <span className="text-xs text-[#166534]">Afgesloten {dagKort(o.afgesloten_op)}</span> : null}
+        {o.afgesloten_op ? <span className="text-xs text-green-800">Afgesloten {dagKort(o.afgesloten_op)}</span> : null}
         <button type="button" onClick={() => post({ actie: 'overleg.bewaar', afsluiten: !o.afgesloten_op }, o.afgesloten_op ? 'Weer open.' : 'Overleg afgesloten.')} className="btn-secondary text-xs">{o.afgesloten_op ? 'Weer openen' : 'Overleg afsluiten'}</button>
       </div>
 
@@ -311,7 +311,7 @@ function NieuwActiepunt({ onToevoegen }: { onToevoegen: (b: Record<string, unkno
 // ── Kwartaaldoelen ─────────────────────────────────────────────────────────
 
 type Doel = { id: string; kwartaal: string; titel: string; bedrijf: string | null; eigenaar: string; status: string; notitie: string | null }
-const STATUS_KLEUR: Record<string, string> = { op_schema: 'bg-green-50 text-[#166534] border-green-200', achter: 'bg-red-50 text-red-700 border-red-200', af: 'bg-gray-900 text-white border-gray-900', niet_gehaald: 'bg-gray-100 text-gray-500 border-gray-200' }
+const STATUS_KLEUR: Record<string, string> = { op_schema: 'bg-green-50 text-green-800 border-green-200', achter: 'bg-red-50 text-red-700 border-red-200', af: 'bg-gray-900 text-white border-gray-900', niet_gehaald: 'bg-gray-100 text-gray-500 border-gray-200' }
 const BEDRIJF: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgensolutions: 'NextGenSolutions' }
 
 function Kwartaaldoelen() {
@@ -426,7 +426,7 @@ function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: 
     if (reden === null) return
     void doe({ actie: 'beslissing.beslis', id: b.id, besluit, ...(reden ? { uitleg: reden } : {}) })
   }
-  const kleur = b.status === 'aangenomen' ? 'bg-green-50 text-[#166534] border-green-200' : b.status === 'verworpen' || b.status === 'niet_aangenomen' ? 'bg-red-50 text-red-700 border-red-200' : 'border-gray-200 text-gray-600'
+  const kleur = b.status === 'aangenomen' ? 'bg-green-50 text-green-800 border-green-200' : b.status === 'verworpen' || b.status === 'niet_aangenomen' ? 'bg-red-50 text-red-700 border-red-200' : 'border-gray-200 text-gray-600'
   return (
     <li className="py-2.5 space-y-1.5">
       <div className="flex items-center gap-2 flex-wrap">

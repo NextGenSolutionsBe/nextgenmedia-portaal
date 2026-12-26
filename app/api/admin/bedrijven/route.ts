@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesPersoon, magIk } from '@/lib/instellingen/laden'
 import { eisBeheer } from '@/lib/instellingen/api'
 import { requestMeta } from '@/lib/audit'
+import { rijOfFout } from '@/lib/leesfout'
 import { vastBedrijfVan } from '@/lib/bedrijven/weergave'
 import { vastVoor, vanVast, magKaartZien, magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { laadCatalogus, laadDeliverables, bewaarDeliverables, bewaarDienst, bewaarBedrijf, klassificatieLijst, klassificeer, bevestigVoorstellen, zetBedrijfOfDienst, type Actor } from '@/lib/bedrijven/server'
@@ -27,8 +28,8 @@ async function magZetten(admin: ReturnType<typeof createAdminSupabaseClient>, us
   if (veld === 'bedrijf' && keuze !== vast) return false
   if (tabel === 'opdrachten') return magKaartZien(userId, id)
   if (tabel === 'contracts' || tabel === 'invoices' || tabel === 'recurring_invoices' || tabel === 'opleveringen') return magRijZien(userId, tabel, id)
-  const { data } = await admin.from(tabel).select('bedrijf').eq('id', id).maybeSingle()
-  return !!data && vanVast(vast, (data as { bedrijf: string | null }).bedrijf)
+  const rij = rijOfFout(await admin.from(tabel).select('bedrijf').eq('id', id).maybeSingle())
+  return !!rij && vanVast(vast, (rij as { bedrijf: string | null }).bedrijf)
 }
 
 const isVeld = (v: unknown): v is KlassificatieVeld => v === 'bedrijf' || v === 'dienst'
@@ -103,7 +104,8 @@ export async function POST(req: NextRequest) {
       const actor: Actor = { userId: g.persoon.userId, email: g.persoon.email, naam: g.persoon.naam, ...meta }
       const r = await bewaarDeliverables(admin, b.slug, String(b.tekst ?? ''), actor)
       if (!r.ok) return NextResponse.json({ error: r.fout }, { status: 400 })
-      return NextResponse.json({ ok: true, deliverables: await laadDeliverables(admin) })
+      // Bewaard is bewaard: zijn ze daarna niet te lezen, dan haalt het scherm ze opnieuw op.
+      return NextResponse.json({ ok: true, deliverables: await laadDeliverables(admin).catch(() => undefined) })
     }
 
     if (b.actie === 'bedrijf') {

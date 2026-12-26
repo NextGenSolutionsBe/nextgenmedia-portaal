@@ -9,7 +9,7 @@ type Rij = { bedrijf: string; teFactureren: number; gefactureerd13: number; weke
 type Bouw = { naam: string; inBouw: number; wachtrij: number; tegelijk: number | null; dagen: number | null; weekdagen: number[]; rood: boolean }
 type MediaWeek = { week: string; gepland: number; beschikbaar: number; vol: number | null; rood: boolean }
 const NAAM: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgensolutions: 'NextGenSolutions' }
-const KLEUR = { kort: 'text-red-700', goed: 'text-gray-900', lang: 'text-[#166534]' } as const
+const KLEUR = { kort: 'text-red-700', goed: 'text-gray-900', lang: 'text-green-800' } as const
 const EUR = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 const uren = (min: number) => `${Math.round(min / 60)} u`
 const weekKort = (ma: string) => new Date(`${ma}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })

@@ -109,10 +109,12 @@ export function Reeksen({ data, maand, doe, vandaag, onDag }: { data: CpData; ma
       if (v === s.oud[0] && t === s.oud[1]) { setPlan(s.basis); return }
       bewaar(pasFaseAan(s.basis, s.fase, s.oud, [v, t], meeschuiven, totaal), s.basis, `${FASE_LABEL[s.fase]}: nu ${periodeTekst(wd[v - 1], wd[t - 1])}${meeschuiven && t !== s.oud[1] ? ' · volgende fases schoven mee' : ''}.`)
     }
+    // De browser nam het gebaar over (omhoog of omlaag vegen = scrollen): dan verandert er niets.
+    const af = () => { const s = sleep.current; if (s) { sleep.current = null; setPlan(s.basis) } }
     window.addEventListener('pointermove', beweeg)
     window.addEventListener('pointerup', los)
-    window.addEventListener('pointercancel', los)
-    return () => { window.removeEventListener('pointermove', beweeg); window.removeEventListener('pointerup', los); window.removeEventListener('pointercancel', los) }
+    window.addEventListener('pointercancel', af)
+    return () => { window.removeEventListener('pointermove', beweeg); window.removeEventListener('pointerup', los); window.removeEventListener('pointercancel', af) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meeschuiven, totaal, maand, wd])
 
@@ -183,7 +185,7 @@ export function Reeksen({ data, maand, doe, vandaag, onDag }: { data: CpData; ma
                     const seg = segs.find(([v, t]) => nr >= v && nr <= t)
                     const eerste = seg && seg[0] === nr, laatste = seg && seg[1] === nr
                     return (
-                      <div key={d} data-dag={nr} onPointerDown={(e) => begin(e, k, nr)} style={kan ? { touchAction: 'none' } : undefined}
+                      <div key={d} data-dag={nr} onPointerDown={(e) => begin(e, k, nr)} style={kan ? { touchAction: 'pan-y' } : undefined}
                         title={`${FASE_LABEL[k]} · ${dagKort(d)}`}
                         className={`relative py-3 ${i > 0 && weekdagNr(d) === 1 ? 'border-l border-cp-rand' : ''} ${kan ? (aan ? (laatste || eerste ? 'cursor-ew-resize' : 'cursor-grab') : 'cursor-pointer hover:bg-cp-achtergrond') : ''}`}>
                         {aan && (

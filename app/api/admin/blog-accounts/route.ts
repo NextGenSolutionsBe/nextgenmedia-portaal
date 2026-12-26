@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { encryptSecret, isEncrypted } from '@/lib/crypto'
-import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { samenObject } from '@/lib/samen-wijzigen'
 import { firstGenerationDate } from '@/lib/blog-dates'
 import { validateFramerConfig, analyzeFramerProject, listFramerFields, suggestFieldMap, type FramerClientConfig } from '@/lib/framer'
@@ -23,12 +23,14 @@ export async function GET() {
   try {
     if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const [{ data: accounts }, { data: blogs }, { data: clients }, cron] = await Promise.all([
+    const [r1, r2, r3, cron] = await Promise.all([
       admin.from('blog_accounts').select('*').order('name'),
       admin.from('blogs').select('account_id, status, sync_status'),
       admin.from('clients').select('id, company_name').is('archived_at', null).order('company_name'),
       getCronState(),
     ])
+    stopBijLeesfout(r1, r2, r3)
+    const accounts = r1.data, blogs = r2.data, clients = r3.data
     const nameById = new Map((clients ?? []).map((c: { id: string; company_name: string }) => [c.id, c.company_name]))
     const blogRows = (blogs ?? []) as { account_id: string | null; status: string; sync_status: string | null }[]
     const cnt = (id: string, st: string) => blogRows.filter((b) => b.account_id === id && b.status === st).length
@@ -209,7 +211,8 @@ export async function DELETE(req: NextRequest) {
     const force = req.nextUrl.searchParams.get('force') === '1'
     if (!id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { count } = await admin.from('blogs').select('id', { count: 'exact', head: true }).eq('account_id', id)
+    const { count, error: telFout } = await admin.from('blogs').select('id', { count: 'exact', head: true }).eq('account_id', id)
+    nietTeLezen(telFout) // niet te tellen: dan verdwijnt het project niet ongemerkt met al zijn blogs
     if ((count ?? 0) > 0 && !force) {
       return NextResponse.json({ error: 'Dit project heeft blogs.', needsForce: true, blogCount: count ?? 0 }, { status: 409 })
     }

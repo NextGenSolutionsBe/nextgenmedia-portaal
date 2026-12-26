@@ -8,6 +8,8 @@ import { controleerFactor } from '@/lib/twofa/kern'
 import { accountRol, huidigeSessie, maakKern, markeerSessie } from '@/lib/twofa/server'
 import { csrfFout } from '@/lib/twofa/route'
 import { stuurBeveiligingsmelding } from '@/lib/twofa/meldingen'
+import { naAntwoord } from '@/lib/na-antwoord'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -49,7 +51,7 @@ export async function POST(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const meta = requestMeta(req)
 
-    const { data: totp } = await admin.from('user_totp').select('actief').eq('user_id', user.id).maybeSingle()
+    const totp = rijOfFout(await admin.from('user_totp').select('actief').eq('user_id', user.id).maybeSingle())
     if (!(totp as { actief?: boolean } | null)?.actief) {
       // Nog geen app: die wordt op het verificatiescherm eerst gekoppeld
       // (setup + bevestigen). Een mailcode bestaat niet meer.
@@ -73,18 +75,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Je herstelcode klopte, maar inloggen lukte even niet. Die code is nu verbruikt: probeer het zo opnieuw met een andere.' }, { status: 503 })
     }
 
-    // Loggen mag het inloggen NOOIT ophouden: niet awaiten en fouten slikken.
-    void logAudit({
+    // Loggen mag het inloggen NOOIT ophouden: na het antwoord, en een fout stopt niets.
+    naAntwoord(logAudit({
       action: methode === 'herstelcode' ? 'auth.2fa.herstelcode_gebruikt' : 'auth.2fa.verified',
       entityType: 'user', entityId: user.id,
       summary: methode === 'herstelcode'
-        ? `Ingelogd met een herstelcode (${herstelcodesOver ?? 0} over)`
+        ? `Ingelogd met een herstelcode${herstelcodesOver == null ? '' : ` (${herstelcodesOver} over)`}`
         : `Tweestapsverificatie geslaagd via de authenticator-app (${role})`,
       actorUserId: user.id, actorEmail: user.email ?? null, actorRole: role,
       metadata: { methode }, ip: meta.ip, userAgent: meta.userAgent,
-    }).catch(() => { /* audit is bijzaak */ })
+    }), 'logboek')
 
-    if (role === 'klant' && methode === 'herstelcode') void stuurBeveiligingsmelding(user.email, 'herstelcode_gebruikt')
+    if (role === 'klant' && methode === 'herstelcode') naAntwoord(stuurBeveiligingsmelding(user.email, 'herstelcode_gebruikt'), 'beveiligingsmail')
 
     const res = NextResponse.json({ ok: true, methode, herstelcodesOver })
     // Het oude verificatiecookie heeft geen betekenis meer; opruimen.

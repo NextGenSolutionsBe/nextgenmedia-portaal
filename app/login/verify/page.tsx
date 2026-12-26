@@ -5,8 +5,10 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Loader2, Smartphone, KeyRound, Copy, Download, Check } from 'lucide-react'
 import { Logo } from '@/components/logo'
 import { CodeInvoer } from '@/components/ui/code-invoer'
-import { binnenDeApp } from '@/lib/doorsturen'
+import { binnenDeApp, onthoudTweedeStap, tweedeStapBleefNietHangen } from '@/lib/doorsturen'
 import { uitloggen } from '@/lib/uitloggen'
+import { naarKlembord } from '@/lib/kopieer'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 /** Alleen doorsturen binnen deze app: een meegegeven ?redirect= mag nooit naar
  *  een externe site wijzen (open-redirect). */
@@ -45,7 +47,7 @@ function VerifyForm() {
   const [herstelcode, setHerstelcode] = useState('')
   const [bezig, setBezig] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [nogOver, setNogOver] = useState<number | null>(null)
+  const [nogOver, setNogOver] = useState<number | 'onbekend' | null>(null)
   const [qr, setQr] = useState<{ qrSvg: string; geheim: string } | null>(null)
   const [codes, setCodes] = useState<string[] | null>(null)
   const [waarschuwing, setWaarschuwing] = useState<string | null>(null)
@@ -54,7 +56,7 @@ function VerifyForm() {
   const eenKeer = useRef(false)
 
   const verder = useCallback(() => {
-    try { sessionStorage.setItem('ngm_2fa_done', '1') } catch { /* private mode */ }
+    onthoudTweedeStap(() => sessionStorage)
     // HARDE navigatie: zo beoordeelt de middleware de sessie opnieuw vanaf nul.
     window.location.replace(safeRedirect(redirect))
   }, [redirect])
@@ -70,8 +72,7 @@ function VerifyForm() {
   useEffect(() => {
     if (eenKeer.current) return
     eenKeer.current = true
-    if (sessionStorage.getItem('ngm_2fa_done') === '1') {
-      sessionStorage.removeItem('ngm_2fa_done')
+    if (tweedeStapBleefNietHangen(() => sessionStorage)) {
       setStap('fout')
       setError('De verificatie lukte, maar je sessie werd daarna niet herkend. Log opnieuw in; blijft dit gebeuren, sta dan cookies toe voor deze site.')
       return
@@ -97,8 +98,8 @@ function VerifyForm() {
     if (bezig) return
     setBezig(true); setError(null)
     try {
-      const j = await post<{ methode: string; herstelcodesOver?: number }>('/api/auth/2fa/verify', herstel ? { herstelcode } : { code })
-      if (j.methode === 'herstelcode') { setNogOver(j.herstelcodesOver ?? 0); setBezig(false); return }
+      const j = await post<{ methode: string; herstelcodesOver?: number | null }>('/api/auth/2fa/verify', herstel ? { herstelcode } : { code })
+      if (j.methode === 'herstelcode') { setNogOver(j.herstelcodesOver ?? 'onbekend'); setBezig(false); return }
       verder()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'De code is ongeldig of verlopen.')
@@ -139,7 +140,7 @@ function VerifyForm() {
       <div className="space-y-4">
         <div className="flex items-start gap-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
           <KeyRound className="h-4 w-4 mt-0.5 shrink-0" />
-          <span>Je bent ingelogd met een herstelcode. Die code werkt niet meer; je hebt er nog <b>{nogOver}</b> over. Maak nieuwe herstelcodes of stel je app opnieuw in via <b>Beveiliging</b> in je account.</span>
+          <span>Je bent ingelogd met een herstelcode. Die code werkt niet meer{nogOver !== 'onbekend' && <>; je hebt er nog <b>{nogOver}</b> over</>}. Maak nieuwe herstelcodes of stel je app opnieuw in via <b>Beveiliging</b> in je account.</span>
         </div>
         <button type="button" onClick={verder} className="w-full py-2.5 bg-gray-900 text-white font-medium rounded-md hover:bg-gray-800 text-sm">Verder</button>
       </div>
@@ -158,7 +159,7 @@ function VerifyForm() {
           {codes.map((c) => <li key={c} className="font-mono text-xs sm:text-sm tracking-wider bg-gray-50 border border-gray-200 rounded-lg px-2 py-1.5 text-center">{c}</li>)}
         </ul>
         <div className="flex gap-2">
-          <button type="button" className="btn-secondary flex-1 justify-center" onClick={() => navigator.clipboard.writeText(tekst).then(() => setGekopieerd(true))}>{gekopieerd ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}<span>{gekopieerd ? 'Gekopieerd' : 'Kopiëren'}</span></button>
+          <button type="button" className="btn-secondary flex-1 justify-center" onClick={() => void naarKlembord(tekst).then((ok) => { setGekopieerd(ok); if (!ok) setWaarschuwing('Kopiëren lukte niet. Download de codes of schrijf ze op.') })}>{gekopieerd ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}<span>{gekopieerd ? 'Gekopieerd' : 'Kopiëren'}</span></button>
           <button type="button" className="btn-secondary flex-1 justify-center" onClick={() => {
             const url = URL.createObjectURL(new Blob([tekst], { type: 'text/plain' }))
             const a = document.createElement('a'); a.href = url; a.download = 'nextgen-herstelcodes.txt'; a.click(); URL.revokeObjectURL(url)
@@ -260,7 +261,7 @@ export default function VerifyPage() {
           </Suspense>
         </div>
 
-        <p className="text-center text-xs text-gray-400 mt-6" suppressHydrationWarning>NextGen Agency © {new Date().getFullYear()}</p>
+        <p className="text-center text-xs text-gray-400 mt-6" suppressHydrationWarning>NextGen Agency © {vandaagAlsDatum().getFullYear()}</p>
       </div>
     </div>
   )

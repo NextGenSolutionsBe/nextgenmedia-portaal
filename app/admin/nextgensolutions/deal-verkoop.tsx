@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { AlertTriangle, CalendarPlus, Check, FileText, Loader2, Phone } from 'lucide-react'
@@ -17,6 +17,7 @@ import type { Vervolg } from '@/lib/ngs/server'
 import { Chip, dagKort, eur, inp, lbl, post, tijdstip } from './ui'
 import { RapportVenster } from './rapport'
 import { naarInvoer, vanInvoer, LAATSTE_MOMENT } from '@/lib/personeel/tijd'
+import { Laden } from '@/components/ui/laad-fout'
 
 type Verkoop = WerkingInstellingen['verkoop']
 const plusDagen = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
@@ -182,11 +183,14 @@ export function NaarAudit({ deal, verkoop, onKlaar }: { deal: Deal; verkoop: Ver
   const [auditdag, setAuditdag] = useState(deal.auditdag_op ?? '')
   const [presentatie, setPresentatie] = useState(deal.presentatie_op ?? '')
   const [bezig, setBezig] = useState(false)
-  useEffect(() => {
+  const [mislukt, setMislukt] = useState(false)
+  const haalContracten = useCallback(() => {
+    setMislukt(false)
     fetch(`/api/admin/nextgensolutions?contracten=${deal.id}`, { cache: 'no-store' })
       .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setContracten(j.contracten ?? []) })
-      .catch((e) => { toast.error(e instanceof Error && e.message ? e.message : 'De contracten konden niet geladen worden.'); setContracten([]) })
+      .catch((e) => { toast.error(e instanceof Error && e.message ? e.message : 'De contracten konden niet geladen worden.'); setMislukt(true) })
   }, [deal.id])
+  useEffect(() => { haalContracten() }, [haalContracten])
   const prijs = auditPrijs(n, verkoop)
   const getekend = (contracten ?? []).filter((c) => c.getekend)
   const teLaat = auditdag && presentatie && presentatie > plusDagen(auditdag, verkoop.presentatie_max_dagen)
@@ -208,7 +212,7 @@ export function NaarAudit({ deal, verkoop, onKlaar }: { deal: Deal; verkoop: Ver
       </div>
       <div>
         <span className={lbl}>Getekend voorstel</span>
-        {contracten === null ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" /> : (
+        {contracten === null ? <Laden mislukt={mislukt} opnieuw={haalContracten} klein /> : (
           <select className={inp} value={contract} onChange={(e) => { setContract(e.target.value); if (e.target.value) setBuiten(false) }}>
             <option value="">{getekend.length ? 'Kies het getekende contract' : 'Nog geen getekend contract in de app'}</option>
             {getekend.map((c) => <option key={c.id} value={c.id}>{c.titel} · getekend {dagKort(c.getekend!)}</option>)}

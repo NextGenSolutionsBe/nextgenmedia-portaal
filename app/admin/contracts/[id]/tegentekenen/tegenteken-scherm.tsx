@@ -285,11 +285,11 @@ function PdfMetVak({ pdfUrl, zone, setZone, png, datum, velden, waarden, zetVeld
         ) : (
           <div className="altijd-licht relative" style={{ width: maten.wPx, height: maten.hPx }}>
             <canvas ref={canvas} className="block" />
-            <div className="absolute inset-0" onPointerMove={beweeg} onPointerUp={los} onPointerLeave={los} style={{ touchAction: 'none' }}>
+            <div className="absolute inset-0" onPointerMove={beweeg} onPointerUp={los} onPointerLeave={los}>
               {/* Onze velden op deze pagina: de waarde op exact de plek en grootte waar ze op de PDF komt. */}
               {velden.map((v, i) => ({ v, i })).filter(({ v }) => v.page_number === zone.page && v.type !== 'signature').map(({ v, i }) => (
                 <div key={`${v.label}-${i}`} onPointerDown={(e) => neerVeld(e, i)} data-vak="veld" title={`${v.label} · sleep om te verplaatsen`}
-                  className="absolute rounded-sm border border-dashed border-amber-600 bg-amber-50/70 cursor-move select-none"
+                  className="absolute rounded-sm border border-dashed border-amber-600 bg-amber-50/70 cursor-move touch-none select-none"
                   style={{ left: `${(v.x / 100) * maten.wPx}px`, top: `${(v.y / 100) * maten.hPx}px`, width: `${Math.max(8, v.width * schaal)}px`, height: `${Math.max(10, v.height * schaal)}px` }}>
                   <span className={`absolute left-0 top-0 whitespace-nowrap leading-none pointer-events-none ${waarden[v.label] ? 'text-gray-900' : 'text-amber-800/70'}`} style={{ fontSize: `${FIELD_FONT_PT * schaal}px`, lineHeight: 1 }}>
                     {waarden[v.label] || v.label}
@@ -298,7 +298,7 @@ function PdfMetVak({ pdfUrl, zone, setZone, png, datum, velden, waarden, zetVeld
               ))}
               {/* Eén blok, zoals op de PDF: de handtekening en eronder datum en uur. */}
               <div onPointerDown={(e) => neer(e, 'move')} data-vak="ons"
-                className="absolute rounded border-2 border-amber-500 bg-amber-100/60 flex flex-col cursor-move select-none"
+                className="absolute rounded border-2 border-amber-500 bg-amber-100/60 flex flex-col cursor-move touch-none select-none"
                 style={{ left: `${(zone.x / 100) * maten.wPx}px`, top: `${(zone.y / 100) * maten.hPx}px`, width: `${zone.w * schaal}px`, height: `${zone.h * schaal}px` }}>
                 <div className="flex-1 min-h-0 flex items-end justify-center">
                   {png

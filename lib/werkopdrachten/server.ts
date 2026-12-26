@@ -3,7 +3,8 @@ import { isDeepStrictEqual } from 'util'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { meld } from '@/lib/personeel/server'
 import { leesWerking } from '@/lib/werking/instellingen'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { BESTAND_HAPERT, isEchtWeg } from '@/lib/opslag-lezen'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { MEDIA, SOLUTIONS } from '@/lib/bedrijven/model'
 import { schoonDocJson } from '@/lib/agenda/doc-opmaak'
@@ -60,8 +61,8 @@ export type MensInfo = { id: string; voornaam: string; achternaam: string | null
 async function mensenInfo(admin: Admin, ids: string[]): Promise<Record<string, MensInfo>> {
   const uniek = [...new Set(ids.filter(Boolean))]
   if (!uniek.length) return {}
-  const { data } = await admin.from('personeel').select('id, voornaam, achternaam, functie, profielfoto_pad').in('id', uniek)
-  const rijen = (data ?? []) as { id: string; voornaam: string; achternaam: string | null; functie: string | null; profielfoto_pad: string | null }[]
+  const rijen = await lijstOfFout<{ id: string; voornaam: string; achternaam: string | null; functie: string | null; profielfoto_pad: string | null }>(
+    admin.from('personeel').select('id, voornaam, achternaam, functie, profielfoto_pad').in('id', uniek))
   const metFoto = rijen.filter((r) => r.profielfoto_pad)
   const links = metFoto.length ? (await admin.storage.from('personeel').createSignedUrls(metFoto.map((r) => r.profielfoto_pad!), 6 * 3600)).data ?? [] : []
   const foto = new Map(metFoto.map((r, i) => [r.id, links[i]?.signedUrl ?? null]))
@@ -70,8 +71,8 @@ async function mensenInfo(admin: Admin, ids: string[]): Promise<Record<string, M
 
 /** Medewerkers die een opdracht kunnen krijgen: actief, met een login. */
 export async function kiesbareMedewerkers(admin: Admin): Promise<MensInfo[]> {
-  const { data } = await admin.from('personeel').select('id').eq('actief', true).not('auth_user_id', 'is', null)
-  const info = await mensenInfo(admin, ((data ?? []) as { id: string }[]).map((r) => r.id))
+  const rijen = await lijstOfFout<{ id: string }>(admin.from('personeel').select('id').eq('actief', true).not('auth_user_id', 'is', null))
+  const info = await mensenInfo(admin, rijen.map((r) => r.id))
   return Object.values(info).sort((a, b) => a.voornaam.localeCompare(b.voornaam))
 }
 
@@ -156,7 +157,7 @@ export async function overzicht(admin: Admin, opties: { archief?: boolean; opdra
   if (error) throw new Error(error.message)
   const wos = ((data ?? []) as unknown as (WoRij & VastRij)[]).filter((w) => vanVast(opties.vast, w)).map(({ aangemaakt_door_id: _maker, ...w }) => { void _maker; return w as WoRij })
   const ids = wos.map((w) => w.id)
-  const leeg = { data: [] as never[] }
+  const leeg = { data: [] as never[], error: null }
   const maandBegin = `${vandaag().slice(0, 7)}-01`
   const [mensen, taken, uren, klanten, projecten, medewerkers, urenPersoon, vragen] = await Promise.all([
     ids.length ? admin.from('werkopdracht_mensen').select('id, werkopdracht_id, personeel_id, status, reden, beslist_op').in('werkopdracht_id', ids) : leeg,
@@ -168,6 +169,8 @@ export async function overzicht(admin: Admin, opties: { archief?: boolean; opdra
     admin.from('werkopdracht_uren').select('personeel_id, minuten, datum').gte('datum', maandBegin < weekBegin() ? maandBegin : weekBegin()).is('verwijderd_op', null),
     ids.length ? admin.from('werkopdracht_updates').select('werkopdracht_id').in('werkopdracht_id', ids).eq('feedback', 'gevraagd').is('verwijderd_op', null) : leeg,
   ])
+  // Wie erop staat, de taken, de uren en de vragen: niet te lezen is nooit "niemand" of 0.
+  stopBijLeesfout(mensen, taken, uren, klanten, projecten, urenPersoon, vragen)
   const vragenPer = new Map<string, number>()
   for (const v of (vragen.data ?? []) as { werkopdracht_id: string }[]) vragenPer.set(v.werkopdracht_id, (vragenPer.get(v.werkopdracht_id) ?? 0) + 1)
   const m = (mensen.data ?? []) as MensRij[]
@@ -229,12 +232,13 @@ export async function detail(admin: Admin, id: string): Promise<WoDetail> {
     admin.from('werkopdracht_bestanden').select('id, werkopdracht_id, taak_id, update_id, naam, pad, type, grootte, van, door_naam, personeel_id, intern, bij_oplevering, created_at').eq('werkopdracht_id', id).is('verwijderd_op', null).order('created_at', { ascending: false }),
     admin.from('werkopdracht_uren').select('id, werkopdracht_id, taak_id, personeel_id, datum, minuten, wat, door_naam, created_at').eq('werkopdracht_id', id).is('verwijderd_op', null).order('datum', { ascending: false }).order('created_at', { ascending: false }),
     admin.from('werkopdracht_events').select('id, werkopdracht_id, soort, tekst, van, door_naam, personeel_id, created_at').eq('werkopdracht_id', id).order('created_at', { ascending: false }).limit(300),
-    wo.client_id ? admin.from('clients').select('company_name').eq('id', wo.client_id).maybeSingle() : Promise.resolve({ data: null }),
-    wo.opdracht_id ? admin.from('opdrachten').select('id, titel, status').eq('id', wo.opdracht_id).maybeSingle() : Promise.resolve({ data: null }),
-    wo.contract_id ? admin.from('contracts').select('id, title, status, signed_at').eq('id', wo.contract_id).maybeSingle() : Promise.resolve({ data: null }),
+    wo.client_id ? admin.from('clients').select('company_name').eq('id', wo.client_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    wo.opdracht_id ? admin.from('opdrachten').select('id, titel, status').eq('id', wo.opdracht_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    wo.contract_id ? admin.from('contracts').select('id, title, status, signed_at').eq('id', wo.contract_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
     kiesbareMedewerkers(admin),
     admin.from('werkopdracht_updates').select(UPDATE_KOLOMMEN).eq('werkopdracht_id', id).is('verwijderd_op', null).order('created_at', { ascending: false }).limit(300),
   ])
+  stopBijLeesfout(fases, taken, bestanden, uren, events, klant, project, contract, updates)
   // Haperde de databank net na een antwoord of toen iemand vervangen werd, dan volgt de opdracht nu alsnog. Teruggestuurd werk blijft bezig.
   const teruggestuurd = wo.status === 'bezig' && ((events.data ?? []) as EventRij[]).some((e) => e.soort === 'terug')
   if (mensen.length && !teruggestuurd && statusUitMensen(wo.status, mensen) !== wo.status) { await herbereken(admin, id); wo = await leesWo(admin, id) }
@@ -445,7 +449,8 @@ export async function zetMensen(admin: Admin, id: string, personeelIds: string[]
     const { error } = await admin.from('werkopdracht_mensen').delete().in('id', weg.map((w) => w.id))
     if (error) throw new Error(error.message)
   }
-  const info = await mensenInfo(admin, [...nieuw, ...weg.map((w) => w.personeel_id)])
+  // De wissel is al bewaard: zonder de namen zegt de tijdlijn "iemand".
+  const info = await mensenInfo(admin, [...nieuw, ...weg.map((w) => w.personeel_id)]).catch((): Record<string, MensInfo> => ({}))
   if (nieuw.length) await event(admin, id, 'mensen', `Erbij: ${nieuw.map((p) => info[p]?.voornaam ?? 'iemand').join(', ')}.`, door)
   if (weg.length) await event(admin, id, 'mensen', `Eraf: ${weg.map((w) => info[w.personeel_id]?.voornaam ?? 'iemand').join(', ')}.`, door)
   if (nieuw.length && wo.status !== 'concept') await meldMedewerkers(admin, wo, nieuw, `Nieuwe opdracht: ${wo.titel}`, 'Bekijk de briefing en accepteer of weiger de opdracht.', `wo-aangeboden:${id}`)
@@ -583,7 +588,8 @@ export async function fase(admin: Admin, woId: string, b: Record<string, unknown
   if (actie === 'nieuw') {
     const naam = typeof b.naam === 'string' ? b.naam.trim().slice(0, 120) : ''
     if (naam.length < 2) throw new Error('Geef de fase een naam.')
-    const { count } = await admin.from('werkopdracht_fases').select('id', { count: 'exact', head: true }).eq('werkopdracht_id', woId)
+    const { count, error: telFout } = await admin.from('werkopdracht_fases').select('id', { count: 'exact', head: true }).eq('werkopdracht_id', woId)
+    nietTeLezen(telFout) // anders stond de nieuwe fase vooraan
     await bewaard(admin.from('werkopdracht_fases').insert({ werkopdracht_id: woId, naam, volgorde: count ?? 0, deadline: typeof b.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.deadline) ? b.deadline : null }))
     await event(admin, woId, 'fase', `Fase erbij: ${naam}.`, door)
     return
@@ -764,7 +770,8 @@ export async function bestandUrl(admin: Admin, woId: string, bestandId: string, 
   nietTeLezen(dataLeesfout)
   const f = data as { pad: string; naam: string; intern: boolean } | null
   if (!f || (door.soort === 'medewerker' && f.intern)) throw new Error('Niet gevonden.')
-  const { data: link } = await admin.storage.from(BUCKET).createSignedUrl(f.pad, 300, download ? { download: f.naam } : undefined)
+  const { data: link, error } = await admin.storage.from(BUCKET).createSignedUrl(f.pad, 300, download ? { download: f.naam } : undefined)
+  if (error && !isEchtWeg(error)) throw new Error(BESTAND_HAPERT)
   if (!link?.signedUrl) throw new Error('Niet gevonden.')
   return link.signedUrl
 }

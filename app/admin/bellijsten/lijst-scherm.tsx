@@ -16,6 +16,7 @@ import { ImportVenster } from './import-venster'
 import { LijstVenster } from './lijst-venster'
 import { cn } from '@/lib/utils'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 type LijstData = { lijst: Lijst; leads: Lead[]; agendaLijsten: AgendaLijsten; vast: BelBedrijf | null; vandaag: string; rechten: Rechten }
 type Dialoog = { soort: 'geen' | 'terug' | 'afspraak'; lead: Lead } | null
@@ -249,7 +250,7 @@ function RijActies({ lead, rechten, onNiet, onTerugzetten, onDialoog }: { lead: 
   const s = statusVan(lead)
   if (!rechten.aanpassen || lead.gearchiveerd_op) return null
   if (s === 'geen_interesse') return <button type="button" onClick={onTerugzetten} className="btn-secondary px-3 py-1.5 text-xs"><RotateCcw className="h-3.5 w-3.5" />Terugzetten</button>
-  if (s === 'afspraak') return lead.opdracht_id ? <Link href={`/admin/opdrachten?opdracht=${lead.opdracht_id}`} className="btn-secondary px-3 py-1.5 text-xs">In de Pipeline</Link> : null
+  if (s === 'afspraak') return lead.opdracht_id ? <PaginaLink knop href={`/admin/opdrachten?opdracht=${lead.opdracht_id}`} className="btn-secondary px-3 py-1.5 text-xs">In de Pipeline</PaginaLink> : null
   const knop = (titel: string, icoon: React.ReactNode, onClick: () => void, cls = '') => (
     <button type="button" title={titel} aria-label={titel} onClick={onClick} className={cn('h-8 w-8 inline-flex items-center justify-center rounded-lg border border-gray-200 bg-white hover:bg-gray-50', cls, focusRing)}>{icoon}</button>
   )

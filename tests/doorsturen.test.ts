@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { binnenDeApp, netDoorgestuurd } from '../lib/doorsturen'
+import { binnenDeApp, netDoorgestuurd, onthoudTweedeStap, tweedeStapBleefNietHangen } from '../lib/doorsturen'
 
 test('een pad in de app blijft wat het is', () => {
   for (const p of ['/', '/admin', '/admin/contracts/123?van=Bram#facturen', '/portal/opleveringen', '/api/mcp/oauth/authorize?client_id=a&redirect_uri=https%3A%2F%2Fx.be%2F', '/remote/00000000-0000-4000-8000-000000000001']) assert.equal(binnenDeApp(p), p)
@@ -33,6 +33,21 @@ test('de inlogpagina stuurt een ingelogde gebruiker niet eindeloos door', () => 
   assert.equal(netDoorgestuurd(opslag, 1_001_600), true, 'en ook daarna niet opnieuw')
   assert.equal(netDoorgestuurd(opslag, 1_060_000), false, 'een minuut later mag het weer')
   assert.equal(netDoorgestuurd({ getItem: () => { throw new Error('dicht') }, setItem: () => undefined }, 1), false, 'zonder opslag gewoon doorsturen')
+})
+
+test('een tabblad dat open bleef, krijgt na 12 uur gewoon het codeveld en geen foutmelding', () => {
+  const doos = new Map<string, string>()
+  const opslag = () => ({ getItem: (k: string) => doos.get(k) ?? null, setItem: (k: string, v: string) => void doos.set(k, v), removeItem: (k: string) => void doos.delete(k) })
+  assert.equal(tweedeStapBleefNietHangen(opslag, 5_000_000), false, 'nog geen code ingevuld')
+  onthoudTweedeStap(opslag, 5_000_000)
+  assert.equal(tweedeStapBleefNietHangen(opslag, 5_002_000), true, 'meteen terug: de sessie bleef niet hangen')
+  assert.equal(tweedeStapBleefNietHangen(opslag, 5_003_000), false, 'die melding komt één keer')
+  onthoudTweedeStap(opslag, 5_000_000)
+  assert.equal(tweedeStapBleefNietHangen(opslag, 5_000_000 + 12 * 3600_000), false, 'de volgende ochtend: het codeveld')
+  doos.set('ngm_2fa_done', '1')
+  assert.equal(tweedeStapBleefNietHangen(opslag, 5_000_000), false, 'een tabblad van vóór deze wijziging')
+  assert.equal(tweedeStapBleefNietHangen(() => { throw new Error('dicht') }, 1), false)
+  assert.doesNotThrow(() => onthoudTweedeStap(() => { throw new Error('dicht') }))
 })
 
 test('wie ingelogd is maar er niet in mag, gaat naar de melding en niet kaal naar /login', () => {

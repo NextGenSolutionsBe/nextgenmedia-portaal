@@ -8,7 +8,7 @@ import {
   opdrachtLink, opdrachtTaakMarker, opdrachtTaakOmschrijving, teamTaakMarker, teamTaakOmschrijving, taakIsAf,
   ngsLink, ngsTaakMarker, ngsTaakOmschrijving,
 } from '@/lib/sales/lead-taken'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 /**
  * Taken bij een lead, een project (opdracht), een deal van NextGenSolutions en
@@ -82,8 +82,8 @@ export async function leadTaakOpties(admin: Admin, mijnEmail: string | null = nu
   const [personen, lijsten] = await Promise.all([
     appPersonen(admin),
     Promise.all(['nextgenmedia', 'nextgensolutions'].map(async (k) => {
-      const id = await lijstVoor(admin, k as 'nextgenmedia' | 'nextgensolutions').catch(() => null)
-      const probleem = lijstProbleem(k, id)
+      const id = await lijstVoor(admin, k as 'nextgenmedia' | 'nextgensolutions').catch(() => undefined)
+      const probleem = id === undefined ? 'De lijst in de Agenda kon even niet gelezen worden. Open dit venster opnieuw.' : lijstProbleem(k, id)
       return { merk: k, naam: merkNaam(k), ok: !probleem, probleem }
     })),
   ])
@@ -127,8 +127,8 @@ async function stapAgenda(admin: Admin, bron: Bron, t: TaakRij, ctx: Context): P
 async function koppelOudeTaken(admin: Admin, tabel: Bron['tabel'], rijen: TaakRij[]): Promise<TaakRij[]> {
   const oud = rijen.filter((t) => !t.ag_item_id && t.clickup_task_id)
   if (!oud.length) return rijen
-  const { data } = await admin.from('ag_items').select('id, clickup_id').in('clickup_id', oud.map((t) => t.clickup_task_id))
-  const per = new Map(((data ?? []) as { id: string; clickup_id: string }[]).map((r) => [r.clickup_id, r.id]))
+  const data = await lijstOfFout(admin.from('ag_items').select('id, clickup_id').in('clickup_id', oud.map((t) => t.clickup_task_id)))
+  const per = new Map((data as { id: string; clickup_id: string }[]).map((r) => [r.clickup_id, r.id]))
   return Promise.all(rijen.map(async (t) => {
     const item = !t.ag_item_id && t.clickup_task_id ? per.get(t.clickup_task_id) : null
     if (!item) return t
@@ -169,7 +169,7 @@ async function emailVanGebruiker(admin: Admin, userId: string | null | undefined
 const LEAD: Bron = {
   tabel: 'sales_lead_taken', kolom: 'lead_id', nietGevonden: 'Lead niet gevonden.',
   async info(admin, leadId) {
-    const { data } = await admin.from('sales_leads').select('id, assigned_to, sales_companies ( name ), sales_contacts ( name )').eq('id', leadId).maybeSingle()
+    const data = rijOfFout(await admin.from('sales_leads').select('id, assigned_to, sales_companies ( name ), sales_contacts ( name )').eq('id', leadId).maybeSingle())
     if (!data) return null
     const r = data as { assigned_to?: string | null; sales_companies?: { name?: string | null } | null; sales_contacts?: { name?: string | null } | null }
     return { bedrijf: r.sales_companies?.name ?? null, contact: r.sales_contacts?.name ?? null, titel: null, verantwoordelijke: { email: await emailVanGebruiker(admin, r.assigned_to), naam: null } }
@@ -184,7 +184,8 @@ const OPDRACHT: Bron = {
   async info(admin, opdrachtId) {
     let { data, error } = await admin.from('opdrachten').select('id, titel, client_id, klant_vrij, verantwoordelijke').eq('id', opdrachtId).maybeSingle()
     // Vóór de migratie van de verantwoordelijke: zonder die kolom opnieuw.
-    if (error && /verantwoordelijke/i.test(error.message)) ({ data } = await admin.from('opdrachten').select('id, titel, client_id, klant_vrij').eq('id', opdrachtId).maybeSingle())
+    if (error && /verantwoordelijke/i.test(error.message)) ({ data, error } = await admin.from('opdrachten').select('id, titel, client_id, klant_vrij').eq('id', opdrachtId).maybeSingle())
+    nietTeLezen(error)
     if (!data) return null
     const o = data as { titel: string | null; client_id: string | null; klant_vrij: string | null; verantwoordelijke?: string | null }
     let bedrijf = o.klant_vrij ?? null
@@ -205,7 +206,7 @@ const OPDRACHT: Bron = {
 const NGS: Bron = {
   tabel: 'ngs_deal_taken', kolom: 'deal_id', nietGevonden: 'Deal niet gevonden.',
   async info(admin, dealId) {
-    const { data } = await admin.from('ngs_deals').select('id, bedrijf, contactpersoon, titel, verantwoordelijke').eq('id', dealId).is('verwijderd_op', null).maybeSingle()
+    const data = rijOfFout(await admin.from('ngs_deals').select('id, bedrijf, contactpersoon, titel, verantwoordelijke').eq('id', dealId).is('verwijderd_op', null).maybeSingle())
     if (!data) return null
     const d = data as { bedrijf: string; contactpersoon: string | null; titel: string | null; verantwoordelijke: string | null }
     // De info kan lang zijn: in de taaknaam en -tekst enkel de eerste regel, kort.
@@ -425,7 +426,8 @@ export async function takenOverzicht(admin: Admin, _opties: { live?: boolean } =
   ])
   let statusFout: string | null = null
   const lees = async (r: { data: unknown; error: unknown }, tabel: 'team_taken' | 'opdracht_taken') => {
-    const rijen = r.error ? [] : ((r.data ?? []) as TaakRij[])
+    const rijen = (r.data ?? []) as TaakRij[]
+    if (r.error) statusFout = 'Niet alle taken konden gelezen worden. Probeer het zo opnieuw.'
     try { return await metStand(admin, tabel, rijen) } catch (e) { statusFout = `De stand uit de agenda kon niet gelezen worden (${veiligeFout(e)}).`; return rijen }
   }
   const [teamRijen, opdrRijen] = await Promise.all([lees(team, 'team_taken'), lees(opdr, 'opdracht_taken')])

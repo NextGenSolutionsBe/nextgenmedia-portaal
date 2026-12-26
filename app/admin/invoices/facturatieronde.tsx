@@ -117,7 +117,7 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
   const pct = lijst.length ? Math.round((aantalKlaar / lijst.length) * 100) : 0
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#f7f7f5] flex flex-col" role="dialog" aria-modal="true" aria-label="Facturatieronde">
+    <div className="fixed inset-0 z-50 bg-[#f7f7f5] dark:bg-gray-50 flex flex-col" role="dialog" aria-modal="true" aria-label="Facturatieronde">
       {/* Kop met voortgang */}
       <div className="bg-white border-b border-gray-200 px-4 sm:px-6 py-3">
         <div className="max-w-3xl mx-auto">
@@ -143,7 +143,7 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
           {lijst.length === 0 && <Leeg tekst="Er staat vandaag niets te factureren. Mooi werk!" onSluit={onSluit} />}
           {klaar && lijst.length > 0 && (
             <div className="bg-white rounded-2xl border border-gray-200 p-6 text-center space-y-3">
-              <PartyPopper className="h-8 w-8 mx-auto text-[#166534]" />
+              <PartyPopper className="h-8 w-8 mx-auto text-green-800" />
               <h3 className="font-semibold text-lg">Ronde klaar</h3>
               <p className="text-sm text-gray-600">{aantalKlaar} van {lijst.length} afgewerkt{overgeslagen.size ? `, ${overgeslagen.size} overgeslagen` : ''}.</p>
               {lijst.some((m) => !afgewerkt.has(m.id)) && <button type="button" onClick={() => { setKlaar(false); ga(lijst.findIndex((m) => !afgewerkt.has(m.id))) }} className="btn-secondary text-sm">Overgeslagen items bekijken</button>}
@@ -154,13 +154,13 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
             <div className={`rounded-2xl border p-4 sm:p-6 space-y-4 transition-colors ${isKlaar ? 'bg-[#166534] border-[#166534]' : 'bg-white border-gray-200'}`}>
               <div className="flex items-start justify-between gap-3 flex-wrap">
                 <div className={isKlaar ? 'text-white' : ''}>
-                  <div className={`text-xs ${isKlaar ? 'text-green-100' : 'text-gray-500'}`}>Item {index + 1} van {lijst.length} · gepland {datumNl(huidig.datum)}</div>
-                  <h3 className="text-lg font-semibold">{huidig.klant}</h3>
-                  {data?.contract_id && <a href={`/admin/contracts/${data.contract_id}`} target="_blank" rel="noreferrer" className={`mt-1 inline-flex items-center gap-1 text-xs underline ${isKlaar ? 'text-green-50' : 'text-gray-700 hover:text-black'}`}><ExternalLink className="h-3.5 w-3.5" />Contract bekijken</a>}
-                  <div className={`text-sm ${isKlaar ? 'text-green-50' : 'text-gray-600'}`}>{huidig.project ?? huidig.dienst ?? huidig.type} · {euro2(huidig.bedrag_excl)} excl. btw</div>
+                  <div className={`text-xs ${isKlaar ? 'text-[#dcfce7]' : 'text-gray-500'}`}>Item {index + 1} van {lijst.length} · gepland {datumNl(huidig.datum)}</div>
+                  <h3 className={`text-lg font-semibold ${isKlaar ? 'text-[#fff]' : ''}`}>{huidig.klant}</h3>
+                  {data?.contract_id && <a href={`/admin/contracts/${data.contract_id}`} target="_blank" rel="noreferrer" className={`mt-1 inline-flex items-center gap-1 text-xs underline ${isKlaar ? 'text-[#f0fdf4]' : 'text-gray-700 hover:text-black'}`}><ExternalLink className="h-3.5 w-3.5" />Contract bekijken</a>}
+                  <div className={`text-sm ${isKlaar ? 'text-[#f0fdf4]' : 'text-gray-600'}`}>{huidig.project ?? huidig.dienst ?? huidig.type} · {euro2(huidig.bedrag_excl)} excl. btw</div>
                 </div>
                 {isKlaar
-                  ? <div className="flex items-center gap-2"><span className="inline-flex items-center gap-1.5 rounded-full bg-white text-[#166534] px-3 py-1 text-sm font-semibold"><CheckCircle2 className="h-4 w-4" />Gefactureerd</span><button type="button" disabled={bezig} onClick={() => ongedaan(huidig)} className="btn-secondary text-xs"><RotateCcw className="h-3.5 w-3.5" />Ongedaan maken</button></div>
+                  ? <div className="flex items-center gap-2"><span className="inline-flex items-center gap-1.5 rounded-full bg-white text-green-800 px-3 py-1 text-sm font-semibold"><CheckCircle2 className="h-4 w-4" />Gefactureerd</span><button type="button" disabled={bezig} onClick={() => ongedaan(huidig)} className="btn-secondary text-xs"><RotateCcw className="h-3.5 w-3.5" />Ongedaan maken</button></div>
                   : <StatusBadge status={huidig.status} />}
               </div>
 
@@ -240,7 +240,7 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
 function Leeg({ tekst, onSluit }: { tekst: string; onSluit: () => void }) {
   return (
     <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center space-y-3">
-      <CheckCircle2 className="h-8 w-8 mx-auto text-[#166534]" />
+      <CheckCircle2 className="h-8 w-8 mx-auto text-green-800" />
       <p className="text-sm text-gray-700">{tekst}</p>
       <button type="button" onClick={onSluit} className="btn-primary text-sm">Terug naar de lijst</button>
     </div>

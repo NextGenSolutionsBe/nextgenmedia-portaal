@@ -10,6 +10,7 @@ import { WERKSTATUS, type Werkstatus } from '@/lib/personeel/model'
 import { bevestigingVan, BEVESTIGING_INFO } from '@/lib/personeel/planning'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { Laden } from '@/components/ui/laad-fout'
 
 type Blok = {
   id: string; datum: string; start_tijd: string; eind_tijd: string; project: string | null; taak: string | null; klant: string | null; opdracht: string | null
@@ -28,13 +29,18 @@ export function TeamPlanning() {
   const [weergave, setWeergave] = useState<Weergave>('week')
   const [anker, setAnker] = useState(vandaagBE())
   const [data, setData] = useState<Data | null>(null)
+  // Welke periode geladen is, en welke niet te laden was: "Niets gepland" staat er enkel als we het weten.
+  const [geladen, setGeladen] = useState({ van: '', tot: '' })
+  const [mislukt, setMislukt] = useState('')
   const [open, setOpen] = useState<string | null>(zoek.get('blok'))
 
   const bereik = kalenderBereik(weergave, anker)
+  const periode = `${bereik.van}|${bereik.tot}`
+  const bekend = !!data && geladen.van <= bereik.van && geladen.tot >= bereik.tot
   const vraag = useLaatsteVraag()
   const laadKeuze = useCallback(async () => {
     const geldt = vraag()
-    try { const j = await api<Data>(`/api/team/planning?van=${bereik.van}&tot=${bereik.tot}`); if (geldt()) setData(j) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    try { const j = await api<Data>(`/api/team/planning?van=${bereik.van}&tot=${bereik.tot}`); if (geldt()) { setData(j); setGeladen({ van: bereik.van, tot: bereik.tot }); setMislukt('') } } catch (e) { if (geldt()) { setMislukt(`${bereik.van}|${bereik.tot}`); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } }
   }, [bereik.van, bereik.tot, vraag])
   const laad = useNieuwste(laadKeuze)
   useEffect(() => { laadKeuze() }, [laadKeuze])
@@ -63,8 +69,8 @@ export function TeamPlanning() {
           ))}
         </div>
       )}
-      {!data ? <div className="py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
-        : <Kalender items={items} weergave={weergave} anker={anker} onWeergave={setWeergave} onAnker={setAnker} />}
+      <Kalender items={items} weergave={weergave} anker={anker} onWeergave={setWeergave} onAnker={setAnker}
+        inPlaats={bekend ? null : <Laden mislukt={mislukt === periode} opnieuw={() => { setMislukt(''); return laad() }} />} />
       {blok && <BlokDetail blok={blok} onSluit={() => setOpen(null)} onOpgeslagen={laad} />}
     </div>
   )

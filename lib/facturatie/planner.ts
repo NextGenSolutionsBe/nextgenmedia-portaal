@@ -46,9 +46,8 @@ function maandenTussen(van: string, tot: string): string[] {
 /**
  * `makers`: wie de factuur of reeks aanmaakte (op bronId), enkel voor de server.
  * Lukt een lezing niet, dan een fout: met een halve lijst zouden facturen stil verdwijnen
- * (en de agenda zou hun taken afvinken). Enkel de contracten mogen ontbreken: het scherm toont dan
- * de facturen zonder titel. Met `streng` (de agenda) zijn ook die nodig: zonder hun status lijkt een
- * factuur van een niet getekend contract te factureren. En ook wie de facturen verstuurt (Instellingen):
+ * (en de agenda zou hun taken afvinken), en zonder de contracten lijkt een factuur van een niet getekend
+ * contract te factureren. Met `streng` (de agenda) is ook wie de facturen verstuurt (Instellingen) nodig:
  * anders verhuizen de taken naar de standaardpersoon.
  */
 export async function laadMomenten(admin: Admin, van: string, tot: string, vandaag: string, opties: { streng?: boolean } = {}): Promise<{ momenten: Moment[]; klanten: { id: string; company_name: string }[]; verantwoordelijke: string; makers: Map<string, string | null> }> {
@@ -71,7 +70,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
   const klanten = new Map<string, Klant>(klantRijen.map((k) => [k.id, k]))
   const naam = (id: string | null) => (id ? (klanten.get(id)?.company_name ?? 'Onbekende klant') : 'Geen klant')
 
-  // Contracttitels en -statussen en WAM-namen voor de gekoppelde rijen (best-effort).
+  // Contracttitels en -statussen en WAM-namen voor de gekoppelde rijen.
   // De status bepaalt of een contractfactuur al te factureren is (pas na ondertekening).
   const contractIds = new Set<string>()
   for (const i of facturen as { contract_id?: string | null }[]) if (i.contract_id) contractIds.add(i.contract_id)
@@ -91,9 +90,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
     })(),
     (async () => {
       if (!contractIds.size) return
-      try {
-        for (const c of await rijenBijIds<{ id: string; title: string | null; status: string | null }>([...contractIds], (ids, a, b) => admin.from('contracts').select('id, title, status').in('id', ids).order('id').range(a, b))) { contractTitel.set(c.id, c.title ?? ''); contractStatus.set(c.id, c.status ?? null) }
-      } catch (e) { if (opties.streng) throw e /* anders: geen titels */ }
+      for (const c of await rijenBijIds<{ id: string; title: string | null; status: string | null }>([...contractIds], (ids, a, b) => admin.from('contracts').select('id, title, status').in('id', ids).order('id').range(a, b))) { contractTitel.set(c.id, c.title ?? ''); contractStatus.set(c.id, c.status ?? null) }
     })(),
     (async () => {
       if (!wamIds.length) return
@@ -103,7 +100,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       } catch { /* geen WAM-info */ }
     })(),
   ])
-  /** Status van het contract; onbekend (verwijderd contract, fout bij laden) = geen beperking. */
+  /** Status van het contract; onbekend (verwijderd contract) = geen beperking. */
   const statusVan = (id: string | null | undefined) => (id ? contractStatus.get(id) ?? null : null)
 
   const uit: Moment[] = []

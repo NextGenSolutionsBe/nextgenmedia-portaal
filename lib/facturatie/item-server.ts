@@ -40,7 +40,7 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
   const vandaag = vandaagBrussel()
 
   if (sleutel.bron === 'invoice') {
-    const [factuur, lijnenVan, { data: bijlagen }, maandVan] = await Promise.all([
+    const [factuur, lijnenVan, bijlagenVan, maandVan] = await Promise.all([
       admin.from('invoices').select('*').eq('id', sleutel.bronId).maybeSingle(),
       admin.from('invoice_lines').select('*').eq('invoice_id', sleutel.bronId).order('volgnr'),
       admin.from('invoice_bijlagen').select('id, naam, grootte, mime, created_by, created_at').eq('invoice_id', sleutel.bronId).order('created_at'),
@@ -48,8 +48,8 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
     ])
     const inv = rijOfFout(factuur)
     if (!inv) return json({ error: 'Item niet gevonden' }, { status: 404 })
-    stopBijLeesfout(lijnenVan, maandVan)
-    const lijnen = lijnenVan.data, maand = maandVan.data
+    stopBijLeesfout(lijnenVan, bijlagenVan, maandVan)
+    const lijnen = lijnenVan.data, bijlagen = bijlagenVan.data, maand = maandVan.data
     // Een maand van een contractreeks met eigen artikelen volgt het contract van die reeks.
     const reeksContract = !inv.contract_id && maand?.recurring_id
       ? (rijOfFout(await admin.from('recurring_invoices').select('contract_id').eq('id', maand.recurring_id).maybeSingle()) as { contract_id?: string | null } | null)?.contract_id ?? null

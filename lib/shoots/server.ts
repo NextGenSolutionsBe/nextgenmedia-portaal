@@ -21,7 +21,8 @@ import { samenIds } from '@/lib/samen-wijzigen'
 import { agendaPersoonVan } from '@/lib/agenda/personeel-koppeling'
 import type { ShootRollen, ShootSamen } from '@/lib/werking/uitvoering'
 import { moetVersturen, verstuurStand, type OpenPersoon } from './verstuurd'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { BESTAND_HAPERT, haalBestand, isEchtWeg } from '@/lib/opslag-lezen'
 
 /**
  * Shoot planner, de serverkant (regels in ./model.ts). Een shoot is een rij in
@@ -67,11 +68,13 @@ function naarShoot(r: any, klant: string | null): Shoot {
   }
 }
 
-async function klantNamen(admin: Admin, ids: string[]): Promise<Map<string, { naam: string; email: string | null; contact: string | null }>> {
+/** `streng`: voor de mail en de pdf. Zonder naam of adres zou de klant een half shootplan krijgen; in een lijst is de naam enkel een label. */
+async function klantNamen(admin: Admin, ids: string[], streng = false): Promise<Map<string, { naam: string; email: string | null; contact: string | null }>> {
   const uit = new Map<string, { naam: string; email: string | null; contact: string | null }>()
   const uniek = Array.from(new Set(ids.filter(Boolean)))
   if (!uniek.length) return uit
-  const { data } = await admin.from('clients').select('id, company_name, email, contact_name').in('id', uniek)
+  const { data, error } = await admin.from('clients').select('id, company_name, email, contact_name').in('id', uniek)
+  if (streng) stopBijLeesfout({ error })
   for (const c of data ?? []) uit.set(c.id, { naam: c.company_name ?? 'Klant', email: c.email ?? null, contact: c.contact_name ?? null })
   return uit
 }
@@ -100,13 +103,11 @@ export async function laadShoots(admin: Admin, o: { van: string; tot?: string | 
   }).sort((a: ShootKort, b: ShootKort) => `${a.datum}${a.start ?? '99'}`.localeCompare(`${b.datum}${b.start ?? '99'}`))
 }
 
-/** Naar wie elk van deze shoots al verstuurd werd (e-mailadressen uit shoot_links). Lukt het niet: leeg. */
+/** Naar wie elk van deze shoots al verstuurd werd (e-mailadressen uit shoot_links). Lukt het niet: een fout, nooit "nog niet verstuurd". */
 async function verstuurdPerShoot(admin: Admin, ids: string[]): Promise<Map<string, string[]>> {
   const uit = new Map<string, string[]>()
   if (!ids.length) return uit
-  const { data, error } = await admin.from('shoot_links').select('shoot_id, email').in('shoot_id', ids).limit(2000)
-  if (error) return uit
-  for (const l of (data ?? []) as { shoot_id: string; email: string | null }[]) {
+  for (const l of await lijstOfFout<{ shoot_id: string; email: string | null }>(admin.from('shoot_links').select('shoot_id, email').in('shoot_id', ids).limit(2000))) {
     if (!l.email) continue
     const lijst = uit.get(l.shoot_id)
     if (lijst) lijst.push(l.email); else uit.set(l.shoot_id, [l.email])
@@ -124,7 +125,8 @@ export async function shootsNietVerstuurd(admin: Admin, vandaag: string): Promis
 }[]> {
   const { data, error } = await admin.from('shoot_briefings').select('id, titel, client_id, shoot_date, status, betrokkenen, created_at')
     .gte('shoot_date', vandaag).or('status.eq.gepland,status.is.null').order('shoot_date', { ascending: true }).limit(100)
-  if (error || !data?.length) return []
+  stopBijLeesfout({ error })
+  if (!data?.length) return []
   const rijen = data as { id: string; titel: string | null; client_id: string; shoot_date: string; status: string | null; betrokkenen: unknown; created_at: string }[]
   const [links, namen] = await Promise.all([verstuurdPerShoot(admin, rijen.map((r) => r.id)), klantNamen(admin, rijen.map((r) => r.client_id))])
   const uit: Awaited<ReturnType<typeof shootsNietVerstuurd>> = []
@@ -141,24 +143,24 @@ export async function laadShoot(admin: Admin, id: string): Promise<Shoot & { kla
   const { data, error } = await admin.from('shoot_briefings').select('*').eq('id', id).maybeSingle()
   if (error) throw new ShootFout(error.message, 500)
   if (!data) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
-  const [namen, opnames] = await Promise.all([klantNamen(admin, [data.client_id]), laadOpnames(admin, id)])
+  const [namen, opnames] = await Promise.all([klantNamen(admin, [data.client_id], true), laadOpnames(admin, id)])
   const k = namen.get(data.client_id)
   return { ...naarShoot(data, k?.naam ?? null), opnames, klantEmail: k?.email ?? null, klantContact: k?.contact ?? null }
 }
 
 /** Welke scripts van een shoot opgenomen zijn. Vóór de migratie (geen tabel): niets. */
 export async function laadOpnames(admin: Admin, shootId: string): Promise<Opnames> {
-  const { data, error } = await admin.from('shoot_script_opnames').select('script_id, opgenomen_op, opgenomen_door').eq('shoot_id', shootId)
-  return error ? {} : opnamesUit(data)
+  return opnamesUit(await lijstOfFout(admin.from('shoot_script_opnames').select('script_id, opgenomen_op, opgenomen_door').eq('shoot_id', shootId)))
 }
 
 /**
  * Een script afvinken als opgenomen, of terug open. Staat los van het plan
  * (geen nieuwe versie), zodat een vinkje op de set nooit botst met iemand die
  * het plan bewaart. Enkel voor een script dat bewaard is. De eerste keer
- * afvinken telt (wanneer en door wie). Nooit een mail.
+ * afvinken telt (wanneer en door wie). Nooit een mail. Is het vinkje bewaard maar
+ * de lijst daarna niet te lezen: undefined, en het scherm houdt wat het toont.
  */
-export async function vinkScript(admin: Admin, id: unknown, scriptId: unknown, opgenomen: boolean, door: string): Promise<Opnames> {
+export async function vinkScript(admin: Admin, id: unknown, scriptId: unknown, opgenomen: boolean, door: string): Promise<Opnames | undefined> {
   if (!isUuid(id)) throw new ShootFout('Ongeldige shoot.')
   if (!isScriptId(scriptId)) throw new ShootFout('Ongeldig script.')
   const { data, error: leesFout } = await admin.from('shoot_briefings').select('id, scripts').eq('id', id).maybeSingle()
@@ -174,7 +176,7 @@ export async function vinkScript(admin: Admin, id: unknown, scriptId: unknown, o
     const { error } = await admin.from('shoot_script_opnames').delete().eq('shoot_id', id).eq('script_id', scriptId)
     if (error) throw new ShootFout(error.message, 500)
   }
-  return laadOpnames(admin, id)
+  return laadOpnames(admin, id).catch(() => undefined)
 }
 
 /** Kolommen die er pas na de migratie zijn: ontbreekt er één, dan laten we die weg en proberen opnieuw. */
@@ -224,6 +226,7 @@ export async function bewaarShoot(admin: Admin, id: string | null, b: Record<str
   }
   if (!isUuid(id)) throw new ShootFout('Ongeldige shoot.')
   const huidig = await admin.from('shoot_briefings').select('id, versie, briefing_pad').eq('id', id).maybeSingle()
+  nietTeLezen(huidig.error)
   if (!huidig.data) throw new ShootFout('Deze shoot bestaat niet meer.', 404)
   const oudeVersie = Number(huidig.data.versie ?? 1) || 1
   if (typeof b.versie === 'number' && b.versie !== oudeVersie) throw new ShootFout('Iemand anders paste deze shoot net aan. Herlaad de pagina om de laatste versie te zien.', 409)
@@ -331,10 +334,10 @@ export async function zetShootLijst(admin: Admin, id: unknown, lijst: unknown, d
 
 export async function verwijderShoot(admin: Admin, id: string): Promise<void> {
   if (!isUuid(id)) throw new ShootFout('Ongeldige shoot.')
-  const { data } = await admin.from('shoot_briefings').select('briefing_pad').eq('id', id).maybeSingle()
+  const oud = rijOfFout<{ briefing_pad: string | null } | null>(await admin.from('shoot_briefings').select('briefing_pad').eq('id', id).maybeSingle())
   const { error } = await admin.from('shoot_briefings').delete().eq('id', id)
   if (error) throw new ShootFout(error.message, 500)
-  if (data?.briefing_pad) await admin.storage.from(SHOOT_BUCKET).remove([data.briefing_pad]).catch(() => null)
+  if (oud?.briefing_pad) await admin.storage.from(SHOOT_BUCKET).remove([oud.briefing_pad]).catch(() => null)
 }
 
 // ── Briefingdocument ────────────────────────────────────────────────────────
@@ -351,6 +354,7 @@ export async function uploadLink(admin: Admin, naam: string, grootte: number, ty
 export async function bekijkLink(admin: Admin, pad: string): Promise<string> {
   if (!isBriefingPad(pad)) throw new ShootFout('Ongeldig bestand.')
   const { data, error } = await admin.storage.from(SHOOT_BUCKET).createSignedUrl(pad, 300)
+  if (error && !isEchtWeg(error)) throw new ShootFout(BESTAND_HAPERT, 503)
   if (error || !data?.signedUrl) throw new ShootFout('Bestand niet gevonden.', 404)
   return data.signedUrl as string
 }
@@ -358,7 +362,7 @@ export async function bekijkLink(admin: Admin, pad: string): Promise<string> {
 /** Het document als base64 voor de AI (enkel pdf en foto's; Word en tekst leest de browser zelf). */
 export async function leesBriefing(admin: Admin, pad: string): Promise<{ base64: string; mime: string } | null> {
   if (!isBriefingPad(pad)) throw new ShootFout('Ongeldig bestand.')
-  const { data } = await admin.storage.from(SHOOT_BUCKET).download(pad)
+  const data = await haalBestand(admin.storage.from(SHOOT_BUCKET).download(pad))
   if (!data) throw new ShootFout('Het briefingdocument werd niet gevonden. Laad het opnieuw op.', 404)
   const mime = String(data.type || '')
   const ext = pad.split('.').pop()?.toLowerCase()
@@ -376,8 +380,7 @@ type DossierAdres = { email: string | null; auth_user_id?: string | null; clicku
  * niet in zijn of haar agenda, kan een klant er een meeting over boeken en krijgt die persoon het shootplan niet.
  */
 async function teamAdressen(admin: Admin): Promise<(p: DossierAdres) => string> {
-  const { data } = await admin.from('ag_personen').select('user_id, clickup_id, email')
-  const agenda = (data ?? []) as { user_id: string | null; clickup_id: number | null; email: string | null }[]
+  const agenda = await lijstOfFout<{ user_id: string | null; clickup_id: number | null; email: string | null }>(admin.from('ag_personen').select('user_id, clickup_id, email'))
   return (p) => {
     const e = isEmail(p.email) ? p.email : agendaPersoonVan(p, agenda)?.email
     return isEmail(e) ? String(e).trim().toLowerCase() : ''
@@ -390,12 +393,13 @@ async function teamAdressen(admin: Admin): Promise<(p: DossierAdres) => string> 
  * Personeel: dat is enkel voor hoofdbeheerders. Anderen typ je zelf.
  */
 export async function teamLijst(admin: Admin): Promise<{ naam: string; rol: string; email: string; telefoon: string }[]> {
-  const [{ data }, adres] = await Promise.all([
+  const [team, adres] = await Promise.all([
     admin.from('personeel').select('voornaam, achternaam, email, telefoon, functie, actief, einddatum, meeting_zichtbaar, expert_zichtbaar, auth_user_id, clickup_user_id').order('voornaam'),
     teamAdressen(admin),
   ])
+  stopBijLeesfout(team)
   const vandaag = dagBrussel(new Date())
-  return (data ?? [])
+  return (team.data ?? [])
     .filter((p: { actief: boolean | null; einddatum: string | null; email: string | null; meeting_zichtbaar: boolean | null; expert_zichtbaar: boolean | null }) =>
       (p.meeting_zichtbaar === true || p.expert_zichtbaar === true) && p.actief !== false && (!p.einddatum || p.einddatum >= vandaag))
     .map((p: DossierAdres & { voornaam: string | null; achternaam: string | null; telefoon: string | null; functie: string | null }) => ({
@@ -414,16 +418,17 @@ export async function ploegInfo(admin: Admin): Promise<{
   rollen: ShootRollen; shoot_samen: ShootSamen[]
   personen: Record<string, { naam: string; rol: string; email: string; telefoon: string }>
 }> {
-  const [inst, { data }, adres] = await Promise.all([
+  const [inst, team, adres] = await Promise.all([
     leesInstellingen(),
     admin.from('personeel').select('voornaam, achternaam, email, telefoon, functie, actief, einddatum, auth_user_id, clickup_user_id').order('voornaam'),
     teamAdressen(admin),
   ])
+  stopBijLeesfout(team)
   const w = inst.werking
   const rollen = { uitvoerder: w.planning.uitvoering, mediaVerantwoordelijke: w.domeinen.media }
   const namen = new Set([rollen.uitvoerder, rollen.mediaVerantwoordelijke, ...w.uitvoering.shoot_samen.flatMap((r) => [r.wie, r.met])].filter((x): x is string => !!x))
   const vandaag = dagBrussel(new Date())
-  const actief = ((data ?? []) as (DossierAdres & { voornaam: string | null; achternaam: string | null; telefoon: string | null; functie: string | null; actief: boolean | null; einddatum: string | null })[])
+  const actief = ((team.data ?? []) as (DossierAdres & { voornaam: string | null; achternaam: string | null; telefoon: string | null; functie: string | null; actief: boolean | null; einddatum: string | null })[])
     .filter((p) => p.actief !== false && (!p.einddatum || p.einddatum >= vandaag))
   const personen: Record<string, { naam: string; rol: string; email: string; telefoon: string }> = {}
   for (const n of namen) {
@@ -546,7 +551,7 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z:._-]{8,120}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
   let logId: string | null = null
   if (sleutel) {
-    const { data: al } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
+    const al = rijOfFout<{ id: string; status: string; created_at: string } | null>(await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle())
     if (al?.status === 'sent') return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
     logId = al?.id ?? null // een poging die mislukte: dezelfde regel in het E-mail Center
   }

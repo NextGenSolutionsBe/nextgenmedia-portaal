@@ -3,7 +3,7 @@ import { leesGetal } from '@/lib/getal'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { isFactuurType } from '@/lib/facturatie/item-model'
 import { safeMessage } from '@/lib/api-error'
-import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { dienstVanRegel } from '@/lib/omzet/diensten'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
@@ -91,15 +91,15 @@ async function slaLijnenOp(admin: Admin, ref: FactuurRef, lijnen: unknown, actor
   for (const raw of lijnen as LijnInvoer[]) {
     const omschrijving = txt(raw.omschrijving) ?? txt(raw.artikel); if (!omschrijving) continue
     volgnr++
-    // De prijs op de cent (kilometers op vier decimalen), zoals ze overal gelezen wordt.
-    const prijs = normaliseerRegels([raw])[0].prijs_excl
+    // Prijs, aantal en korting zoals ze overal gelezen worden (de prijs op de cent, kilometers op vier decimalen).
+    const { prijs_excl: prijs, aantal, korting_pct, korting_eur } = normaliseerRegels([raw])[0]
     const classificatie: Classificatie = ['dienst', 'doorgerekende_kost', 'gemengd'].includes(String(raw.classificatie)) ? (raw.classificatie as Classificatie) : 'dienst'
     try {
       const { data: l, error } = await admin.from('invoice_lines').insert({
         invoice_id: ref.invoice_id ?? null, recurring_id: ref.recurring_id ?? null, volgnr, omschrijving,
-        aantal: num(raw.aantal) ?? 1, prijs_excl: prijs, btw_pct: num(raw.btw_pct) ?? DEFAULT_VAT, classificatie, opmerking: txt(raw.opmerking),
+        aantal, prijs_excl: prijs, btw_pct: num(raw.btw_pct) ?? DEFAULT_VAT, classificatie, opmerking: txt(raw.opmerking),
         artikel: txt(raw.artikel) ?? omschrijving.slice(0, 120), eenheid: txt(raw.eenheid) ?? 'stuk',
-        korting_pct: Math.min(100, Math.max(0, num(raw.korting_pct) ?? 0)), korting_eur: Math.max(0, num(raw.korting_eur) ?? 0), is_extra: raw.is_extra === true,
+        korting_pct, korting_eur, is_extra: raw.is_extra === true,
         service_slug: dienstVanRegel(raw),
       }).select('id').single()
       if (error || !l) { geweigerd.push(`artikel “${omschrijving}”`); continue }
@@ -186,18 +186,18 @@ export async function GET(req: NextRequest) {
     await removeAutoSetterInvoices()
 
     const vast = await vastVoor(actor.id)
-    const [{ data: alleFacturen }, { data: alleReeksen }, { data: recMonths }, { data: revenue }, { data: alleKlanten }, mijnKlanten] = await Promise.all([
-      admin.from('invoices').select('*').eq('invoice_month', month),
-      admin.from('recurring_invoices').select('*'),
-      admin.from('recurring_invoice_months').select('*').eq('month', month),
-      admin.from('revenue_entries').select('*'),
-      admin.from('clients').select('id, company_name').is('archived_at', null).order('company_name'),
+    const [alleFacturen, alleReeksen, recMonths, revenue, alleKlanten, mijnKlanten] = await Promise.all([
+      lijstOfFout(admin.from('invoices').select('*').eq('invoice_month', month)),
+      lijstOfFout(admin.from('recurring_invoices').select('*')),
+      lijstOfFout(admin.from('recurring_invoice_months').select('*').eq('month', month)),
+      lijstOfFout(admin.from('revenue_entries').select('*')),
+      lijstOfFout(admin.from('clients').select('id, company_name').is('archived_at', null).order('company_name')),
       vast ? klantenVoor(actor.id, vast) : null,
     ])
     // Wie aan één bedrijf vastzit, ziet enkel wat van dat bedrijf is.
-    const invoices = (alleFacturen ?? []).filter((i) => rijVanVast(vast, actor.id, i))
-    const recurring = (alleReeksen ?? []).filter((i) => rijVanVast(vast, actor.id, i))
-    const clients = (alleKlanten ?? []).filter((k) => !mijnKlanten || mijnKlanten.has(k.id))
+    const invoices = alleFacturen.filter((i) => rijVanVast(vast, actor.id, i))
+    const recurring = alleReeksen.filter((i) => rijVanVast(vast, actor.id, i))
+    const clients = alleKlanten.filter((k) => !mijnKlanten || mijnKlanten.has(k.id))
 
     // Contracttitels voor gekoppelde facturen (best-effort).
     const contractTitles = new Map<string, string>()
@@ -393,7 +393,7 @@ async function postHandler(req: NextRequest) {
         if (vertrokken) return NextResponse.json({ error: `Deze maand vertrok al als ${vertrokken}. Markeer ze als gefactureerd.` }, { status: 409 })
       }
       let contractBedrijf: string | null = null
-      if (b.contract_id) { const { data: c } = await admin.from('contracts').select('id, bedrijf').eq('id', String(b.contract_id)).maybeSingle(); if (!c) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 400 }); contractBedrijf = (c as { bedrijf?: string | null }).bedrijf ?? null }
+      if (b.contract_id) { const c = rijOfFout(await admin.from('contracts').select('id, bedrijf').eq('id', String(b.contract_id)).maybeSingle()); if (!c) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 400 }); contractBedrijf = (c as { bedrijf?: string | null }).bedrijf ?? null }
       const month = invoiceDate.slice(0, 7)
       // Zonder eigen termijn: die van het bedrijf (factuur of contract), anders de algemene uit Instellingen (nieuwe werking fase 5).
       const termijn = b.payment_term_days != null && Number.isFinite(Number(b.payment_term_days)) ? Math.max(0, Math.round(Number(b.payment_term_days)))

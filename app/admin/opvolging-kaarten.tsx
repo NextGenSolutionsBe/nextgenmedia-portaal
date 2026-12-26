@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   Inbox, FileText, CalendarClock, KanbanSquare, MessageSquare, Wrench, PackageCheck, Send, ArrowRight, PenLine, Receipt, Mail, ListPlus, ListChecks, X, RefreshCw, Hammer, Camera, Loader2, MessagesSquare, Users, PhoneCall, ClipboardList, Landmark,
@@ -9,6 +8,7 @@ import {
 import type { OpvolgGroep, OpvolgItem } from '@/lib/notifications'
 import { dagLangNaam, standaardTaakDag, type LabelToon, type OpvolgLabel } from '@/lib/opvolging-label'
 import { NieuweTaak } from '@/components/admin/clickup-taken'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 // "Op te volgen" — bovenaan het Command Center: per soort wat er nu ligt, met
 // namen en per regel wanneer het moet gebeuren. Elke regel kan een taak krijgen
@@ -71,7 +71,7 @@ export function OpvolgingKaarten({ groepen: alle }: { groepen: OpvolgGroep[] }) 
                 <ul className="-mx-2 flex-1">
                   {g.items.map((i) => (
                     <li key={i.id} className="flex items-start gap-1 rounded-lg hover:bg-gray-50">
-                      <Link href={i.href} className="min-w-0 flex-1 px-2 py-1.5">
+                      <PaginaLink href={i.href} className="min-w-0 flex-1 px-2 py-1.5">
                         <span className="block text-sm text-gray-900 truncate">{i.titel}</span>
                         <span className="mt-0.5 flex items-center gap-1.5 min-w-0">
                           {i.label && <Label l={i.label} />}
@@ -83,7 +83,7 @@ export function OpvolgingKaarten({ groepen: alle }: { groepen: OpvolgGroep[] }) 
                             <span className="truncate">Taak: {i.taak.omschrijving}{i.taak.wie ? ` · ${i.taak.wie}` : ''}</span>
                           </span>
                         )}
-                      </Link>
+                      </PaginaLink>
                       {i.actie && <ActieKnop actie={i.actie} onKlaar={() => router.refresh()} />}
                       {i.nieuweTaak && (
                         <button type="button" onClick={() => setTaakVoor(i)} title="Taak maken" aria-label={`Taak maken voor ${i.titel}`}
@@ -95,9 +95,9 @@ export function OpvolgingKaarten({ groepen: alle }: { groepen: OpvolgGroep[] }) 
                   ))}
                 </ul>
               )}
-              <Link href={g.alles} className="mt-2 inline-flex items-center gap-1 text-xs text-gray-500 hover:text-black w-fit">
+              <PaginaLink knop href={g.alles} className="mt-2 inline-flex items-center gap-1 text-xs text-gray-500 hover:text-black w-fit">
                 {g.totaal > g.items.length ? `Alle ${g.totaal} bekijken` : 'Openen'}<ArrowRight className="h-3 w-3" />
-              </Link>
+              </PaginaLink>
             </div>
           )
         })}

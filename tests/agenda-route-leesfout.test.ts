@@ -63,12 +63,15 @@ test('niet te lezen wie erop staat: een fout, nooit een taak met niemand erop (h
   }
 })
 
-test('shoots: niet te lezen welk adres bij wie hoort = even geen shoot, nooit een shoot met niemand erbij', async () => {
-  maak()
-  const shoot = async () => { const [st, j] = await haal(PERIODE); assert.equal(st, 200); return j.items.filter((i: Rij) => i.bron === 'shoot').map((i: Rij) => i.toegewezen) }
-  assert.deepEqual(await shoot(), [[MARCO]])
-  stuk = (t, kol) => t === 'ag_personen' && kol === 'id, email, user_id'
-  assert.deepEqual(await shoot(), [])
+test('shoots: zijn ze, hun klant of wie erbij is niet te lezen, dan een fout: nooit een week zonder shoots of een shoot met niemand erbij', async () => {
+  const db = maak()
+  Object.assign(db.tabellen.shoot_briefings[0], { client_id: U(99), titel: null }); db.tabellen.clients = [{ id: U(99), company_name: 'Voorbeeld' }]
+  const shoot = async () => { const [st, j] = await haal(PERIODE); return st === 200 ? j.items.filter((i: Rij) => i.bron === 'shoot').map((i: Rij) => [i.titel, i.toegewezen]) : st }
+  assert.deepEqual(await shoot(), [['Shoot Voorbeeld', [MARCO]]])
+  for (const [t, k] of [['ag_personen', 'id, email, user_id'], ['shoot_briefings', ''], ['clients', 'id, company_name']] as const) {
+    stuk = (tabel, kol) => tabel === t && kol.startsWith(k)
+    assert.ok(Number(await shoot()) >= 400, t)
+  }
 })
 
 test('met wie je deelt: niet gelezen is null en geen lege lijst (elke keuze bewaart de hele lijst)', async () => {
@@ -164,4 +167,42 @@ test('beschikbaarheid en abonnement: niet gelezen of niet ingetrokken = een fout
     assert.ok(s >= 400 && !r.ok && !/connection/.test(r.error), actie)
   }
   assert.deepEqual(db.tabellen.ag_ical_links.map((l: Rij) => l.ingetrokken_op), [null])
+})
+
+test('de mappen: iets wat geen scherm nog toont (de oude koppeling met ClickUp) houdt de agenda niet tegen', async () => {
+  maak()
+  stuk = (t) => t === 'ag_clickup_bronnen'
+  const [st, j] = await haal('boom=1')
+  assert.equal(st, 200, j.error)
+  assert.deepEqual(j.lijsten.map((l: Rij) => l.id), [LIJST])
+  // De klanten en hun kleuren wel: anders staan taken zonder klant of in de verkeerde kleur.
+  for (const tabel of ['clients', 'ag_klant_kleuren']) { stuk = (t) => t === tabel; assert.ok((await haal('boom=1'))[0] >= 400, tabel) }
+})
+
+test('terugzetten uit de prullenbak: staat er intussen al een nieuwe taak voor hetzelfde, dan zegt de app dat', async () => {
+  const ref = `facturen:${dag(0)}:${BRAM}`, db = maak()
+  Object.assign(db.tabellen.ag_items[0], { bron_ref: ref, verwijderd_op: VANDAAG })
+  db.tabellen.ag_items.push({ ...db.tabellen.ag_items[0], id: U(72), verwijderd_op: null })
+  db.tabellen.ag_toegewezen.push({ item_id: U(72), persoon_id: BRAM })
+  // Zoals de unieke index: één taak per bron die niet in de prullenbak zit.
+  const van = db.from.bind(db)
+  db.from = ((t: string) => {
+    const q = van(t), echt = q.update.bind(q)
+    q.update = (d: Rij) => {
+      const rest = echt(d)
+      if (t !== 'ag_items' || d.verwijderd_op !== null) return rest
+      return { eq: (_k: string, id: string) => {
+        const r = db.tabellen.ag_items.find((x: Rij) => x.id === id)
+        const dubbel = db.tabellen.ag_items.some((x: Rij) => x.id !== id && x.bron_ref && x.bron_ref === r.bron_ref && !x.verwijderd_op)
+        return dubbel ? Promise.resolve({ error: { code: '23505', message: 'duplicate key value violates unique constraint "ag_items_bron_ref_uniek"' } }) : rest.eq('id', id)
+      } }
+    }
+    return q
+  }) as never
+  const [st, j] = await doe({ actie: 'item.herstel', id: TAAK })
+  assert.deepEqual([st >= 400, j.error, db.tabellen.ag_items[0].verwijderd_op], [true, 'Hiervoor staat er al een nieuwe taak in de agenda.', VANDAAG])
+  // Is die nieuwe er niet, dan komt ze gewoon terug.
+  db.tabellen.ag_items.pop()
+  assert.equal((await doe({ actie: 'item.herstel', id: TAAK }))[0], 200)
+  assert.equal(db.tabellen.ag_items[0].verwijderd_op, null)
 })

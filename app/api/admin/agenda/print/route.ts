@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
-import { vandaag, plusDagen, zoneNaarIso, plaatsVan, isUuid, type Item } from '@/lib/agenda/model'
-import { kijkerVan, laadZicht, metToegewezen, meetingsInBereik, meetingsVoorKijker, itemsInBereik, alleRijen, ITEM_VELDEN, type RuwItem } from '@/lib/agenda/server'
+import { vandaag, plusDagen, zoneNaarIso, plaatsVan, opDag, isUuid, type Item } from '@/lib/agenda/model'
+import { kijkerVan, laadZicht, metToegewezen, meetingsInBereik, meetingsVoorKijker, shootsInBereik, itemsInBereik, alleRijen, ITEM_VELDEN, type RuwItem } from '@/lib/agenda/server'
+import { laatsteDag } from '@/lib/agenda/dag-afsluiten'
+import { reeksenInBereik } from '@/lib/agenda/team-server'
 import { maakTakenlijstPdf, type PdfRegel } from '@/lib/agenda/pdf'
+import { stopBijLeesfout } from '@/lib/leesfout'
+import { safeMessage } from '@/lib/api-error'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -14,6 +18,14 @@ export const maxDuration = 30
  * Zelfde zichtbaarheid als de agenda.
  */
 export async function GET(req: NextRequest) {
+  try {
+    return await takenlijst(req)
+  } catch (e) {
+    return NextResponse.json({ error: safeMessage(e, 'agenda.print') }, { status: 500 })
+  }
+}
+
+async function takenlijst(req: NextRequest) {
   const persoon = await magIk('agenda', 'bekijken')
   if (!persoon) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   const admin = createAdminSupabaseClient()
@@ -27,27 +39,37 @@ export async function GET(req: NextRequest) {
   const vroeger = zoneNaarIso(plusDagen(d, -60), '00:00')
 
   const magMeetings = !!(await magIk('meetings', 'bekijken')) || !!(await magIk('sales', 'bekijken'))
+  const magShoots = !!(await magIk('shoots', 'bekijken'))
   const V = `"${vroeger}"`, D = `"${van}"`
   const [z, ruw, laat, dl, pers, lab] = await Promise.all([
     laadZicht(admin, k),
     itemsInBereik(admin, van, tot),
     // Wat nog open staat van de voorbije 60 dagen (einde of, zonder einde, de deadline).
     alleRijen<RuwItem>((a, b) => admin.from('ag_items').select(ITEM_VELDEN).is('verwijderd_op', null).eq('status', 'open').eq('soort', 'taak')
-      .or(`and(eind_op.gte.${V},eind_op.lt.${D}),and(eind_op.is.null,deadline_op.gte.${V},deadline_op.lt.${D})`).order('id').range(a, b), 3000),
+      .or(`and(eind_op.gte.${V},eind_op.lte.${D}),and(eind_op.is.null,deadline_op.gte.${V},deadline_op.lt.${D})`).order('id').range(a, b), 3000),
     // Deadlines van die dag, ook van taken die op een andere dag gepland staan.
     alleRijen<RuwItem>((a, b) => admin.from('ag_items').select(ITEM_VELDEN).is('verwijderd_op', null).eq('status', 'open')
       .gte('deadline_op', van).lt('deadline_op', tot).order('id').range(a, b), 1000),
-    admin.from('ag_personen').select('id, naam, email'),
+    admin.from('ag_personen').select('id, naam, email, user_id'),
     admin.from('ag_labels').select('id, naam'),
   ])
-  const personen = new Map(((pers.data ?? []) as { id: string; naam: string; email: string | null }[]).map((p) => [p.id, p]))
+  // Zonder de personen staat er niemand op een meeting en lijkt een lijst voor één persoon er een voor iedereen.
+  stopBijLeesfout(pers, lab)
+  const personen = new Map(((pers.data ?? []) as { id: string; naam: string; email: string | null; user_id: string | null }[]).map((p) => [p.id, p]))
+  const opEmail = new Map([...personen.values()].filter((p) => p.email).map((p) => [p.email!.toLowerCase(), p.id]))
+  const opAccount = new Map([...personen.values()].filter((p) => p.user_id).map((p) => [p.user_id!, p.id]))
   const labels = new Map(((lab.data ?? []) as { id: string; naam: string }[]).map((l) => [l.id, l.naam]))
-  const mt = magMeetings
-    ? await meetingsInBereik(admin, van, tot, new Map([...personen.values()].filter((p) => p.email).map((p) => [p.email!.toLowerCase(), p.id])))
-    : { items: [] as Item[], clickupIds: new Set<string>() }
+  // Net als in de agenda: ook shoots, vaste blokken en herhalende taken staan op de lijst van die dag.
+  const [mt, alleShoots, reeksen] = await Promise.all([
+    magMeetings ? meetingsInBereik(admin, van, tot, opEmail) : { items: [] as Item[], clickupIds: new Set<string>() },
+    magShoots ? shootsInBereik(admin, van, tot, opEmail, opAccount) : [] as Item[],
+    reeksenInBereik(admin, z, van, tot),
+  ])
+  const shoots = alleShoots.filter((s) => opDag(s, d) && (!k.vast || s.bedrijf === k.vast || s.toegewezen.includes(k.persoonId)))
   const metDeadline = [...ruw, ...dl.filter((r) => !ruw.some((x) => x.id === r.id))]
-  const vandaagItems = [...await metToegewezen(admin, metDeadline.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z), ...meetingsVoorKijker(k, mt.items)]
-  const teLaatItems = await metToegewezen(admin, laat, z)
+  const vandaagItems = [...await metToegewezen(admin, metDeadline.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z), ...meetingsVoorKijker(k, mt.items), ...shoots, ...reeksen]
+  // Te laat = de laatste dag van de taak ligt voor deze dag. Zoals in de kalender: 22:00 tot middernacht is van gisteren, een taak van maandag tot en met deze dag nog niet.
+  const teLaatItems = await metToegewezen(admin, laat.filter((r) => !r.eind_op || (laatsteDag(r) ?? '') < d), z)
   const voorWie = (i: Item) => !wie.length || i.toegewezen.some((p) => wie.includes(p))
 
   const [{ data: lijsten }, { data: mappen }] = await Promise.all([
@@ -66,9 +88,11 @@ export async function GET(req: NextRequest) {
     }
   }
   const sorteer = (a: Item, b: Item) => Number(b.urgent) - Number(a.urgent) || (a.start_op ?? a.eind_op ?? '').localeCompare(b.start_op ?? b.eind_op ?? '') || a.titel.localeCompare(b.titel)
-  const dezeDag = vandaagItems.filter(voorWie)
+  // Wat tot middernacht liep, raakt het begin van deze dag maar hoort bij gisteren.
+  const heeftDeadline = (i: Item) => !!i.deadline_op && Date.parse(i.deadline_op) >= Date.parse(van) && Date.parse(i.deadline_op) < Date.parse(tot)
+  const dezeDag = vandaagItems.filter((i) => voorWie(i) && (opDag(i, d) || heeftDeadline(i)))
   // Deadlines bovenaan, op uur. Wat daar staat, staat niet nog eens bij de afspraken of taken.
-  const deadlines = dezeDag.filter((i) => i.status === 'open' && i.deadline_op && Date.parse(i.deadline_op) >= Date.parse(van) && Date.parse(i.deadline_op) < Date.parse(tot))
+  const deadlines = dezeDag.filter((i) => i.status === 'open' && heeftDeadline(i))
     .sort((a, b) => a.deadline_op!.localeCompare(b.deadline_op!) || a.titel.localeCompare(b.titel))
   const isDeadline = new Set(deadlines.map((i) => i.id))
   const afspraken = dezeDag.filter((i) => !isDeadline.has(i.id) && plaatsVan(i)?.soort === 'rooster' && (i.status === 'open' || i.soort === 'meeting')).sort((a, b) => (a.start_op ?? a.eind_op ?? '').localeCompare(b.start_op ?? b.eind_op ?? ''))

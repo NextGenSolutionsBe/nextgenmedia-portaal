@@ -77,7 +77,7 @@ export function zoekDubbel(k: Pick<SnelleKlant, 'company_name' | 'email' | 'btw_
 /** Een actieve klant met hetzelfde btw-nummer is dezelfde onderneming: dan nooit een tweede. */
 export const magTochNieuw = (d: Dubbel): boolean => d.gearchiveerd || d.reden !== 'btw'
 
-type MetContact = { contact_name?: string | null; email?: string | null }
+export type MetContact = { contact_name?: string | null; email?: string | null }
 
 /**
  * Ondertekenaar invullen met de contactpersoon van de gekozen klant. Wat je zelf

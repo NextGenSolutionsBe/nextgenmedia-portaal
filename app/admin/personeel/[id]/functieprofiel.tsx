@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, GraduationCap } from 'lucide-react'
 import { LEEG_PROFIEL, profielLeeg, type Functieprofiel, type StudentStand } from '@/lib/team/rollen'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 type Data = { profiel: Functieprofiel | null; student: StudentStand | null; fout?: boolean }
 
@@ -22,7 +23,7 @@ export function StudentUrenKaart({ id }: { id: string }) {
   return (
     <div className={`card-base space-y-2 ${s.niveau === 'over' ? 'border-red-200' : s.niveau === 'let_op' ? 'border-amber-200' : ''}`}>
       <div className="flex items-center justify-between gap-2">
-        <h3 className="font-semibold text-sm flex items-center gap-2"><GraduationCap className="h-4 w-4" />Studentenuren {new Date().getFullYear()}</h3>
+        <h3 className="font-semibold text-sm flex items-center gap-2"><GraduationCap className="h-4 w-4" />Studentenuren {vandaagAlsDatum().getFullYear()}</h3>
         <span className="text-sm font-semibold">{s.uren} / {s.grens} uur</span>
       </div>
       <div className="h-2 rounded-full bg-gray-100 overflow-hidden"><div className={`h-full ${kleur}`} style={{ width: `${Math.min(100, s.pct)}%` }} /></div>

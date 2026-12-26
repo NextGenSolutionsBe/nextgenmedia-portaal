@@ -15,7 +15,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const g = await eisBeheer(); if (!g.ok) return g.response
     const { id } = await params
     if (isAdminId(id) || !UUID.test(id)) return NextResponse.json({ stappen: [] })
-    return NextResponse.json({ stappen: await onboardingVan(createAdminSupabaseClient(), id) })
+    return NextResponse.json({ stappen: await onboardingVan(createAdminSupabaseClient(), id, true) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
@@ -41,7 +41,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const meta = requestMeta(req)
       await logAudit({ action: 'onboarding.sjabloon', entityType: 'staff_member', entityId: id, summary: `Onboarding uit sjabloon ${s.naam} (${n} stappen erbij)`, actorUserId: g.persoon.userId, actorEmail: g.persoon.email, actorRole: 'admin', ip: meta.ip, userAgent: meta.userAgent })
     } else return NextResponse.json({ error: 'Onbekende actie.' }, { status: 400 })
-    return NextResponse.json({ ok: true, stappen: await onboardingVan(admin, id) })
+    // Het is dan al bewaard: niet te lezen is null, het scherm leest de lijst zelf opnieuw.
+    return NextResponse.json({ ok: true, stappen: await onboardingVan(admin, id, true).catch(() => null) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

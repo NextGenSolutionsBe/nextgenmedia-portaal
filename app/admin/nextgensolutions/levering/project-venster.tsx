@@ -13,6 +13,8 @@ import { Venster, inp, lbl, dagKort, eur, tijdstip } from '../ui'
 import { CareLijst, lever, type CareRij } from './care'
 import { WorkflowsSectie, type WfData } from './workflows'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink, useMagPagina } from '@/components/admin/mijn-modules'
 
 type Project = {
   id: string; deal_id: string | null; client_id: string | null; titel: string; fase: ProjectFase; verantwoordelijke: string | null
@@ -40,8 +42,10 @@ function Sectie({ titel, sub, open, children, waarschuwing }: { titel: string; s
 export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSluit: () => void; onVernieuw: () => void }) {
   const [d, setD] = useState<Detail | null>(null)
   const [wf, setWf] = useState<WfData | null>(null)
+  const [wfMislukt, setWfMislukt] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
   const staatOpen = useRef(false)
+  const mag = useMagPagina()
   const laad = useCallback(async () => {
     const [r, rw] = await Promise.all([
       fetch(`/api/admin/nextgensolutions/levering?project=${id}`, { cache: 'no-store' }).catch(() => null),
@@ -54,6 +58,7 @@ export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSlui
     setD(j as Detail)
     const w = rw?.ok ? await rw.json().catch(() => null) : null
     if (w) setWf(w as WfData)
+    setWfMislukt(!w)
   }, [id, onSluit])
   useEffect(() => { void laad() }, [laad])
 
@@ -72,7 +77,7 @@ export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSlui
 
   return (
     <Venster breed onSluit={onSluit} titel={p.titel}
-      sub={<span>{d.klant ? `Klant: ${d.klant}` : 'Nog geen klant gekoppeld'}{d.deal ? <> · <Link href={`/admin/nextgensolutions?deal=${d.deal.id}`} className="underline">deal</Link></> : null}{p.verantwoordelijke ? ` · ${p.verantwoordelijke}` : ''}</span>}>
+      sub={<span>{d.klant ? `Klant: ${d.klant}` : 'Nog geen klant gekoppeld'}{d.deal && mag('/admin/nextgensolutions') ? <> · <Link href={`/admin/nextgensolutions?deal=${d.deal.id}`} className="underline">deal</Link></> : null}{p.verantwoordelijke ? ` · ${p.verantwoordelijke}` : ''}</span>}>
       {/* Fase: klik = verplaatsen (de app zegt wat er nog ontbreekt) */}
       <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 rounded-xl bg-gray-100" role="group" aria-label="Fase">
         {PROJECT_FASES.map((f, i) => (
@@ -87,6 +92,7 @@ export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSlui
         <Getal label="Vaste prijs" waarde={wfPrijs ? eur(wfPrijs) : '—'} sub={wf?.workflows.length ? `${wf.workflows.length} ${wf.workflows.length === 1 ? 'workflow' : 'workflows'}` : 'uit het auditrapport'} />
       </div>
 
+      {!wf && wfMislukt && <LaadFout klein tekst="De workflows konden even niet geladen worden." opnieuw={laad} />}
       {wf && <WorkflowsSectie data={wf} clientId={p.client_id} stories={d.stories} bezig={bezig} doe={doe} onVernieuw={() => { void laad(); onVernieuw() }} />}
       <RapportSectie p={p} rapport={d.rapport} dealId={d.deal?.id ?? null} bezig={bezig} doe={doe} stories={d.stories} />
       <BriefingSectie p={p} bezig={bezig} doe={doe} />
@@ -98,8 +104,8 @@ export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSlui
       </Sectie>
 
       <div className="flex flex-wrap gap-2 text-sm">
-        <Link href="/admin/opleveringen" className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Oplevering delen (demo, handleiding)</Link>
-        {p.client_id && <Link href={`/admin/contracts/templates?client=${p.client_id}${d.deal?.koppelbaar ? `&deal=${d.deal.id}` : ''}`} className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Contract opmaken</Link>}
+        <PaginaLink knop href="/admin/opleveringen" className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Oplevering delen (demo, handleiding)</PaginaLink>
+        {p.client_id && <PaginaLink knop href={`/admin/contracts/templates?client=${p.client_id}${d.deal?.koppelbaar ? `&deal=${d.deal.id}` : ''}`} className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Contract opmaken</PaginaLink>}
         <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Dit project archiveren? Alles blijft bewaard.')) void doe({ actie: 'project.archiveer' }, 'arch', 'Gearchiveerd.').then((j) => { if (j) onSluit() }) }} className="text-xs text-gray-500 inline-flex items-center gap-1 hover:text-gray-900 ml-auto"><Archive className="h-3.5 w-3.5" />Archiveren</button>
       </div>
     </Venster>
@@ -146,7 +152,7 @@ function RapportSectie({ p, rapport, dealId, bezig, doe, stories }: { p: Project
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={!!bezig} onClick={() => doe({ actie: 'project.briefing_uit_rapport' }, 'bri-r', 'Briefing aangevuld uit het rapport. Kijk ze na en bevestig.')} className="btn-secondary !py-1.5 !text-sm">{bezig === 'bri-r' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ClipboardList className="h-4 w-4" />}Lege velden van de briefing uit het rapport</button>
             <button type="button" disabled={!!bezig} onClick={vraagVoorstel} className="btn-primary !py-1.5 !text-sm">{bezig === 'ai' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}Voorstel voor briefing en user stories</button>
-            {dealId && <Link href={`/admin/nextgensolutions?deal=${dealId}`} className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Rapport bij de deal</Link>}
+            {dealId && <PaginaLink knop href={`/admin/nextgensolutions?deal=${dealId}`} className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Rapport bij de deal</PaginaLink>}
           </div>
         </>
       )}

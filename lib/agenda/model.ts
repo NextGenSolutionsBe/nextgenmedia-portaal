@@ -615,7 +615,8 @@ const tijd = (v: unknown): string | null | undefined => {
   if (v === null || v === '') return null
   if (typeof v !== 'string') return undefined
   const t = Date.parse(v)
-  return Number.isFinite(t) ? new Date(t).toISOString() : undefined
+  // Een jaar vóór 2000 is altijd een half getypt jaar (27 in plaats van 2027): zo'n taak vindt niemand nog terug.
+  return Number.isFinite(t) && t >= Date.UTC(2000, 0, 1) ? new Date(t).toISOString() : undefined
 }
 
 /** Velden die meekomen, nagekeken. Enkel wat meekomt wordt gezet. Een fout = Nederlandse tekst. */

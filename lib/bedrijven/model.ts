@@ -330,7 +330,7 @@ export const KLASSIFICATIE_TABELLEN: Record<string, { label: string; meervoud: s
   recurring_invoices: { label: 'Maandreeks', meervoud: 'Maandreeksen', link: () => '/admin/invoices', metDienst: true },
   klant_meetings: { label: 'Meeting', meervoud: 'Meetings', link: () => '/admin/meetings', metDienst: false },
   purchases: { label: 'Aankoop', meervoud: 'Aankopen', link: () => '/admin/purchases', metDienst: false },
-  cost_entries: { label: 'Kost', meervoud: 'Kosten', link: () => '/admin/revenue/kosten', metDienst: false },
+  cost_entries: { label: 'Kost', meervoud: 'Kosten', link: () => '/admin/financiele-planning?tab=kosten', metDienst: false },
   klant_aanvragen: { label: 'Aanvraag', meervoud: 'Aanvragen', link: (id) => `/admin/aanvragen?aanvraag=${id}`, metDienst: true },
   opleveringen: { label: 'Oplevering', meervoud: 'Opleveringen', link: (id) => `/admin/opleveringen?oplevering=${id}`, metDienst: true },
 }

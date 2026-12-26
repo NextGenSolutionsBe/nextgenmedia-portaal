@@ -50,6 +50,7 @@ export function PartnerActions({
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
+      if (json.waarschuwing) alert(json.waarschuwing)
       // Hard reload — guaranteed fresh partners list
       window.location.href = '/admin/partners'
     } catch (err) {

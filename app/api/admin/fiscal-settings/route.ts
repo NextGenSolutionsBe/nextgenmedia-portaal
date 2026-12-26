@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { leesGetal } from '@/lib/getal'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -25,7 +26,7 @@ const NUM_FIELDS = [
 export async function GET(req: NextRequest) {
   try {
     if (!(await requireAdmin())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const year = Number(req.nextUrl.searchParams.get('year')) || new Date().getFullYear()
+    const year = Number(req.nextUrl.searchParams.get('year')) || vandaagAlsDatum().getFullYear()
     const admin = createAdminSupabaseClient()
     const { data, error } = await admin.from('fiscal_settings').select('*').eq('year', year).maybeSingle()
     if (error) throw error

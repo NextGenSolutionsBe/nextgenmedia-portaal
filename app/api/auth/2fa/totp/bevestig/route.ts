@@ -4,6 +4,7 @@ import { bevestigHerSetup, bevestigSetup } from '@/lib/twofa/kern'
 import { markeerSessie } from '@/lib/twofa/server'
 import { anderenUitloggen, csrfFout, eigenAccount, logSecurity } from '@/lib/twofa/route'
 import { stuurBeveiligingsmelding } from '@/lib/twofa/meldingen'
+import { naAntwoord } from '@/lib/na-antwoord'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,7 +41,7 @@ export async function POST(req: NextRequest) {
     const nogIngelogd = await anderenUitloggen(g.sessie)
     if (opnieuw) logSecurity(req, g.sessie, g.rol, 'auth.2fa.totp_opnieuw', 'Authenticator-app opnieuw ingesteld (vorige app en herstelcodes ongeldig)')
     else logSecurity(req, g.sessie, g.rol, 'auth.2fa.totp_geactiveerd', 'Tweestapsverificatie met een authenticator-app ingeschakeld')
-    if (g.rol === 'klant') void stuurBeveiligingsmelding(g.sessie.user.email, opnieuw ? 'opnieuw' : 'aangezet')
+    if (g.rol === 'klant') naAntwoord(stuurBeveiligingsmelding(g.sessie.user.email, opnieuw ? 'opnieuw' : 'aangezet'), 'beveiligingsmail')
     // Eerste app: elk ander toestel vraagt vanzelf een code, en zonder markering deze sessie ook.
     // Nieuwe telefoon: deze sessie mocht al door, enkel de andere toestellen kunnen nog ingelogd zijn.
     const waarschuwing = opnieuw ? nogIngelogd : gemarkeerd ? undefined : 'Bewaar je herstelcodes. Het kan dat we daarna nog één keer een code uit je app vragen.'

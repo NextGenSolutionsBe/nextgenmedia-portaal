@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { revalidatePath } from 'next/cache'
 import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
+import { rijOfFout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -25,11 +26,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     const admin = createAdminSupabaseClient()
 
-    const { data: partner } = await admin
+    const partner = rijOfFout(await admin
       .from('freelancers')
       .select('user_id')
       .eq('id', partnerId)
-      .maybeSingle()
+      .maybeSingle())
     if (!partner?.user_id) {
       return NextResponse.json({ error: 'Geen gekoppeld login-account voor deze partner' }, { status: 404 })
     }

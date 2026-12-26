@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { Plus, X, Loader2, Repeat2, ArrowUpRight } from 'lucide-react'
 import { SERVICE_LABELS, SERVICE_SLUGS } from '@/lib/utils'
 import { haalKlanten } from '@/lib/klanten-lijst'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 interface Client { id: string; company_name: string }
 
@@ -19,7 +20,7 @@ const FREQ_OPTIONS: { value: BillingFreq; label: string; suffix: string }[] = [
 ]
 
 const MONTH_OPTIONS = () => {
-  const now = new Date()
+  const now = vandaagAlsDatum()
   const opts: { value: string; label: string }[] = []
   for (let i = -12; i <= 36; i++) {
     const d = new Date(now.getFullYear(), now.getMonth() + i, 1)
@@ -39,7 +40,7 @@ export function RevenueForm() {
   const [type, setType] = useState<EntryType>('recurring')
   const [endMode, setEndMode] = useState<'end_month' | 'months_count' | 'ongoing'>('months_count')
 
-  const today = new Date()
+  const today = vandaagAlsDatum()
   const thisMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`
 
   const [form, setForm] = useState({

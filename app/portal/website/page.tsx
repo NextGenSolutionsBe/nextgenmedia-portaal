@@ -28,7 +28,7 @@ export default async function PortalWebsitePage() {
   // Aanpassingen aanvragen is ONDERHOUDSWERK: zonder onderhoud tonen we dat niet.
   const hasMaintenance = !!row?.maintenance_included
   // Website-onderhoud met uren (werking versie 3, fase 6b): hoeveel uur er deze maand nog over is.
-  const stand = hasMaintenance && row ? await standVoorKlant(admin, row).catch(() => null) : null
+  const stand = hasMaintenance && row ? await standVoorKlant(admin, row) : null
 
   if (!service?.active) {
     return (

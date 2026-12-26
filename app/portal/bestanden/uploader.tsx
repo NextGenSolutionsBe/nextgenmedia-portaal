@@ -135,8 +135,10 @@ export function Uploader({
     }
 
     await herlaad()
-    // Geslaagde regels verdwijnen; wat misging blijft staan zodat het opvalt.
-    setOnderweg((o) => o.filter((x) => x.fout))
+    // Geslaagde regels van deze reeks verdwijnen; wat misging blijft staan zodat het opvalt, en een
+    // tweede reeks die intussen begon ook.
+    const eigen = new Set(rijen.map((r) => r.sleutel))
+    setOnderweg((o) => o.filter((x) => x.fout || !eigen.has(x.sleutel)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [herlaad, mapId, reeksTekst])
 

@@ -12,7 +12,7 @@ import { revalidatePath } from 'next/cache'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { canonicalStatus, NIET_NAAR_VERZONDEN } from '@/lib/contract-status'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -70,7 +70,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // Ontvanger: expliciete override → ondertekenaar → klant-e-mail.
     let toEmail = (b.to_email as string)?.trim() || contract.signer_email || ''
     if (!toEmail && contract.client_id) {
-      const { data: client } = await admin.from('clients').select('email').eq('id', contract.client_id).maybeSingle()
+      const client = rijOfFout(await admin.from('clients').select('email').eq('id', contract.client_id).maybeSingle())
       toEmail = client?.email || ''
     }
     if (!toEmail) return NextResponse.json({ error: 'Geen e-mailadres voor deze ontvanger' }, { status: 400 })
@@ -99,7 +99,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     let herprobeerId: string | null = null
     let bezig: Record<string, string | null> | null = null
     if (sleutel) {
-      const { data: al } = await admin.from('email_messages').select('id, status, created_at, to_email, cc, bcc, subject, body, html').eq('verzend_sleutel', sleutel).maybeSingle()
+      // Weten we niet of deze mail al vertrok, dan vertrekt er nu niets.
+      const al = rijOfFout(await admin.from('email_messages').select('id, status, created_at, to_email, cc, bcc, subject, body, html').eq('verzend_sleutel', sleutel).maybeSingle())
       if (al) {
         if (al.status === 'bezig') bezig = al
         else if (al.status !== 'error') {

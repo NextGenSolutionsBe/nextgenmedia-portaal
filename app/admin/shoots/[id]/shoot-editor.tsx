@@ -113,7 +113,8 @@ export function ShootEditor({ id, startDatum, startKlant, startVan, startTot, te
   const versturenGedaan = useRef(false)
   useEffect(() => {
     void haalKlanten().then(setKlanten)
-    fetch('/api/admin/shoots?team=1', { cache: 'no-store' }).then((r) => r.json()).then((j) => { setTeam(j.team ?? []); setPloeg(j.ploeg ?? null) }).catch(() => setTeam([]))
+    fetch('/api/admin/shoots?team=1', { cache: 'no-store' }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setTeam(j.team ?? []); setPloeg(j.ploeg ?? null) })
+      .catch(() => toast.error('Het team kon niet geladen worden. Herlaad de pagina.'))
   }, [])
 
   // Nieuwe shoot: de voorgestelde ploeg bij "Wie is erbij" voor de dag van de shoot. Wie je zelf toevoegde of aanpaste, blijft staan.

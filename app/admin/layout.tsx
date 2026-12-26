@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { AdminSidebar } from '@/components/admin/sidebar'
 import { AdminTopBar } from '@/components/admin/admin-topbar'
+import { MijnModules } from '@/components/admin/mijn-modules'
 import { Toaster } from 'sonner'
 import { SnelLaden } from '@/components/snel-laden'
 import { leesInstellingen, leesPersoon, leesVoorkeuren } from '@/lib/instellingen/laden'
@@ -42,6 +43,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const mijnWerk = !!dossier && dossier.actief !== false
   const toonInstellingen = role === 'admin' || (!!persoon && moduleBeschikbaar(instellingen, persoon, MODULE_INSTELLINGEN_KEY) && magActie(instellingen, persoon, MODULE_INSTELLINGEN_KEY, 'instellingen'))
 
+  // Wat echt open staat, zoals in de middleware en de zijbalk: een module die verborgen is of dicht voor je rol, geeft nergens een knop.
+  const mijnModules = role === 'admin' ? null : (allowedModules ?? []).filter((m) => moduleBeschikbaar(instellingen, { rol, modules: allowedModules ?? null }, m))
+
   return (
     <div className="flex min-h-screen">
       {/* Eerst: zo vangt het de eerste vragen van de pagina op (zie lib/snel-laden.ts). */}
@@ -70,7 +74,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <AdminTopBar snelknoppen={role === 'admin'} timer={role === 'admin' || ['projecten', 'ngs_levering', 'nextgensolutions'].some((m) => (allowedModules ?? []).includes(m))} />
           {/* De inhoud hangt aan de weergave (2 dec 2026): wisselen tussen Agency, Media en Solutions laat
               elk scherm opnieuw beginnen met de nieuwe keuze, in plaats van de oude vast te houden. */}
-          <Fragment key={bedrijfFilter}>{children}</Fragment>
+          <MijnModules modules={mijnModules}><Fragment key={bedrijfFilter}>{children}</Fragment></MijnModules>
         </div>
       </main>
     </div>

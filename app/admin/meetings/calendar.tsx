@@ -7,6 +7,7 @@ import {
   AlertTriangle, Settings2, UserRound, Link2, Check, X, MoveRight, MapPin,
 } from 'lucide-react'
 import { Modal, focusRing } from '@/app/admin/materiaal/dialogen'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { isBookable, mergeIntervals, snapToSlot, type Interval } from '@/lib/sales/availability'
 import { dag, uur, datumKort, datumLang, maandagVan, plusDagen, zoneNaarIso, STANDAARD_TIJDZONE } from '@/lib/meetings/model'
 import { BRON_LABEL as BRON_LABEL_LIB, GSM_MELDING_MIN, isVerborgen, type KalenderItem, type KalenderBron } from '@/lib/meetings/kalender'
@@ -162,7 +163,8 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
   // Geladen (ook als het mislukte): zolang niet, tonen we de keuze nog niet, anders
   // belandt een snelle klik meteen in de verkoopafspraak zonder keuze.
   const [optiesGeladen, setOptiesGeladen] = useState(false)
-  useEffect(() => { api<Opties>('/api/admin/meetings?opties=1').then(setOpties).catch(() => setOpties(null)).finally(() => setOptiesGeladen(true)) }, [])
+  const laadOpties = useCallback(() => { setOptiesGeladen(false); api<Opties>('/api/admin/meetings?opties=1').then(setOpties).catch(() => setOpties(null)).finally(() => setOptiesGeladen(true)) }, [])
+  useEffect(() => { laadOpties() }, [laadOpties])
 
   // ── Venster per weergave ───────────────────────────────────────────────────
   const maandag = maandagVan(datum)
@@ -234,7 +236,9 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
     const vrij = !!data?.beschikbaarheid.ok && isBookable(data.segmenten, start, eind)
     const leadNietVrij = () => toast.error('Een afspraak voor een lead boek je op een wit (vrij) moment binnen de werkuren.')
     if (initialLeadId && verkoop) return vrij ? setVenster({ soort: 'lead', start, eind }) : leadNietVrij()
-    if (!optiesGeladen || (!opties && !verkoop)) { toast('Even geduld, de planner laadt nog.'); return }
+    if (!optiesGeladen) { toast('Even geduld, de planner laadt nog.'); return }
+    // Niet geladen is niet "enkel een verkoopafspraak": eerst opnieuw proberen (de melding bovenaan).
+    if (!opties) { toast.error('De planner kon even niet laden. Probeer het opnieuw.'); return }
     if (kanMeeting && verkoop) return setVenster({ soort: 'kies', start, eind, op: Date.now(), vrij })
     if (kanMeeting) return setVenster({ soort: 'plan', start, eind })
     if (verkoop) return vrij ? setVenster({ soort: 'lead', start, eind }) : leadNietVrij()
@@ -314,6 +318,7 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
 
       {/* Status: nooit stil falen */}
       {fout && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">{fout}</p>}
+      {optiesGeladen && !opties && <LaadFout klein opnieuw={laadOpties} tekst="Een meeting plannen of openen lukt even niet." />}
       {data && weergave === 'week' && !data.beschikbaarheid.ok && (
         <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 flex gap-2" role="alert"><AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" /><span><b>Geen vrije momenten getoond.</b> {data.beschikbaarheid.fout}</span></p>
       )}
@@ -818,7 +823,7 @@ export function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, it
           <p className="text-xs">Intern mag je op elk tijdstip plannen. Bevestig om toch te verplaatsen.</p>
         </div>
       )}
-      {fout && !serverConflict?.length && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">{fout} Er is niets gewijzigd.</p>}
+      {fout && !serverConflict?.length && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">{fout}</p>}
     </Modal>
   )
 }

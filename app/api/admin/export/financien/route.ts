@@ -21,9 +21,7 @@ export async function GET(req: NextRequest) {
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const sp = Object.fromEntries(req.nextUrl.searchParams.entries())
     const { year, period, quarter, month } = readPeriodParams(sp)
-    const core = await loadCore(year)
-    let kosten = null
-    try { kosten = await directeKostenPerJaar(createAdminSupabaseClient(), year) } catch { kosten = null }
+    const [core, kosten] = await Promise.all([loadCore(year), directeKostenPerJaar(createAdminSupabaseClient(), year)])
     const uit = schrijfWerkmap(financienWerkmap({ core, year, period, quarter, month, kosten }))
 
     const meta = requestMeta(req)

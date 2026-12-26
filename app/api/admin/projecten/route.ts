@@ -123,15 +123,15 @@ export async function GET(req: NextRequest) {
     const bedrijf = BEDRIJF_VAN_PAD[sp.get('bedrijf') ?? ''] ?? (isUitvoeringBedrijf(sp.get('bedrijf')) ? sp.get('bedrijf') as UitvoeringBedrijf : null)
     if (!bedrijf) return NextResponse.json({ error: 'Kies Media of Solutions.' }, { status: 400 })
     if (!t.mag(bedrijf)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const [bord, taken] = await Promise.all([laadBord(admin, bedrijf, { archief: sp.get('archief') === '1' }), openTakenPerKaart(admin).catch(() => new Map<string, number>())])
+    const [bord, taken] = await Promise.all([laadBord(admin, bedrijf, { archief: sp.get('archief') === '1' }), openTakenPerKaart(admin)])
     const ids = bord.kaarten.map((k) => k.id)
     const [minuten, facturatie] = await Promise.all([
-      minutenPerKaart(admin, ids).catch(() => new Map<string, number>()),
+      minutenPerKaart(admin, ids),
       // Per uur of vaste prijs (Solutions en sinds 21 dec 2026 ook Media); het uurtarief enkel voor de zaakvoerders.
-      facturatiePerKaart(admin, ids).catch(() => new Map()),
+      facturatiePerKaart(admin, ids),
     ])
     return NextResponse.json({ ...bord, kaarten: bord.kaarten.map((k) => {
-      const f = facturatie.get(k.id) as { soort: string; uurtarief: number | null } | undefined
+      const f = facturatie.get(k.id)
       return { ...k, taken: taken.get(k.id) ?? 0, minuten: minuten.get(k.id) ?? 0, ...(f ? { facturatie: f.soort, uurtarief: t.zaakvoerder ? f.uurtarief : null } : {}) }
     }), zaakvoerder: t.zaakvoerder, ik: t.ik }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) {

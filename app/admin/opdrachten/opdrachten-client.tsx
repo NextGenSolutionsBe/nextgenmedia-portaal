@@ -18,10 +18,13 @@ import { AanvullenDialoog } from './aanvullen-dialoog'
 import type { KaartOpdracht, Klant, ContractOptie, FactuurOptie, VerplaatsExtra } from './types'
 import { zoekVeld } from '@/lib/zoekveld'
 import { ReminderSettings } from '@/components/admin/projecten/instellingen-per-bedrijf'
+import { useMagModule } from '@/components/admin/mijn-modules'
 import { MetaLeadsVenster } from '@/components/admin/projecten/meta-leads'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
 import { MailProjecten } from '@/components/admin/mail-projecten'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 
@@ -47,6 +50,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   const [ik, setIk] = useState<string | null>(null)
   const [hint, setHint] = useState<string | null>(null)
   const [laden, setLaden] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
 
   const [q, setQ] = useState('')
   // Wie: standaard enkel je eigen kaarten (Marco, Bram of Chiara); "Iedereen" toont meteen alles.
@@ -55,9 +59,9 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   const wie = wieKeuze ?? ''
   const [dienst, setDienst] = useState<DienstKey | 'geen' | ''>('')
   const [periodeSoort, setPeriodeSoort] = useState<Periode['soort']>('alles')
-  const [jaar, setJaar] = useState(new Date().getFullYear())
-  const [maand, setMaand] = useState(new Date().getMonth() + 1)
-  const [kwartaal, setKwartaal] = useState<1 | 2 | 3 | 4>((Math.floor(new Date().getMonth() / 3) + 1) as 1 | 2 | 3 | 4)
+  const [jaar, setJaar] = useState(() => vandaagAlsDatum().getFullYear())
+  const [maand, setMaand] = useState(() => vandaagAlsDatum().getMonth() + 1)
+  const [kwartaal, setKwartaal] = useState<1 | 2 | 3 | 4>(() => (Math.floor(vandaagAlsDatum().getMonth() / 3) + 1) as 1 | 2 | 3 | 4)
   const [klantFilter, setKlantFilter] = useState('')
   const [bedrijf, setBedrijf] = useState<Bedrijf | ''>(startBedrijf)
   // Uitvoerder Solutions: de Pipeline zonder bedragen (2 dec 2026).
@@ -68,6 +72,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   const [waardeSchijf, setWaardeSchijf] = useState('alle')
   const [archief, setArchief] = useState<{ op: string | null } | null>(null)
   const [instellingen, setInstellingen] = useState(false)
+  const mag = useMagModule()
   // Leads uit Meta (Google-blad, 8 dec 2026): ?leads=1 of de terugkeer van Google opent het venster.
   const [metaLeads, setMetaLeads] = useState(false)
   const [weergave, setWeergave] = useState<'bord' | 'lijst'>('bord')
@@ -97,8 +102,9 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
       if (!ok) throw new Error(j.error)
       if (nr !== vraagNr.current) return
       toepassen(j)
+      setMislukt(false)
       setVersie((v) => v + 1)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (nr === vraagNr.current) setLaden(false) }
+    } catch (e) { if (nr === vraagNr.current) setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (nr === vraagNr.current) setLaden(false) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   function toepassen(j: BordAntwoord) {
@@ -161,7 +167,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
 
   const periode: Periode = periodeSoort === 'alles' ? { soort: 'alles' } : periodeSoort === 'jaar' ? { soort: 'jaar', jaar } : periodeSoort === 'maand' ? { soort: 'maand', jaar, maand } : { soort: 'kwartaal', jaar, kwartaal }
   const jaren = useMemo(() => {
-    const nu = new Date().getFullYear()
+    const nu = vandaagAlsDatum().getFullYear()
     const min = Math.min(nu, ...rijen.map((o) => Number(String(o.datum ?? o.created_at).slice(0, 4))).filter((j) => j > 2000))
     return Array.from({ length: nu - min + 2 }, (_, i) => nu + 1 - i)
   }, [rijen])
@@ -253,18 +259,21 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   const toonMeer = meerFilters || extraActief > 0
   const wisFilters = () => { setQ(''); setDienst(''); setKlantFilter(''); setBedrijf(bedrijfVast ? startBedrijf : ''); setWaardeSchijf('alle'); setPeriodeSoort('alles') }
 
+  // Het bord kwam nog nooit binnen: dan staat dat er, geen leeg bord met € 0.
+  const nietGeladen = mislukt && !laden && rijen.length === 0
+
   return (
     <div className="space-y-4 animate-fade-in">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2"><KanbanSquare className="h-5 w-5 text-gray-500" />Pipeline</h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            Leads en projecten in één overzicht. {open.aantal} lopend{!zonderBedragen && <> · {formatEuro(open.waarde)} open{open.gewonnen ? ` · ${formatEuro(open.gewonnen)} afgerond` : ''} (excl. btw)</>}
+            Leads en projecten in één overzicht.{!nietGeladen && <> {open.aantal} lopend{!zonderBedragen && <> · {formatEuro(open.waarde)} open{open.gewonnen ? ` · ${formatEuro(open.gewonnen)} afgerond` : ''} (excl. btw)</>}</>}
           </p>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
-          {/* Instellingen per bedrijf (lijsten, meldingen, herinneringsmail) horen bij de zaakvoerders, niet bij wie aan één bedrijf vastzit. */}
-          {!bedrijfVast && <button type="button" onClick={() => setInstellingen(true)} className="btn-secondary text-sm" title="Lijsten, meldingen en herinneringsmail per bedrijf"><Settings2 className="h-4 w-4" /><span className="hidden sm:inline">Instellingen</span></button>}
+          {/* Instellingen per bedrijf (lijsten, meldingen, herinneringsmail) horen bij de zaakvoerders en Verkoop, niet bij wie aan één bedrijf vastzit. */}
+          {!bedrijfVast && mag('sales') && <button type="button" onClick={() => setInstellingen(true)} className="btn-secondary text-sm" title="Lijsten, meldingen en herinneringsmail per bedrijf"><Settings2 className="h-4 w-4" /><span className="hidden sm:inline">Instellingen</span></button>}
           <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5" role="group" aria-label="Weergave">
             <button type="button" onClick={() => kiesWeergave('bord')} aria-pressed={weergave === 'bord'} className={`text-xs font-medium px-2.5 py-1.5 rounded-md flex items-center gap-1 ${weergave === 'bord' ? 'bg-gray-900 text-white' : 'text-gray-600'}`}><LayoutGrid className="h-3.5 w-3.5" />Bord</button>
             <button type="button" onClick={() => kiesWeergave('lijst')} aria-pressed={weergave === 'lijst'} className={`text-xs font-medium px-2.5 py-1.5 rounded-md flex items-center gap-1 ${weergave === 'lijst' ? 'bg-gray-900 text-white' : 'text-gray-600'}`}><List className="h-3.5 w-3.5" />Lijst</button>
@@ -312,7 +321,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
               </button>
             </span>
           )}
-          <span className="text-xs text-gray-500 ml-auto">{zichtbaar.length} van {rijen.length}</span>
+          {!nietGeladen && <span className="text-xs text-gray-500 ml-auto">{zichtbaar.length} van {rijen.length}</span>}
         </div>
         {/* Wiens kaarten: standaard die van wie ingelogd is; Iedereen toont alles. */}
         <div className="flex items-center gap-1.5 flex-wrap" role="radiogroup" aria-label="Verantwoordelijke">
@@ -387,6 +396,8 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
 
       {laden && rijen.length === 0 ? (
         <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      ) : nietGeladen ? (
+        <LaadFout opnieuw={() => laad()} />
       ) : weergave === 'bord' ? (
         <KanbanBord kaarten={zichtbaar} laden={laden} zonderBedragen={zonderBedragen} opvolging={opvolging} onVernieuw={() => laad({ stil: true })}
           onOpen={(o) => setVenster({ id: o.id, kolom: kolomVan(o.status) })}

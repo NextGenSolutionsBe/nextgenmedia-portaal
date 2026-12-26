@@ -8,6 +8,7 @@ import { ArrowRight, Check, Globe, Loader2, Mail, Phone, RotateCcw, Sparkles, X 
 import { DIENSTEN, BEDRIJVEN, PROJECT_VERANTWOORDELIJKEN, projectNaam, type Bedrijf } from '@/lib/opdrachten-kanban'
 import type { MailProject } from '@/lib/mail-opvolging/projecten-server'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 const dagKort = (iso: string) => new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
 
@@ -30,13 +31,16 @@ export function MailProjecten({ opPipeline = false, onKaart }: { opPipeline?: bo
   const [open, setOpen] = useState<string | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
   const [beslist, setBeslist] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
 
   const laad = useCallback(async () => {
+    setMislukt(false)
     try {
       const r = await fetch('/api/admin/opdrachten/mail-projecten', { cache: 'no-store' })
-      const j = await r.json()
-      setLijst(r.ok ? j.projecten ?? [] : [])
-    } catch { setLijst([]) }
+      if (r.status === 401 || r.status === 403) { setLijst([]); return }
+      const j = await r.json(); if (!r.ok) throw new Error(j.error)
+      setLijst(j.projecten ?? [])
+    } catch { setMislukt(true) }
   }, [])
   useEffect(() => { laad() }, [laad])
 
@@ -55,6 +59,7 @@ export function MailProjecten({ opPipeline = false, onKaart }: { opPipeline?: bo
     try { await post({ actie: 'terug', id: p.id }); await laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }
 
+  if (mislukt) return <section className="card-base !p-4"><LaadFout klein tekst="De nieuwe opdrachten uit de mail konden even niet geladen worden." opnieuw={laad} /></section>
   if (lijst === null || !voorstellen.length) return null
 
   return (

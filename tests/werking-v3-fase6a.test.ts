@@ -312,6 +312,8 @@ test('een nieuwe offerte of factuur van Media heeft 30 dagen termijn', async () 
 test('het verlengingsgesprek stelt een contract van 12 maanden voor', () => {
   assert.deepEqual(verlengingVoorstel('2027-01-31', W.media.verlenging_maanden), { van: '2027-02-01', tot: '2028-01-31', maanden: 12 })
   assert.deepEqual(verlengingVoorstel('2027-06-30', 12), { van: '2027-07-01', tot: '2028-06-30', maanden: 12 })
+  // Een looptijd van de app eindigt op de 1ste (de dag erna): de verlenging begint die dag, niet op de 2de.
+  assert.deepEqual(verlengingVoorstel('2027-01-01', 12), { van: '2027-01-01', tot: '2027-12-31', maanden: 12 })
 })
 
 test('de offerte-pdf met pakket, Community management, preset en branding wordt gemaakt', async () => {

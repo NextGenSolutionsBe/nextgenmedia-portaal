@@ -123,7 +123,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
   // Bellijst: adresvoorstellen (info@ → wim@), afzender, agenda voor de afspraken, eerdere mail en de tweede knop (website).
   type BelCtx = {
     adresVoorstellen: { email: string; uitleg: string }[]; websites: Record<MailMerk, string>; van: string
-    agenda: Record<'nextgenmedia' | 'nextgensolutions', { naam: string; eigen: boolean } | null>
+    agenda: Partial<Record<'nextgenmedia' | 'nextgensolutions', { naam: string; eigen: boolean } | null>>
     eerder: { op: string; door: string | null; onderwerp: string | null; aan: string } | null
     vandaag: number; max: number; knop: string; knop2: string; vast?: boolean
   }
@@ -132,8 +132,9 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
   const isBel = context.type === 'bellijst'
   // Factuur: het blok met bedrag en vervaldatum en het betaalblok (QR, IBAN, voorwaarden), opgemaakt door de server.
   const [factuurBlok, setFactuurBlok] = useState<{ blok: string; naKnop: string } | null>(null)
-  // Zonder agenda voor afspraken valt de knop Afspraak aanvragen weg (de server doet hetzelfde).
-  const belAgenda = !!bel?.agenda[merk]
+  // Zonder agenda voor afspraken (null) valt de knop Afspraak aanvragen weg, zoals op de server. Was de agenda even niet te
+  // lezen, dan weten we het niet: de server leest ze opnieuw bij het versturen, dus het voorbeeld toont de knop.
+  const belAgenda = !!bel && bel.agenda[merk] !== null
   // Contactadres, website en voettekst uit Instellingen → Bedrijven, zodat het voorbeeld de voet toont zoals ze vertrekt.
   const [, setGegevens] = useState(0)
   useEffect(() => {
@@ -613,7 +614,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
                 {bel.vandaag >= bel.max - 10 && <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">Je stuurde de voorbije 24 uur al {bel.vandaag} mails uit de bellijst. Na {bel.max} stopt het tot morgen, zodat de mails niet als spam aankomen.</div>}
                 {bel.agenda[merk]
                   ? !bel.agenda[merk]!.eigen && <div className="text-xs text-gray-600">Aangevraagde afspraken komen in de agenda van {bel.agenda[merk]!.naam}: je hebt zelf geen gekoppelde Google-agenda.</div>
-                  : <div className="text-xs text-amber-800">Er is geen agenda voor afspraken: de knop {bel.knop} valt weg.</div>}
+                  : bel.agenda[merk] === null && <div className="text-xs text-amber-800">Er is geen agenda voor afspraken: de knop {bel.knop} valt weg.</div>}
               </div>
             )}
             {isShoot && shootNog.length > 0 && (

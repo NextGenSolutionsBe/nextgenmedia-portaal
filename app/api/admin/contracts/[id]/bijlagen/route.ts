@@ -11,7 +11,7 @@ import { waitUntil } from '@vercel/functions'
 import { bestelbonUitBijlage } from '@/lib/contracten/bestelbon-server'
 import { MAX_PDF_MB } from '@/lib/upload'
 import { padOnder } from '@/lib/veilig-pad'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -51,8 +51,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       if (error || !url) throw new Error(error?.message ?? 'Openen mislukt')
       return NextResponse.redirect(url.signedUrl)
     }
-    const { data } = await admin.from('contract_bijlagen').select(VELDEN).eq('contract_id', id).order('created_at')
-    return NextResponse.json({ bijlagen: data ?? [] })
+    return NextResponse.json({ bijlagen: await lijstOfFout(admin.from('contract_bijlagen').select(VELDEN).eq('contract_id', id).order('created_at')) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

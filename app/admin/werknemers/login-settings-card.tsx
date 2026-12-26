@@ -5,7 +5,9 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, ShieldCheck, ShieldOff, Smartphone, RotateCcw, QrCode, Copy, Download, Check } from 'lucide-react'
 import { CodeInvoer } from '@/components/ui/code-invoer'
+import { kopieer } from '@/lib/kopieer'
 import { Dialoog, INP } from '@/app/admin/instellingen/ui'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Account = {
   authUserId: string
@@ -41,6 +43,7 @@ async function post<T>(body: Record<string, unknown>): Promise<T> {
 export function LoginSettingsCard() {
   const [rows, setRows] = useState<Account[]>([])
   const [loading, setLoading] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [ikHebApp, setIkHebApp] = useState(false)
   const [meId, setMeId] = useState<string | null>(null)
@@ -50,8 +53,8 @@ export function LoginSettingsCard() {
     try {
       const r = await fetch('/api/admin/login-settings', { cache: 'no-store' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      setRows(j.accounts ?? []); setIkHebApp(!!j.ikHebApp); setMeId(j.meId ?? null)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLoading(false) }
+      setRows(j.accounts ?? []); setIkHebApp(!!j.ikHebApp); setMeId(j.meId ?? null); setMislukt(false)
+    } catch (e) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
 
@@ -88,6 +91,8 @@ export function LoginSettingsCard() {
 
       {loading ? (
         <div className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      ) : rows.length === 0 && mislukt ? (
+        <LaadFout opnieuw={load} klein />
       ) : rows.length === 0 ? (
         <p className="text-sm text-gray-400 py-4">Geen interne accounts gevonden.</p>
       ) : (
@@ -210,7 +215,7 @@ function ActieDialoog({ actie, metCode, onSluit, onKlaar }: { actie: Actie; metC
             {codes.map((c) => <li key={c} className="font-mono text-sm tracking-wider bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-center">{c}</li>)}
           </ul>
           <div className="flex gap-2 flex-wrap">
-            <button type="button" className="btn-secondary" onClick={() => navigator.clipboard.writeText(tekst).then(() => toast.success('Gekopieerd'))}><Copy className="h-4 w-4" />Kopiëren</button>
+            <button type="button" className="btn-secondary" onClick={() => void kopieer(tekst)}><Copy className="h-4 w-4" />Kopiëren</button>
             <button type="button" className="btn-secondary" onClick={() => {
               const url = URL.createObjectURL(new Blob([tekst], { type: 'text/plain' }))
               const el = document.createElement('a'); el.href = url; el.download = 'nextgen-herstelcodes.txt'; el.click(); URL.revokeObjectURL(url)

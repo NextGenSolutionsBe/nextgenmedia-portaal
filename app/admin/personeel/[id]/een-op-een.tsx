@@ -8,6 +8,7 @@ import { PersoonKnop } from '@/components/admin/persoon-foto'
 import { reeksTekst } from '@/lib/agenda/reeksen'
 import { minutenVanUur } from '@/lib/personeel/tijd'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Gesprek = { id: string; datum: string; notities: string | null; afspraken: Actiepunt[]; met_naam: string | null }
 const dag = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })
@@ -24,7 +25,9 @@ export function EenOpEenTab({ id }: { id: string }) {
   const [fout, setFout] = useState<string | null>(null)
   const [bewerk, setBewerk] = useState<Gesprek | null>(null)
   const laad = useCallback(() => {
-    fetch(`/api/admin/personeel/${id}/een-op-een`, { cache: 'no-store' }).then((r) => r.json()).then((j) => { setLijst(j.gesprekken ?? []); setFout(j.fout ?? j.error ?? null) }).catch(() => setFout('Laden mislukt'))
+    fetch(`/api/admin/personeel/${id}/een-op-een`, { cache: 'no-store' })
+      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setLijst(j.gesprekken ?? []); setFout(j.fout ?? null) })
+      .catch((e) => setFout(e instanceof Error && e.message ? e.message : 'Laden mislukt'))
   }, [id])
   useEffect(() => { laad() }, [laad])
   const bewaar = async (g: Partial<Gesprek> & { weg?: boolean; gezien?: Partial<Gesprek> }) => {
@@ -34,6 +37,7 @@ export function EenOpEenTab({ id }: { id: string }) {
       toast.success(g.weg ? 'Verborgen.' : 'Bewaard.'); setBewerk(null); laad()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
   }
+  if (!lijst && fout) return <LaadFout opnieuw={() => { setFout(null); laad() }} tekst={fout} />
   if (!lijst) return <div className="card-base py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   return (
     <div className="space-y-3">

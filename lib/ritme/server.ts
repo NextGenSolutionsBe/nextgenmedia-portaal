@@ -271,13 +271,13 @@ export async function zetVastMoment(admin: Admin, ik: Ik): Promise<{ reeks_id: s
   // Dit bewaart straks de hele werking opnieuw: nooit op basis van de beginwaarden.
   const inst = await leesInstellingen(true)
   const w = inst.werking.weekoverleg
-  const { data: vrij } = await admin.from('app_settings').select('value').eq('key', VENNOTEN_SLEUTEL).maybeSingle()
+  const vrij = rijOfFout<{ value: unknown } | null>(await admin.from('app_settings').select('value').eq('key', VENNOTEN_SLEUTEL).maybeSingle())
   const vennoten = leesVennoten(vrij?.value)
   const userIds = Object.values(vennoten).flatMap((v) => v.user_ids)
-  const { data: pers } = userIds.length ? await admin.from('ag_personen').select('id, user_id').in('user_id', userIds) : { data: [] }
-  const personen = ((pers ?? []) as { id: string; user_id: string }[]).map((p) => p.id)
+  const pers = userIds.length ? await lijstOfFout<{ id: string; user_id: string }>(admin.from('ag_personen').select('id, user_id').in('user_id', userIds)) : []
+  const personen = pers.map((p) => p.id)
   if (!personen.length) throw new RitmeFout('De vennoten staan nog niet in de agenda. Open de agenda één keer en probeer opnieuw.', 409)
-  const eigen = ((pers ?? []) as { id: string; user_id: string }[]).find((p) => p.user_id === ik.userId)?.id ?? null
+  const eigen = pers.find((p) => p.user_id === ik.userId)?.id ?? null
   const c = controleerReeks({ soort: 'blok', blok_type: 'overleg', titel: 'Weekoverleg', personen, dagen: [w.dag], interval_weken: 1, van: w.van, tot: eindUur(w.van, w.duur_min), start_datum: vandaagBrussel(), prive: false })
   if (!c.ok) throw new RitmeFout(c.fout)
   let id: string | null = null

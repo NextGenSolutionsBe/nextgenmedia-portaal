@@ -8,6 +8,7 @@ import { Bevestig } from '@/app/admin/instellingen/ui'
 import { EntryEditDialog } from './entry-edit-dialog'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type ClientOpt = { id: string; name: string }
 type Entry = { id: string; client_id: string; planning_type: string | null; note: string | null }
@@ -21,7 +22,7 @@ const shiftMonth = (ym: string, delta: number) => {
   const d = new Date(y, m - 1 + delta, 1)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 }
-const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
+const thisMonth = () => dagBrussel(new Date()).slice(0, 7)
 
 export function MonthClients({ clients }: { clients: ClientOpt[] }) {
   const [month, setMonth] = useState(thisMonth)

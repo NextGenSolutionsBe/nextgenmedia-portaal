@@ -10,6 +10,7 @@
 
 import { STANDAARD_TIJDZONE, zoneNaarIso, dag, uur, datumLang, datumKort, isEmail, tijdzoneLabel, type Persoon } from '@/lib/meetings/model'
 import { clickupMeetingBezet, type ClickupTaak } from '@/lib/meetings/kalender'
+import { isFeestdag } from '@/lib/feestdagen'
 
 /**
  * Meeting boeken per bedrijf (verbeterplan K89). `bedrijven` van een teamlid = bij welk
@@ -60,13 +61,14 @@ export function startUren(duur = KB_DUUR_MIN): string[] {
 /** Vroegst boekbare moment: nu + 72 uur. */
 export const vroegste = (nu: Date): number => nu.getTime() + KB_MIN_VOORAF_UUR * 3600_000
 
-/** Alle kandidaat-momenten (ISO, UTC) in de horizon die aan de tijdsregels voldoen. Werkuren en bezet komen later. */
+/** Alle kandidaat-momenten (ISO, UTC) in de horizon die aan de tijdsregels voldoen, nooit op een wettelijke feestdag. Werkuren en bezet komen later. */
 export function kandidaatSlots(nu: Date, horizonDagen = KB_HORIZON_DAGEN): string[] {
   const grens = vroegste(nu)
   const eerste = dag(new Date(grens).toISOString())
   const uit: string[] = []
   for (let i = 0; i <= horizonDagen; i++) {
     const d = plusDag(eerste, i)
+    if (isFeestdag(d)) continue
     for (const u of startUren()) {
       const iso = zoneNaarIso(d, u, STANDAARD_TIJDZONE)
       // Bestaat het uur (zomertijd) en ligt het ver genoeg vooruit?

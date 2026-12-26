@@ -82,3 +82,23 @@ test('klant verwittigen: is het hoofdaccount niet te lezen, dan een fout; bestaa
   auth(404)
   assert.deepEqual((await laadOntvangers(bank, KLANT)).ontvangers.map((o) => o.soort), ['gebruiker', 'klantadres'])
 })
+
+test('bestand opgeladen maar de opslag even niet na te kijken: dat zeggen we, nooit "niet aangekomen"', async () => {
+  let lijst: any
+  const klaar = async () => {
+    const r = await bestand.PATCH(new NextRequest('http://app.test/api', { method: 'PATCH', body: JSON.stringify({}) }), { params: Promise.resolve({ bid: BESTAND }) })
+    return [r.status, (await r.json()).error ?? null]
+  }
+  zet()
+  bank.storage = { from: () => ({ list: async () => lijst }) }
+  bank.tabellen.oplevering_bestanden[0].status = 'uploaden'
+  lijst = { data: null, error: { message: STORING } }
+  const [status, fout] = await klaar()
+  assert.equal(status, 500)
+  assert.doesNotMatch(String(fout), /niet \(volledig\) aangekomen/)
+  assert.equal(bank.tabellen.oplevering_bestanden[0].status, 'uploaden')
+  lijst = { data: [], error: null }
+  assert.equal((await klaar())[0], 400)
+  lijst = { data: [{ name: 'b.pdf', metadata: { size: 10 } }], error: null }
+  assert.deepEqual([await klaar(), bank.tabellen.oplevering_bestanden[0].status], [[200, null], 'klaar'])
+})

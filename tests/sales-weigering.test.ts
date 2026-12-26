@@ -187,6 +187,8 @@ test('lijsten kiezen in de instellingen: zonder de mappen en spaces geen lijsten
 
 const bijGoogle: { wat: string; titel?: string }[] = []
 let googleWeigert = false
+/** Google weigert een nieuw uur of een aanpassing van een bestaande afspraak. */
+let googleWijzigt: Error | null = null
 function metAgenda() {
   const eigenaars = [{ id: AGENDA, name: 'An', status: 'connected', account_email: adres('gedeeld'), pipeline_id: null }, { id: ZUSTER, name: 'An (2)', status: 'connected', account_email: adres('gedeeld'), pipeline_id: null }]
   Object.assign(nep, {
@@ -195,7 +197,8 @@ function metAgenda() {
     '@/lib/sales/google-calendar': {
       ...google, deleteEvent: async () => null,
       createEvent: async (_a: string, e: Rij) => { if (googleWeigert) throw new Error('nee'); bijGoogle.push({ wat: 'nieuw', titel: e.summary }); return { eventId: 'ev-2', meetUrl: null } },
-      werkEventBij: async (_a: string, _e: string, e: Rij) => { bijGoogle.push({ wat: 'bij', titel: e.summary }) },
+      werkEventBij: async (_a: string, _e: string, e: Rij) => { if (googleWijzigt) throw googleWijzigt; bijGoogle.push({ wat: 'bij', titel: e.summary }) },
+      moveEvent: async () => { if (googleWijzigt) throw googleWijzigt; bijGoogle.push({ wat: 'verzet' }) },
     },
     '@/lib/sales/verantwoordelijke': { gebruikerVoorAgenda: async () => null },
     '@/lib/sales/afspraak-sync': { maakClickupTaak: async () => null, werkClickupTaakBij: async () => null, stuurInterneMelding: async () => null },
@@ -204,7 +207,7 @@ function metAgenda() {
     '@/lib/meetings/kalender-server': { controleerVrij: async () => ({ vrij: true }) },
   })
   const r = route('sales/appointments')
-  bijGoogle.length = 0; googleWeigert = false
+  bijGoogle.length = 0; googleWeigert = false; googleWijzigt = null
   rijen('sales_leads').push({ id: LEAD, sales_client_id: ORG, contact_id: null, stage_key: 'outbound', pipeline_id: MEDIA, sales_companies: { name: 'Bakkerij Voorbeeld' }, sales_contacts: { name: 'Jan', email: adres('jan') } })
   return r
 }
@@ -258,6 +261,34 @@ test('afspraak aanpassen: is de lead niet te lezen, dan verandert er niets, ook 
   const r = await pas({ titel: 'Kennismaking' })
   assert.equal(r.status, 200); assert.match(r.waarschuwing, /titel kon niet bewaard/)
   assert.match(bijGoogle[0].titel!, /Kennismaking/)
+})
+
+test('een nieuw uur dat Google weigert: in de app staat de afspraak weer zoals ze was, en de melding klopt', async () => {
+  const { PATCH } = metAgenda()
+  const { TijdslimietFout } = require('../lib/fetch-met-limiet') as typeof import('../lib/fetch-met-limiet')
+  const LATER = START + 864e5
+  googleWijzigt = new Error('Google zegt nee')
+  const pas = (over: Rij = {}) => antwoord(PATCH(vraag('PATCH', { id: AFSPRAAK, startsAt: LATER, endsAt: LATER + 1800_000, ...over })))
+  const uur = () => new Date(rijen('sales_appointments')[0].starts_at).getTime()
+  // Enkel een ander uur, en een ander uur samen met een notitie (dan gaat het hele event mee).
+  for (const over of [{}, { notes: 'Graag parkeren achteraan' }]) {
+    rijen('sales_appointments').splice(0, 9, geboekt())
+    const x = await pas(over)
+    assert.equal(x.status, 502); assert.match(x.error, /^Niets gewijzigd: de agenda gaf een fout \(Google zegt nee\)/)
+    assert.deepEqual([uur(), rijen('sales_appointments')[0].notes], [START, null])
+  }
+  // Lukt terugzetten ook niet, dan zegt de melding dat.
+  hapering.bij = (v) => v.soort === 'wijzig' && v.tabel === 'sales_appointments' && new Date(v.rij.starts_at).getTime() === START
+  assert.match((await pas()).error, /terugzetten lukte niet/)
+  hapering.bij = null
+  // Geen antwoord van Google: misschien staat ze daar wel verzet.
+  rijen('sales_appointments').splice(0, 9, geboekt()); googleWijzigt = new TijdslimietFout('https://www.googleapis.com/x', 10000)
+  assert.match((await pas()).error, /antwoordde niet op tijd.*Kijk in Google Agenda/)
+  assert.equal(uur(), START)
+  // En gewoon: verzet in de app en bij Google.
+  googleWijzigt = null
+  assert.equal((await pas()).status, 200)
+  assert.deepEqual([uur(), bijGoogle.length], [LATER, 1])
 })
 
 test('afspraak naar een andere agenda: wat niet teruggezet of niet bewaard raakte, staat in de melding', async () => {

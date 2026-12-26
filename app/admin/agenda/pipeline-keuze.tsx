@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { KanbanSquare, Loader2, Search, X, ArrowUpRight, Check } from 'lucide-react'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { zoekVeld } from '@/lib/zoekveld'
 import { klantVan, bedrijfVanItem } from '@/lib/agenda/model'
 import { PROJECT_VERANTWOORDELIJKEN, type ProjectVerantwoordelijke } from '@/lib/opdrachten-kanban'
@@ -190,18 +191,20 @@ export function PipelineVelden({ boom, titel, lijstId, clientId = null, enkelBes
 function BestaandeKaart({ gekozen, onKies, fout }: { gekozen: PipelineKaart | null; onKies: (k: PipelineKaart | null) => void; fout: boolean }) {
   const [zoek, setZoek] = useState('')
   const [kaarten, setKaarten] = useState<PipelineKaart[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
+  const [poging, setPoging] = useState(0)
   const [bezig, setBezig] = useState(false)
   useEffect(() => {
     let weg = false
     setBezig(true)
     const t = setTimeout(() => {
       api<{ kaarten: PipelineKaart[] }>(`/api/admin/agenda?kaarten=${encodeURIComponent(zoek.trim())}`)
-        .then((r) => { if (!weg) setKaarten(r.kaarten) })
-        .catch((e) => { if (!weg) { setKaarten([]); toast.error(e instanceof Error ? e.message : 'Zoeken lukte niet') } })
+        .then((r) => { if (!weg) { setKaarten(r.kaarten); setMislukt(false) } })
+        .catch(() => { if (!weg) setMislukt(true) })
         .finally(() => { if (!weg) setBezig(false) })
     }, zoek ? 250 : 0)
     return () => { weg = true; clearTimeout(t) }
-  }, [zoek])
+  }, [zoek, poging])
   if (gekozen) {
     return (
       <div className="flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2">
@@ -219,7 +222,8 @@ function BestaandeKaart({ gekozen, onKies, fout }: { gekozen: PipelineKaart | nu
           className={`input-base !py-1.5 !pl-8 text-sm ${fout ? '!border-red-400' : ''}`} placeholder="Zoek op klant of project" aria-label="Zoek een kaart in de Pipeline" />
       </div>
       <ul className="mt-1.5 max-h-56 overflow-y-auto rounded-xl border border-gray-200 bg-white divide-y divide-gray-100">
-        {kaarten === null || (bezig && !kaarten.length) ? <li className="px-3 py-2 text-xs text-gray-500 flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Kaarten laden…</li>
+        {mislukt && !bezig ? <li className="px-3"><LaadFout klein tekst="De kaarten konden niet geladen worden." opnieuw={() => setPoging((n) => n + 1)} /></li>
+          : kaarten === null || (bezig && !kaarten.length) ? <li className="px-3 py-2 text-xs text-gray-500 flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Kaarten laden…</li>
           : kaarten.length === 0 ? <li className="px-3 py-2 text-xs text-gray-500">Geen lopende kaart gevonden.</li>
           : kaarten.map((k) => (
             <li key={k.id}><button type="button" onClick={() => onKies(k)} className={`w-full text-left px-3 py-1.5 hover:bg-gray-50 ${focusRing}`}>

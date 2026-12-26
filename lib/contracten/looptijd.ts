@@ -105,6 +105,21 @@ export function opvolgingNodig(c: LooptijdContract, nu: Date = new Date()): bool
   return opvolgRedenen(c, nu).length > 0
 }
 
+/**
+ * De laatste maand van de looptijd ("2027-09"). De einddatum is de eerste dag erna: 12 maanden vanaf 1 oktober 2026
+ * loopt tot 1 oktober 2027, en de laatste maand is september. Wie zelf de laatste dag invulde (30 september) zit juist.
+ */
+export function laatsteMaand(c: Pick<LooptijdContract, 'start_date' | 'end_date'>): string | null {
+  const eind = c.end_date ? String(c.end_date).slice(0, 10) : null
+  if (!eind) return null
+  const start = c.start_date ? String(c.start_date).slice(0, 10) : null
+  const d = new Date(`${eind}T12:00:00Z`)
+  // Hele maanden vanaf een andere dag (15 oktober tot 15 oktober): de maand van het einde zelf is al de volgende periode.
+  if (start && start < eind && start.slice(8) === eind.slice(8)) d.setUTCDate(0)
+  else d.setUTCDate(d.getUTCDate() - 1)
+  return d.toISOString().slice(0, 7)
+}
+
 // ── Categorieën bovenaan ─────────────────────────────────────────────────────
 
 export type Categorie = 'alle' | Looptijd | 'te_ondertekenen' | 'opvolging'

@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { BUCKET, LOSSE_BESTANDEN } from '@/lib/client-uploads'
 import { zipPad, uniekeNaam } from '@/lib/zip-browser'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -52,12 +53,13 @@ export async function POST(req: NextRequest) {
     // Zelfde volgorde als het scherm (nieuwste eerst), zodat de ZIP leesbaar blijft.
     rijen.sort((a, c) => c.created_at.localeCompare(a.created_at))
 
-    const [{ data: klanten }, { data: mappen }] = await Promise.all([
+    const [klanten, mappen] = await Promise.all([
       admin.from('clients').select('id, company_name').in('id', [...new Set(rijen.map((r) => r.client_id))]),
       admin.from('client_upload_folders').select('id, naam').in('id', [...new Set(rijen.map((r) => r.map_id).filter(Boolean))] as string[]),
     ])
-    const klantNaam = new Map(((klanten ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name ?? 'Onbekende klant']))
-    const mapNaam = new Map(((mappen ?? []) as { id: string; naam: string }[]).map((m) => [m.id, m.naam]))
+    stopBijLeesfout(klanten, mappen) // anders kwam alles in de ZIP onder "Onbekende klant" en "Losse bestanden"
+    const klantNaam = new Map(((klanten.data ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name ?? 'Onbekende klant']))
+    const mapNaam = new Map(((mappen.data ?? []) as { id: string; naam: string }[]).map((m) => [m.id, m.naam]))
 
     const urls = await signedUrlMap(admin, BUCKET, rijen.map((r) => r.bestandspad), GELDIG_SECONDEN)
     const gebruikt = new Set<string>()

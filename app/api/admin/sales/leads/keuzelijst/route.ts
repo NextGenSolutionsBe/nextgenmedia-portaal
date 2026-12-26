@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { leadFilterVast } from '@/lib/sales/afscherming'
 import { vasteVerkoop } from '@/lib/sales/afscherming-server'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -62,8 +63,7 @@ export async function GET(req: NextRequest) {
 
     if (!q) {
       // Nog niets getypt → de laatst bijgewerkte leads, als startpunt.
-      const { data } = await basis().order('updated_at', { ascending: false })
-      rijen = (data ?? []) as unknown as Rij[]
+      rijen = (await lijstOfFout(basis().order('updated_at', { ascending: false }))) as unknown as Rij[]
     } else {
       const patroon = veiligPatroon(q)
 
@@ -80,18 +80,19 @@ export async function GET(req: NextRequest) {
         admin.from('sales_companies').select('id').ilike('name', patroon).limit(MAX),
         admin.from('sales_contacts').select('id').ilike('name', patroon).limit(MAX),
       ])
+      stopBijLeesfout(bedrijven, contacten)
       const bedrijfIds = ((bedrijven.data ?? []) as { id: string }[]).map((r) => r.id)
       const contactIds = ((contacten.data ?? []) as { id: string }[]).map((r) => r.id)
 
       const [viaBedrijf, viaContact] = await Promise.all([
-        bedrijfIds.length ? basis().in('company_id', bedrijfIds) : Promise.resolve({ data: [] }),
-        contactIds.length ? basis().in('contact_id', contactIds) : Promise.resolve({ data: [] }),
+        bedrijfIds.length ? lijstOfFout(basis().in('company_id', bedrijfIds)) : Promise.resolve([]),
+        contactIds.length ? lijstOfFout(basis().in('contact_id', contactIds)) : Promise.resolve([]),
       ])
 
       // Een lead kan langs beide wegen binnenkomen; één keer tonen volstaat.
       const gezien = new Set<string>()
-      for (const bron of [viaBedrijf.data, viaContact.data]) {
-        for (const r of (bron ?? []) as unknown as Rij[]) {
+      for (const bron of [viaBedrijf, viaContact]) {
+        for (const r of bron as unknown as Rij[]) {
           if (gezien.has(r.id)) continue
           gezien.add(r.id)
           rijen.push(r)

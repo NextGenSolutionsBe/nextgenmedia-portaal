@@ -1,5 +1,6 @@
 import 'server-only'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { onderhoudStand, maandBrussel, type OnderhoudStand, type OnderhoudWerk } from '@/lib/website-onderhoud'
 
 /**
@@ -26,7 +27,7 @@ async function werkVan(admin: Admin, ids: string[], nu: Date): Promise<Map<strin
   if (!ids.length) return per
   const { data, error } = await admin.from('webdesign_change_requests').select('client_id, besteed_minuten, afgerond_op')
     .in('client_id', ids).not('afgerond_op', 'is', null).gte('afgerond_op', vanaf(nu)).limit(5000)
-  if (error) return per
+  stopBijLeesfout({ error }) // anders lijkt er deze maand nog niets gebruikt
   for (const r of (data ?? []) as (OnderhoudWerk & { client_id: string })[]) {
     const l = per.get(r.client_id) ?? []
     l.push({ besteed_minuten: r.besteed_minuten, afgerond_op: r.afgerond_op })
@@ -46,7 +47,7 @@ export async function standVoorKlant(admin: Admin, klant: KlantRij, nu = new Dat
 export async function standenVanKlanten(admin: Admin, nu = new Date()): Promise<{ klant: KlantRij; stand: OnderhoudStand }[]> {
   const { data, error } = await admin.from('clients').select('id, company_name, onderhoud_pakket, onderhoud_database, maintenance_included, maintenance_start_date')
     .eq('maintenance_included', true).not('onderhoud_pakket', 'is', null).limit(1000)
-  if (error) return []
+  stopBijLeesfout({ error })
   const klanten = (data ?? []) as KlantRij[]
   if (!klanten.length) return []
   const [werk, inst] = await Promise.all([werkVan(admin, klanten.map((k) => k.id), nu), leesInstellingen()])

@@ -38,7 +38,7 @@ function blok() {
     },
     sonner: { toast: { error: (t: string) => meldingen.push(t), success: () => undefined } },
     'lucide-react': new Proxy({}, { get: () => () => null }),
-    '@/components/admin/persoon-foto': { useTeamFotos: () => [{ voornaam: 'Marco', achternaam: 'Castermans' }], PersoonFoto: () => null },
+    '@/components/admin/persoon-foto': { PersoonFoto: () => null },
     '@/app/admin/projecten/werk-blok': { WerkBijlagen },
   }
   const bron = readFileSync(join(__dirname, '../app/admin/opdrachten/voorstel-voorbereiden.tsx'), 'utf8')
@@ -61,13 +61,13 @@ globalThis.fetch = (async () => { const a = antwoord(); return new Response(JSON
 const BIJLAGE = { id: 'b1', naam: 'briefing.pdf' }
 
 test('een bestand of link toevoegen: wie, briefing en datum die je net invulde blijven staan', async () => {
-  antwoord = () => ({ status: 200, body: { voorstel: null, bijlagen: [] } })
+  antwoord = () => ({ status: 200, body: { voorstel: null, bijlagen: [], personen: ['Marco Castermans'] } })
   const b = blok()
   await even()
   b.knop('Marco').props.onClick()
   b.veld().props.onChange({ target: { value: 'Chatbot voor de site' } })
   b.datum().props.onChange({ target: { value: '2026-12-30' } })
-  antwoord = () => ({ status: 200, body: { voorstel: null, bijlagen: [BIJLAGE] } })
+  antwoord = () => ({ status: 200, body: { voorstel: null, bijlagen: [BIJLAGE], personen: ['Marco Castermans'] } })
   b.bijlagen().props.onVernieuw()
   await even()
   assert.deepEqual([b.knop('Marco').props['aria-pressed'], b.veld().props.value, b.datum().props.value], [true, 'Chatbot voor de site', '2026-12-30'])
@@ -98,7 +98,7 @@ test('laden mislukt: geen leeg formulier maar een fout met Opnieuw', async () =>
   await even()
   assert.equal(b.tekst(), 'Voorstel voorbereiden: Even niet bereikbaar Opnieuw')
   assert.equal(b.veld(), undefined)
-  antwoord = () => ({ status: 200, body: { voorstel: null, bijlagen: [] } })
+  antwoord = () => ({ status: 200, body: { voorstel: null, bijlagen: [], personen: ['Marco Castermans'] } })
   b.knop('Opnieuw').props.onClick()
   await even()
   assert.ok(b.knop('Taak geven'))
@@ -172,7 +172,16 @@ test('route: zijn de personen even niet te lezen, dan houdt wie het voorstel maa
   db.fout = null
   assert.equal(await zet({ door: 'Marco Castermans', briefing: 'Eerste briefing', deadline: '2026-12-31' }), 200)
   assert.deepEqual(db.tabellen.ag_toegewezen.map((x) => x.persoon_id), [MARCO])
-  // Iemand zonder account kiezen kan nog altijd: dan staat er niemand op de taak.
-  assert.equal(await zet({ door: 'Jan zonder account', briefing: 'Eerste briefing', deadline: '2026-12-31' }), 200)
-  assert.deepEqual(db.tabellen.ag_toegewezen, [])
+  // Iemand zonder account heeft geen agenda: vroeger stond er dat hij een taak kreeg, terwijl ze op niemands naam stond.
+  assert.equal(await zet({ door: 'Jan zonder account', briefing: 'Eerste briefing', deadline: '2026-12-31' }), 400)
+  assert.deepEqual(db.tabellen.ag_toegewezen.map((x) => x.persoon_id), [MARCO])
+  assert.equal(db.tabellen.opdrachten[0].voorstel_door, 'Marco Castermans')
+  // Stond die er al op (bv. uit dienst), dan kan je de briefing nog aanpassen.
+  Object.assign(db.tabellen.opdrachten[0], { voorstel_door: 'Jan zonder account' })
+  assert.equal(await zet({ briefing: 'Nieuwe briefing' }), 200)
+})
+
+test('route: je kiest uit wie een account heeft, met of zonder foto', async () => {
+  metVoorstel()
+  assert.deepEqual((await haal()).personen, ['Bram Reinquin', 'Chiara Walmagh', 'Marco Castermans'])
 })

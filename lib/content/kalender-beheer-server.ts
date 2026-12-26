@@ -8,7 +8,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission, sessionCan, type PortalSession } from '@/lib/portal-auth'
 import type { BeheerConfig } from './kalender-beheer'
 import { kalenderRechten, leesKalenderRol, type KalenderRechten } from './kalender-rol'
-import { rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -75,6 +75,5 @@ export async function plaatsOpmerking(admin: Admin, rij: { item_id: string; clie
 }
 
 export async function leesContentActiviteit(admin: Admin, itemId: string) {
-  const { data } = await admin.from('social_content_activiteit').select('op, door, rol, actie, details').eq('item_id', itemId).order('op', { ascending: false }).limit(200)
-  return (data ?? []) as { op: string; door: string | null; rol: ActiviteitRol; actie: string; details: Record<string, unknown> | null }[]
+  return await lijstOfFout(admin.from('social_content_activiteit').select('op, door, rol, actie, details').eq('item_id', itemId).order('op', { ascending: false }).limit(200)) as { op: string; door: string | null; rol: ActiviteitRol; actie: string; details: Record<string, unknown> | null }[]
 }

@@ -8,7 +8,7 @@ import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
 import { rateLimit, rateLimitKijk, telPoging, reserveerPoging, geefPogingVrij } from '@/lib/rate-limit'
 import { twoFactorRequired } from '@/lib/two-factor'
 import { trekConnectorsIn } from '@/lib/mcp/intrekken'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { leesSleutel } from './geheimen'
 import type { Kern, TotpRij, TwofaOpslag } from './kern'
 import { SESSIE_TTL_MS, sessieIdUitToken, sessieStatus, type SessieRij } from './sessie'
@@ -102,8 +102,9 @@ export function supabaseOpslag(): TwofaOpslag {
       return (data ?? []).length === 1
     },
     async aantalHerstelcodes(userId) {
-      const { count } = await db.from('user_herstelcodes').select('id', { count: 'exact', head: true }).eq('user_id', userId).is('gebruikt_op', null)
-      return count ?? 0
+      const { count, error } = await db.from('user_herstelcodes').select('id', { count: 'exact', head: true }).eq('user_id', userId).is('gebruikt_op', null)
+      // De herstelcode is dan al gebruikt: geen fout, maar ook nooit "nog 0 over".
+      return error ? null : count ?? 0
     },
   }
 }
@@ -241,15 +242,17 @@ export async function appActief(userId: string): Promise<boolean> {
 
 export type KlantAccount = { clientId: string; isOwner: boolean; email: string | null; naam: string | null }
 
-/** Klantaccount (eigenaar of actief subaccount) van deze gebruiker, of null. */
+/** Klantaccount (eigenaar of actief subaccount) van deze gebruiker, of null. Niet te lezen is een fout: anders zegt het inloggen "Niet van toepassing". */
 export async function klantAccount(userId: string): Promise<KlantAccount | null> {
   const db = createAdminSupabaseClient()
-  const { data: eigen } = await db.from('clients').select('id, email, contact_name').eq('owner_user_id', userId).maybeSingle()
+  const { data: eigen, error: eigenFout } = await db.from('clients').select('id, email, contact_name').eq('owner_user_id', userId).maybeSingle()
+  nietTeLezen(eigenFout)
   if (eigen) {
     const e = eigen as { id: string; email?: string | null; contact_name?: string | null }
     return { clientId: e.id, isOwner: true, email: e.email ?? null, naam: e.contact_name ?? null }
   }
-  const { data: sub } = await db.from('client_users').select('client_id, email, name, active').eq('auth_user_id', userId).maybeSingle()
+  const { data: sub, error: subFout } = await db.from('client_users').select('client_id, email, name, active').eq('auth_user_id', userId).maybeSingle()
+  nietTeLezen(subFout)
   const s = sub as { client_id: string; email?: string | null; name?: string | null; active?: boolean } | null
   return s && s.active !== false ? { clientId: s.client_id, isOwner: false, email: s.email ?? null, naam: s.name ?? null } : null
 }

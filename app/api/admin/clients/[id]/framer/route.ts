@@ -11,7 +11,7 @@ import { maintenanceStatus } from '@/lib/maintenance'
 import { isOnderhoudPakket } from '@/lib/werking/uitvoering'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { standVoorKlant } from '@/lib/website-onderhoud-server'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -34,18 +34,15 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     nietTeLezen(clientFout)
     if (!client) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
 
-    let collections: unknown[] = []
-    try {
-      const { data } = await admin
-        .from('cms_collections')
-        .select('id, framer_collection_id, name, slug, fields, client_editable, item_count, synced_at')
-        .eq('client_id', id)
-        .order('name', { ascending: true })
-      collections = data ?? []
-    } catch { /* tabel mogelijk nog niet gemigreerd */ }
+    // Een tabel die nog niet gemigreerd is, is een lege lijst; een storing niet.
+    const collections = await lijstOfFout<unknown>(admin
+      .from('cms_collections')
+      .select('id, framer_collection_id, name, slug, fields, client_editable, item_count, synced_at')
+      .eq('client_id', id)
+      .order('name', { ascending: true }))
 
     // Website-onderhoud met uren (werking versie 3, fase 6b): pakket, database en de stand van deze maand.
-    const [inst, stand] = await Promise.all([leesInstellingen(), standVoorKlant(admin, client).catch(() => null)])
+    const [inst, stand] = await Promise.all([leesInstellingen(), standVoorKlant(admin, client)])
     return NextResponse.json({
       platform: client.website_platform ?? '',
       adminUrl: client.website_admin_url ?? '',

@@ -20,7 +20,7 @@ import { STATUS_LABEL as SPAR_STATUS, sessieVoorbij } from '@/lib/sparrapport/mo
 import {
   DUUR_OPTIES, STANDAARD_TIJDZONE, TIJDZONE_OPTIES, valideerMeeting, kiesHerinnering, herinneringsMail, datumKort, datumLang, uur, dag,
   duurMinuten, wanneer, tijdzoneLabel, naamZonderKlant, ANTWOORD_LABEL, waarTekst, MAX_LOCATIE, KANTOOR,
-  stapAgenda, stapMeet, stapUitnodiging, stapHerinnering, momentLabel, isEmail, klantMailStand, KLANT_MAIL_OPEN, type Persoon, type StapWeergave, type Toon,
+  stapAgenda, stapMeet, stapUitnodiging, stapHerinnering, momentLabel, isEmail, klantMailStand, KLANT_MAIL_OPEN, metKlantInMeeting, type Persoon, type StapWeergave, type Toon, type UitKlant,
 } from '@/lib/meetings/model'
 import { deelnemersMetTeam, teamOpAfspraak, zonderTeam, type TeamLid } from '@/lib/agenda/afspraak-team'
 import type { PipelineKeuze, PipelineKaart } from '@/lib/agenda/pipeline'
@@ -29,6 +29,8 @@ import type { MeetingLead } from '@/lib/bellijsten/server'
 import type { BoomData } from '@/app/admin/agenda/gedeeld'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { PaginaLink, useMagPagina } from '@/components/admin/mijn-modules'
 
 // De lijst in de agenda kiezen (6 dec 2026), ook in de Meeting Inplanner: pas geladen als het venster opengaat.
 const LijstKiezer = dynamic(() => import('@/app/admin/agenda/lijst-kiezer').then((m) => m.LijstKiezer), { ssr: false, loading: () => null })
@@ -172,7 +174,7 @@ function BelLeadBlok({ lead }: { lead: MeetingLead }) {
           <div className="font-semibold text-gray-900 break-words">{lead.naam}</div>
           {lead.afspraakDoor && <div className="text-xs text-gray-500">Afspraak gezet door {lead.afspraakDoor}</div>}
         </div>
-        <a href={`/admin/bellijsten?lijst=${lead.lijstId ?? ''}&lead=${lead.id}`} className={`btn-secondary !px-2.5 !py-1 text-xs ${focusRing}`}>In de bellijst<ArrowUpRight className="h-3.5 w-3.5" /></a>
+        <PaginaLink knop href={`/admin/bellijsten?lijst=${lead.lijstId ?? ''}&lead=${lead.id}`} className={`btn-secondary !px-2.5 !py-1 text-xs ${focusRing}`}>In de bellijst<ArrowUpRight className="h-3.5 w-3.5" /></PaginaLink>
       </div>
       <div className="grid sm:grid-cols-2 gap-x-4 gap-y-1.5">
         {lead.contactpersoon && rij(<UserRound className="h-4 w-4" />, <>{lead.contactpersoon}{lead.functie ? <span className="text-gray-500"> · {lead.functie}</span> : null}</>)}
@@ -368,13 +370,22 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
   }, [clientId, klant, opties.contacten])
   const projecten = opties.projecten.filter((p) => !clientId || !p.client_id || p.client_id === clientId)
 
+  /** Genodigde en titel uit de klant; het klantdossier wijzigt niet. */
+  const vanKlant = (id: string): UitKlant => {
+    const k = opties.klanten.find((x) => x.id === id)
+    const c = k?.email ? null : opties.contacten.find((x) => x.client_id === id && x.email)
+    return { gast: k?.email ? { naam: k.contact_name ?? '', email: k.email } : c ? { naam: c.name ?? '', email: c.email as string } : null, titel: `Meeting ${k?.company_name ?? ''}`.trim() }
+  }
+  // Wat dit venster zelf uit de klant invulde, schuift mee als je een andere klant kiest.
+  const uitKlant = useRef<UitKlant | null>(!bestaand && !voorinvul?.genodigden?.length && voorinvul?.klantGenodigde && voorinvul.clientId ? vanKlant(voorinvul.clientId) : null)
+  /** `id` leeg = loskoppelen. */
   const kiesKlant = (id: string) => {
     setClientId(id); setZoek(''); setToonKlanten(false)
-    const k = opties.klanten.find((x) => x.id === id)
-    // E-mail van de klant voorinvullen als er nog niemand staat; het klantdossier wijzigt niet.
-    const eerste = k?.email ? { naam: k.contact_name ?? '', email: k.email } : (() => { const c = opties.contacten.find((x) => x.client_id === id && x.email); return c ? { naam: c.name ?? '', email: c.email as string } : null })()
-    if (eerste && !genodigden.some((r) => r.email.trim())) setGenodigden([eerste])
-    if (!titel) setTitel(`Meeting ${k?.company_name ?? ''}`.trim())
+    if (!id) setProjectId('')
+    const nieuw = id ? vanKlant(id) : null
+    const r = metKlantInMeeting({ genodigden, titel }, uitKlant.current, nieuw)
+    uitKlant.current = nieuw
+    setGenodigden(r.genodigden); setTitel(r.titel)
   }
 
   const eindUur = uurVan(minVan(tijd || '00:00') + duur)
@@ -676,7 +687,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <div className="col-span-2 sm:col-span-1"><label className={lbl} htmlFor="mt-dag">Datum</label><input id="mt-dag" type="date" className={INP} value={datum} onChange={(e) => setDatum(e.target.value)} /></div>
         <div><label className={lbl} htmlFor="mt-uur">Starttijd</label><input id="mt-uur" type="time" step={300} className={INP} value={tijd} onChange={(e) => setTijd(e.target.value)} /></div>
-        <div><label className={lbl} htmlFor="mt-eind">Eindtijd</label><input id="mt-eind" type="time" step={300} className={INP} value={eindUur} onChange={(e) => zetEind(e.target.value)} /></div>
+        <div><label className={lbl} htmlFor="mt-eind">Eindtijd</label><DatumInvoer id="mt-eind" type="time" step={300} className={INP} waarde={eindUur} onKies={zetEind} /></div>
         <div className="col-span-2 sm:col-span-1"><label className={lbl} htmlFor="mt-duur">Duur</label>
           <select id="mt-duur" className={INP} value={duur} onChange={(e) => setDuur(Number(e.target.value))}>
             {[...new Set([...DUUR_OPTIES, duur])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{d < 60 ? `${d} min` : `${Math.floor(d / 60)} u${d % 60 ? ` ${d % 60}` : ''}`}</option>)}
@@ -728,7 +739,7 @@ export function PlanVenster({ opties, bestaand, startDag, voorinvul, controleerV
             {klant ? (
               <div className="flex items-center gap-2 rounded-lg border border-gray-900 bg-gray-50 px-3 py-2 text-sm">
                 <span className="flex-1 font-medium truncate">{klantNaam}</span>
-                <button type="button" onClick={() => { setClientId(''); setProjectId('') }} className={`text-xs underline ${focusRing}`}>loskoppelen</button>
+                <button type="button" onClick={() => kiesKlant('')} className={`text-xs underline ${focusRing}`}>loskoppelen</button>
               </div>
             ) : (
               <>
@@ -1096,7 +1107,7 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
         <div><div className={lbl}>Genodigden</div>{m.klant_ontvangers.map((p) => persoonMetAntwoord(p))}{m.deelnemers.map((p) => persoonMetAntwoord(p, true))}</div>
         <div>
           <div className={lbl}>Koppelingen</div>
-          <div>{d.klant ? <a className="underline underline-offset-2" href={`/admin/clients/${d.klant.id}`}>{d.klant.company_name}</a> : <span className="text-gray-500">Geen klant</span>}</div>
+          <div>{d.klant ? <PaginaLink klik="underline underline-offset-2" href={`/admin/clients/${d.klant.id}`}>{d.klant.company_name}</PaginaLink> : <span className="text-gray-500">Geen klant</span>}</div>
           {d.project && !d.kaart && <div>Project: {d.project.titel}</div>}
         </div>
         {/* In de Pipeline (16 dec 2026): vanuit de agenda de meeting aan een kaart hangen, een nieuwe (mogelijk project) of een bestaande. */}
@@ -1220,12 +1231,12 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
 
 /** Sparsessie (werking versie 3, fase 6b): aanduiden en, na de sessie, het rapport opmaken. */
 function SparRij({ m, kan, bezig, onOpen, onSoort }: { m: Meeting; kan: boolean; bezig: string | null; onOpen: () => void; onSoort: (soort: 'sparren' | null) => void }) {
-  const [rapport, setRapport] = useState<{ status: keyof typeof SPAR_STATUS } | null | undefined>(undefined)
+  const [rapport, setRapport] = useState<{ status: keyof typeof SPAR_STATUS } | 'fout' | null | undefined>(undefined)
   const spar = m.meeting_soort === 'sparren'
   useEffect(() => {
     if (!spar) return
     let weg = false
-    api<{ rapport: { status: keyof typeof SPAR_STATUS } | null }>(`/api/admin/meetings/sparrapport?meeting=${m.id}`).then((j) => { if (!weg) setRapport(j.rapport) }).catch(() => { if (!weg) setRapport(null) })
+    api<{ rapport: { status: keyof typeof SPAR_STATUS } | null }>(`/api/admin/meetings/sparrapport?meeting=${m.id}`).then((j) => { if (!weg) setRapport(j.rapport) }).catch(() => { if (!weg) setRapport('fout') })
     return () => { weg = true }
   }, [spar, m.id])
   if (!spar) {
@@ -1241,7 +1252,7 @@ function SparRij({ m, kan, bezig, onOpen, onSoort }: { m: Meeting; kan: boolean;
     <div className="rounded-lg border border-gray-200 p-3 flex items-center gap-3 flex-wrap">
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium">Maandelijks sparren</div>
-        <div className="text-xs text-gray-500">{!voorbij ? 'Na de sessie maak je hier het sparrapport.' : rapport === undefined ? 'Even kijken…' : rapport ? `Sparrapport: ${SPAR_STATUS[rapport.status].toLowerCase()}` : 'Nog geen sparrapport.'}</div>
+        <div className="text-xs text-gray-500">{!voorbij ? 'Na de sessie maak je hier het sparrapport.' : rapport === undefined ? 'Even kijken…' : rapport === 'fout' ? 'Het sparrapport kon even niet geladen worden.' : rapport ? `Sparrapport: ${SPAR_STATUS[rapport.status].toLowerCase()}` : 'Nog geen sparrapport.'}</div>
       </div>
       {voorbij && (rapport || kan) && <button type="button" onClick={onOpen} className={`btn-primary !px-3 !py-1.5 text-xs ${focusRing}`}><Pencil className="h-3.5 w-3.5" />{rapport ? 'Rapport openen' : 'Rapport opmaken'}</button>}
       {kan && !rapport && rapport !== undefined && <button type="button" disabled={!!bezig} onClick={() => onSoort(null)} className={`text-xs underline underline-offset-2 text-gray-500 ${focusRing}`}>Geen sparsessie</button>}
@@ -1271,6 +1282,7 @@ function afspraakStappen(a: Afspraak): StapWeergave[] {
 
 function AfspraakVenster({ a, opties, onSluit, onVeranderd }: { a: Afspraak; opties: Opties; onSluit: () => void; onVeranderd: () => void }) {
   const router = useRouter()
+  const mag = useMagPagina()
   const [bezig, setBezig] = useState<string | null>(null)
   const agenda = opties.agendas.find((x) => x.id === a.calendar_id)
   const actief = a.status !== 'cancelled'
@@ -1304,7 +1316,7 @@ function AfspraakVenster({ a, opties, onSluit, onVeranderd }: { a: Afspraak; opt
         <div><div className={lbl}>Prospect</div>{[a.bedrijf, a.contact].filter(Boolean).join(' · ') || '—'}{a.attendee_email && <div className="text-gray-600 break-words">{a.attendee_email}</div>}</div>
         <div><div className={lbl}>Agenda</div>{agenda?.naam ?? '—'}</div>
         {a.adres && <div><div className={lbl}>Adres</div>{a.adres}</div>}
-        {a.lead_id && <div><div className={lbl}>Pipeline</div><a className="underline underline-offset-2" href={`/admin/sales/pipeline?lead=${a.lead_id}`}>Lead openen</a></div>}
+        {a.lead_id && mag('/admin/opdrachten') && mag('/admin/sales/pipeline') && <div><div className={lbl}>Pipeline</div><a className="underline underline-offset-2" href={`/admin/sales/pipeline?lead=${a.lead_id}`}>Lead openen</a></div>}
       </div>
       <div className="divide-y divide-gray-100 border-y border-gray-100">
         {afspraakStappen(a).map((s, i) => (

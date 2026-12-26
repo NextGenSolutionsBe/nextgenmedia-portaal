@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Loader2, AlertTriangle, Check, Users } from 'lucide-react'
 import { toast } from 'sonner'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Orphan = { id: string; title: string; planned_date: string | null; status: string; created_at: string; client_id: string | null }
 type ByClient = { clientId: string; name: string; count: number }
@@ -46,7 +47,7 @@ export function RecoverClient() {
   }
 
   if (loading) return <div className="flex items-center justify-center py-16 text-gray-400"><Loader2 className="h-5 w-5 animate-spin mr-2" />Laden…</div>
-  if (!data) return null
+  if (!data) return <LaadFout opnieuw={load} />
 
   return (
     <div className="space-y-5">

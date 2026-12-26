@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
 import { framerConfigured, framerApiKey, addFields, renameField, removeFields, listCollectionsWithSchema } from '@/lib/framer-cms'
 import { alleRijen } from '@/lib/alle-rijen'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -24,17 +25,19 @@ const CREATABLE_FIELD_TYPES = [
 ]
 const ALLOWED = new Set(CREATABLE_FIELD_TYPES.map((f) => f.type))
 
-/** Collectie van de ingelogde klant ophalen (en dat die bewerkbaar is). */
+/** Collectie van de ingelogde klant ophalen (en dat die bewerkbaar is). Niet te lezen is een fout, geen "geen toegang". */
 async function resolveCollection(clientId: string, collectionId: string) {
   const admin = createAdminSupabaseClient()
-  const { data: col } = await admin
+  const { data: col, error: colFout } = await admin
     .from('cms_collections')
     .select('id, framer_collection_id')
     .eq('id', collectionId).eq('client_id', clientId).eq('client_editable', true)
     .maybeSingle()
+  nietTeLezen(colFout)
   if (!col) return null
-  const { data: client } = await admin
+  const { data: client, error: klantFout } = await admin
     .from('clients').select('id, cms_enabled, framer_project_url, framer_api_key').eq('id', clientId).maybeSingle()
+  nietTeLezen(klantFout)
   if (!client?.cms_enabled || !framerConfigured(client)) return null
   return { admin, col, projectUrl: client.framer_project_url as string, apiKey: framerApiKey(client) }
 }

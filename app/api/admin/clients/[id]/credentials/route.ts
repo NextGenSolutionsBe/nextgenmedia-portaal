@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { revalidatePath } from 'next/cache'
 import { laatActivatiesVervallen } from '@/lib/klant-account-server'
 import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -27,11 +28,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const admin = createAdminSupabaseClient()
 
     // Get the auth user id for this client
-    const { data: client } = await admin
+    const { data: client, error: clientFout } = await admin
       .from('clients')
       .select('owner_user_id')
       .eq('id', clientId)
       .maybeSingle()
+    nietTeLezen(clientFout)
     if (!client?.owner_user_id) {
       return NextResponse.json({ error: 'Geen gekoppeld login-account voor deze klant' }, { status: 404 })
     }

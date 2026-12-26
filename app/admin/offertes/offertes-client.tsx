@@ -7,6 +7,7 @@ import { Loader2, FileText, Eye, Copy, Send, Ban, Trash2, Upload, Plus, Pencil, 
 import { createClient } from '@/lib/supabase/client'
 import { formatEuro } from '@/lib/utils'
 import { zoekVeld } from '@/lib/zoekveld'
+import { kopieer } from '@/lib/kopieer'
 import { MERK_STIJL, type MailMerk } from '@/lib/merk-mail'
 import { verwijderVraag, offerteWeergave, moetOpvolgen, MAX_PDF, type Offerte, type Sjabloon } from '@/lib/offertes'
 import { MailDialog } from '@/components/admin/mail-composer'
@@ -20,6 +21,7 @@ import { LaadFout, Laden } from '@/components/ui/laad-fout'
 import { haalKlanten } from '@/lib/klanten-lijst'
 import { useNieuwste } from '@/lib/laatste-vraag'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 type Rij = Offerte & { link: string }
 type Filter = 'alles' | 'opvolgen' | 'open' | 'geaccepteerd' | 'concept' | 'gesloten'
@@ -163,7 +165,7 @@ function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBed
                   <div className="flex flex-wrap items-center justify-end gap-1">
                     <a href={`/api/admin/offertes/${o.id}/pdf`} target="_blank" rel="noreferrer" className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100" title="Pdf bekijken"><Eye className="h-4 w-4" /></a>
                     {o.status !== 'concept' && o.status !== 'ingetrokken' && (
-                      <button type="button" onClick={() => navigator.clipboard.writeText(o.link).then(() => toast.success('Link gekopieerd. Openen als team telt niet als geopend.'))} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100" title="Link naar de offerte kopiëren"><Copy className="h-4 w-4" /></button>
+                      <button type="button" onClick={() => void kopieer(o.link, 'Link gekopieerd. Openen als team telt niet als geopend.')} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100" title="Link naar de offerte kopiëren"><Copy className="h-4 w-4" /></button>
                     )}
                     {(o.status === 'concept' || o.status === 'verstuurd') && (
                       <button type="button" onClick={() => setMail(o)} className="btn-secondary text-xs h-8"><Send className="h-3.5 w-3.5" />{o.status === 'concept' ? 'Versturen' : 'Opnieuw'}</button>
@@ -398,7 +400,7 @@ function OfferteInstellingenTab() {
       <div className="card-base space-y-3">
         <div>
           <h2 className="font-semibold">Contactpersoon op de offerte</h2>
-          <p className="text-xs text-gray-500 mt-0.5">Bij elke offerte kies je wie de klant contacteert. Naam, functie, telefoon, e-mail en profielfoto komen uit <Link href="/admin/personeel" className="underline">Personeel</Link>; pas ze daar aan en elke nieuwe offerte volgt.</p>
+          <p className="text-xs text-gray-500 mt-0.5">Bij elke offerte kies je wie de klant contacteert. Naam, functie, telefoon, e-mail en profielfoto komen uit <PaginaLink href="/admin/personeel" klik="underline">Personeel</PaginaLink>; pas ze daar aan en elke nieuwe offerte volgt.</p>
         </div>
         <div className="grid sm:grid-cols-2 gap-3">
           {(['marco', 'bram'] as const).map((k) => {
@@ -419,7 +421,7 @@ function OfferteInstellingenTab() {
         {termijnen && (
           <p className="text-sm text-gray-700">
             Op de offerte staat de termijn van het bedrijf: NextGenMedia {termijnen.nextgenmedia} dagen, NextGenSolutions {termijnen.nextgensolutions} dagen.
-            <span className="block text-xs text-gray-500 mt-0.5">Aanpassen in <Link href="/admin/instellingen" className="underline">Instellingen → Diensten → Bedrijven</Link>.</span>
+            <span className="block text-xs text-gray-500 mt-0.5">Aanpassen in <PaginaLink href="/admin/instellingen" klik="underline">Instellingen → Diensten → Bedrijven</PaginaLink>.</span>
           </p>
         )}
         <label className="block max-w-[260px]">

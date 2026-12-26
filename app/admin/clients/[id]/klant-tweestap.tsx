@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Loader2, ShieldCheck } from 'lucide-react'
 import { Dialoog, INP } from '@/app/admin/instellingen/ui'
 import { CodeInvoer } from '@/components/ui/code-invoer'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 /**
  * Tweestapsverificatie van de portaalaccounts van deze klant. De klant schakelt
@@ -16,15 +17,16 @@ type Account = { authUserId: string; naam: string | null; email: string | null; 
 
 export function KlantTweestap({ clientId }: { clientId: string }) {
   const [accounts, setAccounts] = useState<Account[] | null>(null)
-  const [fout, setFout] = useState<string | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [reset, setReset] = useState<Account | null>(null)
   const laad = useCallback(() => {
     fetch(`/api/admin/clients/${clientId}/tweestap`, { cache: 'no-store' })
-      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setAccounts(j.accounts) })
-      .catch((e) => setFout(e instanceof Error ? e.message : 'Laden mislukt'))
+      // Geen zaakvoerder: dan staat deze kaart er gewoon niet.
+      .then(async (r) => { const j = r.status === 403 ? { accounts: [] } : await r.json(); if (!r.ok && r.status !== 403) throw new Error(j.error); setAccounts(j.accounts); setMislukt(false) })
+      .catch(() => setMislukt(true))
   }, [clientId])
   useEffect(() => { laad() }, [laad])
-  if (fout) return null
+  if (mislukt) return <LaadFout opnieuw={laad} tekst="De tweestapsverificatie van deze klant kon even niet geladen worden." />
   if (!accounts) return <div className="card-base py-6 text-center"><Loader2 className="h-4 w-4 animate-spin mx-auto text-gray-400" /></div>
   if (accounts.length === 0) return null
   return (

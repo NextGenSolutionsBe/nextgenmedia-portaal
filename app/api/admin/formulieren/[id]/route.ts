@@ -7,7 +7,8 @@ import {
   normaliseerVelden, normaliseerInstellingen, geldigeDienst, isFormulierStatus, FORMULIER_STATUS_INFO, linkStatusVan,
 } from '@/lib/formulieren/model'
 import { samenLijst, samenObject } from '@/lib/samen-wijzigen'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen } from '@/lib/leesfout'
+import { alleRijen } from '@/lib/alle-rijen'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,22 +25,22 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
     if (error) return migratieAntwoord(error.message) ?? NextResponse.json({ error: safeMessage(error, 'formulier') }, { status: 500 })
     if (!f) return NextResponse.json({ error: 'Formulier niet gevonden' }, { status: 404 })
 
-    const [{ data: links }, { data: inz }] = await Promise.all([
-      admin.from('formulier_links').select('id, client_id, token, label, verloopt_op, ingetrokken_op, eenmalig, created_at').eq('formulier_id', params.id).order('created_at', { ascending: false }),
-      admin.from('formulier_inzendingen').select('link_id, status').eq('formulier_id', params.id).limit(20000),
+    const [links, inz] = await Promise.all([
+      lijstOfFout<{ id: string; client_id: string | null; token: string; label: string | null; verloopt_op: string | null; ingetrokken_op: string | null; eenmalig: boolean; created_at: string }>(admin.from('formulier_links').select('id, client_id, token, label, verloopt_op, ingetrokken_op, eenmalig, created_at').eq('formulier_id', params.id).order('created_at', { ascending: false })),
+      alleRijen<{ link_id: string | null; status: string }>((a, b) => admin.from('formulier_inzendingen').select('link_id, status').eq('formulier_id', params.id).order('id').range(a, b)),
     ])
     const perLink = new Map<string, number>()
     let totaal = 0, nieuw = 0
-    for (const r of (inz ?? []) as { link_id: string | null; status: string }[]) {
+    for (const r of inz) {
       totaal++; if (r.status === 'nieuw') nieuw++
       if (r.link_id) perLink.set(r.link_id, (perLink.get(r.link_id) ?? 0) + 1)
     }
-    const klantIds = [...new Set(((links ?? []) as { client_id: string | null }[]).map((l) => l.client_id).filter(Boolean))] as string[]
-    const { data: klanten } = klantIds.length ? await admin.from('clients').select('id, company_name').in('id', klantIds) : { data: [] }
-    const naam = new Map(((klanten ?? []) as { id: string; company_name: string }[]).map((k) => [k.id, k.company_name]))
+    const klantIds = [...new Set(links.map((l) => l.client_id).filter(Boolean))] as string[]
+    const klanten = klantIds.length ? await lijstOfFout<{ id: string; company_name: string }>(admin.from('clients').select('id, company_name').in('id', klantIds)) : []
+    const naam = new Map(klanten.map((k) => [k.id, k.company_name]))
 
     const formulier = { ...f, velden: normaliseerVelden(f.velden), instellingen: normaliseerInstellingen(f.instellingen) }
-    const linkRijen = ((links ?? []) as { id: string; client_id: string | null; token: string; label: string | null; verloopt_op: string | null; ingetrokken_op: string | null; eenmalig: boolean; created_at: string }[]).map((l) => {
+    const linkRijen = links.map((l) => {
       const aantal = perLink.get(l.id) ?? 0
       return { ...l, klant_naam: l.client_id ? naam.get(l.client_id) ?? null : null, inzendingen: aantal, status: linkStatusVan(l, f, aantal) }
     })
