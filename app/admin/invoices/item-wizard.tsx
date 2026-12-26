@@ -62,7 +62,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const bewerken = !!invoiceId
   const [stap, setStap] = useState(0)
   const [laden, setLaden] = useState(true)
-  /** Een bestaande factuur of maand die niet te lezen was: dan tonen we geen leeg formulier, want opslaan zou de echte gegevens wissen. */
+  /** Wat niet te lezen was (de keuzes, een bestaande factuur of maand): dan tonen we geen leeg formulier, want opslaan zou de echte gegevens wissen. */
   const [laadFout, setLaadFout] = useState('')
   const [poging, setPoging] = useState(0)
   const [bezig, setBezig] = useState(false)
@@ -116,6 +116,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
           fetch('/api/admin/invoices/artikelen', { cache: 'no-store' }).then((r) => r.json()),
         ])
         if (weg) return
+        if (k.error || a.error) throw new Error(k.error || a.error)
         setKlanten(k.klanten ?? []); setContracten(k.contracten ?? []); setArtikelen(a.artikelen ?? [])
         const i: Instellingen = k.instellingen ?? inst
         setInst(i)
@@ -158,7 +159,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
       } catch (e) {
         const m = e instanceof Error && e.name === 'Error' ? e.message : 'De verbinding viel weg.'
         toast.error(m)
-        if (!weg && (invoiceId || recurringMaand)) setLaadFout(m)
+        if (!weg) setLaadFout(m)
       } finally { if (!weg) setLaden(false) }
     })()
     return () => { weg = true }

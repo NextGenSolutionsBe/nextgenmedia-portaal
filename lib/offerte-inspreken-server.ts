@@ -2,6 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { OfferteFout } from './offertes-server'
 import { leesWerking } from './werking/instellingen'
+import { stopBijLeesfout } from './leesfout'
 import { klantenVoor, vastVoor } from './bedrijven/afscherming-server'
 import { jsonUitAntwoord, leesOfferteVoorstel, offerteInspraakPrompt, type OfferteInspraakContext, type OfferteVoorstel } from './offerte-inspreken'
 
@@ -24,6 +25,7 @@ export async function leesOfferteInspraak(admin: SupabaseClient, tekst: unknown,
     admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle(),
     vast ? klantenVoor(o.userId, vast) : Promise.resolve(null),
   ])
+  stopBijLeesfout(klantRes, werkingRes) // anders een klant die "niet bestaat", of prijzen uit de standaardlijst
   const w = leesWerking(werkingRes.data?.value)
   const ctx: OfferteInspraakContext = {
     vandaag: new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Brussels' }),

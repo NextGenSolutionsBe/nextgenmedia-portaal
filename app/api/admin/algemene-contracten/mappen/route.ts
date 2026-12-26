@@ -20,7 +20,8 @@ export async function POST(req: NextRequest) {
       b.naam = m.naam
     }
     await mapActie(admin, b, user.email ?? null)
-    return NextResponse.json({ ok: true, ...(await laadOverzicht(admin)) })
+    // De map is al bewaard: lukt het opnieuw lezen niet, dan is dat geen fout (het scherm ververst zelf).
+    return NextResponse.json({ ok: true, ...(await laadOverzicht(admin).catch(() => null)) })
   } catch (e) {
     return e instanceof AcFout ? NextResponse.json({ error: e.message }, { status: e.status }) : NextResponse.json({ error: safeMessage(e, 'mappen') }, { status: 500 })
   }

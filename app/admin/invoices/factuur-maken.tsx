@@ -7,6 +7,7 @@ import { datumBe, MERK_INFO, type FactuurMerk } from '@/lib/facturen/factuur-doc
 import { LEVER_LABEL, PEPPOL_WACHT_MS, isLeverStatus, nogBezig } from '@/lib/facturen/peppol'
 import { KlantAanvullenVenster } from './klant-gegevens'
 import { MailDialog } from '@/components/admin/mail-composer'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 /**
  * "Factuur maken": de verkoopfactuur als pdf in de huisstijl van NextGenMedia of
@@ -54,6 +55,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
   const [open, setOpen] = useState(false)
   const [controle, setControle] = useState<Controle | null>(null)
   const [peppol, setPeppol] = useState<PeppolStand | null>(null)
+  const [standMislukt, setStandMislukt] = useState(false)
   const [merk, setMerk] = useState<FactuurMerk | null>(null)
   const [laden, setLaden] = useState(false)
   const [bezig, setBezig] = useState(false)
@@ -87,7 +89,8 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
       const r = await fetch(`/api/admin/invoices/peppol?id=${encodeURIComponent(itemId)}`, { cache: 'no-store' })
       const j = await r.json()
       if (r.ok) setPeppol(j)
-    } catch { /* zonder Peppol-stand blijft de pdf gewoon werken */ }
+      setStandMislukt(!r.ok)
+    } catch { setStandMislukt(true) /* zonder Peppol-stand blijft de pdf gewoon werken */ }
   }
   useEffect(() => { if (open) void laadPeppol() }, [open, itemId]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -201,7 +204,8 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
       {/* Peppol */}
       <div className="border-t border-gray-100 pt-3 space-y-1.5">
         <div className="text-[11px] text-gray-500">Peppol (Recommand)</div>
-        {!peppol && <div className="text-xs text-gray-400 inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Nakijken…</div>}
+        {standMislukt ? <LaadFout klein opnieuw={laadPeppol} tekst="Of deze factuur al via Peppol, per mail of naar Clearfacts vertrok, kon even niet nagekeken worden." />
+          : !peppol && <div className="text-xs text-gray-400 inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Nakijken…</div>}
         {verzending && (
           <div className={`text-xs rounded-lg p-2 ${verzending.status === 'verstuurd' ? 'bg-green-50 text-green-900' : verzending.status === 'mislukt' ? 'bg-red-50 text-red-900' : geenAntwoord ? 'bg-amber-50 text-amber-900' : 'bg-gray-50 text-gray-700'}`}>
             {verzending.status === 'verstuurd' && <span className="inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />Factuur {verzending.nummer} verstuurd via Peppol op {tijd(verzending.verstuurd_op)}{verzending.verstuurd_door ? ` door ${verzending.verstuurd_door.split('@')[0]}` : ''} · {isLeverStatus(verzending.levering) ? LEVER_LABEL[verzending.levering] : 'onderweg'}</span>}

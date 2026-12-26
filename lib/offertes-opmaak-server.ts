@@ -77,7 +77,7 @@ async function personeelVan(admin: Admin, wie: Verantwoordelijke) {
 
 /** Marco, Bram en Chiara zoals ze op de offerte komen (zonder foto), voor het formulier. */
 export async function offerteContacten(admin: Admin): Promise<Record<Verantwoordelijke, OfferteContact>> {
-  const [marco, bram, chiara] = await Promise.all((['marco', 'bram', 'chiara'] as const).map((wie) => personeelVan(admin, wie).catch(() => null)))
+  const [marco, bram, chiara] = await Promise.all((['marco', 'bram', 'chiara'] as const).map((wie) => personeelVan(admin, wie)))
   return { marco: contactUitPersoneel('marco', marco), bram: contactUitPersoneel('bram', bram), chiara: contactUitPersoneel('chiara', chiara) }
 }
 
@@ -115,9 +115,8 @@ type KlantPdf = { naam: string; contact: string | null; email: string | null; te
 
 async function klantVoorPdf(admin: Admin, clientId: string | null, vrij: string | null): Promise<KlantPdf | null> {
   if (!clientId) return vrij ? { naam: vrij, contact: null, email: null, telefoon: null, adres: null, btw: null } : null
-  const { data } = await admin.from('clients').select('company_name, contact_name, email, telefoon, adres_straat, adres_postcode, adres_gemeente, btw_nummer').eq('id', clientId).maybeSingle()
-  if (!data) return null
-  const k = data as Record<string, string | null>
+  const k = rijOfFout(await admin.from('clients').select('company_name, contact_name, email, telefoon, adres_straat, adres_postcode, adres_gemeente, btw_nummer').eq('id', clientId).maybeSingle()) as Record<string, string | null> | null
+  if (!k) return null
   const adres = [k.adres_straat, [k.adres_postcode, k.adres_gemeente].filter(Boolean).join(' ')].filter(Boolean).join(', ') || null
   return { naam: k.company_name ?? vrij ?? 'Klant', contact: k.contact_name, email: k.email, telefoon: k.telefoon, adres, btw: k.btw_nummer }
 }
@@ -301,7 +300,7 @@ export async function wijzigOpgemaakteOfferte(admin: Admin, id: string, b: Recor
   if (!na) {
     await admin.storage.from(OFFERTE_BUCKET).remove([pdf.pad]).catch(() => {})
     // De pdf maken duurt even: intussen kan een collega ze bewaard of verstuurd hebben.
-    const nog = (await leesOfferte(admin, id).catch(() => null))?.status === 'concept'
+    const nog = (await leesOfferte(admin, id))?.status === 'concept'
     throw new OfferteFout(nog ? 'Dit werd intussen aangepast. Herlaad de pagina.' : 'Deze offerte werd intussen verstuurd. Maak een kopie om ze aan te passen.', 409)
   }
   if (o.pdf_pad !== pdf.pad) await admin.storage.from(OFFERTE_BUCKET).remove([o.pdf_pad]).catch(() => {})

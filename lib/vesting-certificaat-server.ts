@@ -76,7 +76,8 @@ export async function zorgVoorCertificaat(admin: Admin, data: VestingData, onder
     const { error } = await admin.from('vesting_certificaten').insert(nieuw)
     if (error && !/duplicate|unique/i.test(error.message)) throw new Error(error.message)
     rij = await zoek()
-    if (!rij) return null
+    // Het staat er: vinden we het niet terug, dan lukte het lezen niet (en is het niet "nog niet door alle drie getekend").
+    if (!rij) throw new Error('Het certificaat kon niet gelezen worden. Probeer het zo opnieuw.')
   }
 
   if (getekend && !rij.pdf_pad) rij = await bewaarPdf(admin, rij, getekend, data.vennoten)

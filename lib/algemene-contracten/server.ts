@@ -18,7 +18,7 @@ import {
 } from './model'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { inBlokken } from '@/lib/alle-rijen'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { haalBestand } from '@/lib/opslag-lezen'
 import { tochBewaard } from '@/lib/toch-bewaard'
 import { isBeveiligdePdf, PDF_BEVEILIGD } from '@/lib/contracten/pdf-opgeladen-server'
@@ -62,14 +62,14 @@ export async function logEvent(admin: Admin, contractId: string, actie: string, 
   await admin.from('algemene_contract_events').insert({ contract_id: contractId, actie, door, details: details ?? null }).then(() => null, () => null)
 }
 
-/** De namen van deze klanten (voor de filter en de lijst). */
+/** De namen van deze klanten (voor de filter en de lijst). Lukt het lezen niet, dan een fout: anders heet elke klant "Onbekende klant". */
 export async function klantNamen(admin: Admin, ids: (string | null | undefined)[]): Promise<AcKlant[]> {
   const uniek = Array.from(new Set(ids.filter((x): x is string => !!x)))
   if (!uniek.length) return []
   const uit: AcKlant[] = []
   for (let i = 0; i < uniek.length; i += 150) {
-    const { data } = await admin.from('clients').select('id, company_name').in('id', uniek.slice(i, i + 150))
-    for (const k of (data ?? []) as { id: string; company_name: string }[]) uit.push({ id: k.id, naam: k.company_name })
+    const rijen = await lijstOfFout<{ id: string; company_name: string }>(admin.from('clients').select('id, company_name').in('id', uniek.slice(i, i + 150)))
+    for (const k of rijen) uit.push({ id: k.id, naam: k.company_name })
   }
   return uit.sort((a, b) => a.naam.localeCompare(b.naam, 'nl'))
 }
@@ -113,14 +113,15 @@ export async function contractenVanKlant(admin: Admin, clientId: string): Promis
     admin.from('algemene_contract_mappen').select('*'),
     admin.from('algemene_contracten').select(KOLOMMEN).eq('client_id', clientId).order('created_at', { ascending: false }).limit(200),
   ])
+  // Niet kunnen lezen is niet "nog geen contracten" op de klantfiche.
   stopBijLeesfout(m, c)
   const mappen = ((m.data ?? []) as Map[]).map((x) => ({ id: x.id, naam: x.naam, volgorde: x.volgorde, parent_id: x.parent_id ?? null }))
   return ((c.data ?? []) as AlgemeenContract[]).map((x) => ({ ...x, labels: x.labels ?? [], map_pad: padNaam(mappen, x.map_id) }))
 }
 
 export async function tijdlijn(admin: Admin, id: string) {
-  const { data } = await admin.from('algemene_contract_events').select('actie, door, details, created_at').eq('contract_id', id).order('created_at', { ascending: false }).limit(100)
-  return (data ?? []) as { actie: string; door: string | null; details: Record<string, unknown> | null; created_at: string }[]
+  return lijstOfFout<{ actie: string; door: string | null; details: Record<string, unknown> | null; created_at: string }>(
+    admin.from('algemene_contract_events').select('actie, door, details, created_at').eq('contract_id', id).order('created_at', { ascending: false }).limit(100))
 }
 
 // ── Opladen en aanmaken ─────────────────────────────────────────────────────
@@ -248,9 +249,10 @@ export async function wijzigContract(admin: Admin, id: string, b: Record<string,
   if ('archief' in b) await logEvent(admin, id, b.archief ? 'gearchiveerd' : 'teruggezet', door)
   else if (velden.length === 1 && velden[0] === 'map_id') {
     // Verplaatst (ook door te slepen): naar welke map, met het pad erbij.
-    const { data: rijen } = await admin.from('algemene_contract_mappen').select('*')
+    // Zijn de mappen even niet te lezen, dan enkel "Verplaatst" en nooit "naar Zonder map".
+    const { data: rijen, error: mapFout } = await admin.from('algemene_contract_mappen').select('*')
     const mappen = ((rijen ?? []) as Map[]).map((x) => ({ ...x, parent_id: x.parent_id ?? null }))
-    await logEvent(admin, id, 'verplaatst', door, { naar: padNaam(mappen, (upd.map_id as string | null) ?? null) ?? 'Zonder map', van: padNaam(mappen, c.map_id) ?? 'Zonder map' })
+    await logEvent(admin, id, 'verplaatst', door, mapFout ? undefined : { naar: padNaam(mappen, (upd.map_id as string | null) ?? null) ?? 'Zonder map', van: padNaam(mappen, c.map_id) ?? 'Zonder map' })
   } else if (velden.length) await logEvent(admin, id, 'aangepast', door, { velden })
   return gelukt[0].updated_at ?? null
 }
@@ -499,7 +501,9 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
     if (error) throw new AcFout('De mail is vertrokken, maar dat staat nog niet bij het contract. Klik nog eens op Versturen: er vertrekt geen tweede mail.', 503)
   }
   if (sleutel) {
-    const { data: al } = await admin.from('email_messages').select('id, status, created_at, updated_at, to_email, related_id, subject, body, html').eq('verzend_sleutel', sleutel).maybeSingle()
+    // Weten we niet of deze mail al vertrok, dan vertrekt er nu niets.
+    const { data: al, error: alFout } = await admin.from('email_messages').select('id, status, created_at, updated_at, to_email, related_id, subject, body, html').eq('verzend_sleutel', sleutel).maybeSingle()
+    stopBijLeesfout({ error: alFout })
     if (al?.status === 'sent') {
       // Intussen aangepast in hetzelfde venster: niet doen alsof de nieuwe versie vertrok.
       if (al.to_email !== aan || al.subject !== onderwerp || (al.body ?? '') !== tekst) throw new AcFout(`Deze mail vertrok al naar ${al.to_email}, zonder je laatste aanpassing. Sluit het venster en open het opnieuw om nog een mail te sturen.`, 409)

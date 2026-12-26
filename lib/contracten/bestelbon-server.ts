@@ -27,9 +27,9 @@ export async function bestelbonUitBijlage(admin: Admin, contractId: string, bijl
     // Enkel als er intussen nog altijd geen nummer staat.
     const { data: gezet, error: e2 } = await admin.from('contracts').update({ bestelbon_nummer: nummer }).eq('id', contractId).is('bestelbon_nummer', null).select('id')
     if (e2 || !(gezet ?? []).length) return null
-    const { data: open } = await admin.from('invoices').select('id').eq('contract_id', contractId).eq('status', 'te_versturen').is('klant_referentie', null)
+    // In één stap, zonder eerst te lezen: bij een hapering bleef het nummer anders van de facturen weg.
+    const { data: open } = await admin.from('invoices').update({ klant_referentie: nummer }).eq('contract_id', contractId).eq('status', 'te_versturen').is('klant_referentie', null).select('id')
     const ids = ((open ?? []) as { id: string }[]).map((f) => f.id)
-    if (ids.length) await admin.from('invoices').update({ klant_referentie: nummer }).in('id', ids)
     await logContractEvent(admin, contractId, 'bestelbon_gelezen', { actor: 'systeem', meta: { nummer, bijlage: bijlage.naam, facturen: ids.length } })
     await logAudit({
       action: 'contract.bestelbon', entityType: 'contract', entityId: contractId,

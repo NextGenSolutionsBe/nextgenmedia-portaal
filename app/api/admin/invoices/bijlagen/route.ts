@@ -7,7 +7,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { veiligeBestandsnaam } from '@/lib/personeel/invoer'
 import { peppolMime } from '@/lib/facturen/peppol'
 import { padOnder } from '@/lib/veilig-pad'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,8 +39,7 @@ export async function GET(req: NextRequest) {
     const inv = req.nextUrl.searchParams.get('invoice_id') ?? ''
     if (!UUID.test(inv)) return NextResponse.json({ error: 'Ongeldig item' }, { status: 400 })
     if (!(await magRijZien(ik.id, 'invoices', inv))) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
-    const { data } = await admin.from('invoice_bijlagen').select('id, naam, grootte, mime, created_by, created_at').eq('invoice_id', inv).order('created_at')
-    return NextResponse.json({ bijlagen: data ?? [] })
+    return NextResponse.json({ bijlagen: await lijstOfFout(admin.from('invoice_bijlagen').select('id, naam, grootte, mime, created_by, created_at').eq('invoice_id', inv).order('created_at')) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

@@ -10,7 +10,7 @@ import { gmailKop, gmailRuw, gmailToken, gmailZoek, type GmailKop } from './gmai
 import { isKostSoort, leesRegimes, type BtwRegime, type Regimes } from './beroepskosten'
 import { sendEmail, type SendResult } from '@/lib/email'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { isWeigering } from '@/lib/rij-per-rij'
 import {
   EERSTE_KEER_DAGEN, FACTUUR_MAILBOXEN, MAILTEKST_INDEX, beslisMailtekst, mailtekstNaam, mailtekstVoorPdf, tekstKandidaat, MAX_MAIL_BYTES, MAX_PDF_BYTES, MAX_PDFS_PER_MAIL, bepaalEntiteit, beslisPdf, clearfactsAdres, clearfactsMail, clearfactsStand,
@@ -657,11 +657,12 @@ export async function haalFacturenOp(admin: Admin, msBudget = RONDE_PLANNER_MS):
   const ronde: Ronde = { ...t, signal: stop.signal }
   try {
     const lijst = factuurMailboxen(isFactuurMailbox)
-    const { data: gmails } = await admin.from('aankoop_gmail').select('account_email').not('refresh_token', 'is', null)
-    const accounts = ((gmails ?? []) as { account_email: string }[]).map((g) => g.account_email)
+    const gmails = await lijstOfFout<{ account_email: string }>(admin.from('aankoop_gmail').select('account_email').not('refresh_token', 'is', null)).catch(() => null)
     const taken: { naam: string; werk: () => Promise<ScanUitkomst> }[] = [
       ...lijst.map((mb) => ({ naam: mb.gebruiker, werk: () => scanMailbox(admin, mb, ronde) })),
-      ...accounts.map((a) => ({ naam: a, werk: () => scanGmail(admin, a, ronde) })),
+      ...(gmails ?? []).map((g) => ({ naam: g.account_email, werk: () => scanGmail(admin, g.account_email, ronde) })),
+      // Weten we niet welke Gmails gekoppeld zijn, dan zegt de uitkomst dat, en niet "geen nieuwe facturen".
+      ...(gmails ? [] : [{ naam: 'Gmail', werk: async () => { throw new Error('Kon nu niet gelezen worden.') } }]),
     ]
     // Elke mailbox ruimt na het einde van de ronde zelf op (bladwijzer, bezig_tot); wie daar te lang over doet, wachten we niet af.
     const uit = await Promise.all(taken.map(async (tk) => {
@@ -740,8 +741,8 @@ export async function verwerkOpgeladen(admin: Admin, pad: string, naam: string, 
 // ── Instellingen: btw-regime per bedrijf ────────────────────────────────────
 
 export async function laadRegimes(admin: Admin): Promise<Regimes> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', INSTELLINGEN).maybeSingle()
-  return leesRegimes((data?.value as { regimes?: unknown } | null)?.regimes)
+  const rij = rijOfFout<{ value: { regimes?: unknown } | null } | null>(await admin.from('app_settings').select('value').eq('key', INSTELLINGEN).maybeSingle())
+  return leesRegimes(rij?.value?.regimes)
 }
 
 export async function zetRegime(admin: Admin, entiteit: Entiteit, regime: BtwRegime, door: string | null): Promise<Regimes> {
@@ -759,13 +760,12 @@ export type PortaalMetStand = Portaal & { stand: PortaalStand }
 
 export async function laadPortalen(admin: Admin): Promise<PortaalMetStand[]> {
   const sinds = new Date(Date.now() - 450 * 86_400_000).toISOString()
-  const [{ data: portalen }, { data: facturen }] = await Promise.all([
-    admin.from('aankoop_portalen').select('id, naam, link, ritme, entiteit, actief').eq('actief', true).order('naam'),
-    admin.from('aankoop_facturen').select('leverancier, factuurdatum, ontvangen_op').neq('status', 'geen_factuur').not('leverancier', 'is', null).gte('ontvangen_op', sinds).limit(3000),
+  const [portalen, facturen] = await Promise.all([
+    lijstOfFout<Portaal>(admin.from('aankoop_portalen').select('id, naam, link, ritme, entiteit, actief').eq('actief', true).order('naam')),
+    lijstOfFout<{ leverancier: string | null; factuurdatum: string | null; ontvangen_op: string }>(admin.from('aankoop_facturen').select('leverancier, factuurdatum, ontvangen_op').neq('status', 'geen_factuur').not('leverancier', 'is', null).gte('ontvangen_op', sinds).limit(3000)),
   ])
   const vandaag = vandaagBrussel()
-  const lijst = (facturen ?? []) as { leverancier: string | null; factuurdatum: string | null; ontvangen_op: string }[]
-  return ((portalen ?? []) as Portaal[]).map((p) => ({ ...p, stand: portaalStand(p, lijst, vandaag) }))
+  return portalen.map((p) => ({ ...p, stand: portaalStand(p, facturen, vandaag) }))
 }
 
 export async function bewaarPortaal(admin: Admin, p: { id?: string | null; naam: string; link: string | null; ritme: Ritme; entiteit: Entiteit | null }): Promise<void> {
@@ -792,9 +792,9 @@ export async function verbergPortaal(admin: Admin, id: string): Promise<void> {
 export type GmailStand = { adres: string; laatst_gelezen_op: string | null; fout: string | null; gekoppeld_op: string | null }
 
 export async function laadGmails(admin: Admin): Promise<GmailStand[]> {
-  const { data } = await admin.from('aankoop_gmail').select('account_email, laatst_gelezen_op, fout, gekoppeld_op').not('refresh_token', 'is', null).order('account_email')
-  return ((data ?? []) as { account_email: string; laatst_gelezen_op: string | null; fout: string | null; gekoppeld_op: string | null }[])
-    .map((g) => ({ adres: g.account_email, laatst_gelezen_op: g.laatst_gelezen_op, fout: g.fout, gekoppeld_op: g.gekoppeld_op }))
+  const rijen = await lijstOfFout<{ account_email: string; laatst_gelezen_op: string | null; fout: string | null; gekoppeld_op: string | null }>(
+    admin.from('aankoop_gmail').select('account_email, laatst_gelezen_op, fout, gekoppeld_op').not('refresh_token', 'is', null).order('account_email'))
+  return rijen.map((g) => ({ adres: g.account_email, laatst_gelezen_op: g.laatst_gelezen_op, fout: g.fout, gekoppeld_op: g.gekoppeld_op }))
 }
 
 /** Koppeling bewaren na de terugkeer van Google. Een nieuwe koppeling start 31 dagen terug. */
@@ -851,16 +851,17 @@ export async function laadAankoopFacturen(admin: Admin, o: { status: AankoopStat
     return e ? t.eq('entiteit', e) : t.is('entiteit', null)
   }
   const sinds30 = new Date(Date.now() - 30 * 86_400_000).toISOString()
-  const [{ data, error }, t1, t2, t3, e1, e2, e3, { data: scans }, gmails, portalen, regimes, clearfacts, og] = await Promise.all([
+  const [{ data, error }, t1, t2, t3, e1, e2, e3, scans, gmails, portalen, regimes, clearfacts, og] = await Promise.all([
     q, telling('te_verwerken'), telling('verwerkt'), telling('geen_factuur'), perEnt('bv'), perEnt('eenmanszaak'), perEnt(null),
     admin.from('aankoop_factuur_scan').select('mailbox, laatst_gelezen_op, fout'),
     laadGmails(admin), laadPortalen(admin), laadRegimes(admin), laadClearfacts(admin),
     admin.from('aankoop_overgeslagen').select('id', { count: 'exact', head: true }).gte('ontvangen_op', sinds30),
   ])
   if (error) throw new Error(error.message)
+  stopBijLeesfout(t1, t2, t3, e1, e2, e3, scans, og)
   const rijen = ((data ?? []) as AankoopFactuur[]).map((r) => ({ ...r, bedrag_incl: r.bedrag_incl === null ? null : Number(r.bedrag_incl), bedrag_excl: r.bedrag_excl === null ? null : Number(r.bedrag_excl) }))
   const gekoppeld = new Set(factuurMailboxen(isFactuurMailbox).map((m) => m.gebruiker))
-  const scanRijen = (scans ?? []) as { mailbox: string; laatst_gelezen_op: string | null; fout: string | null }[]
+  const scanRijen = (scans.data ?? []) as { mailbox: string; laatst_gelezen_op: string | null; fout: string | null }[]
   const perScan = new Map(scanRijen.map((s) => [s.mailbox, s]))
   const mappenVan = (adres: string) => scanRijen.filter((r) => r.mailbox.startsWith(`${adres}#`))
     .map((r) => ({ naam: mapNaam(r.mailbox.slice(adres.length + 1)) ?? r.mailbox, fout: r.fout })).sort((a, b) => a.naam.localeCompare(b.naam))
@@ -914,9 +915,10 @@ export async function zetKostSoort(admin: Admin, id: string, soort: string): Pro
 
 /** Een korte link naar de pdf (bekijken of downloaden); downloaden zet "gedownload". */
 export async function pdfLink(admin: Admin, id: string, download: boolean): Promise<string | null> {
-  const { data } = await admin.from('aankoop_facturen').select('pad, bestandsnaam, leverancier, factuurnummer').eq('id', id).maybeSingle()
+  const data = rijOfFout<{ pad: string; bestandsnaam: string; leverancier: string | null; factuurnummer: string | null } | null>(
+    await admin.from('aankoop_facturen').select('pad, bestandsnaam, leverancier, factuurnummer').eq('id', id).maybeSingle())
   if (!data?.pad) return null
-  const naam = download ? downloadNaam(data as { bestandsnaam: string; leverancier: string | null; factuurnummer: string | null }) : undefined
+  const naam = download ? downloadNaam(data) : undefined
   const { data: link } = await admin.storage.from(BUCKET).createSignedUrl(data.pad, 120, naam ? { download: naam } : undefined)
   if (download) await admin.from('aankoop_facturen').update({ gedownload_op: nu() }).eq('id', id).then(() => null, () => null)
   return link?.signedUrl ?? null
@@ -928,16 +930,16 @@ export type Overgeslagen = { id: string; mailbox: string; map: string | null; va
 
 export async function laadOvergeslagen(admin: Admin, dagen = 30): Promise<Overgeslagen[]> {
   const sinds = new Date(Date.now() - dagen * 86_400_000).toISOString()
-  const { data } = await admin.from('aankoop_overgeslagen').select('id, mailbox, map, van_email, van_naam, onderwerp, bestandsnaam, ontvangen_op, reden')
-    .gte('ontvangen_op', sinds).order('ontvangen_op', { ascending: false }).limit(300)
-  return ((data ?? []) as Overgeslagen[]).map((r) => ({ ...r, map: mapNaam(r.map) }))
+  const rijen = await lijstOfFout<Overgeslagen>(admin.from('aankoop_overgeslagen').select('id, mailbox, map, van_email, van_naam, onderwerp, bestandsnaam, ontvangen_op, reden')
+    .gte('ontvangen_op', sinds).order('ontvangen_op', { ascending: false }).limit(300))
+  return rijen.map((r) => ({ ...r, map: mapNaam(r.map) }))
 }
 
 // ── Clearfacts: doormailen naar het aankoopadres ────────────────────────────
 
 export async function laadClearfacts(admin: Admin): Promise<ClearfactsInstellingen> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', INSTELLINGEN).maybeSingle()
-  return leesClearfacts((data?.value as { clearfacts?: unknown } | null)?.clearfacts)
+  const rij = rijOfFout<{ value: { clearfacts?: unknown } | null } | null>(await admin.from('app_settings').select('value').eq('key', INSTELLINGEN).maybeSingle())
+  return leesClearfacts(rij?.value?.clearfacts)
 }
 
 /** Adres, aan/uit en "Belgische leveranciers ook" per bedrijf. Aanzetten = vanaf nu (oudere facturen niet). */

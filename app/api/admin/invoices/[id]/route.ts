@@ -53,7 +53,7 @@ const uitLijnen = (lijnen: Record<string, unknown>[] | null, btw: number): Factu
 
 /** De factuur zoals een venster ze toont. Lukt het lezen van de factuur of haar regels niet, dan een fout: opslaan zou anders haar echte regels vervangen. */
 async function laad(admin: Admin, id: string) {
-  const [factuur, lijnenVan, { data: wijzigingen }, nummers] = await Promise.all([
+  const [factuur, lijnenVan, wijzigingen, nummers] = await Promise.all([
     admin.from('invoices').select('*').eq('id', id).maybeSingle(),
     admin.from('invoice_lines').select('*').eq('invoice_id', id).order('volgnr'),
     admin.from('invoice_wijzigingen').select('*').eq('invoice_id', id).order('created_at', { ascending: false }).limit(100),
@@ -61,11 +61,12 @@ async function laad(admin: Admin, id: string) {
   ])
   const inv = rijOfFout(factuur)
   if (!inv) return null
-  stopBijLeesfout(lijnenVan)
-  const [{ data: klant }, { data: contract }] = await Promise.all([
-    inv.client_id ? admin.from('clients').select('id, company_name').eq('id', inv.client_id).maybeSingle() : Promise.resolve({ data: null }),
-    inv.contract_id ? admin.from('contracts').select('id, title, status').eq('id', inv.contract_id).maybeSingle() : Promise.resolve({ data: null }),
+  stopBijLeesfout(lijnenVan, wijzigingen)
+  const [klant, contract] = await Promise.all([
+    inv.client_id ? admin.from('clients').select('id, company_name').eq('id', inv.client_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    inv.contract_id ? admin.from('contracts').select('id, title, status').eq('id', inv.contract_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
   ])
+  stopBijLeesfout(klant, contract)
   const btw = btwOfStandaard(inv.vat_pct)
   let regels = uitLijnen(lijnenVan.data, btw)
   // Facturen van vóór de regels: één regel die het bestaande bedrag draagt (niet opgeslagen tot iemand bewerkt).
@@ -77,11 +78,11 @@ async function laad(admin: Admin, id: string) {
     factuur: {
       ...inv, verzendstatus,
       betaalstatus_afgeleid: afgeleideBetaalstatus({ verzendstatus, betaaldBedrag: Number(inv.betaald_bedrag) || 0, totaalIncl: Number(inv.amount_incl) || 0, vervaldatum: inv.due_date ? String(inv.due_date).slice(0, 10) : null, vandaag }),
-      klant_naam: (klant as { company_name?: string } | null)?.company_name ?? null,
-      contract_titel: (contract as { title?: string } | null)?.title ?? null,
+      klant_naam: (klant.data as { company_name?: string } | null)?.company_name ?? null,
+      contract_titel: (contract.data as { title?: string } | null)?.title ?? null,
       magInhoud: magInhoudBewerken(verzendstatus),
     },
-    regels, totalen, wijzigingen: wijzigingen ?? [], vandaag,
+    regels, totalen, wijzigingen: wijzigingen.data ?? [], vandaag,
     /** Het nummer waarmee de klant ze al kreeg (per mail of via Peppol), ook zolang niemand ze markeerde. */
     vertrokken: nummers.get(id) ?? null,
   }
@@ -153,12 +154,12 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     // Werkelijke verzenddatum: bij een verstuurde factuur aanpasbaar (verwacht binnen rekent daarmee).
     if ('sent_at' in b && status === 'verstuurd') { const d = datum(b.sent_at); if (d === undefined || d === null) return NextResponse.json({ error: 'Ongeldige verzenddatum.' }, { status: 400 }); patch.sent_at = `${d}T12:00:00Z` }
     // Koppeling aan een contract mag altijd (ook achteraf, ook na versturen): het verandert de factuur zelf niet.
-    if ('contract_id' in b) { const c = b.contract_id ? String(b.contract_id) : null; if (c) { const { data } = await admin.from('contracts').select('id').eq('id', c).maybeSingle(); if (!data) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 400 }) } patch.contract_id = c }
+    if ('contract_id' in b) { const c = b.contract_id ? String(b.contract_id) : null; if (c && !rijOfFout(await admin.from('contracts').select('id').eq('id', c).maybeSingle())) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 400 }); patch.contract_id = c }
     if ('payment_term_days' in b) { const n = num(b.payment_term_days); patch.payment_term_days = n === null ? null : Math.max(0, Math.round(n)) }
     // Enkel vóór versturen.
     const inhoudVelden = ['client_id', 'description', 'currency', 'vat_pct', 'service_slug', 'regels', 'amount_excl']
     void inhoudVelden; void inhoudOk
-    if ('client_id' in b) { const c = b.client_id ? String(b.client_id) : null; if (c) { const { data } = await admin.from('clients').select('id').eq('id', c).maybeSingle(); if (!data) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 400 }) } patch.client_id = c }
+    if ('client_id' in b) { const c = b.client_id ? String(b.client_id) : null; if (c && !rijOfFout(await admin.from('clients').select('id').eq('id', c).maybeSingle())) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 400 }); patch.client_id = c }
     if ('description' in b) patch.description = tekst(b.description, 500)
     if ('service_slug' in b) patch.service_slug = tekst(b.service_slug, 80)
     if ('currency' in b) patch.currency = (tekst(b.currency, 3) ?? 'EUR').toUpperCase()

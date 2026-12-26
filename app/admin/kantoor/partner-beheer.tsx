@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Loader2, Plus, Trash2, Building2, Mail, ShieldCheck, Clock, Archive, RotateCcw, KeyRound, Copy, Check, Pencil } from 'lucide-react'
 import { Dialoog, INP } from '@/app/admin/instellingen/ui'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Bedrijf = { id: string; naam: string; is_eigen: boolean; email: string | null; actief: boolean }
 type Lid = {
@@ -44,6 +45,7 @@ export function PartnerBeheer() {
   const [bedrijven, setBedrijven] = useState<Bedrijf[]>([])
   const [leden, setLeden] = useState<Lid[]>([])
   const [laden, setLaden] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [nieuwBedrijf, setNieuwBedrijf] = useState('')
   const [eigenBedrijf, setEigenBedrijf] = useState(false)
   const [uitnodigenVoor, setUitnodigenVoor] = useState('')
@@ -83,13 +85,13 @@ export function PartnerBeheer() {
   }
 
   const laad = useCallback(async () => {
-    setLaden(true)
+    setLaden(true); setMislukt(false)
     try {
       const res = await fetch('/api/kantoor/bedrijven')
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       setBedrijven(j.bedrijven ?? [])
       setLeden(j.leden ?? [])
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) } finally { setLaden(false) }
   }, [])
   useEffect(() => { laad() }, [laad])
 
@@ -317,6 +319,7 @@ Wil je "${b.naam}" nu op non-actief zetten? Dan verdwijnt het uit alle keuzelijs
         </div>
       </div>
 
+      {mislukt && <LaadFout opnieuw={laad} />}
       <div className="space-y-3">
         {bedrijven.map((b) => {
           const eigen = leden.filter((l) => l.bedrijf_id === b.id)

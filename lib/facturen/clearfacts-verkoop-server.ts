@@ -21,7 +21,7 @@ import { sendEmail } from '@/lib/email'
 import { valideerFacturatie } from '@/lib/instellingen/valideer'
 import { STANDAARD_FACTURATIE } from '@/lib/instellingen/model'
 import { isZelfdeItem } from '@/lib/facturen/nummer-vertrokken'
-import { rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout } from '@/lib/leesfout'
 import { isGekoppeld, recommandMeldadressen } from '@/lib/facturen/peppol-server'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
@@ -52,17 +52,17 @@ export async function recommandStuurtAl(adres: string): Promise<boolean | null> 
   return lijst.some((m) => m.email === adres.toLowerCase() && m.uitgaand)
 }
 
-/** De kopie van dit factuurnummer of item (de laatste). */
+/** De kopie van dit factuurnummer of item (de laatste). Niet te lezen is een fout, geen "nog niet in Clearfacts". */
 export async function clearfactsStand(admin: Admin, o: { nummer?: string | null; itemIds?: string[] }): Promise<ClearfactsVerkoop | null> {
   const nummer = (o.nummer ?? '').trim()
   const ids = (o.itemIds ?? []).filter(Boolean)
   if (nummer) {
-    const { data } = await admin.from('factuur_clearfacts').select(VELDEN).eq('nummer', nummer).maybeSingle()
-    if (data) return data as ClearfactsVerkoop
+    const rij = rijOfFout(await admin.from('factuur_clearfacts').select(VELDEN).eq('nummer', nummer).maybeSingle())
+    if (rij) return rij as ClearfactsVerkoop
   }
   if (!ids.length) return null
-  const { data } = await admin.from('factuur_clearfacts').select(VELDEN).in('item_id', ids).order('created_at', { ascending: false }).limit(1)
-  return ((data ?? [])[0] as ClearfactsVerkoop | undefined) ?? null
+  const rijen = await lijstOfFout(admin.from('factuur_clearfacts').select(VELDEN).in('item_id', ids).order('created_at', { ascending: false }).limit(1))
+  return (rijen[0] as ClearfactsVerkoop | undefined) ?? null
 }
 
 const veiligeNaam = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 80) || 'factuur'

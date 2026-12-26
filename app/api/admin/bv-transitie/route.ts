@@ -1,5 +1,6 @@
 import { leesGetal } from '@/lib/getal'
 import { safeMessage } from '@/lib/api-error'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
@@ -120,6 +121,7 @@ export async function GET(req: NextRequest) {
       admin.from('ez_fiscaal').select('*').eq('jaar', jaar),
       admin.from('ez_aannames').select('*').eq('jaar', jaar).maybeSingle(),
     ])
+    stopBijLeesfout(rechten, kosten, verdeling, ez, aannames)
     return NextResponse.json({
       jaar,
       rechten: rechten.data ?? [], kosten: kosten.data ?? [], verdeling: verdeling.data ?? [],

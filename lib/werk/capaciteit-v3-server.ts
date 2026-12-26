@@ -4,7 +4,7 @@ import { beschikbaarMinuten, geplandMinuten, capaciteit, type Capaciteit } from 
 import { laadBeschikbaarheid } from '@/lib/agenda/team-server'
 import { appPersonen, kiesPersoon } from '@/lib/agenda/app-taken-server'
 import { alleRijen } from '@/lib/alle-rijen'
-import { rijOfFout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { zelfdePersoon } from '@/lib/klanten/v3'
 import { bouwStand, wekenOpRijRood, vorigeWeken, dagenVanWeek, maandag, type BouwRij } from './capaciteit-v3'
 
@@ -24,12 +24,13 @@ export type CapaciteitV3 = { bouw: BouwRij[]; solutionsRood: boolean; media: Med
 
 /** Enkel de bouw bij Solutions (licht, voor het belletje): wie meer in bouw of in de wachtrij heeft dan hij tegelijk aankan. */
 export async function bouwNu(admin: Admin): Promise<BouwRij[]> {
-  const [{ data: ws }, { data: wfs }] = await Promise.all([
+  const [ws, wfs] = await Promise.all([
     admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle(),
     admin.from('ngs_workflows').select('naam, verantwoordelijke, fase').is('verwijderd_op', null).in('fase', ['gepland', 'bouw']).limit(2000),
   ])
-  const w = leesWerking(ws?.value)
-  return bouwStand(w.capaciteit, (wfs ?? []) as never, w.levering.verantwoordelijke)
+  stopBijLeesfout(ws, wfs)
+  const w = leesWerking(ws.data?.value)
+  return bouwStand(w.capaciteit, (wfs.data ?? []) as never, w.levering.verantwoordelijke)
 }
 
 export async function capaciteitV3(admin: Admin): Promise<CapaciteitV3> {
@@ -86,8 +87,7 @@ export async function rodeWeken(admin: Admin): Promise<{ nextgenmedia: number; n
 /** "Tijd om aan te werven" voor de verantwoordelijke van de tak die zoveel weken op rij rood stond. */
 export async function aanwervenMeldingVoor(admin: Admin, ikNaam: string | null): Promise<{ id: string; kind: string; priority: 'high'; title: string; date: string | null; href: string }[]> {
   if (!ikNaam) return []
-  const { data: ws } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
-  const w = leesWerking(ws?.value)
+  const w = leesWerking(rijOfFout<{ value: unknown } | null>(await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle())?.value)
   const mijn = (['nextgenmedia', 'nextgensolutions'] as const).filter((t) => zelfdePersoon(t === 'nextgenmedia' ? w.domeinen.media : w.domeinen.solutions, ikNaam))
   if (!mijn.length) return []
   const r = await rodeWeken(admin)

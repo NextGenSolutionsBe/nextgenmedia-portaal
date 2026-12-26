@@ -1,4 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { clickupConfigured, listClickupMembers, upsertAssignmentTask } from '@/lib/clickup'
@@ -20,17 +21,17 @@ async function requireAdminUser() {
 }
 
 async function load(admin: ReturnType<typeof createAdminSupabaseClient>, id: string) {
-  const { data: a } = await admin.from('freelancer_assignments').select('*').eq('id', id).maybeSingle()
+  const a = rijOfFout(await admin.from('freelancer_assignments').select('*').eq('id', id).maybeSingle())
   if (!a) return null
   let partnerName: string | null = null
   if (a.freelancer_id) {
-    const { data: f } = await admin.from('freelancers').select('*').eq('id', a.freelancer_id).maybeSingle()
+    const f = rijOfFout(await admin.from('freelancers').select('*').eq('id', a.freelancer_id).maybeSingle())
     const fr = (f ?? null) as Record<string, unknown> | null
     partnerName = (fr?.name ?? fr?.full_name ?? fr?.company_name ?? null) as string | null
   }
   let clientName: string | null = null
   if (a.client_id) {
-    const { data: c } = await admin.from('clients').select('company_name').eq('id', a.client_id).maybeSingle()
+    const c = rijOfFout(await admin.from('clients').select('company_name').eq('id', a.client_id).maybeSingle())
     clientName = c?.company_name ?? null
   }
   return { a, partnerName, clientName }

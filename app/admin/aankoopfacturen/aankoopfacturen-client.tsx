@@ -18,6 +18,7 @@ import {
 import { FactuurVenster } from './factuur-venster'
 import { InstellingenPaneel, type InstellingenDeel } from './instellingen-paneel'
 import { useNieuwste } from '@/lib/laatste-vraag'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 const BEDRIJF_FILTERS: { key: EntiteitFilter; label: string }[] = [
   { key: 'alle', label: 'Alle bedrijven' },
@@ -41,6 +42,7 @@ export function AankoopfacturenClient({ begin, gmailMelding }: { begin: Data; gm
   const [data, setData] = useState<Data>(begin)
   const [zoek, setZoek] = useState('')
   const [laden, setLaden] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const [ophalen, setOphalen] = useState(false)
   const [opladen, setOpladen] = useState<string | null>(null)
   const [sleep, setSleep] = useState(false)
@@ -80,8 +82,9 @@ export function AankoopfacturenClient({ begin, gmailMelding }: { begin: Data; gm
       if (mijn !== versie.current) return
       if (!r.ok || !j) throw new Error(j?.error ?? 'De lijst kon niet geladen worden.')
       setData(j as Data)
+      setMislukt(false)
     } catch (err) {
-      if (mijn === versie.current) meld({ tekst: err instanceof Error ? err.message : 'De lijst kon niet geladen worden.', fout: true })
+      if (mijn === versie.current) { setMislukt(true); meld({ tekst: err instanceof Error ? err.message : 'De lijst kon niet geladen worden.', fout: true }) }
     } finally {
       if (mijn === versie.current) setLaden(false)
     }
@@ -313,7 +316,9 @@ export function AankoopfacturenClient({ begin, gmailMelding }: { begin: Data; gm
       </div>
 
       <div className={`transition-opacity ${laden ? 'opacity-60' : ''}`}>
-        {data.facturen.length === 0 ? (
+        {mislukt ? (
+          <LaadFout opnieuw={herlaad} />
+        ) : data.facturen.length === 0 ? (
           <Leeg status={status} zoek={!!zoek} />
         ) : groepen ? (
           <div className="space-y-7">

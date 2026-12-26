@@ -277,10 +277,11 @@ async function postHandler(req: NextRequest) {
     // ── Maand van een terugkerende facturatie ──
     if (sleutel.bron === 'recurring' && sleutel.maand) {
       // Reeks en maand tegelijk lezen (de maand hangt enkel af van het id uit de sleutel).
-      const [{ data: rec }, { data: rij, error: maandFout }] = await Promise.all([
+      const [{ data: rec, error: recFout }, { data: rij, error: maandFout }] = await Promise.all([
         admin.from('recurring_invoices').select('*').eq('id', sleutel.bronId).maybeSingle(),
         admin.from('recurring_invoice_months').select('*').eq('recurring_id', sleutel.bronId).eq('month', sleutel.maand).maybeSingle(),
       ])
+      nietTeLezen(recFout)
       if (!rec) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden.' }, { status: 404 })
       // Zonder de maand zou een gefactureerde maand hier als te factureren tellen.
       if (maandFout) throw new Error(maandFout.message)

@@ -12,7 +12,8 @@ export async function GET() {
   try {
     if (!(await requireAdmin())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.auth.admin.listUsers({ page: 1, perPage: 200 })
+    const { data, error } = await admin.auth.admin.listUsers({ page: 1, perPage: 200 })
+    if (error) throw new Error('De accounts konden niet gelezen worden. Probeer opnieuw.')
     const emails = new Set((data?.users ?? []).map((u) => (u.email ?? '').toLowerCase()))
     const existing = FOUNDERS.filter((f) => emails.has(f.email.toLowerCase())).map((f) => f.email)
     return NextResponse.json({ existing, total: FOUNDERS.length })
@@ -33,7 +34,8 @@ export async function POST(req: NextRequest) {
     const admin = createAdminSupabaseClient()
 
     // Bestaande gebruikers ophalen (om dubbels te vermijden)
-    const { data: list } = await admin.auth.admin.listUsers({ page: 1, perPage: 200 })
+    const { data: list, error: lijstFout } = await admin.auth.admin.listUsers({ page: 1, perPage: 200 })
+    if (lijstFout) throw new Error('De accounts konden niet gelezen worden. Probeer opnieuw.')
     const byEmail = new Map((list?.users ?? []).map((u) => [(u.email ?? '').toLowerCase(), u]))
 
     const result: { email: string; status: string }[] = []
@@ -50,8 +52,8 @@ export async function POST(req: NextRequest) {
         result.push({ email: f.email, status: 'bestond al' })
       }
       // Adminrol garanderen (geen aanname over unieke constraint)
-      const { data: existingRole } = await admin.from('user_roles').select('user_id').eq('user_id', userId).maybeSingle()
-      const { error: rolFout } = existingRole
+      const { data: existingRole, error: leesFout } = await admin.from('user_roles').select('user_id').eq('user_id', userId).maybeSingle()
+      const { error: rolFout } = leesFout ? { error: leesFout } : existingRole
         ? await admin.from('user_roles').update({ role: 'admin' }).eq('user_id', userId)
         : await admin.from('user_roles').insert({ user_id: userId, role: 'admin' })
       if (rolFout) result[result.length - 1].status = 'mislukt: geen adminrol'

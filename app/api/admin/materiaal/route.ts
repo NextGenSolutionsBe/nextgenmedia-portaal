@@ -6,7 +6,7 @@ import { sendEmail, EMAIL_FROM } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { mailUitgeleend, mailTeruggebracht, typeUitPersoneel, ONTLENER_TYPES, type Uitlening } from '@/lib/materiaal/model'
 import { regelsUit } from '@/lib/materiaal/factuur'
-import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { isGewoonPad } from '@/lib/veilig-pad'
 import { leesGetal } from '@/lib/getal'
 
@@ -56,12 +56,12 @@ async function log(admin: Admin, rij: { soort: string; item_id?: string | null; 
 
 /** Personeel is de centrale bron: elke medewerker krijgt automatisch een ontlener (naam en e-mail volgen Personeel). */
 async function syncPersoneel(admin: Admin) {
-  const [{ data: mensen }, { data: ontl }] = await Promise.all([
-    admin.from('personeel').select('id, voornaam, achternaam, email, telefoon, type, actief'),
-    admin.from('materiaal_ontleners').select('id, personeel_id, voornaam, achternaam, email, telefoon, type, gearchiveerd_op').not('personeel_id', 'is', null),
+  const [mensen, ontl] = await Promise.all([
+    lijstOfFout<{ id: string; voornaam: string; achternaam: string | null; email: string | null; telefoon: string | null; type: string; actief: boolean }>(admin.from('personeel').select('id, voornaam, achternaam, email, telefoon, type, actief')),
+    lijstOfFout<Record<string, unknown>>(admin.from('materiaal_ontleners').select('id, personeel_id, voornaam, achternaam, email, telefoon, type, gearchiveerd_op').not('personeel_id', 'is', null)),
   ])
-  const per = new Map(((ontl ?? []) as Record<string, unknown>[]).map((o) => [String(o.personeel_id), o]))
-  for (const m of (mensen ?? []) as { id: string; voornaam: string; achternaam: string | null; email: string | null; telefoon: string | null; type: string; actief: boolean }[]) {
+  const per = new Map(ontl.map((o) => [String(o.personeel_id), o]))
+  for (const m of mensen) {
     const o = per.get(m.id)
     if (!o) {
       if (m.actief === false) continue
@@ -78,23 +78,23 @@ export async function GET() {
     if (!r.bekijken) return NextResponse.json({ error: 'Geen toegang tot Materiaalbeheer.' }, { status: 403 })
     const admin = createAdminSupabaseClient() as unknown as Admin
     try { await syncPersoneel(admin) } catch { /* personeel is een gemak, geen vereiste */ }
-    const [{ data: items }, { data: categorieen }, { data: ontleners }, { data: uitleningen }, { data: activiteiten }] = await Promise.all([
-      admin.from('materiaal_items').select('*').order('naam'),
-      admin.from('materiaal_categorieen').select('*').order('volgorde').order('naam'),
-      admin.from('materiaal_ontleners').select('*').order('voornaam'),
-      admin.from('materiaal_uitleningen').select('*').order('uitgeleend_op', { ascending: false }).limit(5000),
-      admin.from('materiaal_activiteiten').select('*').order('op', { ascending: false }).limit(2000),
+    const [items, categorieen, ontleners, uitleningen, activiteiten] = await Promise.all([
+      lijstOfFout<Record<string, unknown> & { id: string; foto_pad: string | null }>(admin.from('materiaal_items').select('*').order('naam')),
+      lijstOfFout(admin.from('materiaal_categorieen').select('*').order('volgorde').order('naam')),
+      lijstOfFout(admin.from('materiaal_ontleners').select('*').order('voornaam')),
+      lijstOfFout(admin.from('materiaal_uitleningen').select('*').order('uitgeleend_op', { ascending: false }).limit(5000)),
+      lijstOfFout(admin.from('materiaal_activiteiten').select('*').order('op', { ascending: false }).limit(2000)),
     ])
     // Foto's: tijdelijke links (privé-bucket).
-    const metFoto = ((items ?? []) as { id: string; foto_pad: string | null }[]).filter((i) => i.foto_pad)
+    const metFoto = items.filter((i) => i.foto_pad)
     const urls = new Map<string, string>()
     if (metFoto.length) {
       const { data } = await admin.storage.from(BUCKET).createSignedUrls(metFoto.map((i) => i.foto_pad), 3600)
       for (const [i, d] of ((data ?? []) as { signedUrl?: string }[]).entries()) if (d?.signedUrl) urls.set(metFoto[i].id, d.signedUrl)
     }
     return NextResponse.json({
-      items: ((items ?? []) as Record<string, unknown>[]).map((i) => ({ ...i, foto_url: urls.get(String(i.id)) ?? null })),
-      categorieen: categorieen ?? [], ontleners: ontleners ?? [], uitleningen: uitleningen ?? [], activiteiten: activiteiten ?? [],
+      items: items.map((i) => ({ ...i, foto_url: urls.get(i.id) ?? null })),
+      categorieen, ontleners, uitleningen, activiteiten,
       kan: { uitlenen: r.uitlenen, beheren: r.beheren }, ik: wie(r.persoon),
     })
   } catch (err) {
@@ -156,12 +156,12 @@ export async function POST(req: NextRequest) {
       nietTeLezen(ontlenerFout)
       if (!ontlener) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
       if (ontlener.gearchiveerd_op) return NextResponse.json({ error: 'Deze medewerker is gearchiveerd.' }, { status: 400 })
-      const { data: items } = await admin.from('materiaal_items').select('id, naam, gearchiveerd_op').in('id', ids)
+      const items = await lijstOfFout<Item & { gearchiveerd_op: string | null }>(admin.from('materiaal_items').select('id, naam, gearchiveerd_op').in('id', ids))
       const gelukt: { uitlening_id: string; item: Item; nieuw: boolean }[] = []; const fouten: string[] = []
       let hapert = false
       const nietGelukt = (i: Item) => fouten.push(`${i.naam} kon niet uitgeleend worden, probeer het opnieuw`)
       for (const id of ids) {
-        const item = ((items ?? []) as (Item & { gearchiveerd_op: string | null })[]).find((x) => x.id === id)
+        const item = items.find((x) => x.id === id)
         if (!item) { fouten.push('Onbekend materiaal'); continue }
         if (item.gearchiveerd_op) { fouten.push(`${item.naam} is gearchiveerd`); continue }
         if (hapert) { nietGelukt(item); continue }
