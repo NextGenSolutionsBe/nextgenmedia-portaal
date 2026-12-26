@@ -39,3 +39,21 @@ test('de samenvatting telt enkel te versturen en verstuurd, als waarde en als fo
   assert.ok(omzet.includes(INVOICE_STATUS_LABEL.te_versturen) && omzet.includes(INVOICE_STATUS_LABEL.verstuurd))
   assert.ok(schrijfWerkmap(map).buffer.length > 0)
 })
+
+test('de totaalrij van het blad telt hetzelfde als de samenvatting: als waarde en na herrekenen', () => {
+  const totaal = (facturen.blokken[0] as { totaal: Cel[] }).totaal
+  // Omzet, btw, incl., directe kosten, winst, niet-meetellend: enkel te versturen (1000, kost 100) en verstuurd (500).
+  const kolommen: Record<string, [number, number]> = { J: [9, 1500], L: [11, 315], M: [12, 1815], N: [13, 100], R: [17, 100] }
+  for (const [kolom, [i, wil]] of Object.entries(kolommen)) {
+    assert.equal(Math.round(Number(waarde(totaal[i])) * 100) / 100, wil, `bewaarde waarde kolom ${kolom}`)
+    const f = (totaal[i] as { f: string }).f
+    assert.ok(f.includes(`${kolom}{R1}:${kolom}{R2}`), f)
+    const som = [...f.matchAll(/SUMIF\(I\{R1\}:I\{R2\},"([^"]+)"/g)].reduce((s, [, label]) => s + tabel.filter((r) => waarde(r[8]) === label).reduce((x, r) => x + Number(waarde(r[i])), 0), 0)
+    assert.equal(Math.round(som * 100) / 100, wil, `herrekend kolom ${kolom}`)
+  }
+  // De marge deelt de winst door de omzet die telt, niet door alles.
+  assert.match((totaal[15] as { f: string }).f, /SUM\(O\{R1\}:O\{R2\}\)\/\(SUMIF\(I/)
+  // Een rij die niet telt heeft geen marge, ook niet na herrekenen.
+  assert.match((tabel[2][15] as { f: string }).f, /^IF\(OR\(I\{R\}="Te versturen",I\{R\}="Verstuurd"\),IFERROR\(O\{R\}\/J\{R\},""\),""\)$/)
+  assert.deepEqual(tabel.map((r) => waarde(r[15])).slice(2), ['', '', '', ''])
+})

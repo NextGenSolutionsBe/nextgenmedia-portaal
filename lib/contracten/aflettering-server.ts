@@ -24,7 +24,7 @@ export type ContractAflettering = {
   winst: ContractWinst
 }
 
-const FACTUUR_VELDEN = 'id, contract_id, invoice_date, description, status, amount_excl, amount_incl, contract_bedrag_excl, betaalstatus, betaald_bedrag, extern_factuurnummer, reference, kind, gebundeld_in'
+const FACTUUR_VELDEN = 'id, contract_id, invoice_date, description, status, amount_excl, amount_incl, contract_bedrag_excl, betaalstatus, betaald_bedrag, extern_factuurnummer, reference, kind, gebundeld_in, voorstel_sleutel'
 const brusselsMaand = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7)
 
 /** Rijen bij deze ids: de stukken tegelijk, en alles (de databank geeft er hoogstens 1000 per vraag). */

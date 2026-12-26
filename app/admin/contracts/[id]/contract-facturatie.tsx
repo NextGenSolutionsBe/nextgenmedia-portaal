@@ -140,6 +140,10 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
   const a = afl?.aflettering ?? null
   const w = afl?.winst ?? null
   const items = useMemo(() => (afl?.items ?? []).filter((i) => toonAfgesloten || isActiefItem(i.status)), [afl, toonAfgesloten])
+  // Gewerkte uren wachten niet op de handtekening: staat er niets anders open, dan is er ook niets te melden.
+  const teDoen = (afl?.items ?? []).filter((i) => i.status === 'te_factureren')
+  const metUren = teDoen.some((i) => i.uren)
+  const enkelUren = metUren && teDoen.every((i) => i.uren)
   const verborgen = (afl?.items.length ?? 0) - (afl?.items.filter((i) => isActiefItem(i.status)).length ?? 0)
   const telling = useMemo(() => {
     const t: Partial<Record<AflStatus, number>> = {}
@@ -212,11 +216,11 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
       )}
 
       {/* Facturen van een niet-getekend contract staan nog niet bij "te factureren" in Facturen. */}
-      {!isSigned && (
+      {!isSigned && !enkelUren && (
         <div className={`rounded-xl border px-3 py-2 text-sm ${nietDoorgegaan ? 'border-gray-200 bg-gray-50 text-gray-700' : 'border-blue-200 bg-blue-50 text-blue-900'}`}>
           {nietDoorgegaan
-            ? 'Dit contract ging niet door. De facturen hieronder worden niet verstuurd en tellen nergens mee.'
-            : 'Nog niet getekend: de facturen hieronder staan nog niet bij Te factureren. Ze verschijnen daar zodra het contract getekend is.'}
+            ? `Dit contract ging niet door. De facturen hieronder worden niet verstuurd en tellen nergens mee.${metUren ? ' Gewerkte uren wel.' : ''}`
+            : `Nog niet getekend: de facturen hieronder staan nog niet bij Te factureren. Ze verschijnen daar zodra het contract getekend is.${metUren ? ' Gewerkte uren staan er al.' : ''}`}
         </div>
       )}
 
