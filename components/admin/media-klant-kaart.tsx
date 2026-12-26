@@ -7,6 +7,7 @@ import { kwartalen, maandNaam } from '@/lib/contentplanning/kwartaal'
 import type { MediaPakket } from '@/lib/werking/instellingen'
 import { dagBrussel } from '@/lib/personeel/tijd'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Klant = { media_pakket: string | null; media_opties: string[]; media_start: string | null; media_start_bron: string | null; stil_akkoord: boolean; stil_akkoord_sinds: string | null }
 type Antwoord = {
@@ -26,6 +27,7 @@ const jaarMaand = (m: string) => `${maandNaam(m)} ${m.slice(0, 4)}`
 export function MediaKlantKaart({ clientId }: { clientId: string }) {
   const [a, setA] = useState<Antwoord | null>(null)
   const [geen, setGeen] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const [form, setForm] = useState<{ pakket: string; community: boolean; start: string } | null>(null)
   const [bezig, setBezig] = useState(false)
 
@@ -34,14 +36,15 @@ export function MediaKlantKaart({ clientId }: { clientId: string }) {
       .then(async (r) => {
         if (r.status === 403) { setGeen(true); return }
         const j = await r.json(); if (!r.ok) throw new Error(j.error)
-        setA(j)
+        setA(j); setMislukt(false)
         setForm({ pakket: j.klant.media_pakket ?? '', community: (j.klant.media_opties ?? []).includes('community_management'), start: j.klant.media_start ?? '' })
       })
-      .catch(() => setGeen(true))
+      .catch(() => setMislukt(true))
   }, [clientId])
   useEffect(() => { laad() }, [laad])
 
   if (geen) return null
+  if (mislukt) return <div className="card-base"><LaadFout klein opnieuw={laad} tekst="Social media van deze klant kon even niet geladen worden." /></div>
   if (!a || !form) return <div className="card-base py-6 flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div>
   const k = a.klant
   if (!a.socialActief && !k.media_pakket && !k.media_start) return null

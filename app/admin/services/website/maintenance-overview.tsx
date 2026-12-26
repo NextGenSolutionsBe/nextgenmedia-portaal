@@ -4,6 +4,7 @@ import { maintenanceStatus, formatNL, resterendTekst, verstreken, REMINDER_DAYS,
 import { Wrench, Globe, Code2, ArrowUpRight } from 'lucide-react'
 import { standenVanKlanten } from '@/lib/website-onderhoud-server'
 import { urenTekst } from '@/lib/website-onderhoud'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 // Alle onderhoudscontracten van websites: wanneer ze startten, tot wanneer ze
 // lopen en hoeveel tijd er nog rest. Verlopen, bijna afgelopen en pakketten
@@ -17,16 +18,17 @@ const datum = (d: string | null) => (d ? formatNL(new Date(`${d}T00:00:00.000Z`)
 export async function MaintenanceOverview() {
   const admin = createAdminSupabaseClient()
   // Uren deze maand per klant met een onderhoudspakket (werking versie 3, fase 6b), tegelijk gelezen.
-  const [{ data }, standen] = await Promise.all([
+  const [klanten, standen] = await Promise.all([
     admin.from('clients')
       .select('id, company_name, maintenance_included, maintenance_start_date, maintenance_months, maintenance_reminder_sent_for, website_url, website_platform')
       .eq('maintenance_included', true),
     standenVanKlanten(admin),
   ])
+  stopBijLeesfout(klanten)
   const urenVan = new Map(standen.map((x) => [x.klant.id, x.stand]))
 
   const nu = new Date()
-  const rows = ((data ?? []) as Rij[])
+  const rows = ((klanten.data ?? []) as Rij[])
     .map((c) => ({ client: c, status: maintenanceStatus(c, nu) }))
     .sort((a, b) => (a.status.daysLeft ?? -Infinity) - (b.status.daysLeft ?? -Infinity))
 

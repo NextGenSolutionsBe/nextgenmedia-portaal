@@ -68,7 +68,7 @@ export function GenerateDialog({ clientId, onClose, onGenerated }: GenerateDialo
 
   useEffect(() => {
     fetch(`/api/admin/social-content/generate?clientId=${clientId}`)
-      .then(r => r.json())
+      .then(r => { if (!r.ok) throw new Error(); return r.json() })
       .then((json: ClientConfig) => {
         setConfig(json)
         setPostsPerMonth(json.postsPerMonth)

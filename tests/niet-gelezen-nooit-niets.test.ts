@@ -78,7 +78,13 @@ const LEZINGEN: [wat: string, tabellen: string[], doe: (a: any) => Promise<unkno
   ['uren per project', ['project_uren'], (a) => lib('uitvoering/tijd-server').minutenPerKaart(a, [KAART])],
   ['per uur of vaste prijs', ['uitvoering_kaarten'], (a) => lib('uitvoering/tijd-server').facturatiePerKaart(a, [KAART])],
   ['facturen met uren', ['invoices', 'project_uren'], (a) => lib('uitvoering/tijd-server').urenFacturenVan(a, { clientId: KLANT })],
-  ['rendabiliteit van een project', ['project_uren', 'opdrachten', 'invoices', 'project_facturen', 'ngs_deals', 'ngs_workflows', 'personeel_tarieven', 'cost_entries', 'purchases'], (a) => lib('uitvoering/tijd-server').laadTijd(a, KAART, ik)],
+  ['uren van een project', ['uitvoering_kaarten', 'project_uren'], (a) => lib('uitvoering/tijd-server').laadTijd(a, KAART, ik)],
+  // De bedragen niet te lezen: de uren blijven staan, en het scherm zegt dat de bedragen ontbreken (geld = null), nooit een winst zonder kosten.
+  ['rendabiliteit van een project', ['project_uren', 'opdrachten', 'invoices', 'project_facturen', 'ngs_deals', 'ngs_workflows', 'personeel_tarieven', 'cost_entries', 'purchases'], async (a) => {
+    const t = await lib('uitvoering/tijd-server').laadTijd(a, KAART, ik)
+    if (!t.geld) throw new Error('Dit lukt nu niet: de bedragen ontbreken.')
+    return t
+  }],
   ['bestanden en taken op een project', ['werk_bijlagen', 'ag_items'], (a) => lib('uitvoering/werk-server').werkVan(a, { soort: 'kaart', id: KAART })],
   ['shootplannen die nog moeten vertrekken', ['shoot_briefings', 'shoot_links'], (a) => lib('shoots/server').shootsNietVerstuurd(a, dag)],
   ['opgenomen scripts', ['shoot_script_opnames'], (a) => lib('shoots/server').laadOpnames(a, U(60))],
@@ -95,6 +101,7 @@ const LEZINGEN: [wat: string, tabellen: string[], doe: (a: any) => Promise<unkno
   ['te beslissen over medewerkers', ['personeel_afwezigheid', 'nakijk_aanvragen', 'gebroken_afspraken', 'user_roles', 'ag_items', 'personeel'], (a) => lib('team/medewerkers-server').teBeslissen(a, ik)],
   ['mijn werk en afspraken', ['nakijk_aanvragen', 'gebroken_afspraken', 'personeel'], (a) => lib('team/medewerkers-server').mijnWerking(a, { ...ik, isAdmin: false })],
   ['mijn verlof', ['personeel_afwezigheid', 'personeel', 'user_roles'], (a) => lib('team/medewerkers-server').mijnVerlof(a, { id: IK })],
+  ['klantapp: workflows en Care', ['ngs_projecten', 'ngs_care', 'ngs_workflows', 'ngs_care_uren'], (a) => lib('ngs/levering-server').portaalSolutions(a, KLANT)],
   ['dossier: groei en afspraken', ['personeel_afwezigheid', 'een_op_een', 'een_op_een_punten', 'staff_members', 'ag_reeksen', 'gebroken_afspraken'], (a) => lib('team/medewerkers-server').dossierWerking(a, ik, IK)],
 ]
 for (const [wat, tabellen, doe] of LEZINGEN) {

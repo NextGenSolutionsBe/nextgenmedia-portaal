@@ -20,12 +20,13 @@ export default async function PortalLayout({ children }: { children: React.React
 
   // Alles tegelijk opvragen: na elkaar waren dat twaalf rondes naar de databank
   // vóór de pagina zelf iets kon tonen. Elke lezing blijft apart en mag mislukken
-  // (bv. een kolom die vóór de migratie nog ontbreekt): dan geldt "nee".
+  // (bv. een kolom die vóór de migratie nog ontbreekt): dan geldt "nee" voor het menu, en beslist de pagina zelf.
   const admin = createAdminSupabaseClient()
   const id = session.clientId
+  let twijfel = false
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const veilig = async <T,>(lezing: () => PromiseLike<{ data: any; count?: number | null }>, uit: (r: { data: any; count?: number | null }) => T, terugval: T): Promise<T> => {
-    try { return uit(await lezing()) } catch { return terugval }
+  const veilig = async <T,>(lezing: () => PromiseLike<{ data: any; count?: number | null; error?: unknown }>, uit: (r: { data: any; count?: number | null }) => T, terugval: T): Promise<T> => {
+    try { const r = await lezing(); if (r.error) twijfel = true; return uit(r) } catch { twijfel = true; return terugval }
   }
   const [, client, hasMetricool, hasCms, hasWebsitePage, hasOpleveringen, hasOffertes, activeServices, hasBlogs, kalenderRol, lang, hasSolutions] = await Promise.all([
     // Best-effort laatste-login registreren (subaccounts).
@@ -36,12 +37,13 @@ export default async function PortalLayout({ children }: { children: React.React
     // Website-CMS: enkel als cms_enabled én er een bewerkbare collectie is.
     (async () => {
       try {
-        const [{ data: cl }, { count }] = await Promise.all([
+        const [{ data: cl, error: klantFout }, { count, error: telFout }] = await Promise.all([
           admin.from('clients').select('cms_enabled').eq('id', id).maybeSingle(),
           admin.from('cms_collections').select('id', { count: 'exact', head: true }).eq('client_id', id).eq('client_editable', true),
         ])
+        if (klantFout || telFout) twijfel = true
         return !!(cl as { cms_enabled?: boolean } | null)?.cms_enabled && (count ?? 0) > 0
-      } catch { return false }
+      } catch { twijfel = true; return false }
     })(),
     // Website-tab: aanpassingen aanvragen hoort bij ONDERHOUD. Zonder onderhoud
     // tonen we die tab alleen nog als er een eigen beheeromgeving is om naartoe te
@@ -75,8 +77,8 @@ export default async function PortalLayout({ children }: { children: React.React
 
   // Modules waarvoor deze gebruiker view-recht heeft (owner = alles).
   const kalenderDicht = kalenderRol === 'geen'
-  if ((hier?.module === 'cms' && !hasCms) || (hier?.module === 'metricool' && !hasMetricool)
-    || (hier?.module === 'social_media' && (kalenderDicht || !activeServices.includes('social-media')))) redirect('/portal')
+  if (!twijfel && ((hier?.module === 'cms' && !hasCms) || (hier?.module === 'metricool' && !hasMetricool)
+    || (hier?.module === 'social_media' && (kalenderDicht || !activeServices.includes('social-media'))))) redirect('/portal')
   const allowedModules = PORTAL_MODULES.filter((m) => sessionCan(session, m, 'view') && !(m === 'social_media' && kalenderDicht))
 
   return (

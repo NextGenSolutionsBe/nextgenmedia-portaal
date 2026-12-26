@@ -84,7 +84,8 @@ export default async function PortalDashboard() {
   const pendingScripts = magGoedkeuren ? (scripts.count ?? 0) : 0
   const hasWebdesign = services.some((s) => s.service_slug === 'webdesign')
   // Wat op goedkeuring wacht, per aangevraagde termijn, met de aftelling — bovenaan.
-  const goedkeuringen = magGoedkeuren ? await goedkeuringenVoorKlant(admin, clientId) : []
+  // Extra overzicht (het aantal staat er ook zonder): even niet te lezen, dan valt enkel dit blok weg.
+  const goedkeuringen = magGoedkeuren ? await goedkeuringenVoorKlant(admin, clientId).catch(() => []) : []
   const pendingContracts = canContracts ? contracts.filter((c) => ['sent', 'viewed'].includes(c.status)) : []
 
   // Dashboard: uitgelicht nieuws, snelkoppelingen en partners, enkel voor modules met recht.

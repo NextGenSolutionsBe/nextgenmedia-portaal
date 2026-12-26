@@ -6,6 +6,7 @@ import { andersBedrijfFout, magKlantZien } from '@/lib/bedrijven/afscherming-ser
 import { MEDIA } from '@/lib/bedrijven/model'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { isKalenderRol, ROL_INFO, type KalenderRol } from '@/lib/content/kalender-rol'
+import { lijstOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,8 +22,8 @@ async function laad(admin: ReturnType<typeof createAdminSupabaseClient>, id: str
   const { data: c, error } = await admin.from('clients').select('id, kalender_rol, kalender_beheer').eq('id', id).maybeSingle()
   if (error) throw new Error(/kalender_rol/.test(error.message) ? 'De databank is nog niet bijgewerkt. Voer de migratie uit.' : error.message)
   if (!c) throw new Error('Klant niet gevonden')
-  const [{ data: users }, { data: log }] = await Promise.all([
-    admin.from('client_users').select('id, name, email, active, permissions').eq('client_id', id).order('created_at'),
+  const [users, { data: log }] = await Promise.all([
+    lijstOfFout<Sub>(admin.from('client_users').select('id, name, email, active, permissions').eq('client_id', id).order('created_at')),
     admin.from('audit_log').select('actor_email, created_at').eq('action', 'client.kalender_rol').eq('entity_id', id).order('created_at', { ascending: false }).limit(1),
   ])
   const laatste = ((log ?? []) as { actor_email: string | null; created_at: string }[])[0]
@@ -31,7 +32,7 @@ async function laad(admin: ReturnType<typeof createAdminSupabaseClient>, id: str
     oudBeheer: c.kalender_beheer === true,
     gewijzigd: laatste ? { door: laatste.actor_email, op: laatste.created_at } : null,
     // Individuele portaalrechten op social media: binnen de rol blijven die gelden.
-    subaccounts: ((users ?? []) as Sub[]).map((u) => {
+    subaccounts: users.map((u) => {
       const sm = u.permissions?.social_media ?? {}
       return { id: u.id, naam: u.name, email: u.email, actief: u.active, rechten: { view: sm.view === true, edit: sm.edit === true, feedback: sm.feedback === true, approve_scripts: sm.approve_scripts === true } }
     }),
@@ -71,7 +72,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const label = (r: KalenderRol | null) => ROL_INFO[r ?? 'standaard'].label
     await logAudit({ action: 'client.kalender_rol', entityType: 'client', entityId: id, summary: `Rol in de contentplanning: ${label(oud.rol)} → ${label(nieuw)}`, actorUserId: actor.id, actorEmail: actor.email ?? null, actorRole: 'admin', ip: meta.ip, userAgent: meta.userAgent, metadata: { oud: oud.rol, nieuw } })
     try { revalidatePath(`/admin/clients/${id}`); revalidatePath('/portal'); revalidatePath('/portal/social-media') } catch { }
-    return NextResponse.json({ ok: true, ...(await laad(admin, id)) })
+    // De rol staat er al: enkel nog verversen. Lukt dat niet, dan is al de rest zoals daarnet.
+    return NextResponse.json({ ok: true, ...(await laad(admin, id).catch(() => ({ ...oud, rol: nieuw, gewijzigd: null }))) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

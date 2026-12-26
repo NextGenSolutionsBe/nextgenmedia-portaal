@@ -7,6 +7,7 @@ import { Dialoog, Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { LINKS, type Partner, type LinkSleutel } from '@/lib/partners'
 import { laadAfbeeldingOp } from '@/lib/marketing-upload'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Rij = Partner & { logo_url: string | null }
 type Concept = { naam: string; korte_uitleg: string; logo_pad: string | null; logo_url: string | null } & Record<LinkSleutel, string>
@@ -22,10 +23,11 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 
 export function PartnersAdmin({ magAanpassen }: { magAanpassen: boolean }) {
   const [rijen, setRijen] = useState<Rij[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [bewerk, setBewerk] = useState<{ id: string | null; c: Concept } | null>(null)
   const [weg, setWeg] = useState<Rij | null>(null)
   const laad = useCallback(async () => {
-    try { setRijen((await api<{ partners: Rij[] }>('/api/admin/onze-partners')).partners) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setRijen([]) }
+    try { setRijen((await api<{ partners: Rij[] }>('/api/admin/onze-partners')).partners); setMislukt(false) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [])
   useEffect(() => { laad() }, [laad])
 
@@ -46,7 +48,8 @@ export function PartnersAdmin({ magAanpassen }: { magAanpassen: boolean }) {
   return (
     <div className="space-y-3">
       {magAanpassen && <button type="button" onClick={() => setBewerk({ id: null, c: leeg() })} className="btn-primary"><Plus className="h-4 w-4" />Partner toevoegen</button>}
-      {rijen === null ? <div className="card-base flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+      {mislukt && rijen === null ? <LaadFout opnieuw={laad} />
+        : rijen === null ? <div className="card-base flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
         : rijen.length === 0 ? <div className="card-base text-sm text-gray-500">Nog geen partners. Voeg je eerste bedrijf toe: het verschijnt meteen in de klantapp onder “Onze partners”.</div>
         : (
           <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

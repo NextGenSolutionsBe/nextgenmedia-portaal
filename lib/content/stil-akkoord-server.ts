@@ -1,7 +1,7 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { logAudit } from '@/lib/audit'
-import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { leesWerking, type MediaInstellingen } from '@/lib/werking/instellingen'
 import { effectieveDeadline, goedkeuringDeadline, magStilGoedkeuren, extraRondeOpen, STIL_LABEL } from '@/lib/contentplanning/kwartaal'
 import { maandBereik, maandenTekst, vandaagBrussel } from './deadline-model'
@@ -144,9 +144,9 @@ export async function zetStilAkkoord(admin: SupabaseClient, clientId: string, aa
 
 /** Gevraagde aanpassingen boven het aantal rondes die nog op een bevestiging van het team wachten (belletje). */
 export async function extraRondesOpen(admin: SupabaseClient): Promise<{ id: string; client_id: string; title: string; rondes: number }[]> {
-  const max = (await leesMedia(admin)).rondes
-  const { data } = await admin.from('social_content_items').select('id, client_id, title, status, rondes, reviewed_at, extra_ronde_bevestigd_op')
-    .eq('status', 'changes_requested').gt('rondes', max).limit(200)
-  return ((data ?? []) as { id: string; client_id: string; title: string; status: string; rondes: number; reviewed_at: string | null; extra_ronde_bevestigd_op: string | null }[])
+  const max = (await mediaOfFout(admin)).rondes
+  const rijen = await lijstOfFout(admin.from('social_content_items').select('id, client_id, title, status, rondes, reviewed_at, extra_ronde_bevestigd_op')
+    .eq('status', 'changes_requested').gt('rondes', max).limit(200))
+  return (rijen as { id: string; client_id: string; title: string; status: string; rondes: number; reviewed_at: string | null; extra_ronde_bevestigd_op: string | null }[])
     .filter((p) => extraRondeOpen(p, max)).map((p) => ({ id: p.id, client_id: p.client_id, title: p.title, rondes: p.rondes }))
 }

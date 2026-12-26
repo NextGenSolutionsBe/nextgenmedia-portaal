@@ -50,6 +50,7 @@ function filter(kol: string, expr: string): (r: Rij) => boolean {
   if (op === 'neq') return (r) => !leeg(r[kol]) && String(r[kol]) !== w
   if (op === 'is') return (r) => (w === 'null' ? leeg(r[kol]) : String(r[kol]) === w)
   if (op === 'in') { const lijst = delen(w.slice(1, -1)).map(kaal); return (r) => !leeg(r[kol]) && lijst.includes(String(r[kol])) }
+  if (op === 'cs') { const lijst = delen(w.slice(1, -1)).map(kaal); return (r) => Array.isArray(r[kol]) && lijst.every((x) => r[kol].includes(x)) }
   if (op === 'like' || op === 'ilike') { const re = lijkt(); return (r) => !leeg(r[kol]) && re.test(String(r[kol])) }
   if (op === 'gt') return (r) => !leeg(r[kol]) && vergelijk(r[kol], w) > 0
   if (op === 'gte') return (r) => !leeg(r[kol]) && vergelijk(r[kol], w) >= 0

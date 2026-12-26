@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Gift, Loader2, OctagonX, Undo2 } from 'lucide-react'
 import { TAKKEN, type Tak } from '@/lib/klanten/v3'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Gunst = { id: string; wat: string; normaal_bedrag: number | null; op: string; door: string | null }
 type Stop = { id: string; bedrijf: Tak; soort: 'gestopt' | 'geweigerd'; reden: string; door: string | null; op: string; teruggezet_op: string | null }
@@ -19,12 +20,13 @@ const eur = (n: number) => `€ ${n.toLocaleString('nl-BE', { minimumFractionDig
  */
 export function KlantTakKaart({ clientId }: { clientId: string }) {
   const [d, setD] = useState<Data | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [gunstOpen, setGunstOpen] = useState(false)
   const [wat, setWat] = useState(''); const [bedrag, setBedrag] = useState('')
   const [stopVoor, setStopVoor] = useState<Tak | null>(null)
   const [soort, setSoort] = useState<'gestopt' | 'geweigerd'>('gestopt'); const [reden, setReden] = useState('')
   const [bezig, setBezig] = useState(false)
-  const laad = useCallback(() => { fetch(`/api/admin/clients/tak?client_id=${clientId}`).then((r) => r.json()).then((j) => { if (!j.error) setD(j) }).catch(() => {}) }, [clientId])
+  const laad = useCallback(() => { fetch(`/api/admin/clients/tak?client_id=${clientId}`).then((r) => { setMislukt(r.status >= 500); return r.json() }).then((j) => { if (!j.error) setD(j) }).catch(() => setMislukt(true)) }, [clientId])
   useEffect(() => { laad() }, [laad])
 
   const post = async (body: Record<string, unknown>): Promise<{ ok: boolean; waarschuwing?: string }> => {
@@ -48,7 +50,7 @@ export function KlantTakKaart({ clientId }: { clientId: string }) {
     if (r.ok) { toast.success(soort === 'gestopt' ? 'Klant staat op gestopt.' : 'Klant staat op geweigerd.'); setStopVoor(null); setReden('') }
   }
 
-  if (!d) return null
+  if (!d) return mislukt ? <div className="card-base"><LaadFout klein opnieuw={laad} tekst="Gunsten en klant stoppen konden even niet geladen worden." /></div> : null
   const open = (t: Tak) => d.stops.find((s) => s.bedrijf === t && !s.teruggezet_op)
   return (
     <div className="card-base space-y-4">

@@ -20,7 +20,8 @@ export default async function PortalConsultancyPage({ searchParams }: { searchPa
   const tab = searchParams?.tab === 'sparrapporten' ? 'sparrapporten' : 'aanvragen'
   // Aanvragen staat uit, maar de link uit de mail met een sparrapport moet blijven werken.
   const session = await requirePortalView('consultancy', { ookVerborgen: tab === 'sparrapporten' })
-  const rapporten = await portaalRapporten(createAdminSupabaseClient(), session.clientId)
+  // Op de tab zelf is niet te lezen een fout (error.tsx), geen "nog geen rapport"; bij Aanvragen valt enkel de tab even weg.
+  const rapporten = await portaalRapporten(createAdminSupabaseClient(), session.clientId).catch((e) => { if (tab === 'sparrapporten') throw e; return [] })
   // De tab verschijnt zodra er een rapport is (of als de link uit de mail ernaar wijst).
   const metTabs = MODULE_IMPLEMENTED.consultancy && (rapporten.length > 0 || tab === 'sparrapporten')
   const tabs: [typeof tab, string, string][] = [['aanvragen', 'Aanvragen', '/portal/consultancy'], ['sparrapporten', 'Sparrapporten', '/portal/consultancy?tab=sparrapporten']]

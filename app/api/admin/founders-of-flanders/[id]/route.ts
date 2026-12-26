@@ -55,7 +55,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     if (!(await magIk('founders', 'verwijderen'))) return NextResponse.json({ error: 'Je mag video\'s niet verwijderen.' }, { status: 403 })
     const { id } = await params
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('founders_videos').select('media_poster_pad, media_video_pad').eq('id', id).maybeSingle()
+    const oud = rijOfFout(await admin.from('founders_videos').select('media_poster_pad, media_video_pad').eq('id', id).maybeSingle())
     const { error } = await admin.from('founders_videos').delete().eq('id', id)
     if (error) throw new Error(error.message)
     if (oud) await wisInstagramMedia(admin, oud as { media_poster_pad?: string | null; media_video_pad?: string | null })

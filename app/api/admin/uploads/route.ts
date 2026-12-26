@@ -3,7 +3,7 @@ import { vastVoor, klantenVoor, magKlantZien } from '@/lib/bedrijven/afscherming
 import { createAdminSupabaseClient, insertResilient, requireStaff, signedUrlMap } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
-import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import {
   BUCKET, LOSSE_BESTANDEN, MAX_BYTES, STATUSSEN, mimeToegestaan, isUploadPad, schooneNaam, typeVanBestand, type Status,
 } from '@/lib/client-uploads'
@@ -59,15 +59,15 @@ export async function GET(req: NextRequest) {
       throw new Error(error.message)
     }
 
-    const { data: mapRijen } = await admin.from('client_upload_folders').select('id, naam')
+    const mapRijen = await lijstOfFout(admin.from('client_upload_folders').select('id, naam'))
     const mapNaam = new Map(
-      ((mapRijen ?? []) as { id: string; naam: string }[]).map((m) => [m.id, m.naam]),
+      (mapRijen as { id: string; naam: string }[]).map((m) => [m.id, m.naam]),
     )
 
     // LET OP: de kolom heet company_name, niet name.
-    const { data: klantRijen } = await admin
-      .from('clients').select('id, company_name').order('company_name')
-    const clients = ((klantRijen ?? []) as { id: string; company_name: string | null }[])
+    const klantRijen = await lijstOfFout(admin
+      .from('clients').select('id, company_name').order('company_name'))
+    const clients = (klantRijen as { id: string; company_name: string | null }[])
       .filter((c) => !mijn || mijn.includes(c.id))
       .map((c) => ({ id: c.id, naam: c.company_name ?? '(zonder naam)' }))
     const naamVan = new Map(clients.map((c) => [c.id, c.naam]))
@@ -259,8 +259,9 @@ export async function PATCH(req: NextRequest) {
         const { data: huidig, error: huidigFout } = await admin.from('client_uploads').select('client_id').eq('id', id).maybeSingle()
         nietTeLezen(huidigFout)
         if (!huidig) return NextResponse.json({ error: 'Upload niet gevonden' }, { status: 404 })
-        const { data: mapRij } = await admin
+        const { data: mapRij, error: mapFout } = await admin
           .from('client_upload_folders').select('id').eq('id', mapId).eq('client_id', huidig.client_id).maybeSingle()
+        nietTeLezen(mapFout)
         if (!mapRij) return NextResponse.json({ error: 'Die map bestaat niet bij deze klant.' }, { status: 400 })
       }
       wijziging.map_id = mapId || null
@@ -326,8 +327,9 @@ export async function DELETE(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'Geen upload opgegeven' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: rij } = await admin
+    const { data: rij, error: rijFout } = await admin
       .from('client_uploads').select('bestandspad, titel, client_id').eq('id', id).maybeSingle()
+    nietTeLezen(rijFout)
     if (rij && !(await magKlantZien(actor.id, (rij as { client_id?: string }).client_id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!rij) return NextResponse.json({ error: 'Upload niet gevonden' }, { status: 404 })
 

@@ -2,6 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { vastVoor, klantenVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { alleRijen } from '@/lib/alle-rijen'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -18,16 +19,14 @@ export async function GET() {
     const mijn = vast ? await klantenVoor(ik.id, vast) : null
     const admin = createAdminSupabaseClient()
 
-    const [{ data: itemsRaw }, { data: clients, error: klantFout }] = await Promise.all([
-      admin.from('social_content_items')
+    const [items, { data: clients, error: klantFout }] = await Promise.all([
+      alleRijen<{ id: string; client_id: string | null; title: string; planned_date: string | null; status: string; platforms: unknown; created_at: string }>((a, b) => admin.from('social_content_items')
         .select('id, client_id, title, planned_date, status, platforms, created_at')
-        .order('created_at', { ascending: false })
-        .limit(1000),
+        .order('created_at', { ascending: false }).order('id').range(a, b)),
       admin.from('clients').select('id, company_name'),
     ])
     // Zonder klanten leek alles een wees-item, ook content die gewoon bij een klant hoort.
     if (klantFout) throw new Error(klantFout.message)
-    const items = itemsRaw ?? []
     const clientMap = new Map((clients ?? []).map((c) => [c.id, c.company_name]))
 
     const byClient = new Map<string, { name: string; count: number }>()
