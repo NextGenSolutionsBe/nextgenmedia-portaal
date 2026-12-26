@@ -5,6 +5,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { valideerPartner } from '@/lib/partners'
 import { publiekeUrl } from '@/lib/marketing-media'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,7 +23,7 @@ export async function POST(req: NextRequest) {
     const v = valideerPartner(await req.json().catch(() => ({})))
     if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: laatste } = await admin.from('onze_partners').select('volgorde').order('volgorde', { ascending: false }).limit(1).maybeSingle()
+    const laatste = rijOfFout(await admin.from('onze_partners').select('volgorde').order('volgorde', { ascending: false }).limit(1).maybeSingle())
     const { data, error } = await admin.from('onze_partners').insert({ ...v.waarde, volgorde: (laatste?.volgorde ?? 0) + 1 }).select('*').single()
     if (error) throw new Error(error.message)
     revalidatePath('/portal/partners')

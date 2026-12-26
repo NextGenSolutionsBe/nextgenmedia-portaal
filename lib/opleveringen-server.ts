@@ -3,6 +3,7 @@ import { baseUrl, sendEmail } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { INFO_ADRES } from '@/lib/meetings/meeting-mail'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import {
   opleveringStatus, actieveVersie, revisieStand, versieLabel, beschikbaarheid, tijdLabel,
   type Versie, type Feedback, type FeedbackPunt, type OpleveringStatus,
@@ -66,16 +67,17 @@ export async function laadOpleveringen(admin: Admin, o: { klant?: string; id?: s
   if (!rijen.length) return []
   const ids = rijen.map((r) => r.id)
   // Een fotoreeks telt al snel honderden bestanden: alles lezen, niet enkel de eerste 1000 rijen.
-  const [versies, alleBestanden, fb, { data: kl }] = await Promise.all([
+  const [versies, alleBestanden, fb, kl] = await Promise.all([
     rijenBijIds<VersieRij>(ids, (blok, a, b) => admin.from('oplevering_versies').select('*').in('oplevering_id', blok).order('nummer').order('id').range(a, b)),
     rijenBijIds<BestandRij>(ids, (blok, a, b) => admin.from('oplevering_bestanden').select('*').in('oplevering_id', blok).order('volgorde').order('created_at').order('id').range(a, b)),
     rijenBijIds<FeedbackRij>(ids, (blok, a, b) => admin.from('oplevering_feedback').select('*').in('oplevering_id', blok).order('created_at').order('id').range(a, b)),
     admin.from('clients').select('id, company_name').in('id', [...new Set(rijen.map((r) => r.client_id))]),
   ])
+  if (!o.klant) stopBijLeesfout(kl) // het team ziet en mailt met de klantnaam; de klant zelf ziet ze niet
   let bestanden = alleBestanden
   const feedback = fb.map((f) => ({ ...f, punten: Array.isArray(f.punten) ? f.punten : [] }))
   if (o.klant) bestanden = bestanden.filter((b) => b.status === 'klaar')
-  const naam = new Map(((kl ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name]))
+  const naam = new Map(((kl.data ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name]))
 
   // Posters van bestanden waarvan de versie nog beschikbaar is (of een concept voor het team).
   const zichtbaar = new Set(versies.filter((v) => !v.verwijderd_op).map((v) => v.id))

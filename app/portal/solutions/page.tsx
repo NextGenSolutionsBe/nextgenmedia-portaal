@@ -21,13 +21,15 @@ import { UrenKlant } from './uren-klant'
 export default async function PortalSolutionsPage() {
   const session = await requirePortalView('solutions')
   const admin = createAdminSupabaseClient()
+  // Lukt het lezen niet, dan zegt de pagina dat (error.tsx): nooit "er loopt nog geen project" of uren die stil wegvallen.
   const [data, inst, diensten] = await Promise.all([
-    portaalSolutions(admin, session.clientId).catch(() => ({ projecten: [], care: [] })),
+    portaalSolutions(admin, session.clientId),
     leesInstellingen().catch(() => null),
-    ngsDienstenVan(admin, session.clientId).catch(() => []),
+    ngsDienstenVan(admin, session.clientId),
   ])
   // AI software op maat (13 dec 2026): de uren van deze maand, wat we deden en wat je verschuldigd bent.
-  const uren = heeftAiSoftware(diensten) ? await klantUrenVoorApp(admin, session.clientId).catch(() => null) : null
+  const uren = heeftAiSoftware(diensten) ? await klantUrenVoorApp(admin, session.clientId) : null
+  if (!uren && heeftAiSoftware(diensten)) throw new Error('De uren zijn even niet te lezen.')
   // Voorwaarden van Care (Instellingen → Werking → Juridische teksten): enkel zodra ze ingevuld zijn.
   const careVoorwaarden = inst && juridischIngevuld(inst.werking.juridisch.care_voorwaarden) ? inst.werking.juridisch.care_voorwaarden : null
   return (

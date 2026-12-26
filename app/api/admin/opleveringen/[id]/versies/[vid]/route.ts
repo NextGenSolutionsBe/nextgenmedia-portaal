@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
-import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { magOpleveringZien } from '@/lib/opleveringen-toegang'
 import { wisBestanden } from '@/lib/opleveringen-server'
 import { nieuweVervaldatum } from '@/lib/opleveringen'
@@ -42,8 +42,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const o = rijOfFout(await admin.from('opleveringen').select('titel, bedrijf').eq('id', id).maybeSingle()) as { titel?: string; bedrijf?: string | null } | null
       const controle = await controleVoor(persoon.userId, { soort: o?.bedrijf === 'nextgensolutions' ? 'solutions_oplevering' : 'media_oplevering', ref: `oplevering:${vid}`, titel: o?.titel ?? 'Oplevering', href: `/admin/opleveringen?oplevering=${id}` })
       if (controle) return NextResponse.json(controle.body, { status: controle.status })
-      const { data: bs } = await admin.from('oplevering_bestanden').select('status').eq('versie_id', vid)
-      const lijst = (bs ?? []) as { status: string }[]
+      const lijst = await lijstOfFout(admin.from('oplevering_bestanden').select('status').eq('versie_id', vid)) as { status: string }[]
       if (!lijst.some((x) => x.status === 'klaar')) return NextResponse.json({ error: 'Laad eerst minstens één bestand op.' }, { status: 400 })
       if (lijst.some((x) => x.status !== 'klaar')) return NextResponse.json({ error: 'Er wordt nog een bestand opgeladen. Wacht tot alles klaar is.' }, { status: 400 })
       Object.assign(patch, { gepubliceerd_op: new Date().toISOString(), gepubliceerd_door: persoon.naam || persoon.email || null, verloopt_op: nieuweVervaldatum(new Date(), bewaarDagen) })

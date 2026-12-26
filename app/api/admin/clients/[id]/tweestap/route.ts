@@ -6,6 +6,7 @@ import { herbevestigAdmin } from '@/lib/twofa/kern'
 import { interneRol, trekAlleSessiesIn, wachtwoordKlopt } from '@/lib/twofa/server'
 import { csrfFout, eigenAccount } from '@/lib/twofa/route'
 import { stuurBeveiligingsmelding } from '@/lib/twofa/meldingen'
+import { lijstOfFout, rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,13 +17,13 @@ type Account = { authUserId: string; naam: string | null; email: string | null; 
 /** Portaalaccounts (eigenaar + subaccounts met login) van deze klant — nooit van een andere klant. */
 async function accountsVan(clientId: string): Promise<Account[] | null> {
   const db = createAdminSupabaseClient()
-  const { data: c } = await db.from('clients').select('id, owner_user_id, email, contact_name').eq('id', clientId).maybeSingle()
+  const c = rijOfFout(await db.from('clients').select('id, owner_user_id, email, contact_name').eq('id', clientId).maybeSingle())
   if (!c) return null
   const k = c as { owner_user_id: string | null; email: string | null; contact_name: string | null }
   const lijst: Account[] = []
   if (k.owner_user_id) lijst.push({ authUserId: k.owner_user_id, naam: k.contact_name, email: k.email, eigenaar: true })
-  const { data: subs } = await db.from('client_users').select('auth_user_id, name, email').eq('client_id', clientId).not('auth_user_id', 'is', null)
-  for (const s of (subs ?? []) as { auth_user_id: string; name: string | null; email: string | null }[]) {
+  const subs = await lijstOfFout<{ auth_user_id: string; name: string | null; email: string | null }>(db.from('client_users').select('auth_user_id, name, email').eq('client_id', clientId).not('auth_user_id', 'is', null))
+  for (const s of subs) {
     if (!lijst.some((a) => a.authUserId === s.auth_user_id)) lijst.push({ authUserId: s.auth_user_id, naam: s.name, email: s.email, eigenaar: false })
   }
   return lijst
@@ -41,13 +42,14 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!accounts) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     const db = createAdminSupabaseClient()
     const ids = accounts.map((a) => a.authUserId)
-    const [{ data: totp }, { data: codes }] = await Promise.all([
-      ids.length ? db.from('user_totp').select('user_id, actief, geactiveerd_op').in('user_id', ids) : Promise.resolve({ data: [] }),
-      ids.length ? db.from('user_herstelcodes').select('user_id').in('user_id', ids).is('gebruikt_op', null) : Promise.resolve({ data: [] }),
+    // Niet te lezen is een fout, nooit "Uit" of "0 codes".
+    const [totp, codes] = await Promise.all([
+      ids.length ? lijstOfFout<{ user_id: string; actief: boolean; geactiveerd_op: string | null }>(db.from('user_totp').select('user_id, actief, geactiveerd_op').in('user_id', ids)) : [],
+      ids.length ? lijstOfFout<{ user_id: string }>(db.from('user_herstelcodes').select('user_id').in('user_id', ids).is('gebruikt_op', null)) : [],
     ])
-    const t = new Map(((totp ?? []) as { user_id: string; actief: boolean; geactiveerd_op: string | null }[]).map((r) => [r.user_id, r]))
+    const t = new Map(totp.map((r) => [r.user_id, r]))
     const over = new Map<string, number>()
-    for (const r of (codes ?? []) as { user_id: string }[]) over.set(r.user_id, (over.get(r.user_id) ?? 0) + 1)
+    for (const r of codes) over.set(r.user_id, (over.get(r.user_id) ?? 0) + 1)
     return NextResponse.json({
       accounts: accounts.map((a) => {
         const r = t.get(a.authUserId)

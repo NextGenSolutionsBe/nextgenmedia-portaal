@@ -8,7 +8,7 @@ import { findStockImage, stockImageConfigured } from '@/lib/blog-image'
 import { publishApprovedBlog, type AccountFramer, type BlogRow } from '@/lib/blog-publish'
 import { snapshotBlogVersion, describeChanges } from '@/lib/blog-versions'
 import { magIk } from '@/lib/instellingen/laden'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -105,9 +105,11 @@ async function bulk(admin: any, b: { op?: string; ids?: string[] }, actor: strin
   if (b.op === 'approve' || b.op === 'publish') {
     let published = 0, pending = 0, failed = 0
     for (const id of ids) {
-      const { data: blog } = await admin.from('blogs').select('*').eq('id', id).maybeSingle()
+      const { data: blog, error: blogFout } = await admin.from('blogs').select('*').eq('id', id).maybeSingle()
+      if (blogFout) { failed++; continue } // niet te lezen is mislukt, niet "hoort er niet bij"
       if (!blog || !blog.account_id) continue
-      const { data: account } = await admin.from('blog_accounts').select(FRAMER_COLS).eq('id', blog.account_id).maybeSingle()
+      const { data: account, error: accountFout } = await admin.from('blog_accounts').select(FRAMER_COLS).eq('id', blog.account_id).maybeSingle()
+      if (accountFout) { failed++; continue }
       if (!account) continue
       const r = await publishApprovedBlog(blog as BlogRow, account as AccountFramer, { confirmOverride: true })
       if (r.published) published++; else if (r.pending) pending++; else failed++
@@ -121,7 +123,8 @@ async function bulk(admin: any, b: { op?: string; ids?: string[] }, actor: strin
     for (const id of ids) {
       const { data: blog } = await admin.from('blogs').select('*').eq('id', id).maybeSingle()
       if (!blog) continue
-      const { data: account } = await admin.from('blog_accounts').select(BLOG_ACCOUNT_COLS).eq('id', blog.account_id).maybeSingle()
+      const { data: account, error: accountFout } = await admin.from('blog_accounts').select(BLOG_ACCOUNT_COLS).eq('id', blog.account_id).maybeSingle()
+      if (accountFout && blog.account_id) continue // zonder de gegevens van het project geen nieuwe tekst over de oude
       const g = await generateBlog({ clientName: account?.name ?? 'Blog', website: account?.website_url, brandContext: account?.briefing, recentTitles: [blog.titel] })
       await admin.from('blogs').update({ titel: g.titel, content: g.content, meta_title: g.meta_title, meta_description: g.meta_description, status: 'klaar_voor_review', sync_status: null, foutmelding: null }).eq('id', id)
       done++
@@ -164,7 +167,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (b.action === 'regenerate') {
-      const { data: account } = await admin.from('blog_accounts').select(BLOG_ACCOUNT_COLS).eq('id', blog.account_id).maybeSingle()
+      const account = rijOfFout(await admin.from('blog_accounts').select(BLOG_ACCOUNT_COLS).eq('id', blog.account_id).maybeSingle())
       const g = await generateBlog({ clientName: account?.name ?? 'Blog', website: account?.website_url, brandContext: account?.briefing, recentTitles: [blog.titel] })
       const { error } = await admin.from('blogs').update({ titel: g.titel, content: g.content, meta_title: g.meta_title, meta_description: g.meta_description, status: 'klaar_voor_review', sync_status: null, foutmelding: null }).eq('id', b.id)
       if (error) throw new Error(error.message)
@@ -173,7 +176,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (b.action === 'approve') {
-      const { data: account } = await admin.from('blog_accounts').select(FRAMER_COLS).eq('id', blog.account_id).maybeSingle()
+      const account = rijOfFout(await admin.from('blog_accounts').select(FRAMER_COLS).eq('id', blog.account_id).maybeSingle())
       const mode = b.publish_mode || blog.publish_mode || 'now'
       const when = b.publish_at || blog.publish_at || null
 

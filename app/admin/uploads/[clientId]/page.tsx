@@ -7,6 +7,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { UploadsView } from '../uploads-view'
 import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 import { NIET_TOEGEWEZEN, isUuid, laadKlanten, laadMappen, laadTelling, laadUploads } from '../laad'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * De map van één klant: alles wat die aanleverde, plus wat wij er zelf in
@@ -37,7 +38,8 @@ export default async function KlantMapPage({ params }: { params: { clientId: str
 
   if (isWees) {
     klantNaam = 'Niet toegewezen'
-    const { perKlant } = await laadTelling(admin)
+    const { perKlant, error } = await laadTelling(admin)
+    stopBijLeesfout({ error })
     filter = { clientIds: [...perKlant.keys()].filter((c) => !naamVan.has(c)) }
   } else {
     const klant = klanten.find((k) => k.id === id)

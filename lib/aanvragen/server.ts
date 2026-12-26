@@ -11,7 +11,7 @@ import {
 } from '@/lib/aanvragen/model'
 import { BUCKET, MAX_BESTANDEN, mimeToegestaan, padVanKlant } from '@/lib/aanvragen/bestanden'
 import { padOnder } from '@/lib/veilig-pad'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 // Profielfoto's staan in dezelfde privébucket als het personeelsdossier (lib/personeel/server.ts).
 const PERSONEEL_BUCKET = 'personeel'
@@ -68,8 +68,7 @@ async function bewaar(admin: Admin, id: string, velden: Partial<AanvraagRij>, al
 }
 
 async function klantNaam(admin: Admin, clientId: string): Promise<string> {
-  const { data } = await admin.from('clients').select('company_name, contact_name').eq('id', clientId).maybeSingle()
-  const c = data as { company_name: string | null; contact_name: string | null } | null
+  const c = rijOfFout(await admin.from('clients').select('company_name, contact_name').eq('id', clientId).maybeSingle()) as { company_name: string | null; contact_name: string | null } | null
   return c?.company_name || c?.contact_name || 'Klant'
 }
 
@@ -88,8 +87,7 @@ async function zichtbareExperts(admin: Admin): Promise<PersoneelRij[]> {
 
 /** Wat de klant ziet bij "Kies jouw expert": naam, foto, rollen en de expertises die passen. */
 async function teamInstelling(admin: Admin): Promise<TeamKlantappInstelling> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', TEAM_KLANTAPP_SLEUTEL).maybeSingle()
-  return teamKlantappUit(data?.value ?? null)
+  return teamKlantappUit(rijOfFout<{ value: unknown } | null>(await admin.from('app_settings').select('value').eq('key', TEAM_KLANTAPP_SLEUTEL).maybeSingle())?.value ?? null)
 }
 
 export async function expertsVoor(admin: Admin, soort: AanvraagSoort, typeKey: string): Promise<{ id: string; naam: string; rollen: string[]; expertises: string[]; foto_url: string | null; specialist: boolean }[]> {
@@ -135,8 +133,9 @@ export async function maakAanvraag(
   const w = v.waarde
 
   // Bescherming tegen een vastgelopen knop of misbruik: hoogstens 25 open aanvragen per klant.
-  const { count } = await admin.from('klant_aanvragen').select('id', { count: 'exact', head: true }).eq('client_id', clientId).in('status', OPEN_STATUSSEN)
-  if ((count ?? 0) >= 25) throw new AanvraagFout('Er staan al veel open aanvragen. We nemen eerst die door; neem gerust contact op via info@nextgenmedia.be.', 429)
+  const open = await admin.from('klant_aanvragen').select('id', { count: 'exact', head: true }).eq('client_id', clientId).in('status', OPEN_STATUSSEN)
+  stopBijLeesfout(open)
+  if ((open.count ?? 0) >= 25) throw new AanvraagFout('Er staan al veel open aanvragen. We nemen eerst die door; neem gerust contact op via info@nextgenmedia.be.', 429)
 
   // De gekozen expert moet zichtbaar zijn én passen bij deze dienst. Anders: geen voorkeur, nooit gokken.
   let expertNaam: string | null = null
@@ -213,15 +212,15 @@ async function taakVan(admin: Admin, a: AanvraagRij): Promise<string | null> {
 export async function stapClickup(admin: Admin, a: AanvraagRij): Promise<AanvraagRij> {
   if (a.clickup_status === 'ok' && (a.ag_item_id || a.clickup_task_id)) return a
   try {
+    // Naam, bestanden of voor wie ze is niet te lezen: dan geen taak "Klant" op niemand, maar "fout" met de knop om opnieuw te proberen.
     const klant = await klantNaam(admin, a.client_id)
-    const { data: bs } = await admin.from('klant_aanvraag_bestanden').select('bestandsnaam').eq('aanvraag_id', a.id)
-    // Niet te lezen voor wie ze is: dan geen taak op niemand, maar "fout" met de knop om opnieuw te proberen.
+    const bs = await lijstOfFout<{ bestandsnaam: string }>(admin.from('klant_aanvraag_bestanden').select('bestandsnaam').eq('aanvraag_id', a.id))
     const wie = await persoonVan(admin, a.toegewezen_id ?? a.expert_id)
     const itemId = await maakAppTaak(admin, {
       bron_ref: `ngm-aanvraag:${a.id}`, lijst: 'aanvragen', titel: clickupNaam(a.soort, klant, a.type_label),
       beschrijving: clickupOmschrijving({
         ...a, klant, ingediend_door: [a.ingediend_door_naam, a.ingediend_door_email].filter(Boolean).join(' – ') || null,
-        bestanden: ((bs ?? []) as { bestandsnaam: string }[]).map((x) => x.bestandsnaam),
+        bestanden: bs.map((x) => x.bestandsnaam),
       }, adminLink(a.id)),
       deadline: a.periode_van ?? null, toegewezen: wie ? [wie] : [], client_id: a.client_id, gemaakt_door: 'Aanvraag uit de klantapp',
     })
@@ -238,7 +237,8 @@ export async function stapClickup(admin: Admin, a: AanvraagRij): Promise<Aanvraa
 async function stapTeamMail(admin: Admin, a: AanvraagRij): Promise<AanvraagRij> {
   let r: { ok: boolean; error?: string }
   try {
-    const klant = await klantNaam(admin, a.client_id)
+    // De melding vertrekt altijd, ook als de naam even niet te lezen is: de link staat erin.
+    const klant = await klantNaam(admin, a.client_id).catch(() => 'Klant')
     const { data: bs } = await admin.from('klant_aanvraag_bestanden').select('bestandsnaam').eq('aanvraag_id', a.id)
     const inhoud = clickupOmschrijving({
       ...a, klant, ingediend_door: [a.ingediend_door_naam, a.ingediend_door_email].filter(Boolean).join(' – ') || null,
@@ -311,15 +311,13 @@ export async function aanvragenVanKlant(admin: Admin, clientId: string, soort: A
 
 async function bestandenVan(admin: Admin, ids: string[]): Promise<BestandRij[]> {
   if (!ids.length) return []
-  const { data } = await admin.from('klant_aanvraag_bestanden').select('*').in('aanvraag_id', ids).order('created_at', { ascending: true })
-  return (data ?? []) as BestandRij[]
+  return lijstOfFout<BestandRij>(admin.from('klant_aanvraag_bestanden').select('*').in('aanvraag_id', ids).order('created_at', { ascending: true }))
 }
 
 /** Eén aanvraag, enkel als ze van deze klant is. */
 export async function aanvraagVanKlant(admin: Admin, clientId: string, id: string): Promise<AanvraagRij | null> {
   if (!UUID.test(id)) return null
-  const { data } = await admin.from('klant_aanvragen').select('*').eq('id', id).eq('client_id', clientId).maybeSingle()
-  return (data as AanvraagRij | null) ?? null
+  return (rijOfFout(await admin.from('klant_aanvragen').select('*').eq('id', id).eq('client_id', clientId).maybeSingle()) as AanvraagRij | null) ?? null
 }
 
 /** Tijdelijke link naar een bestand of de offerte (5 minuten). */
@@ -331,8 +329,7 @@ export async function tijdelijkeLink(admin: Admin, pad: string): Promise<string>
 
 export async function bestandVanAanvraag(admin: Admin, aanvraagId: string, bestandId: string): Promise<BestandRij | null> {
   if (!UUID.test(bestandId)) return null
-  const { data } = await admin.from('klant_aanvraag_bestanden').select('*').eq('id', bestandId).eq('aanvraag_id', aanvraagId).maybeSingle()
-  return (data as BestandRij | null) ?? null
+  return (rijOfFout(await admin.from('klant_aanvraag_bestanden').select('*').eq('id', bestandId).eq('aanvraag_id', aanvraagId).maybeSingle()) as BestandRij | null) ?? null
 }
 
 // ── Acties van de klant ──────────────────────────────────────────────────────
@@ -467,11 +464,11 @@ export async function teamOverzicht(admin: Admin, soort: AanvraagSoort | null) {
   if (error) throw new Error(error.message)
   const rijen = (data ?? []) as AanvraagRij[]
   const ids = [...new Set(rijen.map((r) => r.client_id))]
-  const { data: klanten } = ids.length ? await admin.from('clients').select('id, company_name, contact_name').in('id', ids) : { data: [] }
-  const naam = new Map(((klanten ?? []) as { id: string; company_name: string | null; contact_name: string | null }[]).map((k) => [k.id, k.company_name || k.contact_name || 'Klant']))
-  const { data: bs } = rijen.length ? await admin.from('klant_aanvraag_bestanden').select('aanvraag_id').in('aanvraag_id', rijen.map((r) => r.id)) : { data: [] }
+  const klanten = ids.length ? await lijstOfFout<{ id: string; company_name: string | null; contact_name: string | null }>(admin.from('clients').select('id, company_name, contact_name').in('id', ids)) : []
+  const naam = new Map(klanten.map((k) => [k.id, k.company_name || k.contact_name || 'Klant']))
+  const bs = rijen.length ? await lijstOfFout<{ aanvraag_id: string }>(admin.from('klant_aanvraag_bestanden').select('aanvraag_id').in('aanvraag_id', rijen.map((r) => r.id))) : []
   const aantal = new Map<string, number>()
-  for (const b of (bs ?? []) as { aanvraag_id: string }[]) aantal.set(b.aanvraag_id, (aantal.get(b.aanvraag_id) ?? 0) + 1)
+  for (const b of bs) aantal.set(b.aanvraag_id, (aantal.get(b.aanvraag_id) ?? 0) + 1)
   return rijen.map((r) => ({ ...r, klant: naam.get(r.client_id) ?? 'Klant', aantal_bestanden: aantal.get(r.id) ?? 0 }))
 }
 
@@ -481,12 +478,11 @@ export async function teamOverzicht(admin: Admin, soort: AanvraagSoort | null) {
  */
 export async function teamDetail(admin: Admin, id: string, vast: string | null = null) {
   if (!UUID.test(id)) return null
-  const { data } = await admin.from('klant_aanvragen').select('*').eq('id', id).maybeSingle()
-  if (!data) return null
-  const a = data as AanvraagRij
+  const a = rijOfFout(await admin.from('klant_aanvragen').select('*').eq('id', id).maybeSingle()) as AanvraagRij | null
+  if (!a) return null
   let contractVraag = admin.from('contracts').select('id, title, status, created_at').eq('client_id', a.client_id)
   if (vast) contractVraag = contractVraag.eq('bedrijf', vast)
-  const [klant, bestanden, { data: diensten }, { data: contracten }, { data: team }, { count: zelfdeMaand }] = await Promise.all([
+  const [klant, bestanden, diensten, contracten, team, zelfdeMaand] = await Promise.all([
     klantNaam(admin, a.client_id),
     bestandenVan(admin, [a.id]),
     vast === 'nextgensolutions' ? { data: [] } : admin.from('client_services').select('service_slug, active').eq('client_id', a.client_id).eq('active', true),
@@ -495,6 +491,8 @@ export async function teamDetail(admin: Admin, id: string, vast: string | null =
     admin.from('klant_aanvragen').select('id', { count: 'exact', head: true }).eq('client_id', a.client_id).eq('type', a.type).eq('scope', 'binnen')
       .gte('created_at', `${a.created_at.slice(0, 7)}-01T00:00:00Z`).neq('id', a.id),
   ])
+  // Hieruit beslist het team of iets binnen het contract valt: niet te lezen is nooit "geen contract".
+  stopBijLeesfout(diensten, contracten, team, zelfdeMaand)
   const links = new Map<string, string>()
   const paden = [...bestanden.map((b) => b.pad), ...(a.offerte_pad ? [a.offerte_pad] : [])]
   if (paden.length) {
@@ -506,12 +504,12 @@ export async function teamDetail(admin: Admin, id: string, vast: string | null =
     bestanden: bestanden.map((b) => ({ ...b, url: links.get(b.pad) ?? null })),
     offerte_link: a.offerte_pad ? links.get(a.offerte_pad) ?? null : a.offerte_url,
     context: {
-      diensten: ((diensten ?? []) as { service_slug: string }[]).map((d) => d.service_slug),
-      contracten: (contracten ?? []) as { id: string; title: string | null; status: string | null }[],
+      diensten: ((diensten.data ?? []) as { service_slug: string }[]).map((d) => d.service_slug),
+      contracten: (contracten.data ?? []) as { id: string; title: string | null; status: string | null }[],
       /** Hoeveel aanvragen van hetzelfde type al als "binnen contract" stonden in de maand van deze aanvraag. */
-      binnen_scope_deze_maand: zelfdeMaand ?? 0,
+      binnen_scope_deze_maand: zelfdeMaand.count ?? 0,
     },
-    team: ((team ?? []) as { id: string; voornaam: string; achternaam: string | null }[]).map((p) => ({ id: p.id, naam: volleNaam(p) })),
+    team: ((team.data ?? []) as { id: string; voornaam: string; achternaam: string | null }[]).map((p) => ({ id: p.id, naam: volleNaam(p) })),
   }
 }
 

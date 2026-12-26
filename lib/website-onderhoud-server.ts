@@ -1,6 +1,7 @@
 import 'server-only'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { onderhoudStand, maandBrussel, type OnderhoudStand, type OnderhoudWerk } from '@/lib/website-onderhoud'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Website-onderhoud met uren op de server (werking versie 3, fase 6b): de
@@ -26,7 +27,7 @@ async function werkVan(admin: Admin, ids: string[], nu: Date): Promise<Map<strin
   if (!ids.length) return per
   const { data, error } = await admin.from('webdesign_change_requests').select('client_id, besteed_minuten, afgerond_op')
     .in('client_id', ids).not('afgerond_op', 'is', null).gte('afgerond_op', vanaf(nu)).limit(5000)
-  if (error) return per
+  stopBijLeesfout({ error }) // niet te lezen is niet "nog niets gebruikt"
   for (const r of (data ?? []) as (OnderhoudWerk & { client_id: string })[]) {
     const l = per.get(r.client_id) ?? []
     l.push({ besteed_minuten: r.besteed_minuten, afgerond_op: r.afgerond_op })

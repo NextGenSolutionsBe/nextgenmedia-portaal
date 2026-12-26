@@ -11,12 +11,12 @@ export default async function BlogCalendarPage({ searchParams }: { searchParams:
   if (blok) return blok
   const { account } = await searchParams
   const admin = createAdminSupabaseClient()
-  const [blogs, accounts, { data: due }] = await Promise.all([
+  const [blogs, accounts, beurt] = await Promise.all([
     admin.from('blogs').select('id, titel, slug, content, meta_title, meta_description, thumbnail_url, status, account_id, gegenereerd_op, gepubliceerd_op, publish_at, publish_mode, sync_status, foutmelding, tags').order('gegenereerd_op', { ascending: false }).limit(1000),
     admin.from('blog_accounts').select('id, name').order('name'),
     admin.from('blog_accounts').select('id, name, volgende_generatie_datum, active'),
   ])
-  stopBijLeesfout(blogs, accounts)
+  stopBijLeesfout(blogs, accounts, beurt)
   const nameById = new Map((accounts.data ?? []).map((a: { id: string; name: string }) => [a.id, a.name]))
   const day = (v: string | null) => (v ? v.slice(0, 10) : null)
 
@@ -30,7 +30,7 @@ export default async function BlogCalendarPage({ searchParams }: { searchParams:
     if (b.status === 'goedgekeurd' && b.publish_at) events.push({ date: day(b.publish_at)!, kind: 'scheduled', blogId: b.id, account_id: b.account_id, titel: b.titel })
     else if (b.status === 'goedgekeurd' && !b.publish_at) events.push({ date: day(b.gegenereerd_op)!, kind: 'scheduled', blogId: b.id, account_id: b.account_id, titel: b.titel })
   }
-  for (const a of (due ?? []) as { id: string; name: string; volgende_generatie_datum: string | null; active: boolean }[]) {
+  for (const a of (beurt.data ?? []) as { id: string; name: string; volgende_generatie_datum: string | null; active: boolean }[]) {
     if (a.active && a.volgende_generatie_datum) events.push({ date: a.volgende_generatie_datum, kind: 'generation', titel: `Volgende bloggeneratie: ${a.name}`, account_id: a.id })
   }
 

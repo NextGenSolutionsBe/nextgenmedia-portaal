@@ -113,7 +113,7 @@ export async function contractenVanKlant(admin: Admin, clientId: string): Promis
     admin.from('algemene_contract_mappen').select('*'),
     admin.from('algemene_contracten').select(KOLOMMEN).eq('client_id', clientId).order('created_at', { ascending: false }).limit(200),
   ])
-  if (c.error) return []
+  stopBijLeesfout(c)
   const mappen = ((m.data ?? []) as Map[]).map((x) => ({ id: x.id, naam: x.naam, volgorde: x.volgorde, parent_id: x.parent_id ?? null }))
   return ((c.data ?? []) as AlgemeenContract[]).map((x) => ({ ...x, labels: x.labels ?? [], map_pad: padNaam(mappen, x.map_id) }))
 }

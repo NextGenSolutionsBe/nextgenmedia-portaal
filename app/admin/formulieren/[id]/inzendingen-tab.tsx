@@ -9,6 +9,7 @@ import { Bevestig } from '@/app/admin/instellingen/ui'
 import { cn } from '@/lib/utils'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { AntwoordWeergave } from '@/components/formulieren/antwoord-weergave'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { formulierInzendingenWerkmap } from '@/lib/excel/rapporten/formulieren'
 import {
   INZENDING_STATUSSEN, INZENDING_STATUS_INFO, alsTekst, antwoordTekst, isAntwoordVeld, type InzendingStatus, type Veld,
@@ -33,6 +34,7 @@ function preview(i: Inzending, velden: Veld[]): string {
 export function InzendingenTab({ formulier, onTellingGewijzigd }: { formulier: Formulier; onTellingGewijzigd: () => void }) {
   const [rijen, setRijen] = useState<Inzending[]>([])
   const [laden, setLaden] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [filter, setFilter] = useState<InzendingStatus | ''>('')
   const [open, setOpen] = useState<string | null>(null)
   const [weg, setWeg] = useState<Inzending | null>(null)
@@ -43,8 +45,8 @@ export function InzendingenTab({ formulier, onTellingGewijzigd }: { formulier: F
     try {
       const r = await fetch(`/api/admin/formulieren/${formulier.id}/inzendingen`, { cache: 'no-store' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      setRijen(j.inzendingen ?? [])
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
+      setRijen(j.inzendingen ?? []); setMislukt(false)
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) } finally { setLaden(false) }
   }, [formulier.id])
   useEffect(() => { laad() }, [laad])
 
@@ -87,6 +89,8 @@ export function InzendingenTab({ formulier, onTellingGewijzigd }: { formulier: F
 
       {laden ? (
         <div className="card-base empty-state"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      ) : mislukt && rijen.length === 0 ? (
+        <LaadFout opnieuw={laad} />
       ) : zichtbaar.length === 0 ? (
         <div className="card-base empty-state">
           <Inbox className="h-8 w-8 mx-auto mb-2 text-gray-300" />

@@ -4,21 +4,23 @@ import { Repeat, CalendarClock, Camera, FileBarChart, Flag, CalendarRange } from
 import { buildLifecycle, contractDuur } from '@/lib/lifecycle'
 import { nextReportingDate } from '@/lib/lifecycle-data'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export async function ClientLifecycleBlock({ clientId, companyName }: { clientId: string; companyName: string }) {
   const admin = createAdminSupabaseClient()
-  const [{ data: contracts }, { data: shoots }, { data: svc }] = await Promise.all([
+  const [contracts, shoots, svc] = await Promise.all([
     admin.from('service_contracts').select('*').eq('client_id', clientId).eq('service_slug', 'social-media'),
     admin.from('shoot_briefings').select('shoot_date').eq('client_id', clientId).gte('shoot_date', dagBrussel(new Date())).order('shoot_date', { ascending: true }).limit(1),
     admin.from('client_services').select('active').eq('client_id', clientId).eq('service_slug', 'social-media').maybeSingle(),
   ])
+  stopBijLeesfout(contracts, shoots, svc)
 
   // Niet tonen als de klant geen social-media heeft
-  if (!svc) return null
+  if (!svc.data) return null
 
-  const sc = (contracts ?? []).slice().sort((a, b) => (b.start_date ?? '').localeCompare(a.start_date ?? ''))[0]
+  const sc = (contracts.data ?? []).slice().sort((a, b) => (b.start_date ?? '').localeCompare(a.start_date ?? ''))[0]
   const lc = buildLifecycle({ clientId, companyName, startDate: sc?.start_date ?? null, contractMonths: contractDuur(sc), endDate: sc?.end_date ?? null, hasPlanning: true })
-  const nextShoot = shoots?.[0]?.shoot_date ?? null
+  const nextShoot = shoots.data?.[0]?.shoot_date ?? null
   const nextReporting = nextReportingDate()
 
   const Row = ({ Icon, label, value, accent }: { Icon: React.ElementType; label: string; value: string; accent?: string }) => (

@@ -1,10 +1,11 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { ClipboardPen, Send } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { INZENDING_STATUS_INFO, type InzendingStatus } from '@/lib/formulieren/model'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Rij = { id: string; formulier_id: string; formulier_titel: string; naam: string | null; status: InzendingStatus; created_at: string }
 
@@ -17,15 +18,19 @@ export function ClientFormulieren({ clientId }: { clientId: string }) {
   const [rijen, setRijen] = useState<Rij[] | null>(null)
   const [openLinks, setOpenLinks] = useState(0)
   const [verborgen, setVerborgen] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
 
-  useEffect(() => {
-    fetch(`/api/admin/formulieren/inzendingen?klant=${clientId}`, { cache: 'no-store' })
+  const laad = useCallback(() => {
+    setMislukt(false)
+    return fetch(`/api/admin/formulieren/inzendingen?klant=${clientId}`, { cache: 'no-store' })
       .then(async (r) => {
-        if (!r.ok) { setVerborgen(true); return }
+        if (r.status === 403) { setVerborgen(true); return }
+        if (!r.ok) { setMislukt(true); return }
         const j = await r.json(); setRijen(j.inzendingen ?? []); setOpenLinks(j.open_links ?? 0)
       })
-      .catch(() => setVerborgen(true))
+      .catch(() => setMislukt(true))
   }, [clientId])
+  useEffect(() => { laad() }, [laad])
 
   if (verborgen) return null
 
@@ -35,7 +40,9 @@ export function ClientFormulieren({ clientId }: { clientId: string }) {
         <h2 className="font-semibold text-sm text-gray-900 flex items-center gap-1.5"><ClipboardPen className="h-4 w-4 text-gray-400" />Formulieren</h2>
         <Link href={`/admin/formulieren?klant=${clientId}`} className="btn-secondary text-xs px-2.5 py-1"><Send className="h-3.5 w-3.5" />Formulier versturen</Link>
       </div>
-      {rijen === null ? (
+      {mislukt ? (
+        <LaadFout klein opnieuw={laad} />
+      ) : rijen === null ? (
         <p className="text-xs text-gray-400">Laden…</p>
       ) : rijen.length === 0 ? (
         <p className="text-sm text-gray-400">Nog geen inzendingen{openLinks > 0 ? ` · ${openLinks} open link${openLinks === 1 ? '' : 's'}` : ''}.</p>

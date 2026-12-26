@@ -13,6 +13,7 @@ import { ExportKnop } from '@/components/admin/export-knop'
 import { framerWerkmap } from '@/lib/excel/rapporten/framer'
 import { dagBrussel } from '@/lib/personeel/tijd'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 /**
  * Framer-sites onder Financiën.
@@ -67,6 +68,7 @@ export default function FramerPage() {
   const [klanten, setKlanten] = useState<Klant[]>([])
   const [hint, setHint] = useState<string | null>(null)
   const [laden, setLaden] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [form, setForm] = useState<Formulier | null>(null)
   const [bezig, setBezig] = useState(false)
   const [fout, setFout] = useState<string | null>(null)
@@ -80,9 +82,9 @@ export default function FramerPage() {
       if (!r.ok) throw new Error(j.error)
       setSites(j.sites ?? [])
       setKlanten(j.clients ?? [])
-      setHint(j.hint ?? null)
+      setHint(j.hint ?? null); setMislukt(false)
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Laden mislukt')
+      toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true)
     } finally { setLaden(false) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -257,6 +259,8 @@ export default function FramerPage() {
 
       {laden ? (
         <div className="card-base text-center py-10 text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      ) : mislukt && sites.length === 0 ? (
+        <LaadFout opnieuw={load} />
       ) : sites.length === 0 ? (
         <div className="card-base text-center py-12 text-gray-400">
           <Globe className="h-8 w-8 mx-auto mb-3 opacity-30" />

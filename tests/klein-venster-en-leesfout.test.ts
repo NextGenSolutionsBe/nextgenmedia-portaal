@@ -25,7 +25,7 @@ const NEP: Record<string, unknown> = {
   '@/lib/bedrijven/afscherming-server': { magKlantZien: altijd, magRijZien: altijd, magKlantKoppelen: altijd, vastVoor: async () => null },
   '@/lib/audit': { logAudit: async (a: { summary?: string }) => { logboek.push(a.summary ?? '') }, requestMeta: () => ({}) },
   '@/lib/contract-audit': { logContractEvent: async () => {} },
-  '@/lib/content/stil-akkoord-server': { leesMedia: async () => ({ pakketten: PAKKETTEN, community_management: { naam: 'Community management' }, goedkeuring_dagen: 5, rondes: 2 }), zetStilAkkoord: async () => ({}) },
+  '@/lib/content/stil-akkoord-server': { mediaOfFout: async () => ({ pakketten: PAKKETTEN, community_management: { naam: 'Community management' }, goedkeuring_dagen: 5, rondes: 2 }), zetStilAkkoord: async () => ({}) },
 }
 const PAKKETTEN = [{ key: 'klein', naam: 'Klein', prijs: 595, posts: 4, community: 125 }, { key: 'groot', naam: 'Groot', prijs: 1495, posts: 12, community: 295 }]
 const M = Module as any, vorige = M._load

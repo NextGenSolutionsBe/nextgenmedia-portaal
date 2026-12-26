@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient, isActiveStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { planRonde, conceptenVoor, koppelEnPlan } from '@/lib/content/metricool-plannen-server'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -23,11 +24,11 @@ export async function GET(req: NextRequest) {
   if (!UUID.test(item)) return NextResponse.json({ error: 'Ongeldige post' }, { status: 400 })
   try {
     const admin = createAdminSupabaseClient()
-    const [{ data: rij }, concepten] = await Promise.all([
+    const [r, concepten] = await Promise.all([
       admin.from('social_content_items').select('metricool_status, metricool_fout, metricool_uuid, metricool_gepland_voor').eq('id', item).maybeSingle(),
       conceptenVoor(admin, item).catch(() => []),
     ])
-    return NextResponse.json({ stand: rij ?? null, concepten })
+    return NextResponse.json({ stand: rijOfFout(r) ?? null, concepten })
   } catch (e) { return NextResponse.json({ error: safeMessage(e, 'metricool') }, { status: 500 }) }
 }
 

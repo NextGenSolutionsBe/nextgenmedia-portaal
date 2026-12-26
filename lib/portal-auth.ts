@@ -9,6 +9,7 @@ import {
 } from '@/lib/portal-permissions'
 import { logAudit } from '@/lib/audit'
 import { klantTweedeStapOk } from '@/lib/twofa/server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Centrale portaal-resolver. Bepaalt voor de ingelogde gebruiker:
 //  - bij welke klant hij hoort (owner of subaccount)
@@ -29,7 +30,8 @@ export type PortalSession = {
 }
 
 /**
- * Resolveert de portaalsessie van de huidige gebruiker, of null.
+ * Resolveert de portaalsessie van de huidige gebruiker, of null. Lukt het lezen
+ * niet, dan een fout en geen null: dat zegt niets over wie er kijkt.
  *
  * Gedeeld binnen één verzoek (React cache): de layout, de pagina en elke
  * API-guard vroegen dit los van elkaar op, wat telkens drie netwerkoproepen
@@ -46,8 +48,9 @@ export const resolvePortalSession = cache(async (): Promise<PortalSession | null
   const admin = createAdminSupabaseClient()
 
   // 1) Hoofdaccount (owner) → volledige rechten.
-  const { data: ownClient } = await admin
+  const { data: ownClient, error: eigenFout } = await admin
     .from('clients').select('id').eq('owner_user_id', user.id).maybeSingle()
+  nietTeLezen(eigenFout)
   if (ownClient?.id) {
     return {
       userId: user.id, clientId: ownClient.id, isOwner: true, active: true,
@@ -58,18 +61,13 @@ export const resolvePortalSession = cache(async (): Promise<PortalSession | null
 
   // 2) Subaccount → rechten uit client_users. Lege rechten zijn geen rechten (enkel wat standaard aan staat).
   type CURow = { id: string; client_id: string; active: boolean; permissions: unknown; email: string | null; name: string | null }
-  let cu: CURow | null = null
-  try {
-    const { data } = await admin
-      .from('client_users')
-      .select('id, client_id, active, permissions, email, name')
-      .eq('auth_user_id', user.id)
-      .maybeSingle()
-    cu = (data as CURow | null) ?? null
-  } catch {
-    // Tabel nog niet gemigreerd → geen subaccounts mogelijk, maar app blijft werken.
-    cu = null
-  }
+  const { data: sub, error: subFout } = await admin
+    .from('client_users')
+    .select('id, client_id, active, permissions, email, name')
+    .eq('auth_user_id', user.id)
+    .maybeSingle()
+  nietTeLezen(subFout) // tabel nog niet gemigreerd → geen subaccounts, de app blijft werken
+  const cu = sub as CURow | null
   if (cu) {
     // Standaard-aan-modules (Meeting boeken) gelden ook voor oudere rechten-sets.
     const perms = metStandaard(cu.permissions && typeof cu.permissions === 'object' ? cu.permissions as Permissions : {})
@@ -131,7 +129,11 @@ export async function requirePortalPermission(module?: PortalModule, action = 'v
   if (module && !MODULE_IMPLEMENTED[module] && !opts?.ookVerborgen) {
     return { ok: false, response: NextResponse.json({ error: 'Deze module is nog niet beschikbaar' }, { status: 404 }) }
   }
-  const session = await resolvePortalSession()
+  let session: PortalSession | null
+  try { session = await resolvePortalSession() } catch (e) {
+    console.error('[portal-auth]', e)
+    return { ok: false, response: NextResponse.json({ error: 'De databank reageert even niet. Probeer het zo opnieuw.' }, { status: 503 }) }
+  }
   if (!session) {
     if (await tweedeStapOntbreekt()) return { ok: false, response: NextResponse.json({ error: 'Verificatie vereist', code: '2fa_required' }, { status: 401 }) }
     return { ok: false, response: NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 }) }

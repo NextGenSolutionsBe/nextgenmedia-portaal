@@ -7,6 +7,7 @@ import { Modal, focusRing } from '@/app/admin/materiaal/dialogen'
 import { INP } from '@/app/admin/instellingen/ui'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { MailComposer } from '@/components/admin/mail-composer'
+import { LaadFout } from '@/components/ui/laad-fout'
 import {
   STATUS_LABEL, WIE_LABEL, nieuwId, waaromNietBevestigen, datumLang, datumKort, dagBrussel, plusDagen,
   type Sparrapport, type SparBevinding, type SparStap, type RapportStatus,
@@ -231,13 +232,15 @@ type Sessie = { id: string; titel: string; starts_at: string; ends_at: string; v
  */
 export function SparrapportenKaart({ clientId }: { clientId: string }) {
   const [a, setA] = useState<{ sessies: Sessie[]; magAanpassen: boolean } | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const laad = useCallback(() => {
     fetch(`/api/admin/meetings/sparrapport?klant=${clientId}`, { cache: 'no-store' })
-      .then(async (r) => (r.ok ? setA(await r.json()) : setA({ sessies: [], magAanpassen: false })))
-      .catch(() => setA({ sessies: [], magAanpassen: false }))
+      .then(async (r) => { setMislukt(r.status >= 500); if (r.ok) setA(await r.json()) })
+      .catch(() => setMislukt(true))
   }, [clientId])
   useEffect(() => { laad() }, [laad])
+  if (!a && mislukt) return <div className="card-base"><LaadFout klein opnieuw={laad} tekst="De sparsessies konden even niet geladen worden." /></div>
   if (!a?.sessies.length) return null
   const teMaken = a.sessies.filter((s) => s.voorbij && s.rapport?.status !== 'verstuurd').length
   return (

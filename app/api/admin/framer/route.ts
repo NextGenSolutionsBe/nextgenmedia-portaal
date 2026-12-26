@@ -8,7 +8,7 @@ import {
   validateFramerConfig, listFramerCollections, listFramerFields, suggestFieldMap,
   analyzeFramerProject, testPublish, friendlyMissing, testFramerConnection, logFramerAction, type FramerClientConfig,
 } from '@/lib/framer'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 
 // Framer-verbindingen + publicaties zijn externe calls die kunnen aanslepen.
 export const maxDuration = 60
@@ -32,16 +32,17 @@ export async function GET(req: NextRequest) {
 
     const logsFor = req.nextUrl.searchParams.get('logs')
     if (logsFor) {
-      const { data } = await admin.from('framer_logs').select('id, actie, status, foutmelding, created_at').eq('account_id', logsFor).order('created_at', { ascending: false }).limit(50)
-      return NextResponse.json({ logs: data ?? [] })
+      return NextResponse.json({ logs: await lijstOfFout(admin.from('framer_logs').select('id, actie, status, foutmelding, created_at').eq('account_id', logsFor).order('created_at', { ascending: false }).limit(50)) })
     }
 
     const startToday = new Date(); startToday.setHours(0, 0, 0, 0)
-    const [{ data: accounts }, { data: blogs }, { data: logs }] = await Promise.all([
+    const [a, b, l] = await Promise.all([
       admin.from('blog_accounts').select('id, name, framer_project_url, framer_api_key, framer_blog_collection_id, framer_field_map, framer_last_sync, briefing').order('name'),
       admin.from('blogs').select('account_id, status'),
       admin.from('framer_logs').select('actie, status, created_at').gte('created_at', startToday.toISOString()),
     ])
+    stopBijLeesfout(a, b, l)
+    const accounts = a.data, blogs = b.data, logs = l.data
     const blogRows = (blogs ?? []) as { account_id: string | null; status: string }[]
     const cnt = (id: string, st: string) => blogRows.filter((b) => b.account_id === id && b.status === st).length
 

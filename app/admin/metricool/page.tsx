@@ -95,7 +95,7 @@ export default async function MetricoolPage({ searchParams }: { searchParams: Zo
   const [perBlog, syncs] = await Promise.all([
     Promise.all(blogs.map(async (b) => [b, await laadRijen(admin, b, vanaf)] as const)).then((x) => new Map(x)),
     blogs.length
-      ? admin.from('metricool_sync').select('blog_id, laatst_op').in('blog_id', blogs).then((r) => new Map(((r.data ?? []) as { blog_id: string; laatst_op: string | null }[]).map((s) => [s.blog_id, s.laatst_op])))
+      ? lijstOfFout<{ blog_id: string; laatst_op: string | null }>(admin.from('metricool_sync').select('blog_id, laatst_op').in('blog_id', blogs)).then((l) => new Map(l.map((s) => [s.blog_id, s.laatst_op])))
       : Promise.resolve(new Map<string, string | null>()),
   ])
   const rijen: OverzichtRij[] = lijst.map((k) => {

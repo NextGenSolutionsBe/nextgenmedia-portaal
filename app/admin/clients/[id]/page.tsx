@@ -90,8 +90,8 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
   if (vast && !(await magKlantZien(ik?.id, id))) notFound()
   const volledig = !vast
   const contracts = vast ? alleContracten.filter((c: { bedrijf?: string | null }) => c.bedrijf === vast) : alleContracten
-  // De contractbibliotheek (algemene contracten) is enkel voor de zaakvoerders.
-  const bibliotheek = zaakvoerder && !vast ? await contractenVanKlant(createAdminSupabaseClient(), id).catch(() => []) : []
+  // De contractbibliotheek (algemene contracten) is enkel voor de zaakvoerders. Niet te lezen is een fout, geen "nog geen contracten".
+  const bibliotheek = zaakvoerder && !vast ? await contractenVanKlant(createAdminSupabaseClient(), id) : []
   const klantRijen: KlantContractRij[] = contracts.map((c: { id: string; title: string; status: string; service_slug: string | null; sent_at: string | null; signed_at: string | null; created_at: string }) => ({
     id: c.id, titel: c.title, created_at: c.created_at, status: statusInfo(c.status),
     dienst: c.service_slug ? SERVICE_LABELS[c.service_slug] ?? c.service_slug : null,
