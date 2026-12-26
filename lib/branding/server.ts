@@ -5,7 +5,7 @@ import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { STANDAARD_FACTURATIE } from '@/lib/instellingen/model'
 import { leesInhoud } from '@/lib/offerte-fiche'
 import { brandingUitInhoud, type VorigeBranding } from '@/lib/offerte-presets'
-import { leesWerking } from '@/lib/werking/instellingen'
+import { leesWerking, STANDAARD_WERKING } from '@/lib/werking/instellingen'
 import { doorlooptijdTekst, schemaTekst, type BrandingInstellingen, type BrandingKey, type BrandingMoment, type SchemaStap } from '@/lib/werking/presets'
 import { opleveringStatus, type Versie } from '@/lib/opleveringen'
 import { SJABLONEN } from '@/lib/formulieren/model'
@@ -86,12 +86,14 @@ async function contractPlandeAl(admin: Admin, kaart: { data: unknown; error?: { 
  * dit project zijn facturen al, dan komt er niets naast (`contractHeeftAl`).
  */
 export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: string | null = null): Promise<{ aantal: number; contractHeeftAl?: boolean }> {
-  const [offerte, b] = await Promise.all([admin.from('offertes').select(OFFERTE_VELDEN).eq('id', offerteId).maybeSingle(), leesBranding(admin)])
+  const [offerte, b] = await Promise.all([admin.from('offertes').select(OFFERTE_VELDEN).eq('id', offerteId).maybeSingle(), leesBranding(admin).catch((e: Error) => e)])
   const o = rijOfFout(offerte) as OfferteRij | null
   if (!o || o.status !== 'geaccepteerd' || !o.client_id) return { aantal: 0 }
-  const p = pakketVan(o, b)
+  const p = pakketVan(o, b instanceof Error ? STANDAARD_WERKING.presets.branding : b)
   if (!p) return { aantal: 0 }
   const inhoud = leesInhoud(o.inhoud)
+  // De instellingen even niet te lezen: staat het schema op de offerte zelf (dat aanvaardde de klant), dan komen de facturen er gewoon.
+  if (b instanceof Error && !brandingUitInhoud(inhoud)?.schema) throw b
   const btwRuw = Number(String(inhoud.prijs.btw ?? '21').replace(',', '.'))
   const btw = Number.isFinite(btwRuw) && btwRuw >= 0 && btwRuw <= 100 ? btwRuw : 21
   // Eén keer per offerte: een factuur die het team intussen annuleerde of samenvoegde, komt niet opnieuw bij Te factureren.

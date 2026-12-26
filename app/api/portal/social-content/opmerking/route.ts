@@ -29,7 +29,8 @@ export async function POST(req: NextRequest) {
     await plaatsOpmerking(admin, { item_id: item.id, client_id: session.clientId, door, rol: 'klant', tekst })
     await logPortalAction(session, 'portal.content.opmerking', { type: 'social_content_item', id: item.id }, { req, meta: { lengte: tekst.length } })
     try { revalidatePath('/admin/services/social-media') } catch { }
-    return NextResponse.json({ ok: true, activiteit: await leesContentActiviteit(admin, item.id) })
+    // De opmerking staat er: is de lijst even niet te lezen, dan is dat geen fout meer (anders plaats je ze nog eens).
+    return NextResponse.json({ ok: true, activiteit: await leesContentActiviteit(admin, item.id).catch(() => null) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

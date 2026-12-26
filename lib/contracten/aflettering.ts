@@ -18,6 +18,7 @@
 //    (invoice_lines.contract_id) — een bedrag telt nooit bij twee contracten.
 
 import { berekenRegel } from '@/lib/facturen/regels'
+import { isUrenItem } from '@/lib/facturen/contract-stand'
 import { normaliseerVerzendstatus } from '@/lib/facturen/status'
 import { billingDateFor, maandIsGefactureerd } from '@/lib/invoices'
 import { maandInhoud } from '@/lib/facturatie/reeks'
@@ -53,6 +54,8 @@ export type AflItem = {
   creditnota?: boolean
   /** Samengevoegd: deze factuur zit in een andere factuur (id) en telt via die factuur, nooit dubbel. */
   samengevoegdIn?: string | null
+  /** Gewerkte uren van een maand: die staan bij Te factureren, ook als het contract nog niet getekend is. */
+  uren?: boolean
 }
 
 export type AflBadge = 'waarde_ontbreekt' | 'geen_facturen' | 'onvolledig' | 'volledig_ingepland' | 'volledig_gefactureerd' | 'afwijking'
@@ -135,7 +138,7 @@ export function berekenAflettering(waarde: number | null | undefined, items: Afl
 export type RuweFactuur = {
   id: string; contract_id: string | null; invoice_date: string | null; description: string | null; status: string | null
   amount_excl: number | string | null; contract_bedrag_excl: number | string | null; betaalstatus?: string | null; betaald_bedrag?: number | string | null
-  amount_incl?: number | string | null; extern_factuurnummer?: string | null; reference?: string | null; gebundeld_in?: string | null
+  amount_incl?: number | string | null; extern_factuurnummer?: string | null; reference?: string | null; gebundeld_in?: string | null; voorstel_sleutel?: string | null
 }
 export type RuweRegel = {
   id: string; invoice_id: string | null; recurring_id: string | null; contract_id: string | null; aantal: number | string | null
@@ -159,7 +162,7 @@ export function itemUitFactuur(f: RuweFactuur, regels: RuweRegel[], contractId: 
   const basis = {
     sleutel: `inv:${f.id}`, bron: 'invoice' as const, invoice_id: f.id, recurring_id: null, maand: f.invoice_date ? f.invoice_date.slice(0, 7) : null,
     datum: f.invoice_date ? String(f.invoice_date).slice(0, 10) : null, referentie: f.extern_factuurnummer || f.reference || null,
-    omschrijving: f.description, status: factuurStatus(f), samengevoegdIn: f.gebundeld_in ?? null,
+    omschrijving: f.description, status: factuurStatus(f), samengevoegdIn: f.gebundeld_in ?? null, ...(isUrenItem(f.voorstel_sleutel) ? { uren: true } : {}),
   }
   if (eigen.length) {
     const vanMij = eigen.filter((r) => (r.contract_id ?? f.contract_id) === contractId)

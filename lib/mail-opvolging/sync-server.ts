@@ -10,6 +10,7 @@ import { recenteTaken } from '@/lib/clickup'
 import { lijktOp, isAfInClickup, MAIL_TAKEN_AAN } from './taken'
 import { zoekNieuweProjecten, type ProjectScan } from './projecten-server'
 import { schrijfRijen } from '@/lib/rij-per-rij'
+import { lijstOfFout } from '@/lib/leesfout'
 
 /**
  * Mailboxen lezen (IMAP, enkel lezen: niets verplaatsen, markeren of wissen).
@@ -167,13 +168,13 @@ async function leesMailbox(admin: Admin, mb: Mailbox, boek: Adresboek & { namen:
 
 /** Gehouden meetings uit de gekoppelde Google-agenda's met een klant als genodigde (laatste 60 dagen). */
 async function leesAgendaMeetings(admin: Admin, boek: Adresboek, projecten: ActiefProject[]): Promise<{ aantal: number; fout: string | null }> {
-  const { data: koppelingen } = await admin.from('sales_calendar_connections').select('id, name, active').eq('active', true)
+  const koppelingen = await lijstOfFout(admin.from('sales_calendar_connections').select('id, name, active').eq('active', true))
   const perKlant = projectVanKlant(projecten)
   const actief = new Set(projecten.map((p) => p.id))
   const nu = Date.now()
   let aantal = 0
   const fouten: string[] = []
-  for (const k of (koppelingen ?? []) as { id: string; name: string }[]) {
+  for (const k of koppelingen as { id: string; name: string }[]) {
     try {
       const events = await lijstAgendaEvents(k.id, nu - DAGEN_TERUG * 86_400_000, nu)
       const rijen = events

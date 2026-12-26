@@ -6,7 +6,7 @@ import { magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { inclFromExcl } from '@/lib/invoices'
 import { normaliseerVerzendstatus, afgeleideBetaalstatus, isAfgesloten } from '@/lib/facturen/status'
 import { normaliseerRegels, berekenTotalen, nieuweRegel } from '@/lib/facturen/regels'
@@ -259,8 +259,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         nietTeLezen(invLeesfout)
         // Hangt ze al aan dit contract, dan hoort ze hier, ook als de klant van het contract intussen leeggemaakt werd.
         if (!inv || (inv.contract_id !== id && ((inv.client_id && inv.client_id !== c.client_id) || !(await magRijZien(actor.userId, 'invoices', invoiceId))))) return NextResponse.json({ error: 'Factuur niet gevonden bij deze klant.' }, { status: 404 })
-        const { data: l } = await admin.from('invoice_lines').select('*').eq('invoice_id', invoiceId).order('volgnr')
-        return NextResponse.json({ ok: true, factuur_contract_id: inv.contract_id, regels: ((l ?? []) as Record<string, unknown>[]).map((r) => ({
+        const l = await lijstOfFout<Record<string, unknown>>(admin.from('invoice_lines').select('*').eq('invoice_id', invoiceId).order('volgnr'))
+        return NextResponse.json({ ok: true, factuur_contract_id: inv.contract_id, regels: l.map((r) => ({
           id: String(r.id), artikel: (r.artikel as string | null) ?? null, omschrijving: (r.omschrijving as string | null) ?? null, is_extra: r.is_extra === true, contract_id: (r.contract_id as string | null) ?? null,
           bedrag_excl: berekenRegel({ aantal: Number(r.aantal) || 0, prijs_excl: Number(r.prijs_excl) || 0, btw_pct: Number(r.btw_pct) || 0, korting_pct: Number(r.korting_pct) || 0, korting_eur: Number(r.korting_eur) || 0 }).excl,
         })) })
@@ -276,7 +276,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         const ruw = b.waarde
         const waarde = ruw === null || ruw === '' || ruw === undefined ? null : Math.round(Number(String(ruw).replace(/\s/g, '').replace(',', '.')) * 100) / 100
         if (waarde !== null && (!Number.isFinite(waarde) || waarde < 0 || waarde > 100_000_000)) return NextResponse.json({ error: 'Geef een geldig bedrag excl. btw (of laat leeg).' }, { status: 400 })
-        const { data: oud } = await admin.from('contracts').select('contract_waarde_excl').eq('id', id).maybeSingle()
+        const oud = rijOfFout(await admin.from('contracts').select('contract_waarde_excl').eq('id', id).maybeSingle())
         const nu = new Date().toISOString()
         const { error } = await admin.from('contracts').update({ contract_waarde_excl: waarde, contract_waarde_gewijzigd_op: nu, contract_waarde_gewijzigd_door: actor.naam ?? actor.email ?? null }).eq('id', id)
         if (error) throw new Error(/contract_waarde/.test(error.message) ? 'De databank is nog niet bijgewerkt voor contractwaarden.' : error.message)
@@ -288,7 +288,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         // Oude factuur zonder regels: expliciet vastleggen welk deel binnen de contractwaarde valt.
         const invoiceId = String(b.invoice_id ?? '')
         if (!UUID.test(invoiceId)) return NextResponse.json({ error: 'invoice_id vereist' }, { status: 400 })
-        const { data: inv } = await admin.from('invoices').select('id, contract_id, amount_excl, contract_bedrag_excl').eq('id', invoiceId).maybeSingle()
+        const inv = rijOfFout(await admin.from('invoices').select('id, contract_id, amount_excl, contract_bedrag_excl').eq('id', invoiceId).maybeSingle())
         if (!inv || inv.contract_id !== id) return NextResponse.json({ error: 'Deze factuur hangt niet aan dit contract.' }, { status: 400 })
         const { count, error: telFout } = await admin.from('invoice_lines').select('id', { count: 'exact', head: true }).eq('invoice_id', invoiceId)
         stopBijLeesfout({ error: telFout })
@@ -319,7 +319,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         if ('contract_id' in b) {
           const doel = b.contract_id === null ? null : String(b.contract_id)
           if (doel !== null && doel !== inv.contract_id) {
-            const { data: dc } = await admin.from('contracts').select('id, client_id').eq('id', doel).maybeSingle()
+            const dc = rijOfFout(await admin.from('contracts').select('id, client_id').eq('id', doel).maybeSingle())
             if (!dc || (inv.client_id && dc.client_id !== inv.client_id) || (doel !== id && !(await magRijZien(actor.userId, 'contracts', doel)))) return NextResponse.json({ error: 'Kies een contract van dezelfde klant.' }, { status: 400 })
           }
           // Gelijk aan het contract van de factuur = gewoon erven (NULL).
@@ -361,7 +361,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         const invoiceId = w.invoice_id ? String(w.invoice_id) : null
         if (invoiceId && 'invoice_id' in b) {
           if (!UUID.test(invoiceId)) return NextResponse.json({ error: 'Ongeldige factuur.' }, { status: 400 })
-          const { data: f } = await admin.from('invoices').select('id, client_id, contract_id').eq('id', invoiceId).maybeSingle()
+          const f = rijOfFout(await admin.from('invoices').select('id, client_id, contract_id').eq('id', invoiceId).maybeSingle())
           if (!f || (f.contract_id !== id && ((f.client_id && f.client_id !== c.client_id) || !(await magRijZien(actor.userId, 'invoices', invoiceId))))) return NextResponse.json({ error: 'Kies een factuur van deze klant.' }, { status: 400 })
         }
         const tekst = (v: unknown, max: number) => { const t = String(v ?? '').trim(); return t ? t.slice(0, max) : null }

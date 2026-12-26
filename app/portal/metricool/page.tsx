@@ -8,14 +8,15 @@ import { PERIODES, isNetwerk, periodeVan, type PeriodeSoort } from '@/lib/metric
 import { laadStatistieken } from '@/lib/metricool-stats-server'
 import { PortalMetricool } from './portal-metricool'
 import { Statistieken } from './statistieken'
+import { rijOfFout } from '@/lib/leesfout'
 
 export default async function PortalMetricoolPage({ searchParams }: { searchParams: { tab?: string; periode?: string; netwerk?: string } }) {
   const session = await requirePortalView('metricool')
 
   // Enkel zichtbaar als deze klant aan een Metricool-merk gekoppeld is.
   const admin = createAdminSupabaseClient()
-  const { data: client } = await admin
-    .from('clients').select('company_name, metricool_blog_id').eq('id', session.clientId).maybeSingle()
+  const client = rijOfFout(await admin
+    .from('clients').select('company_name, metricool_blog_id').eq('id', session.clientId).maybeSingle())
   if (!client?.metricool_blog_id) redirect('/portal')
 
   const tab = searchParams.tab === 'planning' ? 'planning' : 'statistieken'

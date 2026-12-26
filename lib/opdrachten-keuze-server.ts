@@ -2,7 +2,7 @@ import 'server-only'
 import { kolomVan } from '@/lib/opdrachten-kanban'
 import type { OpdrachtStatus } from '@/lib/opdrachten'
 import { klantFout, klantOntbreekt, type KlantVoorKaart, type PipelineKeuze } from './opdrachten-keuze'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -12,8 +12,9 @@ export type KlantKaartInfo = KlantVoorKaart & { id: string; contact: string | nu
 
 export async function klantVoorKaart(admin: Admin, clientId: string | null | undefined): Promise<KlantKaartInfo | null> {
   if (!clientId) return null
-  const { data } = await admin.from('clients')
+  const { data, error } = await admin.from('clients')
     .select('id, company_name, contact_name, btw_nummer, adres_straat, adres_postcode, adres_gemeente').eq('id', clientId).maybeSingle()
+  nietTeLezen(error)
   if (!data) return null
   const r = data as { id: string; company_name: string | null; contact_name: string | null; btw_nummer: string | null; adres_straat: string | null; adres_postcode: string | null; adres_gemeente: string | null }
   const k: KlantVoorKaart = { naam: r.company_name, btw: r.btw_nummer, straat: r.adres_straat, postcode: r.adres_postcode, gemeente: r.adres_gemeente }
@@ -31,29 +32,25 @@ export async function kaartenVoorKeuze(admin: Admin, o: { clientId: string | nul
   type Rij = { id: string; titel: string | null; status: OpdrachtStatus; client_id: string | null; klant_vrij: string | null; contract_id: string | null; verantwoordelijke: string | null; merk: string | null }
   const rijen: Rij[] = []
   if (o.clientId) {
-    const { data } = await admin.from('opdrachten').select(sel).eq('client_id', o.clientId).order('created_at', { ascending: false }).limit(40)
-    rijen.push(...((data ?? []) as Rij[]))
+    rijen.push(...await lijstOfFout<Rij>(admin.from('opdrachten').select(sel).eq('client_id', o.clientId).order('created_at', { ascending: false }).limit(40)))
   }
   const q = String(o.q ?? '').trim().replace(/[%_,()]/g, ' ').slice(0, 60)
   if (q.length >= 2) {
-    const [{ data: perNaam }, { data: klanten }] = await Promise.all([
-      admin.from('opdrachten').select(sel).or(`klant_vrij.ilike.%${q}%,titel.ilike.%${q}%`).order('created_at', { ascending: false }).limit(25),
-      admin.from('clients').select('id').ilike('company_name', `%${q}%`).limit(25),
+    const [perNaam, klanten] = await Promise.all([
+      lijstOfFout<Rij>(admin.from('opdrachten').select(sel).or(`klant_vrij.ilike.%${q}%,titel.ilike.%${q}%`).order('created_at', { ascending: false }).limit(25)),
+      lijstOfFout<{ id: string }>(admin.from('clients').select('id').ilike('company_name', `%${q}%`).limit(25)),
     ])
-    rijen.push(...((perNaam ?? []) as Rij[]))
-    const ids = ((klanten ?? []) as { id: string }[]).map((k) => k.id)
-    if (ids.length) {
-      const { data } = await admin.from('opdrachten').select(sel).in('client_id', ids).order('created_at', { ascending: false }).limit(40)
-      rijen.push(...((data ?? []) as Rij[]))
-    }
+    rijen.push(...perNaam)
+    const ids = klanten.map((k) => k.id)
+    if (ids.length) rijen.push(...await lijstOfFout<Rij>(admin.from('opdrachten').select(sel).in('client_id', ids).order('created_at', { ascending: false }).limit(40)))
   }
   const gezien = new Set<string>()
   const lopend = rijen.filter((r) => !gezien.has(r.id) && gezien.add(r.id) && LOPEND.has(kolomVan(r.status)))
     // Een contract kan enkel op een kaart zonder contract; een kaart van een andere klant niet.
     .filter((r) => (o.voor === 'offerte' || !r.contract_id) && (!r.client_id || !o.clientId || r.client_id === o.clientId))
   const klantIds = [...new Set(lopend.map((r) => r.client_id).filter(Boolean))] as string[]
-  const { data: namen } = klantIds.length ? await admin.from('clients').select('id, company_name').in('id', klantIds) : { data: [] }
-  const naamVan = new Map(((namen ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name ?? '']))
+  const namen = klantIds.length ? await lijstOfFout<{ id: string; company_name: string | null }>(admin.from('clients').select('id, company_name').in('id', klantIds)) : []
+  const naamVan = new Map(namen.map((k) => [k.id, k.company_name ?? '']))
   const uit: KaartKeuze[] = []
   for (const r of lopend.slice(0, 40)) {
     if (o.mag && !(await o.mag(r.id))) continue

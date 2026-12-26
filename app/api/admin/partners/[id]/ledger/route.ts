@@ -108,8 +108,9 @@ function waaromVast(e: LedgerRij): string | null {
 }
 
 async function haalPost(admin: ReturnType<typeof createAdminSupabaseClient>, partnerId: string, entryId: string) {
-  const { data } = await admin.from('partner_ledger_entries').select('*')
+  const { data, error } = await admin.from('partner_ledger_entries').select('*')
     .eq('id', entryId).eq('freelancer_id', partnerId).maybeSingle()
+  nietTeLezen(error)
   return (data ?? null) as LedgerRij | null
 }
 

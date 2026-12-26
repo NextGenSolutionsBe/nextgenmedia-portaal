@@ -189,7 +189,7 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
   const contractwaarde = f?.totaal ?? (o.waarde ?? null)
   const gefactureerd = f?.gefactureerd ?? 0
   const balk = contractwaarde ? Math.min(100, Math.round((gefactureerd / contractwaarde) * 100)) : (kolom === 'afgerond' && f?.volledig ? 100 : null)
-  const facturatieZichtbaar = (kolom === 'getekend' || kolom === 'uitvoering' || kolom === 'afgerond') && (gefactureerd > 0 || contractwaarde !== null)
+  const facturatieZichtbaar = !!f && (kolom === 'getekend' || kolom === 'uitvoering' || kolom === 'afgerond') && (gefactureerd > 0 || contractwaarde !== null)
   const wie = projectVerantwoordelijke(o.verantwoordelijke)
   const notitie = o.laatste_notitie?.tekst?.replace(/\s+/g, ' ').trim() ?? ''
   const onderwerp = projectOnderwerp(o.diensten, o.titel)

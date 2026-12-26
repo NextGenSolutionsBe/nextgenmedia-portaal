@@ -12,6 +12,7 @@ import { laadTaakBestandOp, voegTaakLinkToe, LinkInvoer, uitPlaksel } from '@/ap
 import { actie as agendaActie } from '@/app/admin/agenda/gedeeld'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { KLEUR, api, vandaag, type Data } from './gedeeld'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Vorm = {
   titel: string; onderneming: string; categorie: string; aangifteperiode: string; startdatum: string; wettelijke_deadline: string; interne_deadline: string
@@ -287,15 +288,17 @@ type Bijlage = { id: string; naam: string; type: string | null; grootte: number 
 /** Bewijs en documenten: dezelfde bestanden en links als bij de taak in de agenda. */
 function Documenten({ itemId }: { itemId: string }) {
   const [lijst, setLijst] = useState<Bijlage[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
   const [linkOpen, setLinkOpen] = useState(false)
   const invoer = useRef<HTMLInputElement>(null)
   const laad = async () => {
     try {
       const r = await fetch(`/api/admin/agenda?item=${itemId}`, { cache: 'no-store' })
-      const j = await r.json()
-      setLijst(r.ok ? ((j.bijlagen ?? []) as Bijlage[]) : [])
-    } catch { setLijst([]) }
+      if (!r.ok) throw new Error()
+      setLijst(((await r.json()).bijlagen ?? []) as Bijlage[])
+      setMislukt(false)
+    } catch { setMislukt(true) }
   }
   useEffect(() => { void laad() }, [itemId]) // eslint-disable-line react-hooks/exhaustive-deps
   const laadOp = async (bestanden: FileList | File[] | null) => {
@@ -327,8 +330,9 @@ function Documenten({ itemId }: { itemId: string }) {
         </div>
       </div>
       {linkOpen && <div className="mb-1.5"><LinkInvoer bezig={!!bezig} onSluit={() => setLinkOpen(false)} onToevoegen={link} /></div>}
-      {lijst === null ? <div className="h-12 rounded-xl bg-gray-50 animate-pulse" />
-        : lijst.length === 0 ? (
+      {mislukt && <LaadFout klein opnieuw={laad} />}
+      {lijst === null ? (mislukt ? null : <div className="h-12 rounded-xl bg-gray-50 animate-pulse" />)
+        : lijst.length === 0 && !mislukt ? (
           <button type="button" disabled={!!bezig} onClick={() => invoer.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void laadOp(e.dataTransfer.files) }}
             className="w-full rounded-xl border border-dashed border-gray-200 px-4 py-5 text-sm text-gray-400 hover:border-gray-400 text-center">
             {bezig ? `Bezig: ${bezig}…` : 'Sleep hier een aangifte, betalingsbewijs of bevestiging (pdf, foto, Excel …), of klik om te kiezen.'}

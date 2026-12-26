@@ -35,7 +35,7 @@ function nepDb(tabellen: Record<string, Rij[]>, opties: { fouten?: Record<string
     zet('update', ((r: Rij) => { soort = 'update'; nieuw = r; terug = false }) as never)
     zet('eq', ((k: string, v: unknown) => filters.push((r) => r[k] === v)) as never)
     zet('is', ((k: string, v: unknown) => filters.push((r) => (r[k] ?? null) === v)) as never)
-    zet('gte', (() => {}) as never); zet('lte', (() => {}) as never); zet('order', (() => {}) as never); zet('limit', (() => {}) as never); zet('delete', (() => { soort = 'niets' }) as never); zet('lt', (() => {}) as never)
+    zet('gte', ((k: string, v: string) => filters.push((r) => String(r[k]) >= v)) as never); zet('lte', ((k: string, v: string) => filters.push((r) => String(r[k]) <= v)) as never); zet('order', (() => {}) as never); zet('limit', (() => {}) as never); zet('delete', (() => { soort = 'niets' }) as never); zet('lt', (() => {}) as never)
     zet('gt', ((k: string, v: string) => filters.push((r) => String(r[k]) > v)) as never)
     zet('ilike', ((k: string, v: string) => { soort = 'ilike'; filters.push((r) => String(r[k]).toLowerCase() === v.toLowerCase()) }) as never)
     zet('range', ((a: number, b: number) => { stuk = [a, b] }) as never)
@@ -273,4 +273,19 @@ test('content ophalen zegt het als de aandachtspunten niet te lezen zijn', async
   assert.match(await haal({ 'cp_notities.select': true }), /aandachtspunten van deze klant konden even niet gelezen worden/)
   const goed = await haal()
   assert.match(goed, /Geen humor/); assert.doesNotMatch(goed, /niet gelezen/)
+})
+
+test('content ophalen voor maanden die nog leeg zijn, geeft de aandachtspunten mee', async () => {
+  const punten = [
+    { client_id: 'k1', soort: 'kalender', verwijderd_op: null, maand: '2027-01', tot_maand: null, tekst: 'Nieuwjaarsactie' },
+    { client_id: 'k2', soort: 'kalender', verwijderd_op: null, maand: null, tot_maand: null, tekst: 'Altijd met foto van het team' },
+  ]
+  const d = nepDb({ social_content_items: [post({ planned_date: '2026-11-05' })], cp_notities: punten, clients: [['k1', 'Voorbeeld BV'], ['k2', 'Bakkerij Beta']].map(([id, company_name]) => ({ id, company_name, archived_at: null })) })
+  const haal = async (klant: string) => String(await roep(d, 'content_ophalen', { klant, van: '2027-01-01', tot: '2027-03-31' }))
+  const leeg = await haal('Voorbeeld')
+  assert.match(leeg, /Geen content gevonden/); assert.match(leeg, /januari 2027:\*\* Nieuwjaarsactie/)
+  // Een klant zonder één post: ook dan zijn punten, en geen verzonnen periode.
+  const nieuw = await haal('Bakkerij Beta')
+  assert.match(nieuw, /Altijd met foto van het team/); assert.doesNotMatch(nieuw, /materiaal van/)
+  await assert.rejects(haal('Onbekend'), /Geen klant gevonden/)
 })

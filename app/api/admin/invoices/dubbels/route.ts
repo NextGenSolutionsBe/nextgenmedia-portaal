@@ -4,6 +4,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { rijOfFout } from '@/lib/leesfout'
 import { isPaar } from '@/lib/facturatie/dubbels'
 import { magItemZien } from '@/lib/facturatie/afscherming-server'
 
@@ -26,7 +27,8 @@ const leesRijen = (v: unknown): Rij[] => {
 export async function GET() {
   try {
     if (!(await magIk('invoices', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const { data } = await createAdminSupabaseClient().from('app_settings').select('value').eq('key', SLEUTEL).maybeSingle()
+    // Een leeg antwoord zou ook de kopie in de browser wissen.
+    const data = rijOfFout(await createAdminSupabaseClient().from('app_settings').select('value').eq('key', SLEUTEL).maybeSingle())
     return NextResponse.json({ paren: leesRijen(data?.value).map((r) => r.p) })
   } catch (e) { return NextResponse.json({ error: safeMessage(e) }, { status: 400 }) }
 }

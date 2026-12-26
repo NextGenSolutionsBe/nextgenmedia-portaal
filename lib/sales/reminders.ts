@@ -7,6 +7,7 @@ import {
 } from '@/lib/email'
 import { listPipelines, defaultFromFor, type SalesPipeline } from '@/lib/sales/pipelines'
 import { matchSignature } from '@/lib/sales/signatures'
+import { lijstOfFout, nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 // Herinneringsmail naar de prospect vóór een geboekte afspraak (§8).
 //
@@ -142,10 +143,9 @@ async function buildReminder(
 ): Promise<{ ok: true; built: Built } | { ok: false; reason: string }> {
   const admin = createAdminSupabaseClient()
 
-  const { data } = await admin.from('sales_appointments')
+  const a = rijOfFout(await admin.from('sales_appointments')
     .select('id, starts_at, created_at, status, attendee_email, pipeline_id, calendar_id')
-    .eq('id', appointmentId).maybeSingle()
-  const a = data as ApptRow | null
+    .eq('id', appointmentId).maybeSingle()) as ApptRow | null
   if (!a) return { ok: false, reason: 'Afspraak niet gevonden' }
   if (a.status !== 'scheduled') return { ok: false, reason: 'Afspraak is niet meer ingepland' }
   if (!a.attendee_email) return { ok: false, reason: 'Geen e-mailadres bij deze afspraak' }
@@ -161,13 +161,13 @@ async function buildReminder(
   const due = sendAtMs ?? dueAt(startsMs, new Date(a.created_at).getTime())
   if (due >= startsMs) return { ok: false, reason: 'Het verzendmoment ligt ná de afspraak' }
 
-  const { data: org } = await admin.from('sales_clients')
-    .select('timezone').order('created_at', { ascending: true }).limit(1).maybeSingle()
+  const org = rijOfFout(await admin.from('sales_clients')
+    .select('timezone').order('created_at', { ascending: true }).limit(1).maybeSingle())
   const tz = (org as { timezone?: string } | null)?.timezone ?? 'Europe/Brussels'
 
-  const { data: ownerRow } = a.calendar_id
-    ? await admin.from('sales_calendar_connections').select('*').eq('id', a.calendar_id).maybeSingle()
-    : { data: null }
+  const ownerRow = a.calendar_id
+    ? rijOfFout(await admin.from('sales_calendar_connections').select('*').eq('id', a.calendar_id).maybeSingle())
+    : null
   const owner = ownerRow as {
     name?: string | null; account_email?: string | null
     signature_image_url?: string | null; signature_phone?: string | null; signature_email?: string | null
@@ -213,8 +213,8 @@ async function buildReminder(
  */
 async function apiKeyForAppointment(appointmentId: string): Promise<string | undefined> {
   const admin = createAdminSupabaseClient()
-  const { data } = await admin.from('sales_appointments')
-    .select('pipeline_id').eq('id', appointmentId).maybeSingle()
+  const data = rijOfFout(await admin.from('sales_appointments')
+    .select('pipeline_id').eq('id', appointmentId).maybeSingle())
   const pipelineId = (data as { pipeline_id?: string | null } | null)?.pipeline_id ?? null
   const pipelines = await listPipelines()
   return resendKeyFor(pipelines.find((p) => p.id === pipelineId)?.key)
@@ -273,8 +273,9 @@ export async function scheduleReminderFor(
 ): Promise<ScheduleReport> {
   const admin = createAdminSupabaseClient()
 
-  const { data: existing } = await admin.from('sales_appointment_reminders')
+  const { data: existing, error: leesFout } = await admin.from('sales_appointment_reminders')
     .select('id').eq('appointment_id', appointmentId).maybeSingle()
+  nietTeLezen(leesFout)
   if (existing) return { outcome: 'skipped' }
 
   const b = await buildReminder(appointmentId)
@@ -315,8 +316,9 @@ export async function scheduleReminderFor(
  */
 export async function cancelReminderFor(appointmentId: string): Promise<{ wasSent: boolean }> {
   const admin = createAdminSupabaseClient()
-  const { data } = await admin.from('sales_appointment_reminders')
+  const { data, error: leesFout } = await admin.from('sales_appointment_reminders')
     .select('id, resend_id, cancelled_at').eq('appointment_id', appointmentId).maybeSingle()
+  nietTeLezen(leesFout)
   const row = data as { id: string; resend_id: string | null; cancelled_at: string | null } | null
   if (!row) return { wasSent: false }
 
@@ -350,8 +352,9 @@ export type ActionResult = { ok: true; message: string } | { ok: false; error: s
  */
 export async function cancelReminderManually(appointmentId: string, actorId?: string): Promise<ActionResult> {
   const admin = createAdminSupabaseClient()
-  const { data } = await admin.from('sales_appointment_reminders')
+  const { data, error: leesFout } = await admin.from('sales_appointment_reminders')
     .select('id, resend_id, cancelled_at').eq('appointment_id', appointmentId).maybeSingle()
+  nietTeLezen(leesFout)
   const row = data as { id: string; resend_id: string | null; cancelled_at: string | null } | null
 
   if (row?.cancelled_at) return { ok: true, message: 'Deze mail stond al geannuleerd.' }
@@ -401,8 +404,10 @@ export async function rescheduleReminder(
   if (!b.ok) return { ok: false, error: b.reason }
   const { built } = b
 
-  const { data } = await admin.from('sales_appointment_reminders')
+  // Niet te lezen? Dan niets versturen: misschien staat er al een mail klaar.
+  const { data, error: leesFout } = await admin.from('sales_appointment_reminders')
     .select('id, resend_id, cancelled_at, scheduled_for').eq('appointment_id', appointmentId).maybeSingle()
+  nietTeLezen(leesFout)
   const row = data as { id: string; resend_id: string | null; cancelled_at: string | null; scheduled_for: string | null } | null
 
   // Stond er al iets klaar, dan eerst weg — anders vertrekken er twee.
@@ -458,17 +463,18 @@ export async function runSalesReminders(now = new Date()): Promise<ReminderResul
   // Ruim venster: alles wat binnen ~4 dagen begint kan een verzendmoment binnen
   // de 72 uur hebben.
   const horizon = new Date(now.getTime() + 4 * 24 * 3600 * 1000).toISOString()
-  const { data } = await admin.from('sales_appointments')
+  const data = await lijstOfFout(admin.from('sales_appointments')
     .select('id')
     .eq('status', 'scheduled')
     .gte('starts_at', now.toISOString())
-    .lte('starts_at', horizon)
+    .lte('starts_at', horizon))
 
-  const ids = ((data ?? []) as { id: string }[]).map((r) => r.id)
+  const ids = (data as { id: string }[]).map((r) => r.id)
   out.checked = ids.length
 
   for (const id of ids) {
-    const r = await scheduleReminderFor(id, now)
+    // Eén afspraak niet te lezen: de andere gaan door.
+    const r = await scheduleReminderFor(id, now).catch((e): ScheduleReport => ({ outcome: 'error', error: e instanceof Error ? e.message : String(e) }))
     if (r.outcome === 'scheduled') out.sent++
     else if (r.outcome === 'error') out.errors.push(r.error ?? 'inplannen mislukt')
     else out.skipped++

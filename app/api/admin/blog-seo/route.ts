@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { analysisToPromptText, type WebsiteAnalysis } from '@/lib/website-analyze'
 import { suggestContentGaps } from '@/lib/blog-ai'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -16,10 +17,11 @@ export async function GET(req: NextRequest) {
     const withGaps = req.nextUrl.searchParams.get('gaps') === '1'
     const admin = createAdminSupabaseClient()
 
-    const [{ data: account }, { data: blogs }] = await Promise.all([
+    const [{ data: account, error: accountFout }, { data: blogs, error: blogsFout }] = await Promise.all([
       admin.from('blog_accounts').select('id, name, website_analysis, blog_memory').eq('id', id).maybeSingle(),
       admin.from('blogs').select('titel, slug, status, tags').eq('account_id', id),
     ])
+    nietTeLezen(accountFout); nietTeLezen(blogsFout)
     if (!account) return NextResponse.json({ error: 'Blogaccount niet gevonden' }, { status: 404 })
 
     const rows = (blogs ?? []) as { titel: string; slug: string; status: string; tags: string[] | null }[]

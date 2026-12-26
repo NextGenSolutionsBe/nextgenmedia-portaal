@@ -4,7 +4,7 @@
 // meeting afvinken en zeggen wie erbij is. Al de rest (programma, locaties,
 // shotlist, versturen) blijft in de Shoot planner.
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Aperture, Check, ExternalLink, ListTree, Loader2, ScrollText, Send, Users } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
@@ -17,6 +17,8 @@ import { actie, WieKiezer, focusRing, type BoomData } from './gedeeld'
 import { KLAAR_STIJL } from './kalender'
 import { LijstKeuze } from './extra'
 import { moetVersturen, verstuurStand, verstuurZin } from '@/lib/shoots/verstuurd'
+import { Laden } from '@/components/ui/laad-fout'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 const tijd = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }) : '')
 const dagTekst = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Brussels' }) : '')
@@ -40,14 +42,20 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
   const mag = !!boom.shootAanpassen
   const klaar = item.status === 'klaar'
 
-  useEffect(() => {
-    let weg = false
-    fetch(`/api/admin/shoots/${item.id}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null)).then((j) => {
-        if (!weg && j?.shoot) { setShoot(j.shoot as Shoot); setOpnames((j.shoot as Shoot).opnames ?? {}); setVerzondenNaar(((j.verzonden ?? []) as { email: string | null }[]).map((v) => v.email ?? '').filter(Boolean)) }
-      }).catch(() => null)
-    return () => { weg = true }
-  }, [item.id])
+  const [mislukt, setMislukt] = useState(false)
+  const vraag = useLaatsteVraag()
+  const laad = useCallback(async () => {
+    const geldt = vraag()
+    setMislukt(false)
+    try {
+      const r = await fetch(`/api/admin/shoots/${item.id}`, { cache: 'no-store' })
+      if (!r.ok) throw new Error()
+      const j = await r.json()
+      if (!geldt()) return
+      setShoot(j.shoot as Shoot); setOpnames((j.shoot as Shoot).opnames ?? {}); setVerzondenNaar(((j.verzonden ?? []) as { email: string | null }[]).map((v) => v.email ?? '').filter(Boolean))
+    } catch { if (geldt()) setMislukt(true) }
+  }, [item.id, vraag])
+  useEffect(() => { void laad() }, [laad])
   useEffect(() => { setWie(item.toegewezen) }, [item.toegewezen])
   useEffect(() => { setLijst(item.lijst_id) }, [item.lijst_id])
 
@@ -159,7 +167,7 @@ export function ShootVenster({ item, boom, onSluit, onKlaar, onVeranderd }: {
           </ul>
         </div>
       )}
-      {!shoot && <div className="flex justify-center py-2"><Loader2 className="h-4 w-4 animate-spin text-gray-300" /></div>}
+      {!shoot && <Laden klein mislukt={mislukt} opnieuw={laad} />}
     </Modal>
   )
 }

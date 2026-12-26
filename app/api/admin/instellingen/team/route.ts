@@ -6,7 +6,8 @@ import { eisBeheer } from '@/lib/instellingen/api'
 import { listClickupMembers } from '@/lib/clickup'
 import { EXPERTISES } from '@/lib/aanvragen/model'
 import { TEAM_KLANTAPP_SLEUTEL, teamKlantappUit } from '@/lib/aanvragen/model'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { opNieuwste } from '@/lib/op-nieuwste'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,12 +25,13 @@ export async function GET() {
   try {
     const g = await eisBeheer(); if (!g.ok) return g.response
     const admin = createAdminSupabaseClient()
-    const [{ data: leden }, { data: agendas }, { data: inst }, clickup] = await Promise.all([
+    const [{ data: leden, error: ledenFout }, { data: agendas, error: agendasFout }, { data: inst, error: instFout }, clickup] = await Promise.all([
       admin.from('personeel').select('id, voornaam, achternaam, functie, expert_rollen, expertises, profielfoto_pad, actief, expert_zichtbaar, meeting_zichtbaar, meeting_agenda_id, clickup_user_id, klantapp_volgorde, klantapp_bedrijven').eq('actief', true),
       admin.from('sales_calendar_connections').select('id, name, status, active, provider').eq('active', true).order('name'),
       admin.from('app_settings').select('value').eq('key', TEAM_KLANTAPP_SLEUTEL).maybeSingle(),
       listClickupMembers().catch(() => []),
     ])
+    stopBijLeesfout({ error: ledenFout }, { error: agendasFout }, { error: instFout })
     const rijen = (leden ?? []) as { id: string; voornaam: string; achternaam: string | null; functie: string | null; expert_rollen: string[] | null; expertises: string[] | null; profielfoto_pad: string | null; actief: boolean; expert_zichtbaar: boolean | null; meeting_zichtbaar: boolean | null; meeting_agenda_id: string | null; clickup_user_id: number | null; klantapp_volgorde: number | null; klantapp_bedrijven?: string[] | null }[]
     const paden = rijen.map((r) => r.profielfoto_pad).filter((x): x is string => !!x)
     const urls = new Map<string, string>()
@@ -71,8 +73,12 @@ export async function PATCH(req: NextRequest) {
     const patch: Record<string, unknown> = {}
     if (typeof b.expert_zichtbaar === 'boolean') patch.expert_zichtbaar = b.expert_zichtbaar
     if (typeof b.meeting_zichtbaar === 'boolean') patch.meeting_zichtbaar = b.meeting_zichtbaar
-    // Bij welk bedrijf in Meeting boeken (leeg = beide; verbeterplan K89).
-    if (Array.isArray(b.klantapp_bedrijven)) patch.klantapp_bedrijven = [...new Set((b.klantapp_bedrijven as unknown[]).map(String).filter((x) => x === 'nextgenmedia' || x === 'nextgensolutions'))]
+    // Bij welk bedrijf in Meeting boeken (leeg = beide; verbeterplan K89). Enkel wat je aan- of uitzette tegenover wat
+    // het scherm toonde (`klantapp_bedrijven_gezien`): wat een collega intussen koos, blijft.
+    if (Array.isArray(b.klantapp_bedrijven)) {
+      const nu = rijOfFout(await admin.from('personeel').select('klantapp_bedrijven').eq('id', lid).maybeSingle()) as { klantapp_bedrijven: string[] | null } | null
+      patch.klantapp_bedrijven = opNieuwste([...new Set((b.klantapp_bedrijven as unknown[]).map(String).filter((x) => x === 'nextgenmedia' || x === 'nextgensolutions'))], b.klantapp_bedrijven_gezien, nu?.klantapp_bedrijven ?? [])
+    }
     if ('meeting_agenda_id' in b) {
       const a = b.meeting_agenda_id ? String(b.meeting_agenda_id) : null
       if (a) {
@@ -99,6 +105,6 @@ export async function PATCH(req: NextRequest) {
     if (error) throw new Error(error.message)
     if (!data) return NextResponse.json({ error: 'Teamlid niet gevonden' }, { status: 404 })
     await logAudit({ action: 'instellingen.team_lid', entityType: 'personeel', entityId: lid, actorUserId: g.persoon.userId, actorEmail: g.persoon.email, summary: `${data.voornaam}: ${Object.keys(patch).join(', ')}`, ...requestMeta(req) }).catch(() => null)
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, klantapp_bedrijven: patch.klantapp_bedrijven })
   } catch (err) { return NextResponse.json({ error: safeMessage(err) }, { status: 400 }) }
 }

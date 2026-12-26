@@ -4,6 +4,7 @@ import { eisTeamLid } from '@/lib/personeel/server'
 import { PLANNING_KOLOMMEN, BESCHIKBAARHEID_KOLOMMEN, SESSIE_KOLOMMEN, planningVoorMedewerker, beschikbaarheidVoorMedewerker, sessieVoorMedewerker, bevatFinancieel } from '@/lib/personeel/rechten'
 import { dagOf } from '@/lib/personeel/invoer'
 import { dagBrussel, plusDagen } from '@/lib/personeel/tijd'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,6 +25,8 @@ export async function GET(req: NextRequest) {
       g.admin.from('clients').select('id, company_name').limit(2000),
       g.admin.from('opdrachten').select('id, titel').limit(2000),
     ])
+    // Een lege week zou betekenen: niets te doen en niets doorgegeven.
+    stopBijLeesfout(planning, beschikbaar, klanten, opdrachten)
     const klant = new Map(((klanten.data ?? []) as { id: string; company_name: string }[]).map((k) => [k.id, k.company_name]))
     const opdracht = new Map(((opdrachten.data ?? []) as { id: string; titel: string }[]).map((o) => [o.id, o.titel]))
     const antwoord = {

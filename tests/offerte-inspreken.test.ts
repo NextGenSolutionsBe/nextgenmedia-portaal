@@ -249,3 +249,15 @@ test('klant, merk en verantwoordelijke bovenaan', () => {
   const i = metKlantContact({ ...leeg(), algemeen: { contactpersoon: 'Jan' } }, { contact_name: 'Piet', email: 'piet@x.be' })
   assert.deepEqual([i.algemeen.contactpersoon, i.algemeen.email, i.algemeen.feedback_contact], ['Jan', 'piet@x.be', 'Piet'])
 })
+
+test('een andere klant kiezen: het contact van de vorige klant gaat niet mee in de offerte', () => {
+  const contact = (i: OfferteInhoud) => [i.algemeen.contactpersoon, i.algemeen.email, i.algemeen.feedback_contact]
+  const piet = { contact_name: 'Piet', email: 'piet@x.test' }, els = { contact_name: 'Els', email: 'els@y.test' }
+  const bijPiet = metKlantContact(leeg(), piet)
+  assert.deepEqual(contact(bijPiet), ['Piet', 'piet@x.test', 'Piet'])
+  assert.deepEqual(contact(metKlantContact(bijPiet, els, piet)), ['Els', 'els@y.test', 'Els'], 'de verkeerde klant verbeterd')
+  assert.deepEqual(contact(metKlantContact(bijPiet, { contact_name: null, email: null }, piet)), ['', '', ''], 'een klant zonder contact krijgt niet dat van een ander')
+  const eigen = { ...bijPiet, algemeen: { ...bijPiet.algemeen, contactpersoon: 'Nele', email: 'nele@x.test' } }
+  assert.deepEqual(contact(metKlantContact(eigen, els, piet)), ['Nele', 'nele@x.test', 'Els'], 'zelf getypt blijft')
+  assert.deepEqual(contact(metKlantContact(metKlantContact(bijPiet, null, piet), els, null)), ['Els', 'els@y.test', 'Els'], 'eerst losgekoppeld')
+})

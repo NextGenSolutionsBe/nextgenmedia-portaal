@@ -3,6 +3,7 @@ import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { listPipelines } from '@/lib/sales/pipelines'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { plannerRechten } from '@/lib/meetings/rechten'
+import { rijOfFout } from '@/lib/leesfout'
 import { Calendar } from './calendar'
 import { MeetingInplanner, type InplannerTab } from './inplanner'
 
@@ -41,15 +42,15 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Rec
     let initialMerkId = ''
     if (verkoop && sp.lead) {
       const db = createAdminSupabaseClient()
-      const { data: lead } = await db.from('sales_leads')
-        .select('pipeline_id').eq('id', sp.lead).eq('sales_client_id', pipeline.id).maybeSingle()
+      const lead = rijOfFout(await db.from('sales_leads')
+        .select('pipeline_id').eq('id', sp.lead).eq('sales_client_id', pipeline.id).maybeSingle())
       initialMerkId = (lead as { pipeline_id: string | null } | null)?.pipeline_id ?? ''
     }
     // Vanuit het overzicht ("Bewerken of verplaatsen"): die afspraak meteen open.
     let initialAppt: { id: string; startsAt: string; calendarId: string | null } | null = null
     if (verkoop && sp.afspraak && /^[0-9a-f-]{36}$/i.test(sp.afspraak)) {
       const db = createAdminSupabaseClient()
-      const { data: a } = await db.from('sales_appointments').select('id, starts_at, calendar_id').eq('id', sp.afspraak).maybeSingle()
+      const a = rijOfFout(await db.from('sales_appointments').select('id, starts_at, calendar_id').eq('id', sp.afspraak).maybeSingle())
       if (a) initialAppt = { id: a.id as string, startsAt: a.starts_at as string, calendarId: (a.calendar_id as string | null) ?? null }
     }
     agenda = (

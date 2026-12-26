@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Loader2, PhoneCall, Trash2 } from 'lucide-react'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { CALL_UITKOMSTEN, callUitkomstLabel, teltAlsGebeld, type CallUitkomst } from '@/lib/klantcall'
 import type { KlantcallStand } from '@/lib/klantcall-server'
 
@@ -19,6 +20,7 @@ const maandNaam = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateStrin
 export function KlantcallKaart({ clientId }: { clientId: string }) {
   const [s, setS] = useState<KlantcallStand | null>(null)
   const [weg, setWeg] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const [open, setOpen] = useState(false)
   const [uitkomst, setUitkomst] = useState<CallUitkomst | null>(null)
   const [notitie, setNotitie] = useState('')
@@ -27,12 +29,13 @@ export function KlantcallKaart({ clientId }: { clientId: string }) {
 
   const laad = useCallback(() => {
     fetch(`/api/admin/clients/klantcall?client_id=${clientId}`, { cache: 'no-store' })
-      .then(async (r) => { if (!r.ok) { setWeg(true); return } setS(await r.json()) })
-      .catch(() => setWeg(true))
+      .then(async (r) => { if (!r.ok && r.status < 500) { setWeg(true); return } if (!r.ok) throw new Error(); setS(await r.json()); setMislukt(false) })
+      .catch(() => setMislukt(true))
   }, [clientId])
   useEffect(() => { laad() }, [laad])
 
   if (weg) return null
+  if (mislukt) return <div className="card-base"><LaadFout klein opnieuw={laad} tekst="De maandelijkse klantcall kon even niet geladen worden." /></div>
   if (!s) return null
   if (!s.telt && !s.calls.length) return null
 

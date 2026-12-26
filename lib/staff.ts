@@ -194,6 +194,8 @@ export function modulesForApiPath(path: string): string[] | null {
 
 /** Pagina's die bij meer dan één module horen: één ervan volstaat (zie SHARED_API). */
 const SHARED_PAGES: Array<{ test: (p: string) => boolean; modules: string[] }> = [
+  // Een offerte opmaken vanaf een projectkaart of een klant: dezelfde modules als de API.
+  { test: (p) => p === '/admin/offertes/opmaken' || p.startsWith('/admin/offertes/opmaken?'), modules: ['offertes', 'opdrachten', 'clients'] },
   { test: (p) => p === '/admin/meetings' || p.startsWith('/admin/meetings/') || p.startsWith('/admin/meetings?'), modules: ['meetings', 'sales'] },
   { test: (p) => p === '/admin/nextgensolutions/levering' || p.startsWith('/admin/nextgensolutions/levering/') || p.startsWith('/admin/nextgensolutions/levering?'), modules: ['ngs_levering', 'nextgensolutions'] },
   { test: (p) => p === '/admin/projecten/solutions' || p.startsWith('/admin/projecten/solutions?'), modules: ['projecten', 'ngs_levering', 'nextgensolutions'] },

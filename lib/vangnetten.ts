@@ -8,7 +8,11 @@
  *     zijne niet meer terug en liep vast, net op het moment dat een klant tekent. Nu blijft de vertaalde tekst gewoon staan.
  *  4. Valt de verbinding weg, dan geeft de browser "Failed to fetch" of "Load failed", en dat stond zo op het scherm.
  *     Nu een gewone zin.
+ *  5. Een datum met een jaar van twee cijfers (15/01/27) wordt 2027 zodra je uit het veld gaat of op Enter drukt; de
+ *     browser maakt er anders het jaar 27 van, en zo werd het bewaard.
  */
+import { metEeuw } from './datum-typen'
+
 const VELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
 const KNOP = 'button, a, label, summary, [role="button"]'
 
@@ -45,6 +49,18 @@ export function vangVerbindingOp(venster: { fetch: typeof fetch }): void {
   }
 }
 
+const DATUMVELD = ['date', 'month', 'datetime-local']
+
+/** Het jaar van een datumveld aanvullen, zo dat React het ook ziet (dezelfde weg als een toets). */
+export function vulJaarAan(veld: HTMLInputElement, zetWaarde: (veld: HTMLInputElement, v: string) => void): boolean {
+  if (!DATUMVELD.includes(veld.type)) return false
+  const v = metEeuw(veld.value)
+  if (v === veld.value) return false
+  zetWaarde(veld, v)
+  veld.dispatchEvent(new Event('input', { bubbles: true }))
+  return true
+}
+
 let klaar = false
 export function installeerVangnetten(): void {
   if (klaar) return
@@ -64,4 +80,8 @@ export function installeerVangnetten(): void {
     const veld = document.activeElement
     if (veld instanceof HTMLInputElement && veld.type === 'number' && e.target === veld) veld.blur()
   }, { capture: true, passive: true })
+  const zet = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  const jaar = (t: EventTarget | null) => { if (zet && t instanceof HTMLInputElement) vulJaarAan(t, (veld, v) => zet.call(veld, v)) }
+  window.addEventListener('focusout', (e) => jaar(e.target), true)
+  window.addEventListener('keydown', (e) => { if (e.key === 'Enter') jaar(e.target) }, true)
 }

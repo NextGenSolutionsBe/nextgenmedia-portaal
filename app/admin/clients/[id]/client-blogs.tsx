@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Newspaper, Loader2, Sparkles, ArrowRight } from 'lucide-react'
 import { toast } from 'sonner'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Account = {
   id: string; name: string; client_id: string | null; active: boolean; framer_valid: boolean
@@ -13,6 +14,7 @@ type Account = {
 export function ClientBlogs({ clientId }: { clientId: string }) {
   const [account, setAccount] = useState<Account | null>(null)
   const [loading, setLoading] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
@@ -20,7 +22,8 @@ export function ClientBlogs({ clientId }: { clientId: string }) {
     try {
       const res = await fetch('/api/admin/blog-accounts'); const j = await res.json()
       if (res.ok) setAccount(((j.accounts ?? []) as Account[]).find((a) => a.client_id === clientId) ?? null)
-    } catch { /* stil */ } finally { setLoading(false) }
+      setMislukt(!res.ok)
+    } catch { setMislukt(true) } finally { setLoading(false) }
   }, [clientId])
   useEffect(() => { load() }, [load])
 
@@ -40,7 +43,7 @@ export function ClientBlogs({ clientId }: { clientId: string }) {
         <Link href="/admin/blogaccounts" className="text-xs text-gray-500 hover:text-black inline-flex items-center gap-1">Blogaccounts <ArrowRight className="h-3 w-3" /></Link>
       </div>
 
-      {!account ? (
+      {!account && mislukt ? <LaadFout klein opnieuw={load} /> : !account ? (
         <div className="text-sm text-gray-500">
           Geen blogaccount gekoppeld aan deze klant.
           <Link href="/admin/blogaccounts" className="btn-secondary text-xs mt-2 inline-flex">Blogaccount aanmaken</Link>

@@ -22,6 +22,7 @@ import { PipelineBijNieuw, zetInPipeline, KoppelFout, type PipelineStand } from 
 import { useEenTegelijk } from '@/lib/een-tegelijk'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
 import { Laden } from '@/components/ui/laad-fout'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
 
 const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
 const isUur = (t: string) => /^\d{2}:\d{2}$/.test(t)
@@ -353,7 +354,7 @@ export function DagKeuze({ dag: gekozen, onKies, label = 'Welke dag?' }: { dag: 
           const aan = d === gekozen
           return <button key={d} type="button" onClick={() => onKies(d)} aria-pressed={aan} className={`rounded-full border px-2.5 py-1 text-xs ${aan ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-700 hover:border-gray-400'} ${focusRing}`}>{naam(d, n)}</button>
         })}
-        <input type="date" value={gekozen} onChange={(e) => { if (e.target.value) onKies(e.target.value) }} aria-label="Andere dag"
+        <DatumInvoer waarde={gekozen} onKies={onKies} aria-label="Andere dag"
           className={`input-base !py-1 !px-2 text-xs !w-[9.5rem] ${elders ? '!border-gray-900 font-semibold' : ''}`} />
       </div>
     </div>

@@ -12,6 +12,7 @@ import { leesOfferte, markeerVerstuurd, publiekeLink } from '@/lib/offertes-serv
 import { fout } from '../../_fout'
 import { magOfferte, nietGevonden } from '../../_toegang'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -47,8 +48,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     let mislukt: string | null = null
     let bezig: Regel | null = null
     if (sleutel) {
-      const { data } = await admin.from('email_messages').select('id, status, created_at, to_email, related_id, subject, body, html').eq('verzend_sleutel', sleutel).maybeSingle()
-      const al = data as Regel | null
+      // Weten we niet of deze mail al vertrok, dan vertrekt er nu niets.
+      const al = rijOfFout(await admin.from('email_messages').select('id, status, created_at, to_email, related_id, subject, body, html').eq('verzend_sleutel', sleutel).maybeSingle()) as Regel | null
       if (al?.status === 'sent') {
         // De mail vertrok al, maar de offerte bleef een concept (de databank antwoordde toen niet): nu wel op verstuurd.
         if (o.status === 'concept' && al.related_id === o.id) {

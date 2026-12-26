@@ -10,6 +10,7 @@ import { LINK_STATUS_LABEL, type LinkStatus } from '@/lib/formulieren/model'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import type { Formulier, Link as DeelLink } from './types'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 type Klant = { id: string; company_name: string }
 
@@ -50,7 +51,7 @@ export function DelenTab({ formulier, links, klantId, vuil, onLinksGewijzigd, ac
 
   useEffect(() => { setOrigin(window.location.origin) }, [])
   useEffect(() => {
-    fetch('/api/admin/clients-list').then((r) => r.json()).then((j) => setKlanten(j.clients ?? [])).catch(() => {})
+    void haalKlanten().then(setKlanten)
   }, [])
 
   const url = (token: string) => `${origin}/f/${token}`

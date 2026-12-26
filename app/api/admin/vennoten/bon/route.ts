@@ -19,7 +19,9 @@ export async function POST(req: NextRequest) {
 /** GET ?pad=bonnen/… — het bonnetje bekijken (kortlevende link), enkel als het aan een uitgave hangt. */
 export async function GET(req: NextRequest) {
   if (!(await requireAdmin())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-  const url = await bonLink(createAdminSupabaseClient(), req.nextUrl.searchParams.get('pad') ?? '')
-  if (!url) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
-  return NextResponse.redirect(url)
+  try {
+    const url = await bonLink(createAdminSupabaseClient(), req.nextUrl.searchParams.get('pad') ?? '')
+    if (!url) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
+    return NextResponse.redirect(url)
+  } catch (e) { return NextResponse.json({ error: safeMessage(e, 'vennoten.bon') }, { status: 500 }) }
 }

@@ -81,13 +81,18 @@ export function Klantenbatches({ data, maand, doe, onKlant, onKlaarzetten }: { d
     zet(cid, r, w)
   }
   const over = (cid: string, r: Reeks) => { if (verf.current) zet(cid, r, verf.current.waarde) }
-  /** Toetsenbord: spatie/enter wisselt één vakje en bewaart meteen. */
-  const toets = (e: React.KeyboardEvent, cid: string, r: Reeks) => {
-    if (!kan || (e.key !== ' ' && e.key !== 'Enter')) return
-    e.preventDefault()
+  /** Eén vakje wisselen en meteen bewaren: spatie of enter, of een tik met de vinger. */
+  const wissel = (cid: string, r: Reeks) => {
     const w = volgende(cellen.get(sleutel(cid, r)))
     zet(cid, r, w); bewaar(new Map([[sleutel(cid, r), w]]))
   }
+  const toets = (e: React.KeyboardEvent, cid: string, r: Reeks) => {
+    if (!kan || (e.key !== ' ' && e.key !== 'Enter')) return
+    e.preventDefault()
+    wissel(cid, r)
+  }
+  // Met de vinger telt enkel een tik: wie over de tabel veegt, scrolt, en zet niet ongemerkt een klant in of uit een reeks.
+  const muis = useRef(false)
 
   const ingevuld = rijen.filter((k) => KOLOMMEN.some((c) => cellen.get(sleutel(k.id, c.nr)) === true)).length
   const telling = (r: Reeks) => rijen.filter((k) => cellen.get(sleutel(k.id, r)) === true).length
@@ -105,7 +110,7 @@ export function Klantenbatches({ data, maand, doe, onKlant, onKlaarzetten }: { d
 
       <div className={`${KAART} overflow-hidden`}>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm select-none" style={{ touchAction: 'none' }}>
+          <table className="w-full text-sm select-none">
             <thead>
               <tr className="bg-cp-achtergrond border-b border-cp-rand">
                 <th className="text-left px-5 py-3 text-cp-klein font-semibold text-cp-zacht min-w-[170px]">Klant</th>
@@ -136,7 +141,8 @@ export function Klantenbatches({ data, maand, doe, onKlant, onKlaarzetten }: { d
                       return (
                         <td key={c.nr} className="px-2 py-2.5 text-center">
                           <button type="button" disabled={!kan}
-                            onPointerDown={(e) => { e.preventDefault(); start(k.id, c.nr) }} onPointerEnter={() => over(k.id, c.nr)} onKeyDown={(e) => toets(e, k.id, c.nr)}
+                            onPointerDown={(e) => { muis.current = e.pointerType === 'mouse'; if (muis.current) { e.preventDefault(); start(k.id, c.nr) } }}
+                            onClick={() => { if (muis.current) muis.current = false; else wissel(k.id, c.nr) }} onPointerEnter={() => over(k.id, c.nr)} onKeyDown={(e) => toets(e, k.id, c.nr)}
                             aria-pressed={w === true} aria-label={`${k.company_name}, ${c.titel} (${c.sub}): ${w === true ? 'deze maand wel' : 'deze maand niet'}`}
                             className={`h-12 w-full max-w-[140px] rounded-xl border-2 inline-flex items-center justify-center transition-all ${w === true ? `${REEKSEN[c.nr - 1].kleur} border-transparent text-white shadow-sm` : 'bg-cp-vlak border-cp-rand hover:border-cp-ink'} ${kan ? 'cursor-pointer active:scale-95' : 'cursor-default'} ${focusRing}`}>
                             {w === true ? <Check className="h-6 w-6 drop-shadow" strokeWidth={3} /> : null}

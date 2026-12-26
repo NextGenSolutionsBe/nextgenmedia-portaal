@@ -13,7 +13,7 @@ import { isTegentekenaar } from '@/lib/contracten/verantwoordelijke'
 import { documentVersie } from '@/lib/contracten/tekenlink'
 import { onsVelden, saneerVelden } from '@/lib/contracten/ons-velden'
 import { BEDRIJF } from '@/lib/offerte-afzender'
-import { rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,7 +23,7 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
   // Vanuit de taak "contracten tegentekenen" van Marco, Bram of Chiara: enkel hun contracten (+ gezamenlijk en zonder verantwoordelijke).
   const van = isTegentekenaar(searchParams?.van) ? searchParams.van : null
   const qs = van ? `?van=${van}` : ''
-  const [contract, { data: openRijen }, enkelRijen] = await Promise.all([
+  const [contract, openRijen, enkelRijen] = await Promise.all([
     admin.from('contracts').select('*').eq('id', params.id).maybeSingle(),
     // Alles wat nog op onze handtekening wacht (de klant tekende in de app), recentste eerst: zelfde lijst als het Command Center.
     admin.from('contracts').select(`id, ${KLANT_TEKENDE_IN_APP}`).in('status', ['signed', 'getekend']).is('tegengetekend_op', null)
@@ -34,13 +34,14 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
   ])
   const c = rijOfFout(contract)
   if (!c || !(await magRijZien((await getSessionUser())?.id, 'contracts', params.id))) notFound()
-  const viaLink = ((openRijen ?? []) as { id: string }[]).map((r) => r.id)
-  const enkel = (enkelRijen.error ? [] : (enkelRijen.data ?? []) as { id: string; status: string | null; pdf_path: string | null; signed_pdf_path: string | null; tegengetekend_op: string | null; enkel_ons: boolean | null }[])
+  stopBijLeesfout(openRijen, enkelRijen)
+  const viaLink = ((openRijen.data ?? []) as { id: string }[]).map((r) => r.id)
+  const enkel = ((enkelRijen.data ?? []) as { id: string; status: string | null; pdf_path: string | null; signed_pdf_path: string | null; tegengetekend_op: string | null; enkel_ons: boolean | null }[])
     .filter((r) => wachtOpOnsEnkel(r) && !viaLink.includes(r.id)).map((r) => r.id)
   let open = [...viaLink, ...enkel]
   if (van && open.length) {
-    const { data: kaarten } = await admin.from('opdrachten').select('contract_id, verantwoordelijke').in('contract_id', open)
-    const verantw = new Map(((kaarten ?? []) as { contract_id: string; verantwoordelijke: string | null }[]).map((k) => [k.contract_id, k.verantwoordelijke]))
+    const kaarten = await lijstOfFout<{ contract_id: string; verantwoordelijke: string | null }>(admin.from('opdrachten').select('contract_id, verantwoordelijke').in('contract_id', open))
+    const verantw = new Map(kaarten.map((k) => [k.contract_id, k.verantwoordelijke]))
     open = open.filter((id) => id === params.id || hoortBij(van, verantw.get(id) ?? null))
   }
   const volgende = volgendeInLijst(open, c.id)
@@ -80,14 +81,16 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
   if (reden) return <div className="space-y-6 animate-fade-in">{kop('')}<p className="text-sm text-gray-600">{reden}</p>{naarVolgende}</div>
 
   const pdfPad = (c.signed_pdf_path as string | null) ?? (c.pdf_path as string)
-  const [pdfUrl, profiel, { data: kaart }, { data: klant }] = await Promise.all([
+  const [pdfUrl, profiel, kaart, klant] = await Promise.all([
     trySignedUrl(admin, 'contracts', pdfPad, 3600),
     leesProfiel(ik).catch(() => null),
     admin.from('opdrachten').select('merk').eq('contract_id', c.id).maybeSingle(),
-    c.client_id ? admin.from('clients').select('company_name').eq('id', c.client_id).maybeSingle() : Promise.resolve({ data: null }),
+    c.client_id ? admin.from('clients').select('company_name').eq('id', c.client_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
   ])
+  // Anders staat er de verkeerde naam onder: het bedrijf waarvoor we tekenen komt uit de kaart als het contract er geen heeft.
+  stopBijLeesfout(kaart, klant)
   const naam = (profiel ? `${profiel.voornaam} ${profiel.achternaam}`.trim() : '') || (ik.email ?? '').split('@')[0]
-  const klantNaam = (klant as { company_name?: string | null } | null)?.company_name ?? null
+  const klantNaam = (klant.data as { company_name?: string | null } | null)?.company_name ?? null
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -105,7 +108,7 @@ export default async function TegentekenenPagina({ params, searchParams }: { par
         qs={qs}
         aantalOpen={open.length}
         positie={Math.max(1, open.indexOf(c.id) + 1)}
-        bedrijf={namensVoor((c as { bedrijf?: string | null }).bedrijf ?? (kaart as { merk?: string | null } | null)?.merk)}
+        bedrijf={namensVoor((c as { bedrijf?: string | null }).bedrijf ?? (kaart.data as { merk?: string | null } | null)?.merk)}
         klant={{ naam: c.signer_name ?? klantNaam, op: c.signed_at ?? null, manueel: c.ondertekening_wijze === 'manueel', enkelOns: isEnkelOns(c) }}
       />
     </div>

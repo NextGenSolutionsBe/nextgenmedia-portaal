@@ -10,6 +10,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { AccountFout, klantAccount, maakActivatie } from '@/lib/klant-account-server'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f-]{36}$/i
@@ -40,8 +41,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
     let mislukt: string | null = null
     if (sleutel) {
-      const { data } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
-      const al = data as { id: string; status: string; created_at: string } | null
+      // Niet te lezen = nog niets versturen: misschien vertrok deze mail al.
+      const al = rijOfFout(await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()) as { id: string; status: string; created_at: string } | null
       if (al?.status === 'sent') return NextResponse.json({ ok: true, id: al.id, al_verstuurd: true, verstuurd_op: al.created_at })
       if (al?.status === 'bezig') return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
       if (al?.status === 'error') mislukt = al.id

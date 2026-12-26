@@ -28,7 +28,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     await audit(g.admin, { personeel_id: g.lid.id, entiteit: 'planning', entiteit_id: id, actie: 'voortgang_bijgewerkt', oud: { werkstatus: p.werkstatus, voortgang: p.voortgang }, nieuw: patch, actor_email: g.lid.email, actor_id: g.lid.auth_user_id })
     if (patch.werkstatus && patch.werkstatus !== p.werkstatus && ['klaar_voor_controle', 'geblokkeerd'].includes(String(patch.werkstatus))) {
       const naam = [g.lid.voornaam, g.lid.achternaam].filter(Boolean).join(' ')
-      await meld(g.admin, { personeel_id: null, event: 'uren_te_controleren', titel: `${WERKSTATUS[patch.werkstatus as keyof typeof WERKSTATUS].label} — ${naam}`, tekst: `${p.taak ?? 'Werkblok'} (${String(p.datum).split('-').reverse().join('/')}).${patch.voortgang ? ` ${patch.voortgang}` : ''}`, link: '/admin/personeel?tab=planning' })
+      // Enkel een andere status: dan het verslag dat er al stond.
+      const voortgang = 'voortgang' in patch ? patch.voortgang : p.voortgang
+      await meld(g.admin, { personeel_id: null, event: 'uren_te_controleren', titel: `${WERKSTATUS[patch.werkstatus as keyof typeof WERKSTATUS].label} — ${naam}`, tekst: `${p.taak ?? 'Werkblok'} (${String(p.datum).split('-').reverse().join('/')}).${voortgang ? ` ${voortgang}` : ''}`, link: '/admin/personeel?tab=planning' })
     }
     return NextResponse.json({ ok: true })
   } catch (err) {

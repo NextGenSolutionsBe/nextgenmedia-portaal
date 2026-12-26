@@ -144,7 +144,8 @@ function Gegevens({ d, onKlaar }: { d: Dossier; onKlaar: () => void }) {
   useEffect(() => { setF((x) => ({ ...x, actief: m.actief })); begin.current = { ...begin.current, actief: m.actief } }, [m.actief])
   const bewaar = async () => {
     setBezig('w')
-    try { await api(`/api/admin/personeel/${m.id}`, { method: 'PATCH', body: { ...enkelGewijzigd(f, begin.current), ...(m.auth_user_id ? { email: undefined } : {}) } }); begin.current = f; toast.success('Gegevens bewaard.'); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
+    const nieuw = enkelGewijzigd(f, begin.current)
+    try { await api(`/api/admin/personeel/${m.id}`, { method: 'PATCH', body: { ...nieuw, standaard_werkdagen_gezien: nieuw.standaard_werkdagen && begin.current.standaard_werkdagen, ...(m.auth_user_id ? { email: undefined } : {}) } }); begin.current = f; toast.success('Gegevens bewaard.'); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
   }
   const bewaarGevoelig = async () => {
     setBezig('g')
@@ -208,8 +209,9 @@ function Expertprofiel({ m, onKlaar }: { m: Medewerker; onKlaar: () => void }) {
   const begin = useRef(velden)
   const bewaar = async () => {
     setBezig(true)
+    const nieuw = enkelGewijzigd(velden, begin.current)
     try {
-      await api(`/api/admin/personeel/${m.id}`, { method: 'PATCH', body: enkelGewijzigd(velden, begin.current) })
+      await api(`/api/admin/personeel/${m.id}`, { method: 'PATCH', body: { ...nieuw, expertises_gezien: nieuw.expertises && begin.current.expertises } })
       begin.current = velden
       toast.success(zichtbaar ? 'Expertprofiel bewaard. Klanten zien deze persoon bij passende aanvragen.' : 'Expertprofiel bewaard. Niet zichtbaar voor klanten.')
       onKlaar()

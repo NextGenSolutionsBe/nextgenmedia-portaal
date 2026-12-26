@@ -4,6 +4,7 @@ import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { taakVoorWie } from '@/lib/opdrachten-offerte-model'
 import { leadTaakOpties, opdrachtTaakVerantwoordelijke } from '@/lib/sales/lead-taken-server'
 import { tegentekenSleutel } from '@/lib/contracten/tegenhandtekening-server'
+import { rijOfFout } from '@/lib/leesfout'
 import { contractVerantwoordelijke, type ContractVerantwoordelijke } from './verantwoordelijke'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -15,8 +16,7 @@ export class VerantwoordelijkeFout extends Error {
 
 /** De kaart van een contract met haar verantwoordelijke (of null: testklant, sjabloon). */
 export async function kaartVanContract(admin: Admin, contractId: string): Promise<{ id: string; verantwoordelijke: ContractVerantwoordelijke | null } | null> {
-  const { data } = await admin.from('opdrachten').select('id, verantwoordelijke').eq('contract_id', contractId).maybeSingle()
-  const k = data as { id: string; verantwoordelijke: string | null } | null
+  const k = rijOfFout<{ id: string; verantwoordelijke: string | null } | null>(await admin.from('opdrachten').select('id, verantwoordelijke').eq('contract_id', contractId).maybeSingle())
   return k ? { id: k.id, verantwoordelijke: contractVerantwoordelijke(k.verantwoordelijke) } : null
 }
 

@@ -4,6 +4,7 @@ import { plannerRechten } from '@/lib/meetings/rechten'
 import { kalenderData } from '@/lib/meetings/kalender-server'
 import { veiligeFout } from '@/lib/meetings/server'
 import { eigenAgenda } from '@/lib/meetings/model'
+import { lijstOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -31,8 +32,8 @@ export async function GET(req: NextRequest) {
     // Zonder keuze: de eigen agenda van wie kijkt (11 dec 2026), anders de standaardagenda zoals vroeger.
     let agendaId = agenda && UUID.test(agenda) ? agenda : null
     if (!agendaId) {
-      const { data } = await admin.from('sales_calendar_connections').select('id, status, provider, signature_email').eq('active', true)
-      agendaId = eigenAgenda((data ?? []) as { id: string; status: string; provider: string; signature_email: string | null }[], r.persoon.email)
+      const agendas = await lijstOfFout<{ id: string; status: string; provider: string; signature_email: string | null }>(admin.from('sales_calendar_connections').select('id, status, provider, signature_email').eq('active', true))
+      agendaId = eigenAgenda(agendas, r.persoon.email)
     }
     const d = await kalenderData(admin, {
       agendaId, van, tot,

@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { formatDate } from '@/lib/utils'
 import { postJson } from '@/lib/api-client'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 export type Knowledge = {
   bedrijfsinformatie?: string; doelgroep?: string; tone_of_voice?: string
@@ -27,14 +28,15 @@ export function BlogAccountsManager() {
   const [accounts, setAccounts] = useState<Account[]>([])
   const [clients, setClients] = useState<ClientOpt[]>([])
   const [loading, setLoading] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [dialog, setDialog] = useState<{ account: Account | null } | null>(null)
   const [genFor, setGenFor] = useState<Account | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
-    try { const res = await fetch('/api/admin/blog-accounts'); const j = await res.json(); if (res.ok) { setAccounts(j.accounts ?? []); setClients(j.clients ?? []) } }
-    catch { /* stil */ } finally { setLoading(false) }
+    try { const res = await fetch('/api/admin/blog-accounts'); const j = await res.json(); if (res.ok) { setAccounts(j.accounts ?? []); setClients(j.clients ?? []) } setMislukt(!res.ok) }
+    catch { setMislukt(true) } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
 
@@ -69,6 +71,8 @@ export function BlogAccountsManager() {
 
       {loading ? (
         <div className="card-base text-center py-10 text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      ) : accounts.length === 0 && mislukt ? (
+        <LaadFout opnieuw={load} />
       ) : accounts.length === 0 ? (
         <div className="card-base empty-state"><Newspaper className="h-8 w-8 mx-auto mb-3 opacity-30" /><p className="text-sm">Nog geen blogprojecten. Maak er één aan om blogs te genereren.</p></div>
       ) : (

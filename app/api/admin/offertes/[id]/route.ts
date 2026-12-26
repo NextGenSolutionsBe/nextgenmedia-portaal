@@ -4,6 +4,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { magIk } from '@/lib/instellingen/laden'
 import { leesOfferte, trekIn, verwijderOfferte, publiekeLink, markeerAanvaard } from '@/lib/offertes-server'
 import { naOfferteAkkoord } from '@/lib/opdrachten-offertes'
+import { lijstOfFout } from '@/lib/leesfout'
 import { waitUntil } from '@vercel/functions'
 import { fout } from '../_fout'
 import { magOfferte, nietGevonden } from '../_toegang'
@@ -20,8 +21,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const admin = createAdminSupabaseClient()
     const o = await leesOfferte(admin, id)
     if (!o) return nietGevonden()
-    const { data: events } = await admin.from('offerte_events').select('soort, meta, created_at').eq('offerte_id', id).order('created_at', { ascending: false }).limit(50)
-    return NextResponse.json({ offerte: { ...o, link: publiekeLink(o) }, events: events ?? [] })
+    const events = await lijstOfFout(admin.from('offerte_events').select('soort, meta, created_at').eq('offerte_id', id).order('created_at', { ascending: false }).limit(50))
+    return NextResponse.json({ offerte: { ...o, link: publiekeLink(o) }, events })
   } catch (e) { return fout(e, 'offerte.GET') }
 }
 

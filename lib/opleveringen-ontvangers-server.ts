@@ -1,6 +1,6 @@
 import 'server-only'
 import { ontvangersVan, type Ontvanger } from './opleveringen-ontvangers'
-import { stopBijLeesfout } from './leesfout'
+import { nietTeLezen, stopBijLeesfout } from './leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any; auth: { admin: { getUserById: (id: string) => Promise<{ data: { user: any } | null; error?: { message: string; status?: number } | null }> } } }
@@ -10,7 +10,8 @@ type Admin = { from: (t: string) => any; auth: { admin: { getUserById: (id: stri
  * hoofdaccount, de subaccounts en het algemene e-mailadres van de klant.
  */
 export async function laadOntvangers(admin: Admin, clientId: string): Promise<{ klant: string | null; ontvangers: Ontvanger[] }> {
-  const { data: klant } = await admin.from('clients').select('id, company_name, contact_name, email, owner_user_id').eq('id', clientId).maybeSingle()
+  const { data: klant, error: klantFout } = await admin.from('clients').select('id, company_name, contact_name, email, owner_user_id').eq('id', clientId).maybeSingle()
+  nietTeLezen(klantFout)
   if (!klant) return { klant: null, ontvangers: [] }
   let eigenaar: { email: string | null; naam: string | null } | null = null
   // Niet te lezen is geen lege lijst: anders lijkt "Alle gebruikers" volledig en krijgt een deel de mail niet.

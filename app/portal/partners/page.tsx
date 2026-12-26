@@ -5,14 +5,14 @@ import { requirePortalView } from '@/lib/portal-auth'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { publiekeUrl } from '@/lib/marketing-media'
 import { LINKS, type Partner, type LinkSleutel } from '@/lib/partners'
+import { lijstOfFout } from '@/lib/leesfout'
 
 const ICOON: Record<LinkSleutel, React.ElementType> = { website: Globe, instagram: Instagram, facebook: Facebook, linkedin: Linkedin, tiktok: Music2, youtube: Youtube }
 
 /** Klantapp — Onze partners: de bedrijven achter en rond NextGenMedia, met uitleg en links. */
 export default async function PortalPartnersPage() {
   await requirePortalView('partners')
-  const { data } = await createAdminSupabaseClient().from('onze_partners').select('*').eq('zichtbaar', true).order('volgorde').order('created_at')
-  const partners = (data ?? []) as Partner[]
+  const partners = await lijstOfFout<Partner>(createAdminSupabaseClient().from('onze_partners').select('*').eq('zichtbaar', true).order('volgorde').order('created_at'))
   return (
     <div className="space-y-6 animate-fade-in">
       <div>

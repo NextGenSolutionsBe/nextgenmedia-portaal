@@ -51,7 +51,7 @@ export type Stop = { id: string; bedrijf: Tak; soort: 'gestopt' | 'geweigerd'; r
 
 export async function stops(admin: Admin, clientId: string): Promise<Stop[]> {
   const { data, error } = await admin.from('klant_stops').select('id, bedrijf, soort, reden, door, op, teruggezet_op').eq('client_id', clientId).order('op', { ascending: false })
-  if (error) return []
+  stopBijLeesfout({ error })
   return (data ?? []) as Stop[]
 }
 

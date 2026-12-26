@@ -8,6 +8,7 @@ import { Suspense } from 'react'
 import { Woordmerk } from '@/components/logo'
 import { binnenDeApp, netDoorgestuurd } from '@/lib/doorsturen'
 import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 function LoginForm() {
   const router = useRouter()
@@ -132,7 +133,7 @@ export default function LoginPage() {
         </div>
 
         <p className="text-center text-xs text-gray-400 mt-6" suppressHydrationWarning>
-          NextGen Agency © {new Date().getFullYear()}
+          NextGen Agency © {vandaagAlsDatum().getFullYear()}
         </p>
       </div>
     </div>

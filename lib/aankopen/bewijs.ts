@@ -207,8 +207,7 @@ export async function vindCertificaat(admin: Admin, purchaseId: string, version?
  * dan komt hetzelfde document terug. Geen bevestigde status → null.
  */
 export async function bevestigAankoop(admin: Admin, purchaseId: string, actorEmail: string | null): Promise<Certificaat | null> {
-  const { data: p0 } = await admin.from('purchases').select('*').eq('id', purchaseId).maybeSingle()
-  const p = p0 as (AankoopVolledig & { deleted_at?: string | null }) | null
+  const p = rijOfFout<(AankoopVolledig & { deleted_at?: string | null }) | null>(await admin.from('purchases').select('*').eq('id', purchaseId).maybeSingle())
   if (!p || !BEVESTIGD.includes(p.status)) return null
 
   const bestaand = await vindCertificaat(admin, purchaseId, p.version)

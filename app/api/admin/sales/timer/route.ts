@@ -43,8 +43,8 @@ export async function GET() {
     if (!setter) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('sales_time_entries')
-      .select('id, started_at').eq('setter_id', setter.id).is('ended_at', null).maybeSingle()
+    const data = rijOfFout(await admin.from('sales_time_entries')
+      .select('id, started_at').eq('setter_id', setter.id).is('ended_at', null).maybeSingle())
 
     return NextResponse.json({
       setter: { id: setter.id, name: setter.name, hourlyRateCents: setter.hourly_rate_cents, commissionPct: Number(setter.commission_pct) },

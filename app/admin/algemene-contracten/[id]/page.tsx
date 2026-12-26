@@ -16,7 +16,7 @@ export default async function AcDetailPagina({ params, searchParams }: { params:
   const admin = createAdminSupabaseClient()
   const c = await vindContract(admin, id)
   if (!c) notFound()
-  const [{ mappen, contracten }, t, profiel, klant] = await Promise.all([laadOverzicht(admin), tijdlijn(admin, id), leesProfiel(ik).catch(() => null), klantNamen(admin, [c.client_id]).then((l) => l[0] ?? null).catch(() => null)])
+  const [{ mappen, contracten }, t, profiel, klant] = await Promise.all([laadOverzicht(admin), tijdlijn(admin, id), leesProfiel(ik).catch(() => null), klantNamen(admin, [c.client_id]).then((l) => l[0] ?? null)])
   const naam = (profiel ? `${profiel.voornaam} ${profiel.achternaam}`.trim() : '') || (ik.email ?? '').split('@')[0]
   const { bestand_pad: _b, huidig_pad: huidig, ...contract } = c
   void _b

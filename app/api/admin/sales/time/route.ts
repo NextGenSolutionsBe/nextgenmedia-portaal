@@ -1,7 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff, requireAdmin } from '@/lib/supabase/server'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { getOrCreateSetter, listSetters, monthPeriod } from '@/lib/sales/setters'
 import { valideerPeriode, type Blok } from '@/lib/sales/tijd-invoer'
@@ -50,20 +50,18 @@ export async function GET(req: NextRequest) {
     if (ids.length === 0) return NextResponse.json({ entries: [] })
 
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('sales_time_entries')
+    type Rij = { id: string; setter_id: string; started_at: string; ended_at: string | null; note: string | null; source: string }
+    const rijen = await lijstOfFout<Rij>(admin.from('sales_time_entries')
       .select('id, setter_id, started_at, ended_at, note, source')
       .in('setter_id', ids)
       .gte('started_at', period.from.toISOString())
       .lt('started_at', period.to.toISOString())
       .order('started_at', { ascending: false })
-      .limit(400)
+      .limit(400))
 
     const setters = await listSetters()
     const nameById = new Map(setters.map((x) => [x.id, x.name]))
-    const entries = ((data ?? []) as {
-      id: string; setter_id: string; started_at: string; ended_at: string | null
-      note: string | null; source: string
-    }[]).map((e) => ({ ...e, setterName: nameById.get(e.setter_id) ?? 'Setter' }))
+    const entries = rijen.map((e) => ({ ...e, setterName: nameById.get(e.setter_id) ?? 'Setter' }))
 
     return NextResponse.json({ entries, isAdmin: s.isAdmin })
   } catch (err) {
@@ -174,8 +172,9 @@ export async function PATCH(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: row } = await admin.from('sales_time_entries')
+    const { data: row, error: leesFout } = await admin.from('sales_time_entries')
       .select('id, setter_id, started_at, ended_at, note').eq('id', id).maybeSingle()
+    nietTeLezen(leesFout)
     if (!row) return NextResponse.json({ error: 'Periode niet gevonden' }, { status: 404 })
     const entry = row as { id: string; setter_id: string; started_at: string; ended_at: string | null; note: string | null }
     if (!s.isAdmin && entry.setter_id !== s.meId) {
@@ -246,8 +245,9 @@ export async function DELETE(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: row } = await admin.from('sales_time_entries')
+    const { data: row, error: leesFout } = await admin.from('sales_time_entries')
       .select('id, setter_id, started_at, ended_at').eq('id', id).maybeSingle()
+    nietTeLezen(leesFout)
     if (!row) return NextResponse.json({ error: 'Periode niet gevonden' }, { status: 404 })
 
     const entry = row as { id: string; setter_id: string; started_at: string; ended_at: string | null }

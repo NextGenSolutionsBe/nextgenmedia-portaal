@@ -95,7 +95,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     const { id } = await params
     if (!isUuid(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisPersoneel('aanpassen'); if (!g.ok) return g.response
-    const { data: p } = await g.admin.from('personeel').select('profielfoto_pad').eq('id', id).maybeSingle()
+    const p = rijOfFout(await g.admin.from('personeel').select('profielfoto_pad').eq('id', id).maybeSingle())
     const { error } = await g.admin.from('personeel').update({ profielfoto_pad: null }).eq('id', id)
     if (error) throw new Error(error.message)
     if (p?.profielfoto_pad) await g.admin.storage.from(BUCKET).remove([String(p.profielfoto_pad)])

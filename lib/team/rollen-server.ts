@@ -2,7 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { gewerkteMinuten, type Pauze } from '@/lib/personeel/tijd'
 import { alleRijen } from '@/lib/alle-rijen'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { blokkeerLogin } from './login-server'
 import {
   START_SJABLONEN, naarSjabloon, stappenErbij, studentStand, inJaar, controleerProfiel, offboardingPunten,
@@ -48,7 +48,7 @@ export async function onboardingVan(admin: Admin, staffId: string, streng = fals
 export async function onboardingOverzicht(admin: Admin): Promise<Map<string, { gedaan: number; totaal: number }>> {
   const { data, error } = await admin.from('onboarding_stappen').select('staff_id, gedaan_op').limit(5000)
   const uit = new Map<string, { gedaan: number; totaal: number }>()
-  if (error) return uit
+  stopBijLeesfout({ error })
   for (const r of (data ?? []) as { staff_id: string; gedaan_op: string | null }[]) {
     const v = uit.get(r.staff_id) ?? { gedaan: 0, totaal: 0 }
     v.totaal++; if (r.gedaan_op) v.gedaan++
@@ -82,7 +82,10 @@ type StaffRij = { id: string; auth_user_id: string | null; email: string | null;
 
 async function staffRij(admin: Admin, staffId: string): Promise<StaffRij> {
   let r = await admin.from('staff_members').select('id, auth_user_id, email, active, eind_datum, offboarding_op, offboarding_door, offboarding_notitie').eq('id', staffId).maybeSingle()
+  // Enkel zonder de nieuwe kolommen de korte lezing: anders lijkt er geen einddatum te zijn.
+  nietTeLezen(r.error)
   if (r.error) r = await admin.from('staff_members').select('id, auth_user_id, email, active').eq('id', staffId).maybeSingle()
+  nietTeLezen(r.error)
   if (!r.data) throw new Error('Medewerker niet gevonden.')
   return r.data as StaffRij
 }
@@ -94,16 +97,17 @@ export async function offboardingVan(admin: Admin, staffId: string): Promise<Off
   const s = await staffRij(admin, staffId)
   const uid = s.auth_user_id
   const [user, persoon, onboarding, dossier] = await Promise.all([
-    uid ? admin.auth.admin.getUserById(uid).then((r) => r.data?.user ?? null).catch(() => null) : Promise.resolve(null),
-    uid ? admin.from('ag_personen').select('id').eq('user_id', uid).maybeSingle().then((r) => (r.data as { id: string } | null)?.id ?? null) : Promise.resolve(null),
-    onboardingVan(admin, staffId),
-    uid ? admin.from('personeel').select('id').eq('auth_user_id', uid).maybeSingle().then((r) => (r.data as { id: string } | null)?.id ?? null) : Promise.resolve(null),
+    // Niet te lezen is niet "kan nog inloggen"; een login die weg is (404) wel gewoon geen.
+    uid ? admin.auth.admin.getUserById(uid).then((r) => { if (r.error?.status !== 404) stopBijLeesfout(r); return r.data?.user ?? null }) : Promise.resolve(null),
+    uid ? admin.from('ag_personen').select('id').eq('user_id', uid).maybeSingle().then((r) => (rijOfFout(r) as { id: string } | null)?.id ?? null) : Promise.resolve(null),
+    onboardingVan(admin, staffId, true),
+    uid ? admin.from('personeel').select('id').eq('auth_user_id', uid).maybeSingle().then((r) => (rijOfFout(r) as { id: string } | null)?.id ?? null) : Promise.resolve(null),
   ])
   const geblokkeerd = !!(user as { banned_until?: string | null } | null)?.banned_until && new Date((user as { banned_until: string }).banned_until).getTime() > Date.now()
   const [taken, ical, sessie] = await Promise.all([
     persoon ? openTakenVan(admin, persoon) : Promise.resolve([]),
-    persoon ? admin.from('ag_ical_links').select('id', { count: 'exact', head: true }).eq('persoon_id', persoon).is('ingetrokken_op', null).then((r) => r.count ?? 0) : Promise.resolve(0),
-    dossier ? admin.from('personeel_sessies').select('id', { count: 'exact', head: true }).eq('personeel_id', dossier).eq('status', 'actief').then((r) => (r.count ?? 0) > 0) : Promise.resolve(false),
+    persoon ? admin.from('ag_ical_links').select('id', { count: 'exact', head: true }).eq('persoon_id', persoon).is('ingetrokken_op', null).then((r) => { stopBijLeesfout(r); return r.count ?? 0 }) : Promise.resolve(0),
+    dossier ? admin.from('personeel_sessies').select('id', { count: 'exact', head: true }).eq('personeel_id', dossier).eq('status', 'actief').then((r) => { stopBijLeesfout(r); return (r.count ?? 0) > 0 }) : Promise.resolve(false),
   ])
   const stand: OffboardingStand = {
     // Enkel de blokkering zelf telt: op non-actief zonder blokkering kan iemand nog aanmelden.
@@ -175,10 +179,10 @@ export async function bewaarFunctieprofiel(admin: Admin, personeelId: string, p:
 
 /** Gewerkte uren van een student dit kalenderjaar (alle sessies behalve afgekeurde). */
 export async function studentUren(admin: Admin, personeelId: string, jaar = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric' }).format(new Date()))): Promise<StudentStand> {
-  const { data } = await admin.from('personeel_sessies').select('start_at, eind_at, pauzes, status')
-    .eq('personeel_id', personeelId).gte('start_at', `${jaar - 1}-12-31T00:00:00Z`).lt('start_at', `${jaar + 1}-01-01T12:00:00Z`).limit(5000)
+  const sessies = await lijstOfFout(admin.from('personeel_sessies').select('start_at, eind_at, pauzes, status')
+    .eq('personeel_id', personeelId).gte('start_at', `${jaar - 1}-12-31T00:00:00Z`).lt('start_at', `${jaar + 1}-01-01T12:00:00Z`).limit(5000))
   let min = 0
-  for (const s of (data ?? []) as { start_at: string; eind_at: string | null; pauzes: Pauze[] | null; status: string }[]) {
+  for (const s of sessies as { start_at: string; eind_at: string | null; pauzes: Pauze[] | null; status: string }[]) {
     if (s.status === 'afgekeurd' || !inJaar(s.start_at, jaar)) continue
     min += gewerkteMinuten(s)
   }
@@ -187,7 +191,6 @@ export async function studentUren(admin: Admin, personeelId: string, jaar = Numb
 
 /** Alle actieve studenten met hun stand (voor meldingen). */
 export async function studentenStand(admin: Admin): Promise<{ id: string; naam: string; stand: StudentStand }[]> {
-  const { data } = await admin.from('personeel').select('id, voornaam, achternaam').eq('type', 'student').eq('actief', true)
-  const lijst = (data ?? []) as { id: string; voornaam: string | null; achternaam: string | null }[]
+  const lijst = await lijstOfFout(admin.from('personeel').select('id, voornaam, achternaam').eq('type', 'student').eq('actief', true)) as { id: string; voornaam: string | null; achternaam: string | null }[]
   return Promise.all(lijst.map(async (p) => ({ id: p.id, naam: `${p.voornaam ?? ''} ${p.achternaam ?? ''}`.trim() || 'Student', stand: await studentUren(admin, p.id) })))
 }

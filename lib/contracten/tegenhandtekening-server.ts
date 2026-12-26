@@ -10,6 +10,7 @@ import { vandaagISO } from '@/lib/opdrachten'
 import { taakVoorWie, werkdagenLater } from '@/lib/opdrachten-offerte-model'
 import { leadTaakOpties, maakOpdrachtTaak, taakAfvinken } from '@/lib/sales/lead-taken-server'
 import { tochBewaard } from '@/lib/toch-bewaard'
+import { rijOfFout } from '@/lib/leesfout'
 import { stempelTegenhandtekening } from './tegenhandtekening-pdf'
 import { controleerOnsWaarden, metOnsVelden, onsVelden, saneerVelden } from './ons-velden'
 import { documentVersie } from './tekenlink'
@@ -45,8 +46,7 @@ export function tegentekenSleutel(contractId: string): string {
 }
 
 async function kaartVan(admin: Admin, contractId: string): Promise<{ id: string; merk: string | null; verantwoordelijke: string | null } | null> {
-  const { data } = await admin.from('opdrachten').select('id, merk, verantwoordelijke').eq('contract_id', contractId).maybeSingle()
-  return (data ?? null) as { id: string; merk: string | null; verantwoordelijke: string | null } | null
+  return rijOfFout(await admin.from('opdrachten').select('id, merk, verantwoordelijke').eq('contract_id', contractId).maybeSingle())
 }
 
 export type TegentekenInvoer = {
@@ -87,9 +87,8 @@ export async function tegenteken(admin: Admin, contractId: string, inv: Tegentek
   const { data: bestand, error: dlFout } = await admin.storage.from(BUCKET).download(basis)
   if (dlFout || !bestand) throw new TegentekenFout('Het getekende PDF werd niet gevonden in de opslag.', 500)
   const png = Buffer.from(hand.base64, 'base64')
-  const kaart = await kaartVan(admin, contractId)
-  // Het bedrijf van het contract zelf (verbeterplan fase 1) gaat voor; anders het merk van de projectkaart.
-  const bedrijf = namensVoor((c.bedrijf as string | null | undefined) ?? kaart?.merk)
+  // Het bedrijf van het contract zelf (verbeterplan fase 1) gaat voor; anders het merk van de projectkaart. Niet te lezen = nog niet tekenen: de naam op het contract moet kloppen.
+  const bedrijf = namensVoor((c.bedrijf as string | null | undefined) ?? (await kaartVan(admin, contractId))?.merk)
   const op = new Date().toISOString()
   let gestempeld: { bytes: Uint8Array; zone: OnsZone }
   try {
@@ -160,7 +159,7 @@ export async function naTegentekenen(admin: Admin, contractId: string, door: { u
       await meldOndertekening(admin, archief, { actor: door.email ?? door.naam })
     } catch (e) { await mislukt(e instanceof Error ? e.message : String(e)) }
   }
-  const kaart = await kaartVan(admin, contractId)
+  const kaart = await kaartVan(admin, contractId).catch(() => null) // enkel voor de notitie: de taak hieronder gaat altijd dicht
   if (kaart) {
     await voegNotitieToe(admin, kaart.id, `Contract "${c.title ?? ''}" ondertekend namens ${c.tegengetekend_bedrijf ?? 'NextGenMedia'} door ${door.naam}.`, 'systeem', { id: door.userId, email: door.email, naam: door.naam }).catch(() => null)
   }

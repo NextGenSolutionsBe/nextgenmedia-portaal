@@ -12,6 +12,7 @@ import { VISIBLE_ADMIN_MODULES, ADMIN_MODULES } from '@/lib/staff'
 import { STAFF_ROLLEN, ROL_LABEL, type Rol } from '@/lib/instellingen/model'
 import { volledigeNaam, type Medewerker } from '@/lib/instellingen/medewerkers'
 import { BEDRIJVEN, STAPPEN, foutInStap, sjabloonToepassen, voortgang, bedrijvenLabel, type RolSjabloon, type OnboardingStap, type Bedrijf, type StaffRol } from '@/lib/team/rollen'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { Kop, Badge, Dialoog, INP, Laden, Veld, datumTijd } from './ui'
 import { dagBrussel } from '@/lib/personeel/tijd'
 
@@ -27,9 +28,13 @@ async function json<T>(r: Response): Promise<T> {
 
 export function useSjablonen() {
   const [sjablonen, setSjablonen] = useState<RolSjabloon[] | null>(null)
-  const laad = useCallback(() => fetch('/api/admin/instellingen/rollen', { cache: 'no-store' }).then((r) => json<{ sjablonen: RolSjabloon[] }>(r)).then((j) => setSjablonen(j.sjablonen)).catch(() => setSjablonen([])), [])
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => {
+    setMislukt(false)
+    return fetch('/api/admin/instellingen/rollen', { cache: 'no-store' }).then((r) => json<{ sjablonen: RolSjabloon[] }>(r)).then((j) => setSjablonen(j.sjablonen)).catch(() => setMislukt(true))
+  }, [])
   useEffect(() => { void laad() }, [laad])
-  return { sjablonen, laad }
+  return { sjablonen, laad, mislukt }
 }
 
 // ── Toegang per bedrijf ──────────────────────────────────────────────────────
@@ -58,7 +63,7 @@ function ModulesKiezer({ perms, setPerms }: { perms: string[]; setPerms: (p: str
 // ── Nieuw account in vier stappen ────────────────────────────────────────────
 
 export function NieuwAccount({ onSluit, onKlaar }: { onSluit: () => void; onKlaar: () => void }) {
-  const { sjablonen } = useSjablonen()
+  const { sjablonen, laad: laadSjablonen, mislukt: sjablonenMislukt } = useSjablonen()
   const [stap, setStap] = useState(0)
   const [voornaam, setVoornaam] = useState('')
   const [achternaam, setAchternaam] = useState('')
@@ -121,7 +126,7 @@ export function NieuwAccount({ onSluit, onKlaar }: { onSluit: () => void; onKlaa
 
         {stap === 1 && (
           <div className="space-y-3">
-            {!sjablonen ? <Laden /> : (
+            {!sjablonen ? (sjablonenMislukt ? <LaadFout opnieuw={laadSjablonen} klein /> : <Laden />) : (
               <div className="grid sm:grid-cols-2 gap-2">
                 {sjablonen.filter((s) => s.actief).map((s) => (
                   <button key={s.key} type="button" onClick={() => kiesSjabloon(s)}
@@ -190,14 +195,16 @@ const Regel = ({ k, v }: { k: string; v: string }) => <div className="flex gap-3
 // ── Onboarding ───────────────────────────────────────────────────────────────
 
 export function OnboardingVenster({ m, onSluit, onVeranderd }: { m: Medewerker; onSluit: () => void; onVeranderd: () => void }) {
-  const { sjablonen } = useSjablonen()
+  const { sjablonen, laad: laadSjablonen, mislukt: sjablonenMislukt } = useSjablonen()
   const [stappen, setStappen] = useState<OnboardingStap[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [nieuw, setNieuw] = useState('')
   const [bezig, setBezig] = useState<string | null>(null)
-  useEffect(() => { fetch(`${API}/${m.id}/onboarding`, { cache: 'no-store' }).then((r) => json<{ stappen: OnboardingStap[] }>(r)).then((j) => setStappen(j.stappen)).catch(() => setStappen([])) }, [m.id])
+  const laad = useCallback(() => { setStappen(null); setMislukt(false); return fetch(`${API}/${m.id}/onboarding`, { cache: 'no-store' }).then((r) => json<{ stappen: OnboardingStap[] }>(r)).then((j) => setStappen(j.stappen)).catch(() => setMislukt(true)) }, [m.id])
+  useEffect(() => { void laad() }, [laad])
   const doe = async (body: Record<string, unknown>, sleutel: string) => {
     setBezig(sleutel)
-    try { const j = await json<{ stappen: OnboardingStap[] }>(await fetch(`${API}/${m.id}/onboarding`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })); setStappen(j.stappen); onVeranderd(); return true }
+    try { const j = await json<{ stappen: OnboardingStap[] | null }>(await fetch(`${API}/${m.id}/onboarding`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })); if (j.stappen) setStappen(j.stappen); else void laad(); onVeranderd(); return true }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
   }
   /** Het veld is meteen vrij voor de volgende stap. Weigert de server, dan staat er weer wat er getypt was. */
@@ -208,7 +215,7 @@ export function OnboardingVenster({ m, onSluit, onVeranderd }: { m: Medewerker; 
   const v = voortgang(stappen ?? [])
   return (
     <Dialoog titel={`Onboarding · ${volledigeNaam(m)}`} onSluit={onSluit}>
-      {!stappen ? <Laden /> : (
+      {!stappen ? (mislukt ? <LaadFout opnieuw={laad} klein /> : <Laden />) : (
         <div className="space-y-3">
           <div>
             <div className="flex justify-between text-xs text-gray-500 mb-1"><span>{v.gedaan} van {v.totaal} stappen</span><span>{v.pct}%</span></div>
@@ -217,6 +224,7 @@ export function OnboardingVenster({ m, onSluit, onVeranderd }: { m: Medewerker; 
           {stappen.length === 0 && (
             <div className="text-sm text-gray-500 space-y-2">
               <p>Nog geen checklist. Neem die van een sjabloon over:</p>
+              {!sjablonen && sjablonenMislukt && <LaadFout opnieuw={laadSjablonen} klein />}
               <div className="flex flex-wrap gap-1.5">{(sjablonen ?? []).filter((s) => s.onboarding.length).map((s) => <button key={s.key} type="button" disabled={!!bezig} onClick={() => doe({ actie: 'sjabloon', sjabloon: s.key }, 'sj')} className="btn-secondary !py-1 !text-xs">{s.naam}</button>)}</div>
             </div>
           )}
@@ -299,9 +307,9 @@ export function OffboardingVenster({ m, onSluit, onKlaar }: { m: Medewerker; onS
 // ── Rolsjablonen ─────────────────────────────────────────────────────────────
 
 export function Rolsjablonen({ isAdmin }: { isAdmin: boolean }) {
-  const { sjablonen, laad } = useSjablonen()
+  const { sjablonen, laad, mislukt } = useSjablonen()
   const [bewerk, setBewerk] = useState<RolSjabloon | 'nieuw' | null>(null)
-  if (!sjablonen) return <div className="card-base"><Laden /></div>
+  if (!sjablonen) return <div className="card-base">{mislukt ? <LaadFout opnieuw={laad} klein /> : <Laden />}</div>
   return (
     <div className="card-base">
       <Kop titel="Rolsjablonen" tekst="Vertrekpunt voor een nieuw account: rol, modules, bedrijf, startpagina en onboarding. Achteraf pas je alles per persoon aan."

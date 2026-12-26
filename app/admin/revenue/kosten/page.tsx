@@ -12,6 +12,7 @@ import { ExportKnop } from '@/components/admin/export-knop'
 import { KostenPerMaand, type MaandRij, type KostRegel } from '../kosten-per-maand'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesActorNamen } from '@/lib/actor-namen'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 function costYearValue(c: CostEntry, year: number): number {
   if (c.type === 'recurring') {
@@ -33,7 +34,7 @@ export default async function KostenPage({ searchParams }: { searchParams: Promi
   const recurringCostFY = c.costs.filter(x => x.type === 'recurring').reduce((s, x) => s + costYearValue(x, year), 0)
   // Hoeveel abonnementen lopen er nu echt? Een bedrag zonder aantal zegt weinig,
   // en dit is het getal waarop je gaat opruimen.
-  const nu = new Date()
+  const nu = vandaagAlsDatum()
   const abonnementenNu = c.costs.filter(x => x.type === 'recurring' && costActive(x, nu.getFullYear(), nu.getMonth())).length
   // Personeelskosten (geboekt vanuit Personeel) apart van de gewone eenmalige kosten.
   const isPersoneel = (x: CostEntry) => (x as CostEntry & { bron?: string | null }).bron === 'personeel' || x.category === 'Personeel'
@@ -102,7 +103,7 @@ export default async function KostenPage({ searchParams }: { searchParams: Promi
           color="text-blue-700" Icon={Receipt} />
         {personeelFY > 0 && <Kpi label="Personeel" value={formatEuro(personeelFY)} sub="goedgekeurde uren (Personeel)" color="text-violet-700" Icon={Contact} />}
         <Kpi label="Appointment setters" value={formatEuro(c.setterCostFY)}
-          sub={`deze maand: ${formatEuro(c.setterPerMonth[new Date().getMonth()] ?? 0)}`}
+          sub={`deze maand: ${formatEuro(c.setterPerMonth[vandaagAlsDatum().getMonth()] ?? 0)}`}
           color="text-red-600" Icon={PhoneCall} />
       </div>
 

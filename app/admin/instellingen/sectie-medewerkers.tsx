@@ -204,7 +204,7 @@ function Formulier({ m, onSluit, onKlaar }: { m: Medewerker | null; onSluit: () 
   const [sjabloon, setSjabloon] = useState<string | null>(m?.rolSjabloon ?? null)
   const [start, setStart] = useState(m?.startDatum ?? '')
   const [eind, setEind] = useState(m?.eindDatum ?? '')
-  const { sjablonen } = useSjablonen()
+  const { sjablonen, laad: laadSjablonen, mislukt: sjablonenMislukt } = useSjablonen()
   const [saving, setSaving] = useState(false)
   const [fout, setFout] = useState<string | null>(null)
   const velden = { voornaam, achternaam, email: email.trim(), ...(admin ? {} : { functie, rol, permissions: perms, bedrijven, rol_sjabloon: sjabloon, start_datum: start || null, eind_datum: eind || null }) }
@@ -269,6 +269,7 @@ function Formulier({ m, onSluit, onKlaar }: { m: Medewerker | null; onSluit: () 
                 <option value="">Geen</option>
                 {(sjablonen ?? []).map((x) => <option key={x.key} value={x.key}>{x.naam}</option>)}
               </select>
+              {!sjablonen && sjablonenMislukt && <LaadFout opnieuw={laadSjablonen} klein />}
             </Veld>
             <Veld label="Eerste werkdag"><input type="date" className={INP} value={start} onChange={(e) => setStart(e.target.value)} /></Veld>
             <Veld label="Laatste werkdag"><input type="date" className={INP} value={eind} onChange={(e) => setEind(e.target.value)} /></Veld>

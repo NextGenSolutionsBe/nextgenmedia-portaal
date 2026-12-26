@@ -5,6 +5,7 @@ import { createAdminSupabaseClient, getUserRole } from '@/lib/supabase/server'
 import { fotoVersie, isGedeeldePostbus } from '@/lib/account'
 import { FOUNDER_EMAILS } from '@/lib/founders'
 import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
+import { nietTeLezen } from '@/lib/leesfout'
 export { fotoVersie, geldigEmail, wachtwoordFout, MIN_WACHTWOORD } from '@/lib/account'
 
 /**
@@ -37,7 +38,8 @@ export async function leesProfiel(u: User): Promise<Profiel> {
   }
   if (!voornaam) {
     // Werknemer zonder naam op het account: die van de werknemersfiche.
-    const { data } = await createAdminSupabaseClient().from('staff_members').select('voornaam, achternaam, name').eq('auth_user_id', u.id).maybeSingle()
+    const { data, error } = await createAdminSupabaseClient().from('staff_members').select('voornaam, achternaam, name').eq('auth_user_id', u.id).maybeSingle()
+    nietTeLezen(error)
     const s = data as { voornaam?: string | null; achternaam?: string | null; name?: string | null } | null
     voornaam = (s?.voornaam ?? s?.name?.split(/\s+/)[0] ?? '').trim()
     achternaam = (s?.achternaam ?? s?.name?.split(/\s+/).slice(1).join(' ') ?? '').trim()

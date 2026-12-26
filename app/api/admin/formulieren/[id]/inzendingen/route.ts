@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { formulierGuard, migratieAntwoord, isUuid } from '@/lib/formulieren/server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,12 +28,13 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
     const rijen = (data ?? []) as { client_id: string | null; link_id: string | null }[]
     const klantIds = [...new Set(rijen.map((r) => r.client_id).filter(Boolean))] as string[]
     const linkIds = [...new Set(rijen.map((r) => r.link_id).filter(Boolean))] as string[]
-    const [{ data: klanten }, { data: links }] = await Promise.all([
-      klantIds.length ? admin.from('clients').select('id, company_name').in('id', klantIds) : Promise.resolve({ data: [] }),
-      linkIds.length ? admin.from('formulier_links').select('id, label').in('id', linkIds) : Promise.resolve({ data: [] }),
+    const [k, l] = await Promise.all([
+      klantIds.length ? admin.from('clients').select('id, company_name').in('id', klantIds) : Promise.resolve({ data: [], error: null }),
+      linkIds.length ? admin.from('formulier_links').select('id, label').in('id', linkIds) : Promise.resolve({ data: [], error: null }),
     ])
-    const klantNaam = new Map(((klanten ?? []) as { id: string; company_name: string }[]).map((k) => [k.id, k.company_name]))
-    const linkLabel = new Map(((links ?? []) as { id: string; label: string | null }[]).map((l) => [l.id, l.label]))
+    stopBijLeesfout(k, l) // een inzending zonder klant is iets anders dan een klant die we niet konden lezen
+    const klantNaam = new Map(((k.data ?? []) as { id: string; company_name: string }[]).map((k) => [k.id, k.company_name]))
+    const linkLabel = new Map(((l.data ?? []) as { id: string; label: string | null }[]).map((x) => [x.id, x.label]))
     const inzendingen = (data ?? []).map((r) => ({
       ...r,
       klant_naam: r.client_id ? klantNaam.get(r.client_id) ?? null : null,

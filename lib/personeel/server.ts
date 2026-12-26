@@ -9,7 +9,7 @@ import { normaliseerTarief, periodeKost, type Tarief, type Werkstuk } from './ko
 import { besluitBoeking, bronSleutel, boekdatum, kostNaam, type ActuelePost } from './kostenposten'
 import { dagBrussel, gewerkteMinuten, type Pauze } from './tijd'
 import { ilikeExact } from '@/lib/ilike'
-import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { tweedeStapVoltooid } from '@/lib/twofa/server'
 import { enigeOpEmail, magOpEmailKoppelen } from './koppel-regels'
 import { normaliseerMeldingInstellingen, type MeldingEvent, type MeldingInstellingen } from './model'
@@ -234,15 +234,17 @@ export async function goedgekeurdeWerkstukken(admin: Admin, personeelId: string,
  * versie blijft bewaard, zodat een correctie altijd terug te vinden is.
  */
 export async function herboekMaand(admin: Admin, personeelId: string, periode: string, actor: string | null, reden: string): Promise<{ actie: string; verschil?: number }> {
-  const [{ data: p }, tarieven, { werk, ids }] = await Promise.all([
+  const [pQ, tarieven, { werk, ids }] = await Promise.all([
     admin.from('personeel').select('voornaam, achternaam').eq('id', personeelId).maybeSingle(),
     laadTarieven(admin, personeelId),
     goedgekeurdeWerkstukken(admin, personeelId, periode),
   ])
+  const p = rijOfFout<{ voornaam: string | null; achternaam: string | null } | null>(pQ)
   const naam = [p?.voornaam, p?.achternaam].filter(Boolean).join(' ') || 'Medewerker'
   const kost = periodeKost(tarieven, werk, { van: `${periode}-01`, tot: boekdatum(periode) })
-  const { data: act } = await admin.from('personeel_kostenposten').select('id, versie, bedrag, uren, cost_entry_id')
-    .eq('personeel_id', personeelId).eq('periode', periode).eq('soort', 'definitief').eq('actueel', true).maybeSingle()
+  // Wat er al geboekt is: niet te lezen is nooit "nog niets", anders is de kost al aangepast voor de nieuwe versie geweigerd wordt.
+  const act = rijOfFout<{ id: string; versie: number; bedrag: number; uren: number; cost_entry_id: string | null } | null>(await admin.from('personeel_kostenposten').select('id, versie, bedrag, uren, cost_entry_id')
+    .eq('personeel_id', personeelId).eq('periode', periode).eq('soort', 'definitief').eq('actueel', true).maybeSingle())
   const actueel: ActuelePost | null = act ? { id: act.id, versie: Number(act.versie), bedrag: Number(act.bedrag), uren: Number(act.uren), cost_entry_id: act.cost_entry_id } : null
   const besluit = besluitBoeking(kost, actueel)
   if (besluit.actie === 'geen') return { actie: 'geen' }
@@ -268,7 +270,7 @@ export async function herboekMaand(admin: Admin, personeelId: string, periode: s
     name: kostNaam(naam, periode), category: 'Personeel', type: 'one_time', cost_date: boekdatum(periode), start_date: null, end_date: null,
     billing_frequency: 'monthly', amount_excl: besluit.bedrag, vat_pct: btwPct, notes: notitie, bron: 'personeel', bron_sleutel: sleutel,
   }
-  const { data: bestaandeKost } = await admin.from('cost_entries').select('id').eq('bron_sleutel', sleutel).maybeSingle()
+  const bestaandeKost = rijOfFout<{ id: string } | null>(await admin.from('cost_entries').select('id').eq('bron_sleutel', sleutel).maybeSingle())
   let costId: string | null = bestaandeKost?.id ?? null
   if (costId) await admin.from('cost_entries').update(kostRij).eq('id', costId)
   else {

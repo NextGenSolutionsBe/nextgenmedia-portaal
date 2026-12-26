@@ -16,6 +16,7 @@ import {
 import { voorstelUitRapport } from '@/lib/ngs/levering-ai'
 import { workflowControle } from '@/lib/team/nakijken-server'
 import { CareFout, careDetail, careActie } from '@/lib/ngs/care-server'
+import { rijOfFout } from '@/lib/leesfout'
 import { WfFout, workflowsVanProject, overnemenUitRapport, nieuweWorkflow, workflowActie, videoMailVoorstel } from '@/lib/ngs/workflow-levering-server'
 
 export const dynamic = 'force-dynamic'
@@ -50,7 +51,7 @@ async function magKlantHier(admin: ReturnType<typeof createAdminSupabaseClient>,
     : b.actie === 'project.wijzig' ? [['ngs_projecten', b.id]]
       : [['ngs_care', b.id], ['ngs_projecten', b.project_id]]
   const nu = await Promise.all(rijen.map(([tabel, id]) => (netteId(id) ? admin.from(tabel).select('client_id').eq('id', netteId(id)).maybeSingle() : null)))
-  return nu.some((r) => r?.data?.client_id === klant)
+  return nu.some((r) => !!r && rijOfFout(r)?.client_id === klant)
 }
 
 export async function GET(req: NextRequest) {

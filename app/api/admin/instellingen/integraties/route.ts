@@ -30,7 +30,8 @@ async function overzicht(): Promise<Integratie[]> {
     laatste(admin, 'social_content_items', 'clickup_synced_at').then((v) => v ?? laatste(admin, 'social_content_items', 'synced_at')),
     laatste(admin, 'email_messages', 'created_at'),
     laatste(admin, 'framer_logs', 'created_at'),
-    Promise.resolve(admin.from('sales_calendar_connections').select('id', { count: 'exact', head: true })).then((r: { count: number | null }) => r.count ?? 0).catch(() => 0),
+    // Niet te lezen: dan staat er geen aantal, nooit "0 gekoppelde agenda's".
+    Promise.resolve(admin.from('sales_calendar_connections').select('id', { count: 'exact', head: true })).then((r: { count: number | null; error?: unknown }) => (r.error ? null : r.count ?? 0)).catch(() => null),
   ])
 
   const uit: Integratie[] = []
@@ -59,7 +60,7 @@ async function overzicht(): Promise<Integratie[]> {
   uit.push({
     key: 'google', naam: 'Google Agenda', omschrijving: 'Bezette agenda’s voor de afsprakenplanner.',
     status: googleConfigured() ? 'actief' : 'niet_ingesteld', sleutel: maskeer(process.env.GOOGLE_CLIENT_SECRET), laatsteSync: null,
-    details: [`${google} gekoppelde agenda${google === 1 ? '' : '’s'}`], kanTesten: false, kanSync: false,
+    details: google === null ? [] : [`${google} gekoppelde agenda${google === 1 ? '' : '’s'}`], kanTesten: false, kanSync: false,
   })
   uit.push({
     key: 'framer', naam: 'Framer CMS', omschrijving: 'Blogpublicatie naar klantwebsites.',

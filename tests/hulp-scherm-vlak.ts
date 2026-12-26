@@ -21,6 +21,8 @@ const haken = {
   useRef: (begin: unknown) => onthoud(() => ({ current: begin }), []),
   useMemo: onthoud,
   useCallback: (f: unknown, deps?: unknown[]) => onthoud(() => f, deps),
+  // Een context zonder provider: haar beginwaarde.
+  useContext: (c: { _currentValue: unknown }) => c._currentValue,
   useEffect: (f: () => void, deps?: unknown[]) => { onthoud(() => { effecten.push(f) }, deps) },
 }
 const laad = (Module as any)._load

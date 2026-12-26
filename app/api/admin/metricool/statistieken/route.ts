@@ -17,7 +17,8 @@ export async function GET(req: NextRequest) {
   if (!(await magIk('metricool', 'bekijken'))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   const blog = req.nextUrl.searchParams.get('blog') ?? ''
   if (!/^\d{1,20}$/.test(blog)) return NextResponse.json({ error: 'Ongeldig merk.' }, { status: 400 })
-  const { data } = await createAdminSupabaseClient().from('metricool_sync').select('*').eq('blog_id', blog).maybeSingle()
+  const { data, error } = await createAdminSupabaseClient().from('metricool_sync').select('*').eq('blog_id', blog).maybeSingle()
+  if (error) return NextResponse.json({ error: safeMessage(error, 'metricool.statistieken') }, { status: 500 })
   return NextResponse.json({ configured: metricoolConfigured(), sync: data ?? null })
 }
 

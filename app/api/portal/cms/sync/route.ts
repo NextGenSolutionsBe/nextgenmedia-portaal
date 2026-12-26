@@ -17,8 +17,8 @@ export async function POST() {
   if (!g.ok) return g.response
   try {
     const admin = createAdminSupabaseClient()
-    const { data: client } = await admin
-      .from('clients').select('id, cms_enabled, framer_project_url, framer_api_key').eq('id', g.session.clientId).maybeSingle()
+    const client = rijOfFout(await admin
+      .from('clients').select('id, cms_enabled, framer_project_url, framer_api_key').eq('id', g.session.clientId).maybeSingle())
     if (!client?.cms_enabled) return NextResponse.json({ error: 'CMS niet ingeschakeld' }, { status: 400 })
     if (!framerConfigured(client)) return NextResponse.json({ error: 'Framer niet geconfigureerd' }, { status: 400 })
 

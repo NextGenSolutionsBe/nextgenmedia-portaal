@@ -5,7 +5,7 @@ import { leesPersoon, magIk } from '@/lib/instellingen/laden'
 import { klantenVoor, magKlantKoppelen, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { magFinancieel, laadTarieven } from '@/lib/personeel/server'
 import { safeMessage } from '@/lib/api-error'
-import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { tariefOp } from '@/lib/personeel/kost'
 import { berekenVideoKost, berekeningTekst, leesUren, videoTarief, type VideoBerekening, type VideoTarief } from '@/lib/kosten/video-editing'
 
@@ -46,14 +46,15 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ tarief: tar ? videoTarief(tar) : null })
     }
     const vast = await vastVoor(t.p.userId)
-    const [{ data: mensen }, { data: klanten }, eigen] = await Promise.all([
+    const [mensen, klanten, eigen] = await Promise.all([
       admin.from('personeel').select('id, voornaam, achternaam, type, actief').order('voornaam'),
       admin.from('clients').select('id, company_name').is('archived_at', null).order('company_name'),
       vast ? klantenVoor(t.p.userId, vast) : null,
     ])
+    stopBijLeesfout(mensen, klanten)
     return NextResponse.json({
-      medewerkers: ((mensen ?? []) as { id: string; voornaam: string; achternaam: string | null; type: string; actief: boolean }[]).map((m) => ({ id: m.id, naam: naamVan(m), type: m.type, actief: m.actief !== false })),
-      klanten: ((klanten ?? []) as { id: string; company_name: string }[]).filter((k) => !eigen || eigen.has(k.id)),
+      medewerkers: ((mensen.data ?? []) as { id: string; voornaam: string; achternaam: string | null; type: string; actief: boolean }[]).map((m) => ({ id: m.id, naam: naamVan(m), type: m.type, actief: m.actief !== false })),
+      klanten: ((klanten.data ?? []) as { id: string; company_name: string }[]).filter((k) => !eigen || eigen.has(k.id)),
     })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
@@ -83,7 +84,7 @@ export async function POST(req: NextRequest) {
     if (uren === null) return NextResponse.json({ error: 'Geef het aantal uren (bv. 2,5), tussen 0 en 24.' }, { status: 400 })
     if (!sleutel) return NextResponse.json({ error: 'Ongeldige opslagactie — herlaad het venster.' }, { status: 400 })
     const bronSleutel = `video_editing:${sleutel}`
-    const { data: al } = await admin.from('cost_entries').select('id').eq('bron_sleutel', bronSleutel).maybeSingle()
+    const al = rijOfFout(await admin.from('cost_entries').select('id').eq('bron_sleutel', bronSleutel).maybeSingle())
     if (al) return NextResponse.json({ ok: true, id: al.id, al_opgeslagen: true })   // dubbelklik: zelfde actie, geen tweede boeking
 
     if (clientId && !(await magKlantKoppelen(t.p!.userId, clientId))) return NextResponse.json({ error: 'Deze klant hoort niet bij jouw bedrijf.' }, { status: 403 })
@@ -121,7 +122,7 @@ export async function PATCH(req: NextRequest) {
     const b = (await req.json().catch(() => ({}))) as Rij
     const id = String(b.id ?? '')
     if (!UUID.test(id)) return NextResponse.json({ error: 'Onbekende kost.' }, { status: 400 })
-    const { data: k } = await admin.from('cost_entries').select('*').eq('id', id).maybeSingle()
+    const k = rijOfFout(await admin.from('cost_entries').select('*').eq('id', id).maybeSingle())
     if (!k || k.bron !== 'video_editing') return NextResponse.json({ error: 'Deze kost is geen video editing-kost.' }, { status: 400 })
     const oud = (k.berekening ?? {}) as Partial<VideoBerekening> & { naam?: string; omschrijving?: string }
     const datum = ISO.test(String(b.datum ?? '')) ? String(b.datum) : String(k.cost_date).slice(0, 10)

@@ -10,6 +10,7 @@ import { toast } from 'sonner'
 import { formatEuro, SERVICE_LABELS, SERVICE_SLUGS } from '@/lib/utils'
 import { zoekVeld } from '@/lib/zoekveld'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 interface EntryRow {
   id: string
@@ -265,7 +266,7 @@ function EditDialog({ entry, onClose, onSaved }: { entry: EntryRow; onClose: () 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => { fetch('/api/admin/clients-list').then((r) => r.json()).then((j) => setClients(j.clients ?? [])).catch(() => {}) }, [])
+  useEffect(() => { void haalKlanten().then(setClients) }, [])
 
   const submit = async () => {
     if (!form.client_id) { setError('Selecteer een klant voor deze prognose.'); return }

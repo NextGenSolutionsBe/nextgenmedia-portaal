@@ -5,6 +5,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { formatDate } from '@/lib/utils'
 import Link from 'next/link'
 import { Plus, UserSquare2, Mail } from 'lucide-react'
+import { lijstOfFout } from '@/lib/leesfout'
 
 const ROLE_LABELS: Record<string, string> = {
   photographer: 'Fotograaf',
@@ -17,21 +18,11 @@ const ROLE_LABELS: Record<string, string> = {
   other: 'Overig',
 }
 
-async function getPartners() {
-  try {
-    const admin = createAdminSupabaseClient()
-    const { data } = await admin
-      .from('freelancers')
-      .select('*, freelancer_assignments(id, status)')
-      .order('created_at', { ascending: false })
-    return data ?? []
-  } catch {
-    return []
-  }
-}
-
 export default async function PartnersPage() {
-  const partners = await getPartners()
+  const partners = await lijstOfFout(createAdminSupabaseClient()
+    .from('freelancers')
+    .select('*, freelancer_assignments(id, status)')
+    .order('created_at', { ascending: false }))
 
   const activeCount = partners.filter((p) => p.active).length
 

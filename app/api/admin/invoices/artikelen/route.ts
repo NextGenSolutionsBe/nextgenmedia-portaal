@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
+import { lijstOfFout } from '@/lib/leesfout'
 import { leesGetal } from '@/lib/getal'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
@@ -31,8 +32,7 @@ export async function GET() {
   try {
     if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('factuur_artikelen').select('*').eq('actief', true).order('volgorde').order('naam')
-    return NextResponse.json({ artikelen: data ?? [] })
+    return NextResponse.json({ artikelen: await lijstOfFout(admin.from('factuur_artikelen').select('*').eq('actief', true).order('volgorde').order('naam')) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

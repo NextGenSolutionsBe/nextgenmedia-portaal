@@ -24,6 +24,7 @@ export function LeadKiezer({ waarde, initialId, onKies }: {
   const [treffers, setTreffers] = useState<LeadOption[]>([])
   const [open, setOpen] = useState(false)
   const [bezig, setBezig] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const doosRef = useRef<HTMLDivElement>(null)
 
   // Een vastliggende lead één keer ophalen, zodat je zijn naam ziet in plaats
@@ -52,8 +53,9 @@ export function LeadKiezer({ waarde, initialId, onKies }: {
     try {
       const res = await fetch(`/api/admin/sales/leads/keuzelijst?q=${encodeURIComponent(q)}`)
       const j = await res.json()
-      setTreffers(j.leads ?? [])
-    } catch { setTreffers([]) } finally { setBezig(false) }
+      if (!res.ok) throw new Error()
+      setTreffers(j.leads ?? []); setMislukt(false)
+    } catch { setTreffers([]); setMislukt(true) } finally { setBezig(false) }
   }, [])
 
   // Wachten tot je even stopt met typen — anders vuurt elke toetsaanslag een
@@ -106,7 +108,7 @@ export function LeadKiezer({ waarde, initialId, onKies }: {
         <div className="absolute z-50 mt-1 w-full max-h-64 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg">
           {treffers.length === 0 ? (
             <p className="px-3 py-2 text-sm text-gray-500">
-              {bezig ? 'Zoeken…' : term ? 'Geen lead gevonden.' : 'Typ om te zoeken.'}
+              {bezig ? 'Zoeken…' : mislukt ? 'Zoeken lukte even niet. Probeer het opnieuw.' : term ? 'Geen lead gevonden.' : 'Typ om te zoeken.'}
             </p>
           ) : treffers.map((l) => (
             <button

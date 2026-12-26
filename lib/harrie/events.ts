@@ -11,6 +11,7 @@ import {
 import { normaliseerStage, stageRang } from '@/lib/sales/stages'
 import { redenUitTekst } from '@/lib/sales/redenen'
 import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
+import { lijstOfFout, rijOfFout } from '@/lib/leesfout'
 
 /**
  * Wat Harrie meldt, verwerken in onze pipeline.
@@ -57,6 +58,8 @@ const tekst = (v: unknown, max = 300): string | null => {
  * algemene adres van het bedrijf, en pas als laatste de bedrijfsnaam. Die
  * laatste stap gebruikt dezelfde ontdubbelsleutel als de rest van de app, zodat
  * "Acme BV" en "acme bvba" op hetzelfde dossier uitkomen.
+ *
+ * Kan er iets niet gelezen worden, dan een fout: anders kwam er een tweede lead bij. Harrie probeert het zelf opnieuw.
  */
 async function zoekLead(p: HarrieProspect, pipelineId: string): Promise<string | null> {
   const admin = createAdminSupabaseClient()
@@ -64,17 +67,17 @@ async function zoekLead(p: HarrieProspect, pipelineId: string): Promise<string |
   const kbo = normaliseerKbo(p.kbo)
 
   const leadVanBedrijf = async (companyId: string): Promise<string | null> => {
-    const { data } = await admin.from('sales_leads').select('id')
+    const rij = rijOfFout(await admin.from('sales_leads').select('id')
       .eq('company_id', companyId).eq('pipeline_id', pipelineId)
-      .is('archived_at', null).limit(1).maybeSingle()
-    return (data as { id: string } | null)?.id ?? null
+      .is('archived_at', null).limit(1).maybeSingle())
+    return (rij as { id: string } | null)?.id ?? null
   }
 
   // 1. Contactpersoon met dit e-mailadres.
   if (email) {
-    const { data: contacten } = await admin.from('sales_contacts')
-      .select('id, company_id, email').ilike('email', ilikeExact(email)).limit(10)
-    for (const c of (contacten ?? []) as { id: string; company_id: string; email: string | null }[]) {
+    const contacten = await lijstOfFout(admin.from('sales_contacts')
+      .select('id, company_id, email').ilike('email', ilikeExact(email)).limit(10))
+    for (const c of contacten as { id: string; company_id: string; email: string | null }[]) {
       if (!zelfdeTekst(c.email, email)) continue
       const lead = await leadVanBedrijf(c.company_id)
       if (lead) return lead
@@ -85,11 +88,11 @@ async function zoekLead(p: HarrieProspect, pipelineId: string): Promise<string |
   //    dus we halen de kandidaten op en vergelijken genormaliseerd.
   if (kbo) {
     const kaal = kbo.replace(/^0/, '')
-    const { data: bedrijven } = await admin.from('sales_companies')
+    const bedrijven = await lijstOfFout(admin.from('sales_companies')
       .select('id, ondernemingsnummer')
       .not('ondernemingsnummer', 'is', null)
-      .ilike('ondernemingsnummer', `%${kaal}%`).limit(20)
-    for (const b of (bedrijven ?? []) as { id: string; ondernemingsnummer: string }[]) {
+      .ilike('ondernemingsnummer', `%${kaal}%`).limit(20))
+    for (const b of bedrijven as { id: string; ondernemingsnummer: string }[]) {
       if (normaliseerKbo(b.ondernemingsnummer) !== kbo) continue
       const lead = await leadVanBedrijf(b.id)
       if (lead) return lead
@@ -98,9 +101,9 @@ async function zoekLead(p: HarrieProspect, pipelineId: string): Promise<string |
 
   // 3. Algemeen adres van het bedrijf.
   if (email) {
-    const { data: bedrijven } = await admin.from('sales_companies')
-      .select('id, email').ilike('email', ilikeExact(email)).limit(10)
-    for (const b of (bedrijven ?? []) as { id: string; email: string | null }[]) {
+    const bedrijven = await lijstOfFout(admin.from('sales_companies')
+      .select('id, email').ilike('email', ilikeExact(email)).limit(10))
+    for (const b of bedrijven as { id: string; email: string | null }[]) {
       if (!zelfdeTekst(b.email, email)) continue
       const lead = await leadVanBedrijf(b.id)
       if (lead) return lead
@@ -111,9 +114,9 @@ async function zoekLead(p: HarrieProspect, pipelineId: string): Promise<string |
   const naam = tekst(p.company, 200)
   if (naam) {
     const org = await getOrCreateSalesOrg()
-    const { data: b } = await admin.from('sales_companies').select('id')
+    const b = rijOfFout(await admin.from('sales_companies').select('id')
       .eq('sales_client_id', org.id)
-      .eq('dedupe_key', companyDedupeKey(naam, null)).maybeSingle()
+      .eq('dedupe_key', companyDedupeKey(naam, null)).maybeSingle())
     if (b) {
       const lead = await leadVanBedrijf((b as { id: string }).id)
       if (lead) return lead
@@ -156,8 +159,8 @@ export async function verwerkGebeurtenis(body: {
   const admin = createAdminSupabaseClient()
 
   // Al gezien? Dan is dit een herhaling uit Harrie's uitbox.
-  const { data: bestaand } = await admin.from('harrie_events')
-    .select('id').eq('idempotency_key', sleutel).maybeSingle()
+  const bestaand = rijOfFout(await admin.from('harrie_events')
+    .select('id').eq('idempotency_key', sleutel).maybeSingle())
   if (bestaand) return { ok: false, status: 409, fout: 'Deze gebeurtenis is al verwerkt.' }
 
   const pipelineId = await doelPipeline()
@@ -210,8 +213,8 @@ export async function verwerkGebeurtenis(body: {
   const gevolg = gevolgVan(type, detail, blok?.kanaal)
   const patch: Record<string, unknown> = {}
 
-  const { data: huidig } = await admin.from('sales_leads')
-    .select('id, stage_key, labels, lost_reason, reden_code, warm').eq('id', leadId).maybeSingle()
+  const huidig = rijOfFout(await admin.from('sales_leads')
+    .select('id, stage_key, labels, lost_reason, reden_code, warm').eq('id', leadId).maybeSingle())
   const lead = huidig as {
     id: string; stage_key: string; labels: string[] | null
     lost_reason: string | null; reden_code: string | null; warm: boolean | null

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { requirePortalPermission } from '@/lib/portal-auth'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -22,8 +23,9 @@ export async function POST(req: NextRequest) {
     const admin = createAdminSupabaseClient()
 
     // Eigendomscheck: hoort de shoot bij deze klant?
-    const { data: shoot } = await admin
+    const { data: shoot, error: shootFout } = await admin
       .from('shoot_briefings').select('id, client_id').eq('id', shoot_id).maybeSingle()
+    nietTeLezen(shootFout)
     if (!shoot || shoot.client_id !== session.clientId) {
       return NextResponse.json({ error: 'Geen toegang tot deze shoot' }, { status: 403 })
     }

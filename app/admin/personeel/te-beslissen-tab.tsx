@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Loader2, Check, X, ExternalLink, Undo2 } from 'lucide-react'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { STAP_TEKST, STAP2_VENNOOT, volgendeStap, type Stap } from '@/lib/werking/medewerkers'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 /**
  * Te beslissen (werking versie 3, fase 4), voor de zaakvoerders: verlof,
@@ -37,14 +38,17 @@ const verouderd = (e: unknown) => [404, 409].includes((e as { status?: number })
 export function TeBeslissenTab() {
   const [d, setD] = useState<Data | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const laad = useCallback(() => {
-    fetch('/api/admin/medewerkers?deel=beslissen', { cache: 'no-store' }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setD(j) }).catch((e) => { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setD({ verlof: [], controles: [], voorstellen: [], stappen: [], drempel: 0, telperiode: 0 }) })
+    setMislukt(false)
+    fetch('/api/admin/medewerkers?deel=beslissen', { cache: 'no-store' }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setD(j) }).catch((e) => { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') })
   }, [])
   useEffect(() => { laad() }, [laad])
   const doe = async (sleutel: string, body: Record<string, unknown>, ok?: string) => {
     setBezig(sleutel)
     try { const j = await post(body); if (ok) toast.success(typeof j.tekst === 'string' ? j.tekst : ok); laad(); return true } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); if (verouderd(e)) laad(); return false } finally { setBezig(null) }
   }
+  if (!d && mislukt) return <LaadFout opnieuw={laad} />
   if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   const niets = !d.verlof.length && !d.controles.length && !d.voorstellen.length && !d.stappen.length
 

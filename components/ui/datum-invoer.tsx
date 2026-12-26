@@ -7,15 +7,17 @@ import { isKlaarGetypt } from '@/lib/datum-typen'
 const metVinger = () => typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
 
 /**
- * Een datum of uur dat meteen bewaart (geen knop Opslaan ernaast). De browser meldt elke toets: wie 31/12/2026 typt,
- * geeft eerst het jaar 2, 20 en 202 door. Hier blijft staan wat je typt, en gaat het pas één keer door als het klaar
- * is: in de kalender gekozen, Enter, uit het veld, of even gestopt met typen.
+ * Een datum, maand of uur dat meteen iets doet (bewaren, laden, een ander veld mee aanpassen) of nooit leeg mag zijn.
+ * De browser meldt elke toets: wie 31/12/2026 typt, geeft eerst het jaar 2, 20 en 202 door, en bij de 0 van januari een
+ * leeg veld. Een gewoon veld dat leeg niet aanneemt, springt dan terug en maakt van 15/01/2027 het jaar 27. Hier blijft
+ * staan wat je typt, en gaat het pas één keer door als het klaar is: in de kalender gekozen, Enter, uit het veld, of
+ * even gestopt met typen.
  */
 export function DatumInvoer({ waarde, onKies, type = 'date', leegMag = false, ...rest }: {
   waarde: string
   /** Een lege waarde komt er enkel met `leegMag`. */
   onKies: (v: string) => unknown
-  type?: 'date' | 'time'
+  type?: 'date' | 'time' | 'month'
   leegMag?: boolean
 } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type'>) {
   const [tekst, setTekst] = useState(waarde)

@@ -116,7 +116,7 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
   if (!c) return { status: 'overgeslagen', reden: 'Contract niet gevonden' }
   if (canonicalStatus(c.status) !== 'getekend') return { status: 'overgeslagen', reden: 'Het contract is nog niet getekend.' }
   if (!c.client_id) return { status: 'overgeslagen', reden: 'Er hangt geen klant aan het contract.' }
-  const { data: k } = await admin.from('clients').select('company_name').eq('id', c.client_id).maybeSingle()
+  const k = rijOfFout(await admin.from('clients').select('company_name').eq('id', c.client_id).maybeSingle()) as { company_name?: string | null } | null
   if (TESTKLANT.test(String(k?.company_name ?? '').trim())) return { status: 'overgeslagen', reden: 'Testklant' }
   const al = await bestaandeFacturatie(admin, contractId)
   if (al > 0) return { status: 'al_gepland', aantal: al }

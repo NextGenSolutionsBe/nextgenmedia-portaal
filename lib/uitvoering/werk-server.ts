@@ -4,7 +4,7 @@ import { schoonDocJson, markdownVanDoc, type DocNode } from '@/lib/agenda/doc-op
 import { leesLink, linkTitel, VERBODEN_BESTAND, MAX_BIJLAGE_MB } from '@/lib/agenda/bijlagen'
 import { appPersonen, kiesPersoon, maakAppTaak, sluitAppTaak, heropenAppTaak, heropenKoppeling, zetAppToegewezen, deadlineVan } from '@/lib/agenda/app-taken-server'
 import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { TEKST_BOTSING, tekstGekend } from '@/lib/op-nieuwste'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { BEDRIJF_NAAM, beginFase, isUitvoeringBedrijf, leesDeadline, leesWie, soortInfo, KIEZEN, type UitvoeringBedrijf } from './model'
@@ -40,13 +40,14 @@ export async function werkVan(admin: Admin, d: WerkDoel): Promise<{ bijlagen: We
     admin.from('werk_bijlagen').select('id, naam, pad, url, type, grootte, door, created_at').eq(doelKolom(d), d.id).is('verwijderd_op', null).order('created_at').limit(200),
     admin.from('ag_items').select('id, titel, status, deadline_op, afgerond_op').like('bron_ref', `${taakRef(d)}%`).is('verwijderd_op', null).order('created_at').limit(200),
   ])
-  const bijlagen = ((bijR.error ? [] : bijR.data ?? []) as { id: string; naam: string; pad: string | null; url: string | null; type: string | null; grootte: number | null; door: string | null; created_at: string }[])
+  stopBijLeesfout(bijR, takR)
+  const bijlagen = ((bijR.data ?? []) as { id: string; naam: string; pad: string | null; url: string | null; type: string | null; grootte: number | null; door: string | null; created_at: string }[])
     .map((b) => ({ id: b.id, naam: b.naam, url: b.pad ? null : b.url, type: b.type, grootte: b.grootte, door: b.door, created_at: b.created_at, bestand: !!b.pad }))
   const items = (takR.data ?? []) as { id: string; titel: string; status: string; deadline_op: string | null; afgerond_op: string | null }[]
   const wieVan = new Map<string, string[]>()
   if (items.length) {
-    const { data: tw } = await admin.from('ag_toegewezen').select('item_id, ag_personen(naam)').in('item_id', items.map((i) => i.id))
-    for (const r of (tw ?? []) as { item_id: string; ag_personen: { naam: string } | { naam: string }[] | null }[]) {
+    const tw = await lijstOfFout(admin.from('ag_toegewezen').select('item_id, ag_personen(naam)').in('item_id', items.map((i) => i.id)))
+    for (const r of tw as { item_id: string; ag_personen: { naam: string } | { naam: string }[] | null }[]) {
       const p = Array.isArray(r.ag_personen) ? r.ag_personen[0] : r.ag_personen
       if (p?.naam) wieVan.set(r.item_id, [...(wieVan.get(r.item_id) ?? []), p.naam])
     }
@@ -105,7 +106,8 @@ export async function bewaarBestand(admin: Admin, d: WerkDoel, b: Record<string,
   // Staat het er echt? (de browser laadde rechtstreeks op)
   const map = pad.split('/').slice(0, 3).join('/')
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: lijst } = await (admin as any).storage.from(WERK_BUCKET).list(map, { limit: 5 })
+  const { data: lijst, error: lijstFout } = await (admin as any).storage.from(WERK_BUCKET).list(map, { limit: 5 })
+  nietTeLezen(lijstFout)
   const bestand = ((lijst ?? []) as { name: string; metadata?: { size?: number } | null }[]).find((f) => `${map}/${f.name}` === pad)
   if (!bestand) throw new UitvoeringFout('Het bestand is niet (volledig) opgeladen. Probeer opnieuw.')
   const naam = typeof b.naam === 'string' && b.naam.trim() ? b.naam.trim().slice(0, 200) : pad.split('/').pop()!
@@ -135,8 +137,7 @@ export async function haalBijlageWeg(admin: Admin, d: WerkDoel, id: unknown): Pr
 /** Waar een bijlage staat (na de toegangscontrole van de route): een link van 2 minuten of de website. */
 export async function bijlageAdres(admin: Admin, id: string): Promise<{ doel: WerkDoel; adres: string } | null> {
   if (!UUID.test(id)) return null
-  const { data } = await admin.from('werk_bijlagen').select('kaart_id, opdracht_id, pad, url').eq('id', id).is('verwijderd_op', null).maybeSingle()
-  const b = data as { kaart_id: string | null; opdracht_id: string | null; pad: string | null; url: string | null } | null
+  const b = rijOfFout(await admin.from('werk_bijlagen').select('kaart_id, opdracht_id, pad, url').eq('id', id).is('verwijderd_op', null).maybeSingle()) as { kaart_id: string | null; opdracht_id: string | null; pad: string | null; url: string | null } | null
   if (!b) return null
   const doel: WerkDoel = b.kaart_id ? { soort: 'kaart', id: b.kaart_id } : { soort: 'opdracht', id: b.opdracht_id! }
   if (!b.pad) { const u = leesLink(b.url); return u ? { doel, adres: u } : null }
@@ -160,6 +161,9 @@ export async function nieuweTaak(admin: Admin, d: WerkDoel, b: Record<string, un
   const wie = leesWie(b.wie)
   // Niemand gelezen: de taak zou van niemand zijn, terwijl er staat dat ze in iemands agenda komt.
   if (wie.length && !personen.length) throw new UitvoeringFout('De personen konden niet gelezen worden. Probeer het opnieuw.', 500)
+  // Wie geen account heeft, heeft geen agenda: dan zou er staan dat de taak daar staat, terwijl niemand ze ziet.
+  const zonder = wie.filter((naam) => !kiesPersoon(personen, { naam }))
+  if (zonder.length) throw new UitvoeringFout(`${zonder.join(' en ')} ${zonder.length === 1 ? 'heeft' : 'hebben'} geen account in de app, dus ook geen agenda. Kies iemand anders.`)
   const toegewezen = wie.map((naam) => kiesPersoon(personen, { naam })).filter((x): x is string => !!x)
   const beschrijving = [typeof b.beschrijving === 'string' ? b.beschrijving.trim().slice(0, 4000) : '', ctx.klant ? `Project: ${ctx.klant}` : ''].filter(Boolean).join('\n\n')
   return maakAppTaak(admin, {
@@ -241,6 +245,7 @@ export async function zetVoorstel(admin: Admin, opdrachtId: string, invoer: Reco
   // Niemand gelezen is niet hetzelfde als "heeft geen account": anders ging wie het voorstel maakt van zijn taak.
   if (!personen.length) throw new UitvoeringFout('De personen konden niet gelezen worden. Probeer het opnieuw.', 500)
   const persoon = kiesPersoon(personen, { naam: wie })
+  if (!persoon && wie !== oud?.door) throw new UitvoeringFout(`${wie} heeft geen account in de app, dus ook geen agenda. Kies iemand anders.`)
   // De link is de vaste laatste regel: alles daaronder typte iemand zelf (metEigenTekst).
   const link = `Pipelinekaart: /admin/opdrachten?opdracht=${opdrachtId}`
   const tekstVoor = (tekst: string | null) => [tekst, link].filter(Boolean).join('\n\n')

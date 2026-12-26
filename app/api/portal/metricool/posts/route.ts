@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission } from '@/lib/portal-auth'
 import { metricoolConfigured, listScheduledPosts } from '@/lib/metricool'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest) {
     }
 
     const sp = req.nextUrl.searchParams
-    const today = new Date()
+    const today = vandaagAlsDatum()
     const start = sp.get('start') || new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0, 10)
     const end = sp.get('end') || new Date(today.getFullYear(), today.getMonth() + 1, 0).toISOString().slice(0, 10)
 

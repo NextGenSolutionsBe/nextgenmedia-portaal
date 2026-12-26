@@ -36,7 +36,7 @@ export function MijnWerking() {
       {d.nakijken && d.tellers && (
         <div>
           <div className="label-mono text-gray-500 mb-1">De eerste {d.drempel} keer nagekeken</div>
-          <ul className="text-sm grid gap-1 sm:grid-cols-2">{NAKIJK_SOORTEN.map((s) => { const n = d.tellers![s.key] ?? 0; return <li key={s.key} className="flex justify-between gap-2"><span>{s.label}</span><span className={`tabular-nums ${n >= d.drempel ? 'text-[#166534] font-semibold' : 'text-gray-600'}`}>{n >= d.drempel ? 'Je verstuurt zelf' : `${n} van ${d.drempel}`}</span></li> })}</ul>
+          <ul className="text-sm grid gap-1 sm:grid-cols-2">{NAKIJK_SOORTEN.map((s) => { const n = d.tellers![s.key] ?? 0; return <li key={s.key} className="flex justify-between gap-2"><span>{s.label}</span><span className={`tabular-nums ${n >= d.drempel ? 'text-green-800 font-semibold' : 'text-gray-600'}`}>{n >= d.drempel ? 'Je verstuurt zelf' : `${n} van ${d.drempel}`}</span></li> })}</ul>
         </div>
       )}
       {open.length > 0 && (

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { FileText, Upload, Loader2, X, Send, Check } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
@@ -10,6 +10,7 @@ import { PipelineKeuze, pipelineKlaar, pipelineVelden, type PipelineWaarde } fro
 import { MERK_STIJL, type MailMerk } from '@/lib/merk-mail'
 import { GELDIG_DAGEN, MAX_PDF, type Sjabloon, type Offerte } from '@/lib/offertes'
 import { haalKlanten } from '@/lib/klanten-lijst'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Props = {
   clientId?: string | null
@@ -68,9 +69,16 @@ function OfferteVenster({ clientId, opdrachtId, klantNaam, merkStandaard, onSlui
     void haalKlanten().then(setKlanten)
   }, [clientId])
 
-  useEffect(() => {
-    fetch('/api/admin/offertes?sjablonen=1').then((r) => r.json()).then((j) => setSjablonen(j.sjablonen ?? [])).catch(() => setSjablonen([]))
+  const [sjablonenMislukt, setSjablonenMislukt] = useState(false)
+  const laadSjablonen = useCallback(async () => {
+    setSjablonenMislukt(false)
+    try {
+      const r = await fetch('/api/admin/offertes?sjablonen=1')
+      if (!r.ok) throw new Error('Laden mislukt')
+      setSjablonen((await r.json()).sjablonen ?? [])
+    } catch { setSjablonenMislukt(true) }
   }, [])
+  useEffect(() => { void laadSjablonen() }, [laadSjablonen])
 
   const kies = (s: Sjabloon) => {
     setKeuze(s.id); setEigen(null); setMerk(s.merk)
@@ -134,8 +142,9 @@ function OfferteVenster({ clientId, opdrachtId, klantNaam, merkStandaard, onSlui
         <div className="p-5 space-y-5">
           <div>
             <p className="text-xs font-medium text-gray-600 mb-2">1. Welke offerte?</p>
-            {sjablonen === null ? <div className="py-4 flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div> : (
+            {sjablonen === null && !sjablonenMislukt ? <div className="py-4 flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div> : (
               <div className="space-y-3">
+                {sjablonenMislukt && <LaadFout opnieuw={laadSjablonen} tekst="De sjablonen konden even niet geladen worden. Een eigen pdf opladen kan wel." klein />}
                 {groepen.map(({ m, lijst }) => (
                   <div key={m}>
                     <p className="text-[11px] text-gray-500 mb-1 flex items-center gap-1.5"><span className="h-2 w-2 rounded-full ring-1 ring-black/10" style={{ background: MERK_STIJL[m].kleur }} />{MERK_STIJL[m].naam}</p>
@@ -156,7 +165,7 @@ function OfferteVenster({ clientId, opdrachtId, klantNaam, merkStandaard, onSlui
                     </div>
                   </div>
                 ))}
-                {!groepen.length && <p className="text-xs text-gray-500">Nog geen sjablonen. Voeg ze toe in Offertes → Sjablonen, of laad hieronder een pdf op.</p>}
+                {!sjablonenMislukt && !groepen.length && <p className="text-xs text-gray-500">Nog geen sjablonen. Voeg ze toe in Offertes → Sjablonen, of laad hieronder een pdf op.</p>}
                 <input ref={kiezer} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => laadOp(e.target.files?.[0])} />
                 <button type="button" onClick={() => kiezer.current?.click()} disabled={uploaden}
                   className={`w-full rounded-xl border-2 border-dashed px-3 py-3 text-sm flex items-center justify-center gap-2 ${eigen ? 'border-gray-900 bg-gray-50 text-gray-900' : 'border-gray-300 text-gray-600 hover:border-gray-400'}`}>

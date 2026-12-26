@@ -40,7 +40,7 @@ export function requestMeta(req: { headers: Headers }): { ip: string | null; use
 export async function logAudit(input: AuditInput): Promise<void> {
   try {
     const admin = createAdminSupabaseClient()
-    await admin.from('audit_log').insert({
+    const { error } = await admin.from('audit_log').insert({
       action: input.action,
       entity_type: input.entityType ?? null,
       entity_id: input.entityId ?? null,
@@ -52,6 +52,8 @@ export async function logAudit(input: AuditInput): Promise<void> {
       ip: input.ip ?? null,
       user_agent: input.userAgent ?? null,
     })
+    // Een regel die ontbreekt in het logboek hoor je minstens in de logs van de server.
+    if (error) console.error('[audit]', input.action, error.message)
   } catch {
     // Intentionally swallow — auditing must never break the actual operation.
   }

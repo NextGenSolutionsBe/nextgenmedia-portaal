@@ -28,20 +28,20 @@ export async function GET(req: NextRequest) {
   if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   const admin = createAdminSupabaseClient()
   const sp = req.nextUrl.searchParams
-  const bestand = sp.get('bestand')
-  if (bestand) {
-    if (!UUID.test(bestand)) return NextResponse.json({ error: 'Onbekende factuur' }, { status: 400 })
-    const link = await pdfLink(admin, bestand, sp.get('download') === '1')
-    if (!link) return NextResponse.json({ error: 'Pdf niet gevonden' }, { status: 404 })
-    return NextResponse.redirect(link, { headers: { 'Cache-Control': 'no-store' } })
-  }
-  if (sp.get('overgeslagen') === '1') {
-    return NextResponse.json({ overgeslagen: await laadOvergeslagen(admin) }, { headers: { 'Cache-Control': 'no-store' } })
-  }
-  const status = sp.get('status') ?? 'te_verwerken'
-  const entiteit = sp.get('entiteit') ?? 'alle'
-  if (!isStatus(status) || !isEntiteitFilter(entiteit)) return NextResponse.json({ error: 'Onbekende status' }, { status: 400 })
   try {
+    const bestand = sp.get('bestand')
+    if (bestand) {
+      if (!UUID.test(bestand)) return NextResponse.json({ error: 'Onbekende factuur' }, { status: 400 })
+      const link = await pdfLink(admin, bestand, sp.get('download') === '1')
+      if (!link) return NextResponse.json({ error: 'Pdf niet gevonden' }, { status: 404 })
+      return NextResponse.redirect(link, { headers: { 'Cache-Control': 'no-store' } })
+    }
+    if (sp.get('overgeslagen') === '1') {
+      return NextResponse.json({ overgeslagen: await laadOvergeslagen(admin) }, { headers: { 'Cache-Control': 'no-store' } })
+    }
+    const status = sp.get('status') ?? 'te_verwerken'
+    const entiteit = sp.get('entiteit') ?? 'alle'
+    if (!isStatus(status) || !isEntiteitFilter(entiteit)) return NextResponse.json({ error: 'Onbekende status' }, { status: 400 })
     return NextResponse.json(await laadAankoopFacturen(admin, { status, entiteit, zoek: sp.get('zoek') }), { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) {
     if (e instanceof AankoopFout) return NextResponse.json({ error: e.message }, { status: 400 })

@@ -27,7 +27,7 @@ import { laatsteVerzending, recommandXml } from './peppol-server'
 import { FACTUUR_BCC, LINK_DAGEN, VERKOOPFACTUUR_KOP, betaalBlokHtml, betaalTekst, clearfactsNaMail, factuurBlokHtml, factuurMailVoorstel, mailInfo, type FactuurMailInfo } from './factuur-mail'
 import { naarClearfacts } from './clearfacts-verkoop-server'
 import { VOORWAARDEN_URL } from './voorwaarden'
-import { rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout } from '@/lib/leesfout'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 const BUCKET = 'documenten'
@@ -83,8 +83,7 @@ export async function factuurMailVoorbereid(admin: Admin, o: { id: string; numme
 export async function factuurMails(admin: Admin, itemIds: string[]) {
   const ids = itemIds.filter(Boolean)
   if (!ids.length) return []
-  const { data } = await admin.from('factuur_links').select('nummer, aan, status, verstuurd_door, created_at').in('item_id', ids).eq('status', 'verstuurd').order('created_at', { ascending: false }).limit(10)
-  return data ?? []
+  return lijstOfFout(admin.from('factuur_links').select('nummer, aan, status, verstuurd_door, created_at').in('item_id', ids).eq('status', 'verstuurd').order('created_at', { ascending: false }).limit(10))
 }
 
 type Door = { id: string | null; email: string | null }
@@ -122,7 +121,8 @@ export async function peppolBevestiging(admin: Admin, o: {
   door: Door; naam: string | null
 }): Promise<{ ok: true; aan: string } | { ok: false; reden: string }> {
   const sleutel = `peppol-${o.verzendingId}`.slice(0, 64)
-  const al = await alVerstuurd(admin, sleutel)
+  // Peppol is al vertrokken. Niet te lezen: dan houdt de unieke sleutel zelf een tweede mail tegen.
+  const al = await alVerstuurd(admin, sleutel).catch(() => null)
   if (al) return al.status === 200 ? { ok: true, aan: '' } : { ok: false, reden: String(al.body.error ?? 'Al bezig.') }
   const r = await voorbereiden(admin, { id: o.id, nummer: o.nummer, merk: o.merk })
   if ('status' in r) return { ok: false, reden: String(r.body.error ?? 'De factuur kon niet gemaakt worden.') }
@@ -152,10 +152,10 @@ async function geefSleutelVrij(admin: Admin, sleutel: string | null) {
   ])
 }
 
-/** Zelfde sleutel = één mail (dubbelklik, opnieuw proberen). */
+/** Zelfde sleutel = één mail (dubbelklik, opnieuw proberen). Weten we niet of ze al vertrok, dan een fout en vertrekt er niets. */
 async function alVerstuurd(admin: Admin, sleutel: string | null): Promise<Fout | null> {
   if (!sleutel) return null
-  const { data: al } = await admin.from('factuur_links').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
+  const al = rijOfFout(await admin.from('factuur_links').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle())
   if (al && (al as { status: string }).status === 'verstuurd') return { status: 200, body: { ok: true, al_verstuurd: true, verstuurd_op: (al as { created_at: string }).created_at } }
   if (!al) return null
   const rij = al as { status: string; created_at: string }

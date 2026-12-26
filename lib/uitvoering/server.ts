@@ -3,7 +3,7 @@ import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { kolomVan } from '@/lib/opdrachten-kanban'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { opNieuwste, zelfde } from '@/lib/op-nieuwste'
 import {
   KIEZEN, FASES_SLEUTEL, SOORTEN, BEDRIJF_NAAM, isNgsSoort, isUitvoeringBedrijf, fasesVan, faseVanKaart, beginFase, kaartenVoorProject,
@@ -162,6 +162,8 @@ export async function laadBord(admin: Admin, bedrijf: UitvoeringBedrijf, opties:
     if (MIST.test(kaartenR.error.message)) return { klaar: false, bedrijf, soorten, kaarten: [], lopend: [], team: [] }
     throw new Error(kaartenR.error.message)
   }
+  // Niet te lezen is niet "nog niemand in Personeel" of "alles staat al op het bord".
+  stopBijLeesfout(teamR, pipelineR)
   let kaarten = (kaartenR.data ?? []) as UitvoeringKaart[]
   const team = ((teamR.data ?? []) as { voornaam: string | null; achternaam: string | null; actief: boolean | null }[])
     .filter((p) => p.actief !== false).map((p) => [p.voornaam, p.achternaam].filter(Boolean).join(' ').trim()).filter(Boolean)
@@ -170,23 +172,21 @@ export async function laadBord(admin: Admin, bedrijf: UitvoeringBedrijf, opties:
   const pipeline = ((pipelineR.data ?? []) as PipelineKaart[]).filter((k) => kolomVan(k.status) === 'uitvoering')
   const metKaart = new Set<string>()
   if (pipeline.length) {
-    const { data: al } = await admin.from('uitvoering_kaarten').select('opdracht_id').in('opdracht_id', pipeline.map((k) => k.id)).limit(5000)
-    for (const r of (al ?? []) as { opdracht_id: string | null }[]) if (r.opdracht_id) metKaart.add(r.opdracht_id)
+    const al = await lijstOfFout(admin.from('uitvoering_kaarten').select('opdracht_id').in('opdracht_id', pipeline.map((k) => k.id)).limit(5000))
+    for (const r of al as { opdracht_id: string | null }[]) if (r.opdracht_id) metKaart.add(r.opdracht_id)
   }
   let kandidaten = pipeline.filter((k) => !metKaart.has(k.id) && kaartenVoorProject({ merk: k.merk, bedrijf: k.bedrijf, diensten: k.diensten }).bedrijf === bedrijf)
   // Solutions (2 dec 2026): alles wat In uitvoering staat, komt vanzelf op het bord, in de wachtrij.
   // Enkel als er iets ontbreekt (meestal niets), en hoogstens 30 per keer.
   if (bedrijf === 'nextgensolutions' && kandidaten.length && !opties.archief) {
     for (const k of kandidaten.slice(0, 30)) await maakKaarten(admin, k.id, null).catch(() => null)
-    const { data: opnieuw } = await admin.from('uitvoering_kaarten').select(KAART_VELDEN).eq('bedrijf', bedrijf).is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(1000)
-    kaarten = (opnieuw ?? kaarten) as UitvoeringKaart[]
+    kaarten = await lijstOfFout(admin.from('uitvoering_kaarten').select(KAART_VELDEN).eq('bedrijf', bedrijf).is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(1000)) as UitvoeringKaart[]
     kandidaten = []
   }
   const ids = kaarten.map((k) => k.id)
   const tellers = new Map<string, number>()
   if (ids.length) {
-    const { data: nots } = await admin.from('uitvoering_notities').select('kaart_id').in('kaart_id', ids).eq('soort', 'notitie').limit(10000)
-    for (const n of (nots ?? []) as { kaart_id: string }[]) tellers.set(n.kaart_id, (tellers.get(n.kaart_id) ?? 0) + 1)
+    for (const n of await lijstOfFout<{ kaart_id: string }>(admin.from('uitvoering_notities').select('kaart_id').in('kaart_id', ids).eq('soort', 'notitie').limit(10000))) tellers.set(n.kaart_id, (tellers.get(n.kaart_id) ?? 0) + 1)
   }
   const klantIds = [...new Set(kandidaten.map((k) => k.client_id).filter((x): x is string => !!x))]
   const contractIds = [...new Set(kandidaten.map((k) => k.contract_id).filter((x): x is string => !!x))]
@@ -194,6 +194,7 @@ export async function laadBord(admin: Admin, bedrijf: UitvoeringBedrijf, opties:
     klantIds.length ? admin.from('clients').select('id, company_name').in('id', klantIds) : Promise.resolve({ data: [] }),
     contractIds.length && bedrijf === 'nextgensolutions' ? admin.from('contracts').select('id, ngs_soort').in('id', contractIds) : Promise.resolve({ data: [] }),
   ])
+  stopBijLeesfout(klantenR, contractenR)
   const klantNaam = new Map(((klantenR.data ?? []) as { id: string; company_name: string | null }[]).map((c) => [c.id, c.company_name]))
   const contractSoort = new Map(((contractenR.data ?? []) as { id: string; ngs_soort: string | null }[]).map((c) => [c.id, c.ngs_soort]))
   const lopend = kandidaten.map((k) => ({
@@ -214,6 +215,7 @@ export async function kaartDetail(admin: Admin, id: string): Promise<{ kaart: Ui
       ? admin.from('ngs_projecten').select('id').eq('client_id', kaart.client_id).is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(1)
       : Promise.resolve({ data: [] }),
   ])
+  stopBijLeesfout(notsR, contractR, leveringR)
   const c = (contractR as { data: { id: string; title: string | null; ngs_soort: string | null } | null }).data
   const lev = (((leveringR as { data: { id: string }[] | null }).data) ?? [])[0] ?? null
   return { kaart, notities: (notsR.data ?? []) as UitvoeringNotitie[], contract: c ? { id: c.id, titel: c.title ?? 'Contract', ngs_soort: c.ngs_soort } : null, levering: lev ? { id: lev.id } : null }
@@ -327,8 +329,7 @@ export async function voegLopendeToe(admin: Admin, bedrijf: UitvoeringBedrijf, o
   if (bedrijf === 'nextgensolutions' && ngsSoort !== undefined && ngsSoort !== null && !isNgsSoort(ngsSoort)) throw new UitvoeringFout('Kies audit, implementatie of anders.')
   let n = 0
   for (const id of ids) {
-    const { data } = await admin.from('opdrachten').select('status, merk, bedrijf, diensten, contract_id').eq('id', id).maybeSingle()
-    const k = data as Pick<PipelineKaart, 'status' | 'merk' | 'bedrijf' | 'diensten' | 'contract_id'> | null
+    const k = rijOfFout(await admin.from('opdrachten').select('status, merk, bedrijf, diensten, contract_id').eq('id', id).maybeSingle()) as Pick<PipelineKaart, 'status' | 'merk' | 'bedrijf' | 'diensten' | 'contract_id'> | null
     if (!k?.status || kolomVan(k.status) !== 'uitvoering') continue
     // Enkel kaarten die op dit bord horen (zelfde regel als de lijst waaruit je kiest).
     if (kaartenVoorProject(k).bedrijf !== bedrijf) continue

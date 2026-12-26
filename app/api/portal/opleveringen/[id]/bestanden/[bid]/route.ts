@@ -28,7 +28,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const { data: b, error: bFout } = await admin.from('oplevering_bestanden').select('id, pad, naam, status, versie_id, downloads').eq('id', bid).eq('oplevering_id', id).maybeSingle()
     nietTeLezen(bFout)
     if (!b || (b as { status: string }).status !== 'klaar') return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
-    const { data: v } = await admin.from('oplevering_versies').select('gepubliceerd_op, verloopt_op, verwijderd_op').eq('id', (b as { versie_id: string }).versie_id).maybeSingle()
+    const { data: v, error: vFout } = await admin.from('oplevering_versies').select('gepubliceerd_op, verloopt_op, verwijderd_op').eq('id', (b as { versie_id: string }).versie_id).maybeSingle()
+    nietTeLezen(vFout)
     if (!v || beschikbaarheid(v as { gepubliceerd_op: string | null; verloopt_op: string | null; verwijderd_op: string | null }).status !== 'beschikbaar') {
       return NextResponse.json({ error: 'Dit bestand is niet meer beschikbaar. Vraag ons gerust een nieuwe link.' }, { status: 410 })
     }

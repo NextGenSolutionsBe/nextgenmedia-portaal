@@ -32,7 +32,7 @@ const laad = (Module as any)._load
   if (n === 'next/cache') return { revalidatePath: () => {} }
   if (n === '@/lib/supabase/server') return { createAdminSupabaseClient: admin, getSessionUser: async () => ({ id: 'ik' }), requireAdmin: async () => null, requireStaff: async () => ({ id: 'ik' }), trySignedUrl: async () => null }
   if (n === '@/lib/bedrijven/afscherming-server') return { vastVoor: async () => null, magKlantZien: async () => true, magRijZien: async () => true, klantenVoor: async () => null }
-  if (n === '@/lib/instellingen/laden') return { leesInstellingen: async () => ({}) }
+  if (n === '@/lib/instellingen/laden') return { leesInstellingen: async () => ({}), magIk: async () => null }
   if (n === '@/lib/algemene-contracten/server') return { contractenVanKlant: async () => [] }
   if (n === '@/lib/contract-archief') return { laatsteArchief: async () => null }
   if (n === '@/lib/actor-namen') return { leesActorNamen: async () => ({}) }

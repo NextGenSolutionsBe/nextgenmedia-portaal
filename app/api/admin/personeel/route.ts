@@ -7,7 +7,7 @@ import { dagBrussel, periodeBereik, plusDagen } from '@/lib/personeel/tijd'
 import { tekst, dagOf, getal } from '@/lib/personeel/invoer'
 import type { Tarief } from '@/lib/personeel/kost'
 import { dossierVoorWerknemer } from '@/lib/personeel/koppeling'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
     const van = dagOf(sp.get('van')) ?? std.van, tot = dagOf(sp.get('tot')) ?? std.tot
     const financieel = await magFinancieel(persoon)
 
-    const [{ data: mensen, error }, { data: sessies }, { data: planning }, { data: volgende }, { data: openS }, { data: openB }] = await Promise.all([
+    const antwoorden = await Promise.all([
       admin.from('personeel').select('id, voornaam, achternaam, email, telefoon, type, functie, afdeling, actief, profielfoto_pad, account_status, startdatum, einddatum, created_at, auth_user_id').order('voornaam'),
       admin.from('personeel_sessies').select('id, personeel_id, start_at, eind_at, pauzes, status, client_id, project, kost_bedrag').gte('start_at', `${plusDagen(van, -1)}T00:00:00Z`).lte('start_at', `${plusDagen(tot, 1)}T23:59:59Z`).limit(5000),
       admin.from('personeel_planning').select('id, personeel_id, datum, start_tijd, eind_tijd, status, client_id, project').gte('datum', van).lte('datum', tot).limit(5000),
@@ -34,7 +34,9 @@ export async function GET(req: NextRequest) {
       admin.from('personeel_sessies').select('personeel_id, status').in('status', ['ingediend', 'correctie_gevraagd', 'actief']).limit(2000),
       admin.from('personeel_beschikbaarheid').select('personeel_id').eq('status', 'ingediend').limit(2000),
     ])
-    if (error) throw new Error(error.message)
+    // Niet te lezen is nooit 0 uren of "niets gepland".
+    stopBijLeesfout(...antwoorden)
+    const [{ data: mensen }, { data: sessies }, { data: planning }, { data: volgende }, { data: openS }, { data: openB }] = antwoorden
     const lijst = (mensen ?? []) as Record<string, unknown>[]
 
     const tarieven = new Map<string, Tarief[]>()

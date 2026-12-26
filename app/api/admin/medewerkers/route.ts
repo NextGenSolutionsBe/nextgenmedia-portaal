@@ -31,9 +31,9 @@ function fout(e: unknown, plek: string) {
 }
 
 export async function GET(req: NextRequest) {
-  const c = await ik()
-  if (!c) return NextResponse.json({ error: 'Enkel voor de zaakvoerders.' }, { status: 403 })
   try {
+    const c = await ik()
+    if (!c) return NextResponse.json({ error: 'Enkel voor de zaakvoerders.' }, { status: 403 })
     const sp = req.nextUrl.searchParams
     const deel = sp.get('deel')
     const kop = { headers: { 'Cache-Control': 'no-store' } }
@@ -45,9 +45,9 @@ export async function GET(req: NextRequest) {
 }
 
 async function postMetAkkoord(req: NextRequest) {
-  const c = await ik()
-  if (!c) return NextResponse.json({ error: 'Enkel voor de zaakvoerders.' }, { status: 403 })
   try {
+    const c = await ik()
+    if (!c) return NextResponse.json({ error: 'Enkel voor de zaakvoerders.' }, { status: 403 })
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const { admin, ik: mij } = c
     switch (b.actie) {

@@ -4,18 +4,20 @@ import { redirect } from 'next/navigation'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalView, sessionCan } from '@/lib/portal-auth'
 import { PortalCms } from './portal-cms'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export default async function PortalCmsPage() {
   const session = await requirePortalView('cms')
 
   // Enkel tonen als de klant CMS-toegang heeft én er bewerkbare collecties zijn.
   const admin = createAdminSupabaseClient()
-  const { data: client } = await admin.from('clients').select('cms_enabled').eq('id', session.clientId).maybeSingle()
+  const client = rijOfFout(await admin.from('clients').select('cms_enabled').eq('id', session.clientId).maybeSingle())
   if (!client?.cms_enabled) redirect('/portal')
-  const { count } = await admin
+  const collecties = await admin
     .from('cms_collections').select('id', { count: 'exact', head: true })
     .eq('client_id', session.clientId).eq('client_editable', true)
-  if (!count) redirect('/portal')
+  stopBijLeesfout(collecties)
+  if (!collecties.count) redirect('/portal')
 
   return (
     <div className="space-y-6 animate-fade-in">

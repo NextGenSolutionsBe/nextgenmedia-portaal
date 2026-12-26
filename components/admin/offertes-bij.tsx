@@ -10,6 +10,7 @@ import type { MailMerk } from '@/lib/merk-mail'
 import { MailDialog } from '@/components/admin/mail-composer'
 import { OfferteVersturen } from '@/components/admin/offerte-versturen'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { useMagModule } from '@/components/admin/mijn-modules'
 
 type Rij = Offerte & { link: string }
 const KLEUR: Record<string, string> = {
@@ -23,6 +24,7 @@ const KLEUR: Record<string, string> = {
 export function OffertesBij({ opdrachtId = null, clientId = null, klantNaam = null, merk = null, onVerstuurd }: {
   opdrachtId?: string | null; clientId?: string | null; klantNaam?: string | null; merk?: MailMerk | null; onVerstuurd?: () => void
 }) {
+  const mag = useMagModule()
   const [rijen, setRijen] = useState<Rij[] | null>(null)
   const [mislukt, setMislukt] = useState(false)
   const [mail, setMail] = useState<Rij | null>(null)
@@ -64,7 +66,7 @@ export function OffertesBij({ opdrachtId = null, clientId = null, klantNaam = nu
           <Link href={`/admin/offertes/opmaken?${new URLSearchParams({ ...(clientId ? { client: clientId } : {}), ...(opdrachtId ? { opdracht: opdrachtId } : {}) }).toString()}`} className="btn-primary text-xs h-8"><FilePlus2 className="h-3.5 w-3.5" />Offerte opmaken</Link>
           <OfferteVersturen clientId={clientId} opdrachtId={opdrachtId} klantNaam={klantNaam} merkStandaard={merk} label="Pdf versturen" className="btn-secondary text-xs h-8" onVerstuurd={klaar} />
         </div>
-        <Link href="/admin/offertes?tab=sjablonen" className="text-[11px] text-gray-500 hover:text-black underline">Sjablonen beheren</Link>
+        {mag('offertes') && <Link href="/admin/offertes?tab=sjablonen" className="text-[11px] text-gray-500 hover:text-black underline">Sjablonen beheren</Link>}
       </div>
       {rijen === null ? (mislukt ? <LaadFout klein opnieuw={laad} /> : <Loader2 className="h-4 w-4 animate-spin text-gray-400" />) : rijen.length > 0 && (
         <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200">
@@ -81,7 +83,7 @@ export function OffertesBij({ opdrachtId = null, clientId = null, klantNaam = nu
                 {(o.status === 'concept' || o.status === 'verstuurd') && (
                   <button type="button" onClick={() => setMail(o)} className="h-7 w-7 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100" title={o.status === 'concept' ? 'Versturen' : 'Opnieuw versturen'}><Send className="h-3.5 w-3.5" /></button>
                 )}
-                <button type="button" onClick={() => verwijder(o)} disabled={weg === o.id} className="h-7 w-7 rounded-lg flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-red-600" title="Volledig verwijderen">{weg === o.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}</button>
+                {mag('offertes') && <button type="button" onClick={() => verwijder(o)} disabled={weg === o.id} className="h-7 w-7 rounded-lg flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-red-600" title="Volledig verwijderen">{weg === o.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}</button>}
               </li>
             )
           })}

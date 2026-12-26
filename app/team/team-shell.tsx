@@ -24,8 +24,9 @@ export function TeamShell({ voornaam, portaal = false, children }: { voornaam: s
 
   useEffect(() => {
     let weg = false
+    // Lukt het even niet, dan blijft de teller staan zoals hij was.
     const haal = () => fetch('/api/team/meldingen', { cache: 'no-store' }).then((r) => r.json()).then((j) => {
-      if (!weg) setOngelezen(((j.meldingen ?? []) as { gelezen_op: string | null }[]).filter((m) => !m.gelezen_op).length)
+      if (!weg && j.meldingen) setOngelezen((j.meldingen as { gelezen_op: string | null }[]).filter((m) => !m.gelezen_op).length)
     }).catch(() => {})
     haal()
     const t = setInterval(haal, 60000)

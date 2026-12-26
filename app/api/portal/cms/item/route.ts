@@ -9,13 +9,14 @@ export const dynamic = 'force-dynamic'
 
 // Verifieert dat een collectie van de ingelogde klant is én bewerkbaar.
 async function eigenCollectie(admin: ReturnType<typeof createAdminSupabaseClient>, clientId: string, collectionId: string) {
-  const { data } = await admin
+  const { data, error } = await admin
     .from('cms_collections')
     .select('id, fields')
     .eq('id', collectionId)
     .eq('client_id', clientId)
     .eq('client_editable', true)
     .maybeSingle()
+  nietTeLezen(error)
   return data
 }
 

@@ -13,6 +13,7 @@ import { Venster, inp, lbl, dagKort, eur, tijdstip } from '../ui'
 import { CareLijst, lever, type CareRij } from './care'
 import { WorkflowsSectie, type WfData } from './workflows'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Project = {
   id: string; deal_id: string | null; client_id: string | null; titel: string; fase: ProjectFase; verantwoordelijke: string | null
@@ -40,6 +41,7 @@ function Sectie({ titel, sub, open, children, waarschuwing }: { titel: string; s
 export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSluit: () => void; onVernieuw: () => void }) {
   const [d, setD] = useState<Detail | null>(null)
   const [wf, setWf] = useState<WfData | null>(null)
+  const [wfMislukt, setWfMislukt] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
   const staatOpen = useRef(false)
   const laad = useCallback(async () => {
@@ -54,6 +56,7 @@ export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSlui
     setD(j as Detail)
     const w = rw?.ok ? await rw.json().catch(() => null) : null
     if (w) setWf(w as WfData)
+    setWfMislukt(!w)
   }, [id, onSluit])
   useEffect(() => { void laad() }, [laad])
 
@@ -87,6 +90,7 @@ export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSlui
         <Getal label="Vaste prijs" waarde={wfPrijs ? eur(wfPrijs) : '—'} sub={wf?.workflows.length ? `${wf.workflows.length} ${wf.workflows.length === 1 ? 'workflow' : 'workflows'}` : 'uit het auditrapport'} />
       </div>
 
+      {!wf && wfMislukt && <LaadFout klein tekst="De workflows konden even niet geladen worden." opnieuw={laad} />}
       {wf && <WorkflowsSectie data={wf} clientId={p.client_id} stories={d.stories} bezig={bezig} doe={doe} onVernieuw={() => { void laad(); onVernieuw() }} />}
       <RapportSectie p={p} rapport={d.rapport} dealId={d.deal?.id ?? null} bezig={bezig} doe={doe} stories={d.stories} />
       <BriefingSectie p={p} bezig={bezig} doe={doe} />

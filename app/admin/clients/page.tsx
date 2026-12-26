@@ -11,24 +11,15 @@ import { leesPersoon } from '@/lib/instellingen/laden'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
 import { klantBedrijven, klantBedrijfLabel, MEDIA, SOLUTIONS } from '@/lib/bedrijven/model'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /** Bij welk van onze bedrijven is elke klant klant? Uit de bedrijven van zijn projecten, contracten en facturen, en wat hij bij NextGenSolutions afneemt. */
 async function klantBedrijvenMap(): Promise<Map<string, string[]>> {
   const admin = createAdminSupabaseClient()
-  const lees = async (tabel: string) => {
-    try {
-      const { data } = await admin.from(tabel).select('client_id, bedrijf').not('client_id', 'is', null).not('bedrijf', 'is', null).limit(5000)
-      return (data ?? []) as { client_id: string; bedrijf: string }[]
-    } catch { return [] }
-  }
+  const lees = (tabel: string) => lijstOfFout<{ client_id: string; bedrijf: string }>(admin.from(tabel).select('client_id, bedrijf').not('client_id', 'is', null).not('bedrijf', 'is', null).limit(5000))
   // Aangeduid als klant van NextGenSolutions (AI software op maat of Opleiding, 13 dec 2026).
-  const ngs = async () => {
-    try {
-      const { data } = await admin.from('clients').select('id, ngs_diensten').limit(5000)
-      return ((data ?? []) as { id: string; ngs_diensten: string[] | null }[]).filter((c) => (c.ngs_diensten ?? []).length > 0).map((c) => ({ client_id: c.id, bedrijf: 'nextgensolutions' }))
-    } catch { return [] }
-  }
+  const ngs = async () => (await lijstOfFout<{ id: string; ngs_diensten: string[] | null }>(admin.from('clients').select('id, ngs_diensten').limit(5000)))
+    .filter((c) => (c.ngs_diensten ?? []).length > 0).map((c) => ({ client_id: c.id, bedrijf: 'nextgensolutions' }))
   const rijen = (await Promise.all([lees('opdrachten'), lees('contracts'), lees('invoices'), ngs()])).flat()
   const per = new Map<string, string[]>()
   for (const r of rijen) per.set(r.client_id, [...(per.get(r.client_id) ?? []), r.bedrijf])

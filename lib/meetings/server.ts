@@ -3,7 +3,7 @@ import { mailMerkVan } from '@/lib/merk-mail'
 import { GSM_MELDING_MIN } from '@/lib/meetings/kalender'
 import { randomUUID } from 'crypto'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { sendEmail, sendEmailMetAfzenderTerugval, baseUrl, EMAIL_FROM, resendKeyFor } from '@/lib/email'
 import { defaultFromFor } from '@/lib/sales/pipelines'
 import { buildEmailHtml } from '@/lib/email-html'
@@ -144,9 +144,8 @@ async function zorgVoorMeet(agendaId: string, ev: MeetingEvent, meetingId: strin
  * niemand, de app ook niet, tijd, gasten en Meet-link blijven. Zonder toepassen = proef.
  */
 export async function contactregelOpKomendeMeetings(admin: Admin, opts: { toepassen: boolean }): Promise<{ bekeken: number; bijgewerkt: number; overgeslagen: number; fouten: string[] }> {
-  const { data } = await admin.from('klant_meetings').select('*')
-    .eq('status', 'ingepland').gt('starts_at', nu()).not('google_event_id', 'is', null).limit(200)
-  const rijen = (data ?? []) as MeetingRij[]
+  const rijen = await lijstOfFout<MeetingRij>(admin.from('klant_meetings').select('*')
+    .eq('status', 'ingepland').gt('starts_at', nu()).not('google_event_id', 'is', null).limit(200))
   let bijgewerkt = 0
   let overgeslagen = 0
   const fouten: string[] = []
@@ -534,7 +533,8 @@ async function verstuurAfspraakHerinnering(admin: Admin, r: HerinneringRij, zet:
     : { data: null, error: null }
   if (pipeFout) return nietGelezen(zet, pipeFout.message) // anders vertrekt ze in naam van het verkeerde bedrijf
   const merk = pipe as { key?: string; name?: string; reminder_from?: string | null; reminder_reply_to?: string | null } | null
-  const { data: agenda } = a.calendar_id ? await admin.from('sales_calendar_connections').select('name, signature_email').eq('id', a.calendar_id).maybeSingle() : { data: null }
+  const { data: agenda, error: agendaFout } = a.calendar_id ? await admin.from('sales_calendar_connections').select('name, signature_email').eq('id', a.calendar_id).maybeSingle() : { data: null, error: null }
+  if (agendaFout) return nietGelezen(zet, agendaFout.message) // anders vertrekt ze zonder naam, adres en handtekening
   const merkNaam = merk?.name ?? 'NextGenMedia'
   const mail = herinneringsMail({
     klant_naam: a.sales_leads?.sales_contacts?.name || a.sales_leads?.sales_companies?.name || 'klant',
@@ -573,7 +573,8 @@ async function verstuurAfspraakHerinnering(admin: Admin, r: HerinneringRij, zet:
 
 /** Mislukte herinnering van een verkoopafspraak opnieuw versturen (nieuwe sleutel: de vorige vertrok zeker niet). */
 export async function afspraakHerinneringOpnieuw(admin: Admin, afspraakId: string): Promise<{ ok: boolean; fout?: string; uitkomst?: VerzendUitkomst }> {
-  const { data: h } = await admin.from('klant_meeting_herinneringen').select('*').eq('afspraak_id', afspraakId).eq('status', 'mislukt').maybeSingle()
+  const { data: h, error: leesFout } = await admin.from('klant_meeting_herinneringen').select('*').eq('afspraak_id', afspraakId).eq('status', 'mislukt').maybeSingle()
+  nietTeLezen(leesFout)
   if (!h) return { ok: false, fout: 'Er is geen mislukte herinnering om opnieuw te versturen.' }
   const a = await leesAfspraak(admin, afspraakId)
   if (!a || !magNogVersturen(a.starts_at)) return { ok: false, fout: 'De afspraak begint te snel; een herinnering heeft geen zin meer.' }

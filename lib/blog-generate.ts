@@ -6,6 +6,7 @@ import { generateBlog, slugify, type BlogMemory, type BlogKnowledge } from '@/li
 import { nextGenerationDate, todayISO } from '@/lib/blog-dates'
 import { analyzeWebsiteDeep, analysisToPromptText, type WebsiteAnalysis } from '@/lib/website-analyze'
 import { findStockImage } from '@/lib/blog-image'
+import { lijstOfFout } from '@/lib/leesfout'
 
 export type BlogAccount = {
   id: string; name: string; website_url: string | null; briefing: string | null
@@ -45,9 +46,10 @@ export async function getOrAnalyzeWebsite(account: BlogAccount): Promise<Website
 export async function generateBlogsForAccount(account: BlogAccount, count: number, opts?: { topic?: string | null; publishAt?: string | null }): Promise<{ id: string; titel: string }[]> {
   const admin = createAdminSupabaseClient()
 
-  const { data: recent } = await admin.from('blogs').select('titel, slug').eq('account_id', account.id).order('gegenereerd_op', { ascending: false }).limit(50)
-  const recentTitles = (recent ?? []).map((b: { titel: string }) => b.titel).filter(Boolean)
-  const usedSlugs = new Set((recent ?? []).map((b: { slug: string }) => b.slug))
+  // Niet te lezen is niet "nog geen blogs": dan kwam er een tweede blog over hetzelfde, met dezelfde link.
+  const recent = await lijstOfFout<{ titel: string; slug: string }>(admin.from('blogs').select('titel, slug').eq('account_id', account.id).order('gegenereerd_op', { ascending: false }).limit(50))
+  const recentTitles = recent.map((b) => b.titel).filter(Boolean)
+  const usedSlugs = new Set(recent.map((b) => b.slug))
 
   const analysis = await getOrAnalyzeWebsite(account)
   const websiteContent = analysisToPromptText(analysis)

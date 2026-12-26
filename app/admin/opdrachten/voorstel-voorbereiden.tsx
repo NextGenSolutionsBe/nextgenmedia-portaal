@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, FileSignature, Loader2, RotateCcw } from 'lucide-react'
-import { useTeamFotos, PersoonFoto } from '@/components/admin/persoon-foto'
+import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { WerkBijlagen, type Bijlage } from '@/app/admin/projecten/werk-blok'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
@@ -26,7 +26,8 @@ async function post(body: Record<string, unknown>) {
 const datum = (d: string | null) => d ? new Date(`${d}T12:00:00`).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short' }) : null
 
 export function VoorstelVoorbereiden({ opdrachtId, onGewijzigd }: { opdrachtId: string; onGewijzigd?: () => void }) {
-  const team = useTeamFotos()
+  /** Iedereen met een account (uit de agenda): de taak komt in hun agenda. */
+  const [personen, setPersonen] = useState<string[]>([])
   const [stand, setStand] = useState<Stand | null>(null)
   const [bijlagen, setBijlagen] = useState<Bijlage[]>([])
   const [geladen, setGeladen] = useState(false)
@@ -41,7 +42,7 @@ export function VoorstelVoorbereiden({ opdrachtId, onGewijzigd }: { opdrachtId: 
     const r = await fetch(`/api/admin/opdrachten/voorstel?opdracht=${opdrachtId}`, { cache: 'no-store' })
     const j = await r.json().catch(() => ({}))
     if (!r.ok) throw new Error(j.error || 'Laden mislukt')
-    setBijlagen(j.bijlagen ?? [])
+    setBijlagen(j.bijlagen ?? []); setPersonen(j.personen ?? [])
     return j.voorstel ?? null
   }, [opdrachtId])
   const laad = useCallback(async () => {
@@ -73,7 +74,8 @@ export function VoorstelVoorbereiden({ opdrachtId, onGewijzigd }: { opdrachtId: 
   if (!geladen) return null
   // Zonder de stand geen leeg formulier: bewaren zou schrijven over een voorstel dat er al is.
   if (fout) return <p className="px-5 py-4 border-b border-gray-100 text-xs text-red-700">Voorstel voorbereiden: {fout} <button type="button" onClick={() => void laad()} className="underline">Opnieuw</button></p>
-  const namen = (team ?? []).map((l) => [l.voornaam, l.achternaam].filter(Boolean).join(' ').trim()).filter(Boolean)
+  // Wie nu op het voorstel staat, blijft te zien, ook zonder account.
+  const namen = [...new Set([...personen, ...(stand?.door ? [stand.door] : [])])]
   const bewerken = open || !stand
 
   return (

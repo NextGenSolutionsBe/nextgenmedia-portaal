@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { ArrowDownLeft, ArrowUpRight, CalendarCheck, Check, ChevronDown, FileSignature, FileText, Loader2, Mail, RefreshCw, Send } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { MailDialog } from '@/components/admin/mail-composer'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { AI_SOORT_LABEL, STATUS_LABEL, type Gebeurtenis, type Opvolging } from '@/lib/mail-opvolging/regels'
 
 type Stand = { gekoppeld: boolean; mailboxen: { mailbox: string; map: string; laatst_gelezen_op: string | null; fout: string | null }[] }
@@ -37,6 +38,7 @@ export function MailOpvolging({ opdrachtId, onNaarFase, contractOpen = false, of
   onGebeurtenissen?: (g: Gebeurtenis[]) => void
 }) {
   const [data, setData] = useState<Data | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   // Mailvenster: welk voorstel eerst ('' = wat het best past).
@@ -48,8 +50,9 @@ export function MailOpvolging({ opdrachtId, onNaarFase, contractOpen = false, of
     try {
       const r = await fetch(`/api/admin/mail-opvolging?opdracht=${opdrachtId}`, { cache: 'no-store' })
       const j = await r.json()
-      if (r.ok) { setData(j); doorgeven.current?.(Array.isArray(j.gebeurtenissen) ? j.gebeurtenissen : []) }
-    } catch { /* blok is een extra */ }
+      if (!r.ok) throw new Error(j.error)
+      setMislukt(false); setData(j); doorgeven.current?.(Array.isArray(j.gebeurtenissen) ? j.gebeurtenissen : [])
+    } catch { setMislukt(true) }
   }, [opdrachtId])
   useEffect(() => { laad() }, [laad])
 
@@ -95,6 +98,7 @@ export function MailOpvolging({ opdrachtId, onNaarFase, contractOpen = false, of
     return (
       <section className="px-5 py-4 border-b border-gray-100 space-y-2.5">
         <p className="text-sm font-semibold flex items-center gap-2"><Mail className="h-4 w-4" />Opvolging</p>
+        {!data && mislukt && <LaadFout opnieuw={laad} klein />}
         {mailKnoppen}
         {venster}
       </section>

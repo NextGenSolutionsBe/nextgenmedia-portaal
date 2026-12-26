@@ -13,7 +13,7 @@ export default async function KoppelPagina({ searchParams }: { searchParams?: { 
   if (!user) redirect('/admin')
   const ik = await wieBenIk(user)
   if (!ik) redirect('/admin')
-  const r = await leesRelease(createAdminSupabaseClient())
+  const r = await leesRelease(createAdminSupabaseClient(), true)
   return (
     <KoppelClient
       naam={ik.naam}

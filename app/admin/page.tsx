@@ -33,7 +33,7 @@ async function TeClassificerenBlok() {
 /** Jouw deadlines van vandaag (en wat de voorbije week niet af raakte). Niets = geen blok. */
 async function AgendaDeadlines({ userId }: { userId: string }) {
   const [lijst, aanpassen] = await Promise.all([
-    mijnDeadlines(createAdminSupabaseClient(), userId).catch(() => []),
+    mijnDeadlines(createAdminSupabaseClient(), userId).catch(() => null),
     magIk('agenda', 'aanpassen'),
   ])
   return <DeadlinesBlok begin={lijst} magAanpassen={!!aanpassen} />
@@ -41,7 +41,7 @@ async function AgendaDeadlines({ userId }: { userId: string }) {
 
 /** Medewerkers (2 dec 2026): al hun open taken op één plek, met afvinken en "nog nodig". */
 async function MijnTaken({ userId }: { userId: string }) {
-  const lijst = await mijnTaken(createAdminSupabaseClient(), userId).catch(() => [])
+  const lijst = await mijnTaken(createAdminSupabaseClient(), userId).catch(() => null)
   return <MijnTakenBlok begin={lijst} />
 }
 

@@ -1,4 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
+import { lijstOfFout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { expandRevenueForMonth, type RevenueEntry } from '@/lib/invoices'
@@ -28,17 +29,17 @@ export async function GET(req: NextRequest) {
     if (!/^\d{4}-\d{2}$/.test(month)) return NextResponse.json({ candidates: [], error: 'month vereist' }, { status: 200 })
 
     const admin = createAdminSupabaseClient()
-    const [{ data: entries }, { data: oneInvoices }] = await Promise.all([
-      admin.from('revenue_entries').select('*').eq('client_id', clientId),
+    const [entries, oneInvoices] = await Promise.all([
+      lijstOfFout(admin.from('revenue_entries').select('*').eq('client_id', clientId)),
       // reeds gekoppelde prognoses (eenmalige facturen in deze maand) uitsluiten
-      admin.from('invoices').select('revenue_id, status').eq('invoice_month', month).not('revenue_id', 'is', null),
+      lijstOfFout(admin.from('invoices').select('revenue_id, status').eq('invoice_month', month).not('revenue_id', 'is', null)),
     ])
 
     const usedExcl = req.nextUrl.searchParams.get('exclude_invoice_id') // (gereserveerd; niet nodig hier)
     void usedExcl
-    const linked = new Set((oneInvoices ?? []).filter((i: { status: string }) => i.status !== 'geannuleerd').map((i: { revenue_id: string | null }) => i.revenue_id))
+    const linked = new Set(oneInvoices.filter((i: { status: string }) => i.status !== 'geannuleerd').map((i: { revenue_id: string | null }) => i.revenue_id))
 
-    const candidates = expandRevenueForMonth((entries ?? []) as RevenueEntry[], month)
+    const candidates = expandRevenueForMonth(entries as RevenueEntry[], month)
       .filter((c) => !linked.has(c.revenue_id))
 
     return NextResponse.json({ candidates })

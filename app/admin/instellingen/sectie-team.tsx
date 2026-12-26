@@ -5,6 +5,8 @@ import { laadProfielfotoOp } from '@/lib/personeel/foto-upload'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { ArrowDown, ArrowUp, Camera, Loader2, Sparkles, Video } from 'lucide-react'
+import { zelfde } from '@/lib/op-nieuwste'
+import { Laden } from '@/components/ui/laad-fout'
 import { Kop, INP } from './ui'
 
 type Lid = {
@@ -31,15 +33,25 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 export function SectieTeam() {
   const [d, setD] = useState<Data | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const laad = useCallback(async () => {
-    try { setD(await api<Data>('/api/admin/instellingen/team')) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    setMislukt(false)
+    try { setD(await api<Data>('/api/admin/instellingen/team')) } catch (e) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [])
   useEffect(() => { laad() }, [laad])
 
-  const zetLid = async (lid: Lid, patch: Partial<Lid>) => {
+  // Na elkaar: een tweede klik bouwt voort op wat de eerste bewaarde.
+  const rij = useRef<Promise<unknown>>(Promise.resolve())
+  const zetLid = (lid: Lid, patch: Partial<Lid>) => {
     setD((x) => (x ? { ...x, leden: x.leden.map((l) => (l.id === lid.id ? { ...l, ...patch } : l)) } : x))
-    try { await api('/api/admin/instellingen/team', { method: 'PATCH', body: JSON.stringify({ lid: lid.id, ...patch }) }) }
-    catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); laad() }
+    rij.current = rij.current.then(async () => {
+      try {
+        const nu = await api<Partial<Lid>>('/api/admin/instellingen/team', { method: 'PATCH', body: JSON.stringify({ lid: lid.id, ...patch, klantapp_bedrijven_gezien: patch.klantapp_bedrijven && (lid.klantapp_bedrijven ?? []) }) })
+        if (zelfde(nu.klantapp_bedrijven, patch.klantapp_bedrijven)) return
+      } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
+      // Mislukt, of een collega koos intussen ook een bedrijf: na de laatste klik toont het scherm wat er nu staat.
+      void rij.current.then(laad)
+    })
   }
   const zetInstelling = async (diensten_iedereen: boolean) => {
     setD((x) => (x ? { ...x, instelling: { diensten_iedereen } } : x))
@@ -63,7 +75,7 @@ export function SectieTeam() {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opladen mislukt') } finally { setBezig(null) }
   }
 
-  if (!d) return <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  if (!d) return <div className="card-base"><Laden mislukt={mislukt} opnieuw={laad} klein={mislukt} /></div>
   const zonderFoto = d.leden.filter((l) => (l.expert_zichtbaar || l.meeting_zichtbaar) && !l.foto_url)
 
   return (

@@ -1,6 +1,6 @@
 import { safeMessage } from '@/lib/api-error'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
-import { klantVolgtContract } from '@/lib/contracten/klant-volgt'
+import { facturenBijVorigeKlant, klantVolgtContract } from '@/lib/contracten/klant-volgt'
 import { waitUntil } from '@vercel/functions'
 import { planNaOndertekening } from '@/lib/facturatie/contract-plan-server'
 import { NextRequest, NextResponse } from 'next/server'
@@ -177,6 +177,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           console.error('[contract] klant op de kaart:', id, e)
           return NextResponse.json({ error: 'Het contract is aangepast, maar de kaart in de Pipeline of het project volgde niet. Pas de klant daar ook aan.' }, { status: 500 })
         }
+        return NextResponse.json({ ok: true, facturen: await facturenBijVorigeKlant(admin, id, p.client_id as string | null) })
       }
       return NextResponse.json({ ok: true })
     } else if (action === 'contract_type') {

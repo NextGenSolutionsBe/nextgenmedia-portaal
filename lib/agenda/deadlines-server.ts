@@ -2,6 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { vandaag, plusDagen, zoneNaarIso, deadlineLabel, TZ, uur } from '@/lib/agenda/model'
 import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
+import { lijstOfFout } from '@/lib/leesfout'
 import type { Notif } from '@/lib/notifications'
 
 type Admin = SupabaseClient
@@ -22,14 +23,13 @@ export async function mijnDeadlines(admin: Admin, userId: string, nu: Date = new
   if (!persoon) return []
   const v = vandaag(nu)
   const van = zoneNaarIso(plusDagen(v, -7), '00:00'), tot = zoneNaarIso(plusDagen(v, 1), '00:00')
-  const { data } = await admin.from('ag_items').select('id, titel, deadline_op, urgent, status, lijst_id, eigenaar_id')
+  const rijen = await lijstOfFout(admin.from('ag_items').select('id, titel, deadline_op, urgent, status, lijst_id, eigenaar_id')
     .is('verwijderd_op', null).eq('status', 'open').gte('deadline_op', van).lt('deadline_op', tot)
-    .order('deadline_op').limit(300)
-  const rijen = (data ?? []) as { id: string; titel: string; deadline_op: string; urgent: boolean; status: 'open'; lijst_id: string | null; eigenaar_id: string | null }[]
+    .order('deadline_op').limit(300)) as { id: string; titel: string; deadline_op: string; urgent: boolean; status: 'open'; lijst_id: string | null; eigenaar_id: string | null }[]
   if (!rijen.length) return []
-  const { data: tw } = await admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', rijen.map((r) => r.id))
+  const tw = await lijstOfFout(admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', rijen.map((r) => r.id)))
   const per = new Map<string, string[]>()
-  for (const t of (tw ?? []) as { item_id: string; persoon_id: string }[]) per.set(t.item_id, [...(per.get(t.item_id) ?? []), t.persoon_id])
+  for (const t of tw as { item_id: string; persoon_id: string }[]) per.set(t.item_id, [...(per.get(t.item_id) ?? []), t.persoon_id])
   const mijn = rijen.filter((r) => { const w = per.get(r.id) ?? []; return w.includes(persoon.id) || (!w.length && r.eigenaar_id === persoon.id) })
   if (!mijn.length) return []
   const lijstIds = [...new Set(mijn.map((r) => r.lijst_id).filter(Boolean))] as string[]

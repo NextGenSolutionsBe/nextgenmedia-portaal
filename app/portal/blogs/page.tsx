@@ -1,6 +1,7 @@
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { PortalBlogs, type PortalBlog } from './portal-blogs'
 import { requirePortalView, sessionCan } from '@/lib/portal-auth'
+import { lijstOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,17 +10,15 @@ export default async function PortalBlogsPage() {
   const canEdit = sessionCan(session, 'blogs', 'edit')
   const admin = createAdminSupabaseClient()
 
-  const { data: accountsData } = await admin.from('blog_accounts').select('id').eq('client_id', session.clientId)
-  const accountIds = (accountsData ?? []).map((a: { id: string }) => a.id)
+  const accountIds = (await lijstOfFout<{ id: string }>(admin.from('blog_accounts').select('id').eq('client_id', session.clientId))).map((a) => a.id)
 
   let blogs: PortalBlog[] = []
   if (accountIds.length > 0) {
-    const { data } = await admin
+    blogs = await lijstOfFout<PortalBlog>(admin
       .from('blogs')
       .select('id, titel, slug, content, meta_title, meta_description, status, gepubliceerd_op, gegenereerd_op, laatst_bewerkt_door, laatst_bewerkt_op')
       .in('account_id', accountIds)
-      .order('gegenereerd_op', { ascending: false })
-    blogs = (data ?? []) as PortalBlog[]
+      .order('gegenereerd_op', { ascending: false }))
   }
 
   return (

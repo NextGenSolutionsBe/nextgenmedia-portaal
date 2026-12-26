@@ -54,6 +54,7 @@ export function nepDatabank(tabellen: Record<string, Rij[]>) {
               return { data: null, error: { code: '23505', message: 'duplicate key value' } }
             }
             if (tabel === 'recurring_invoice_months' && rijen().some((r) => r.recurring_id === d.recurring_id && r.month === d.month)) return { data: null, error: { code: '23505', message: 'duplicate key value' } }
+            if (soort === 'insert' && d.id && rijen().some((r) => r.id === d.id)) return { data: null, error: { code: '23505', message: 'duplicate key value' } }
             const nieuw = { id: randomUUID(), ...d, ...(tabel === 'invoices' ? { updated_at: tijd() } : {}) }
             rijen().push(nieuw); uit.push(nieuw)
           }
@@ -97,6 +98,8 @@ export function nepDatabank(tabellen: Record<string, Rij[]>) {
           return q
         },
         like(k: string, v: string) { filters.push((r) => String(r[k] ?? '').startsWith(v.replace(/%$/, ''))); return q },
+        gte(k: string, v: any) { filters.push((r) => (r[k] ?? null) !== null && r[k] >= v); return q },
+        lte(k: string, v: any) { filters.push((r) => (r[k] ?? null) !== null && r[k] <= v); return q },
         order(kol: string, o?: { ascending?: boolean }) { volgorde.push({ kol, op: o?.ascending !== false }); return q },
         range(a: number, b: number) { bereik = [a, b]; return q },
         limit(n: number) { max = n; return q },

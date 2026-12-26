@@ -13,6 +13,7 @@ import { dienstContract, plusMaanden, schrijfVeerkrachtig } from '@/lib/klanten/
 import { ruimLoginsOp } from '@/lib/klanten/logins-opruimen'
 import { dagBrussel } from '@/lib/personeel/tijd'
 import { opBewaard } from '@/lib/op-bewaard'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -267,12 +268,13 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const admin = createAdminSupabaseClient()
 
     // Verify the confirmed name matches
-    const { data: client } = await admin
+    const { data: client, error: clientFout } = await admin
       .from('clients')
       .select('company_name, owner_user_id, clickup_list_id')
       .eq('id', id)
       .maybeSingle()
 
+    nietTeLezen(clientFout)
     if (!client) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     if (client.company_name.trim().toLowerCase() !== confirmed_name.trim().toLowerCase()) {
       return NextResponse.json({ error: 'Bedrijfsnaam komt niet overeen' }, { status: 400 })

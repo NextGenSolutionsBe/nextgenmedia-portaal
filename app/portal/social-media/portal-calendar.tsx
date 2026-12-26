@@ -71,12 +71,12 @@ export function PortalCalendar({
   const handleApprove = (id: string) => review(id, 'approved')
   const handleRequestChanges = (id: string, feedback: string) => review(id, 'changes_requested', feedback)
 
-  const handleOpmerking = async (id: string, tekst: string): Promise<ContentActiviteit[]> => {
+  const handleOpmerking = async (id: string, tekst: string): Promise<ContentActiviteit[] | null> => {
     const r = await fetch('/api/portal/social-content/opmerking', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, tekst }) })
     const j = await r.json().catch(() => ({}))
     if (!r.ok) { toast.error(j.error || 'Opmerking plaatsen mislukt'); throw new Error(j.error) }
     toast.success('Opmerking geplaatst.')
-    return j.activiteit ?? []
+    return j.activiteit ?? null
   }
 
   // Zelf aanpassen: titel, caption, script, media-notities, datum, type, kanalen.
@@ -127,7 +127,7 @@ export function PortalCalendar({
     if (j.item) setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...j.item } : it)))
     toast.success(status === 'published' ? 'Gemarkeerd als gepubliceerd.' : status === 'ready_for_review' ? 'Ter goedkeuring voorgelegd.' : 'Status gewijzigd.')
   }
-  const laadActiviteit = async (id: string) => { const r = await fetch(`/api/portal/social-content/item?activiteit=${id}`, { cache: 'no-store' }); const j = await r.json().catch(() => ({})); return r.ok ? j.activiteit ?? [] : [] }
+  const laadActiviteit = async (id: string) => { const r = await fetch(`/api/portal/social-content/item?activiteit=${id}`, { cache: 'no-store' }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error); return j.activiteit ?? [] }
   // Labels en fasekleuren: altijd op de eigen kalender (de server gebruikt de geresolveerde klant).
   const stijlActie = async (b: Record<string, unknown>) => {
     const r = await fetch('/api/portal/social-content/stijl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })

@@ -5,7 +5,7 @@ import type { CostEntry } from '@/lib/finance'
 import { leesFiscaal, bewaarInstellingen } from '@/lib/fiscaal/server'
 import { boekjaren, aanslagjaarVan, vennootschapsbijdrageDag, vennootschapsbijdrageVrijAangevraagd, BV_OPRICHTING, type Boekjaar, type Instellingen } from '@/lib/fiscaal/model'
 import { leesActorNamen } from '@/lib/actor-namen'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { opBewaard } from '@/lib/op-bewaard'
@@ -249,7 +249,8 @@ async function laadBvBronnen(boekjaar: Boekjaar): Promise<BvBronnen> {
     admin.from('financiele_planning_facturen').select('id, factuurnummer, factuurdatum, klant, omschrijving, bedrag_excl, btw_pct')
       .is('verwijderd_op', null).gte('factuurdatum', boekjaar.start).lte('factuurdatum', boekjaar.einde),
   ])
-  if (hand.error && !/does not exist|could not find/i.test(hand.error.message)) throw new Error(hand.error.message)
+  // Hieruit volgt welke facturen meetellen: niet te lezen mag geen andere omzet geven.
+  stopBijLeesfout(hand)
   // Bij welk contract hoort elke factuur en reeks: de titel om te tonen, en of er al te factureren valt.
   const contract = new Map(contracten.map((c) => [c.id, c]))
   const contractVan = new Map<string, string>()
@@ -386,10 +387,10 @@ export async function bewaarHandFactuur(id: string | null, ruw: unknown, door: {
 export async function zetHandFactuurWeg(id: string, weg: boolean, door: string | null): Promise<void> {
   const admin = createAdminSupabaseClient()
   if (!weg) {
-    const { data: rij } = await admin.from('financiele_planning_facturen').select('factuurnummer').eq('id', id).maybeSingle()
+    const rij = rijOfFout(await admin.from('financiele_planning_facturen').select('factuurnummer').eq('id', id).maybeSingle())
     if (rij) {
-      const { data: bezet } = await admin.from('financiele_planning_facturen').select('id').ilike('factuurnummer', rij.factuurnummer.replace(/[\\%_]/g, (t: string) => `\\${t}`)).is('verwijderd_op', null).neq('id', id)
-      if ((bezet ?? []).length) throw new Error(`${rij.factuurnummer} staat intussen opnieuw in de lijst.`)
+      const bezet = await lijstOfFout(admin.from('financiele_planning_facturen').select('id').ilike('factuurnummer', rij.factuurnummer.replace(/[\\%_]/g, (t: string) => `\\${t}`)).is('verwijderd_op', null).neq('id', id))
+      if (bezet.length) throw new Error(`${rij.factuurnummer} staat intussen opnieuw in de lijst.`)
     }
   }
   const { error } = await admin.from('financiele_planning_facturen')

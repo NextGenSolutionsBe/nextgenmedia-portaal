@@ -19,9 +19,8 @@ async function ownConnection(connectionId: string): Promise<boolean> {
   if (!connectionId) return false
   const admin = createAdminSupabaseClient()
   const pipeline = await getOrCreateSalesOrg()
-  const { data } = await admin.from('sales_calendar_connections')
-    .select('id').eq('id', connectionId).eq('sales_client_id', pipeline.id).maybeSingle()
-  return !!data
+  return !!rijOfFout(await admin.from('sales_calendar_connections')
+    .select('id').eq('id', connectionId).eq('sales_client_id', pipeline.id).maybeSingle())
 }
 
 // GET ?connection=<id>

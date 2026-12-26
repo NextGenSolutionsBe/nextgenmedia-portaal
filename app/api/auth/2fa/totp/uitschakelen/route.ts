@@ -4,6 +4,7 @@ import { schakelUit } from '@/lib/twofa/kern'
 import { wachtwoordMetLimiet } from '@/lib/twofa/server'
 import { anderenUitloggen, csrfFout, eigenAccount, logSecurity } from '@/lib/twofa/route'
 import { stuurBeveiligingsmelding } from '@/lib/twofa/meldingen'
+import { naAntwoord } from '@/lib/na-antwoord'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
     const waarschuwing = await anderenUitloggen(g.sessie)
     if (g.rol === 'klant') {
       logSecurity(req, g.sessie, g.rol, 'auth.2fa.totp_uitgeschakeld', 'Tweestapsverificatie uitgeschakeld door de klant zelf')
-      void stuurBeveiligingsmelding(g.sessie.user.email, 'uitgezet')
+      naAntwoord(stuurBeveiligingsmelding(g.sessie.user.email, 'uitgezet'), 'beveiligingsmail')
     } else {
       logSecurity(req, g.sessie, g.rol, 'auth.2fa.totp_uitgeschakeld', 'Tweestapsverificatie met een authenticator-app losgekoppeld (koppelt bij de volgende login een nieuwe app)')
     }

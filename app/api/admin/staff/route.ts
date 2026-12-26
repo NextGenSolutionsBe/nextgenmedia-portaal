@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { sanitizeModules } from '@/lib/staff'
 import { revalidatePath } from 'next/cache'
 import { haalLoginWeg } from '@/lib/login-weg'
+import { lijstOfFout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -15,8 +16,8 @@ export async function GET() {
     const actor = await requireAdmin()
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('staff_members').select('id, name, email, active, permissions, created_at, last_login_at').order('created_at', { ascending: true })
-    return NextResponse.json({ staff: data ?? [] })
+    const staff = await lijstOfFout(admin.from('staff_members').select('id, name, email, active, permissions, created_at, last_login_at').order('created_at', { ascending: true }))
+    return NextResponse.json({ staff })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

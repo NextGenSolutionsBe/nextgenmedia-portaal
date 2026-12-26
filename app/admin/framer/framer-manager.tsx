@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { Loader2, Plug, Wand2, FlaskConical, ScrollText, Save, ExternalLink, CheckCircle2, AlertTriangle, Info } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatDate } from '@/lib/utils'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Row = {
   id: string; company_name: string; connected: boolean; project_url: string | null
@@ -21,13 +22,15 @@ export function FramerManager() {
   const [rows, setRows] = useState<Row[]>([])
   const [stats, setStats] = useState<Stats | null>(null)
   const [loading, setLoading] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const res = await fetch('/api/admin/framer'); const j = await res.json()
       if (res.ok) { setRows(j.rows ?? []); setStats(j.stats) }
-    } catch { /* stil */ } finally { setLoading(false) }
+      setMislukt(!res.ok)
+    } catch { setMislukt(true) } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
 
@@ -57,6 +60,8 @@ export function FramerManager() {
 
       {loading ? (
         <div className="card-base text-center py-10 text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      ) : mislukt && rows.length === 0 ? (
+        <LaadFout opnieuw={load} />
       ) : rows.length === 0 ? (
         <div className="card-base empty-state"><Plug className="h-8 w-8 mx-auto mb-3 opacity-30" /><p className="text-sm">Nog geen klanten met blogs inbegrepen.</p></div>
       ) : (
@@ -130,7 +135,7 @@ function ClientCard({ row, onChanged }: { row: Row; onChanged: () => void }) {
   const loadLogs = async () => {
     if (logs) { setLogs(null); return }
     setBusy('logs')
-    try { const res = await fetch(`/api/admin/framer?logs=${row.id}`); const j = await res.json(); if (res.ok) setLogs(j.logs ?? []) } finally { setBusy(null) }
+    try { const res = await fetch(`/api/admin/framer?logs=${row.id}`); const j = await res.json(); if (res.ok) setLogs(j.logs ?? []); else toast.error(j.error || 'Laden mislukt') } finally { setBusy(null) }
   }
 
   return (

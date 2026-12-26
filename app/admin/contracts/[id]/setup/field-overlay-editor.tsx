@@ -223,7 +223,6 @@ export function FieldOverlayEditor({
               onPointerUp={onPointerUp}
               onPointerLeave={onPointerUp}
               onClick={() => setSelected(null)}
-              style={{ touchAction: 'none' }}
             >
               {pageFields.map(({ f, i }) => {
                 const lowConf = typeof f.confidence === 'number' && f.confidence < 0.6
@@ -233,7 +232,7 @@ export function FieldOverlayEditor({
                   <div
                     key={i}
                     onPointerDown={(e) => onPointerDown(e, 'field', i, 'move')}
-                    className={`absolute rounded-sm border cursor-move select-none ${ons ? 'bg-amber-400/15' : 'bg-blue-500/10'} ${selected === i ? (ons ? 'border-amber-600 ring-1 ring-amber-400' : 'border-blue-600 ring-1 ring-blue-400') : lowConf ? 'border-amber-500 border-dashed' : ons ? 'border-amber-500' : 'border-blue-400'}`}
+                    className={`absolute rounded-sm border cursor-move touch-none select-none ${ons ? 'bg-amber-400/15' : 'bg-blue-500/10'} ${selected === i ? (ons ? 'border-amber-600 ring-1 ring-amber-400' : 'border-blue-600 ring-1 ring-blue-400') : lowConf ? 'border-amber-500 border-dashed' : ons ? 'border-amber-500' : 'border-blue-400'}`}
                     style={boxStyle(f.x, f.y, f.width, f.height)}
                     title={lowConf ? 'Lage zekerheid — controle aanbevolen' : `${f.label}${ons ? ' · vullen wij in' : ''}`}
                   >
@@ -253,7 +252,7 @@ export function FieldOverlayEditor({
               {zone.sig_page === page && (
                 <div
                   onPointerDown={(e) => onPointerDown(e, 'zone', -1, 'move')}
-                  className="absolute rounded border-2 border-gray-900 bg-gray-100 flex items-center justify-center cursor-move select-none"
+                  className="absolute rounded border-2 border-gray-900 bg-gray-100 flex items-center justify-center cursor-move touch-none select-none"
                   style={boxStyle(zone.sig_x_pct, zone.sig_y_pct, zone.sig_width, zone.sig_height)}
                 >
                   <span className="text-[10px] text-gray-900 font-semibold">✎ Handtekening klant</span>
@@ -264,7 +263,7 @@ export function FieldOverlayEditor({
               {ons && ons.page === page && (
                 <div
                   onPointerDown={(e) => onPointerDown(e, 'ons', -1, 'move')}
-                  className="absolute rounded border-2 border-amber-500 bg-amber-100/80 flex items-center justify-center cursor-move select-none"
+                  className="absolute rounded border-2 border-amber-500 bg-amber-100/80 flex items-center justify-center cursor-move touch-none select-none"
                   style={boxStyle(ons.x, ons.y, ons.w, ons.h)}
                 >
                   <span className="text-[10px] text-amber-900 font-semibold">✎ Handtekening NextGenMedia</span>

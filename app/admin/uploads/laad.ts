@@ -2,7 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { signedUrlMap } from '@/lib/supabase/server'
 import { BUCKET, LOSSE_BESTANDEN } from '@/lib/client-uploads'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import type { AdminUpload } from './uploads-view'
 
 /**
@@ -82,8 +82,9 @@ export async function laadUploads(
   const mapIds = [...new Set(rijen.map((r) => r.map_id).filter(Boolean))] as string[]
   const mapNaam = new Map<string, string>()
   if (mapIds.length > 0) {
-    const { data: mapRijen } = await admin.from('client_upload_folders').select('id, naam').in('id', mapIds)
-    for (const m of (mapRijen ?? []) as { id: string; naam: string }[]) mapNaam.set(m.id, m.naam)
+    // Niet te lezen is een fout: anders lijkt alles in "Losse bestanden" te staan.
+    const mapRijen = await lijstOfFout<{ id: string; naam: string }>(admin.from('client_upload_folders').select('id, naam').in('id', mapIds))
+    for (const m of mapRijen) mapNaam.set(m.id, m.naam)
   }
 
   const urls = await signedUrlMap(admin, BUCKET, rijen.map((r) => String(r.bestandspad)), 60 * 60)
@@ -104,8 +105,7 @@ export async function laadUploads(
 
 /** Mappen van één klant, voor de mapkeuze bij het uploaden. */
 export async function laadMappen(admin: Admin, clientId: string): Promise<{ id: string; naam: string }[]> {
-  const { data } = await admin.from('client_upload_folders').select('id, naam').eq('client_id', clientId).order('naam')
-  return ((data ?? []) as { id: string; naam: string }[])
+  return lijstOfFout<{ id: string; naam: string }>(admin.from('client_upload_folders').select('id, naam').eq('client_id', clientId).order('naam'))
 }
 
 export const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)

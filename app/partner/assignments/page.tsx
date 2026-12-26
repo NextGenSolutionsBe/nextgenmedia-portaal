@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic'
 import { createClient, createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { PartnerAssignmentsClient } from './assignments-client'
+import { lijstOfFout, rijOfFout } from '@/lib/leesfout'
 
 // Heuristic fallback when the `origin` column hasn't been migrated yet:
 // a partner proposal has no client and no roles assigned.
@@ -22,29 +23,29 @@ export default async function PartnerAssignmentsPage() {
   const user = await getSessionUser()
   if (!user) redirect('/login')
 
-  const { data: partner } = await supabase
-    .from('freelancers').select('id, hourly_rate, active').eq('user_id', user.id).maybeSingle()
+  const partner = rijOfFout(await supabase
+    .from('freelancers').select('id, hourly_rate, active').eq('user_id', user.id).maybeSingle())
   if (!partner) redirect('/login?reden=geen_toegang')
   if (partner.active === false) redirect('/login?reden=geen_toegang')
 
   // select('*') so the new `origin` column is included without breaking on
   // schema variants. Separate query — avoids PostgREST FK join failures.
-  const { data: assignments } = await supabase
+  const assignments = await lijstOfFout(supabase
     .from('freelancer_assignments')
     .select('*')
     .eq('freelancer_id', partner.id)
-    .order('created_at', { ascending: false })
+    .order('created_at', { ascending: false }))
 
   // Fetch client names via admin client (partners don't have direct client access via RLS)
-  const clientIds = Array.from(new Set((assignments ?? []).map((a) => a.client_id).filter((v): v is string => !!v)))
+  const clientIds = Array.from(new Set(assignments.map((a) => a.client_id).filter((v): v is string => !!v)))
   let clientMap = new Map<string, string>()
   if (clientIds.length > 0) {
     const admin = createAdminSupabaseClient()
-    const { data: clients } = await admin
+    const clients = await lijstOfFout(admin
       .from('clients')
       .select('id, company_name')
-      .in('id', clientIds)
-    clientMap = new Map((clients ?? []).map((c) => [c.id, c.company_name]))
+      .in('id', clientIds))
+    clientMap = new Map(clients.map((c) => [c.id, c.company_name]))
   }
 
   return (
@@ -56,7 +57,7 @@ export default async function PartnerAssignmentsPage() {
       <PartnerAssignmentsClient
         partnerId={partner.id}
         hourlyRate={partner.hourly_rate ?? null}
-        initialAssignments={(assignments ?? []).map((a) => ({
+        initialAssignments={assignments.map((a) => ({
           id: a.id as string,
           title: a.title as string,
           description: (a.description ?? null) as string | null,

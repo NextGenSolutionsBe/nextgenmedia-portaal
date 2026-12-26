@@ -30,8 +30,8 @@ export type CpData = {
   eigenaars?: Record<'management' | 'uitvoering' | 'shoot', string>
   /** Klantenbatches: ✓ (actief) / ✗ per klant, maand en reeks; geen rij = nog niet beslist. */
   bord: BordCel[]
-  /** Reeks 3: per klant en (volgende) maand of er een meeting komt. */
-  meetings: MeetingPlan[]
+  /** Reeks 3: per klant en (volgende) maand of er een meeting komt. Null = niet te lezen. */
+  meetings: MeetingPlan[] | null
   /** Meetings inplannen: statussen van de extra rijen (INN · K · J), per sleutel en maand. */
   meetingsExtra?: { sleutel: string; maand: string; status: MeetingPlan['status'] }[]
   /** Klanten met de dienst social media (de rijen van het bord). */

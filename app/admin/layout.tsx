@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { AdminSidebar } from '@/components/admin/sidebar'
 import { AdminTopBar } from '@/components/admin/admin-topbar'
+import { MijnModules } from '@/components/admin/mijn-modules'
 import { Toaster } from 'sonner'
 import { SnelLaden } from '@/components/snel-laden'
 import { leesInstellingen, leesPersoon, leesVoorkeuren } from '@/lib/instellingen/laden'
@@ -70,7 +71,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <AdminTopBar snelknoppen={role === 'admin'} timer={role === 'admin' || ['projecten', 'ngs_levering', 'nextgensolutions'].some((m) => (allowedModules ?? []).includes(m))} />
           {/* De inhoud hangt aan de weergave (2 dec 2026): wisselen tussen Agency, Media en Solutions laat
               elk scherm opnieuw beginnen met de nieuwe keuze, in plaats van de oude vast te houden. */}
-          <Fragment key={bedrijfFilter}>{children}</Fragment>
+          <MijnModules modules={role === 'admin' ? null : allowedModules ?? []}><Fragment key={bedrijfFilter}>{children}</Fragment></MijnModules>
         </div>
       </main>
     </div>

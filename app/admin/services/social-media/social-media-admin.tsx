@@ -592,13 +592,13 @@ export function SocialMediaAdmin({
               onSetStatus: handleSetStatus,
               onDelete: handleDelete,
               onCreateOnDay: (date) => setCreateDialog({ open: true, date }),
-              onLaadActiviteit: async (id) => { const r = await fetch(`/api/admin/social-content/activiteit?item=${id}`, { cache: 'no-store' }); const j = await r.json().catch(() => ({})); return r.ok ? j.activiteit ?? [] : [] },
+              onLaadActiviteit: async (id) => { const r = await fetch(`/api/admin/social-content/activiteit?item=${id}`, { cache: 'no-store' }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error); return j.activiteit ?? [] },
               onOpmerking: async (id, tekst) => {
                 const r = await fetch('/api/admin/social-content/activiteit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item: id, tekst }) })
                 const j = await r.json().catch(() => ({}))
                 if (!r.ok) { toast.error(j.error || 'Opmerking plaatsen mislukt'); throw new Error(j.error) }
                 toast.success('Opmerking geplaatst. De klant ziet ze in het portaal.')
-                return j.activiteit ?? []
+                return j.activiteit ?? null
               },
             }}
             selection={{

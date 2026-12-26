@@ -1,6 +1,7 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { buildSiteSignature, diffSignatures, type SiteSignature } from '@/lib/website-analyze'
+import { lijstOfFout, rijOfFout } from '@/lib/leesfout'
 
 // Systeemautomatisering rond de blogmodule: cron-state + wekelijkse website-monitor.
 
@@ -14,7 +15,7 @@ export async function markCronRun(): Promise<void> {
 /** Laatste cron-run + of die "recent" was (binnen 2 dagen). */
 export async function getCronState(): Promise<{ lastRun: string | null; ok: boolean }> {
   try {
-    const { data } = await createAdminSupabaseClient().from('app_state').select('value, updated_at').eq('key', CRON_KEY).maybeSingle()
+    const data = rijOfFout(await createAdminSupabaseClient().from('app_state').select('value, updated_at').eq('key', CRON_KEY).maybeSingle())
     const at = (data?.value as { at?: string } | null)?.at ?? data?.updated_at ?? null
     if (!at) return { lastRun: null, ok: false }
     const ok = Date.now() - new Date(at).getTime() < 2 * 86400000
@@ -32,9 +33,9 @@ type MonitorState = { last_checked: string; signature: SiteSignature; changed: b
  */
 export async function runWebsiteMonitor(opts?: { force?: boolean }): Promise<{ checked: number; changed: number }> {
   const admin = createAdminSupabaseClient()
-  const { data: accounts } = await admin.from('blog_accounts').select('id, website_url, website_monitor').eq('active', true).not('website_url', 'is', null)
+  const accounts = await lijstOfFout<{ id: string; website_url: string | null; website_monitor: MonitorState | null }>(admin.from('blog_accounts').select('id, website_url, website_monitor').eq('active', true).not('website_url', 'is', null))
   let checked = 0, changed = 0
-  for (const a of (accounts ?? []) as { id: string; website_url: string | null; website_monitor: MonitorState | null }[]) {
+  for (const a of accounts) {
     const prev = a.website_monitor
     if (!opts?.force && prev?.last_checked && Date.now() - new Date(prev.last_checked).getTime() < 7 * 86400000) continue
     const sig = await buildSiteSignature(a.website_url)

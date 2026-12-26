@@ -61,9 +61,9 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
   // De lijsten van de agenda los laden: zijn die traag, dan staat de rest van het paneel er al.
   useEffect(() => {
     fetch('/api/admin/sales/clickup-opties')
-      .then((r) => r.json())
+      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j })
       .then((j) => { setLijsten(j.lijsten ?? []); setClickupIngesteld(j.ingesteld !== false) })
-      .catch(() => setLijsten([]))
+      .catch(() => { setLijsten([]); setClickupIngesteld(false) }) // dan staat eronder dat ze niet geladen zijn
   }, [])
 
   const p = rows[active]

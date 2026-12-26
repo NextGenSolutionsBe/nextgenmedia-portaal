@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { Check, Loader2 } from 'lucide-react'
 import type { NgsDienst } from '@/lib/klanten/solutions'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Antwoord = {
   diensten: NgsDienst[]
@@ -21,16 +22,18 @@ type Antwoord = {
 export function KlantSolutionsKaart({ clientId }: { clientId: string }) {
   const [a, setA] = useState<Antwoord | null>(null)
   const [geen, setGeen] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const [bezig, setBezig] = useState<NgsDienst | null>(null)
 
   const laad = useCallback(() => {
     fetch(`/api/admin/clients/${clientId}/solutions`, { cache: 'no-store' })
-      .then(async (r) => { if (!r.ok) { setGeen(true); return } setA(await r.json()) })
-      .catch(() => setGeen(true))
+      .then(async (r) => { if (r.status === 403) { setGeen(true); return } if (!r.ok) throw new Error(); setA(await r.json()); setMislukt(false) })
+      .catch(() => setMislukt(true))
   }, [clientId])
   useEffect(() => { laad() }, [laad])
 
   if (geen) return null
+  if (mislukt) return <div className="card-base"><LaadFout klein opnieuw={laad} tekst="De diensten van NextGenSolutions konden even niet geladen worden." /></div>
   if (!a) return <div className="card-base py-6 flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div>
 
   const wissel = async (key: NgsDienst) => {

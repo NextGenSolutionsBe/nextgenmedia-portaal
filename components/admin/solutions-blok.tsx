@@ -6,6 +6,7 @@ import { projectFaseLabel } from '@/lib/ngs/levering'
 import { faseLabel } from '@/lib/ngs/model'
 import type { KlantSolutions } from '@/lib/ngs/levering-server'
 import { CareLijst } from '@/app/admin/nextgensolutions/levering/care'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 /**
  * NextGenSolutions op de klantfiche (verbeterplan fase 5, punt 30): deals,
@@ -14,11 +15,14 @@ import { CareLijst } from '@/app/admin/nextgensolutions/levering/care'
  */
 export function SolutionsBlok({ clientId }: { clientId: string }) {
   const [d, setD] = useState<KlantSolutions | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const laad = useCallback(() => {
+    setMislukt(false)
     fetch(`/api/admin/nextgensolutions/levering?klant=${clientId}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null)).then((j) => setD(j)).catch(() => setD(null))
+      .then((r) => { if (r.status >= 500) throw new Error(); return r.ok ? r.json() : null }).then((j) => setD(j)).catch(() => setMislukt(true))
   }, [clientId])
   useEffect(() => { laad() }, [laad])
+  if (!d && mislukt) return <div className="card-base"><LaadFout klein tekst="NextGenSolutions kon even niet geladen worden." opnieuw={laad} /></div>
   if (!d || (!d.deals.length && !d.projecten.length && !d.care.length)) return null
   return (
     <div className="card-base space-y-3">

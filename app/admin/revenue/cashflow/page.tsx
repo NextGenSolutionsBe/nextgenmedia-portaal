@@ -5,11 +5,12 @@ import { ArrowDownLeft, ArrowUpRight, Wallet, TrendingUp } from 'lucide-react'
 import { loadCore, readPeriodParams, MONTHS } from '@/lib/finance-data'
 import { Kpi, SectionTitle } from '../kpi'
 import { FinanceChart } from '../finance-chart'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 export default async function CashflowPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { year } = readPeriodParams(await searchParams)
   const c = await loadCore(year)
-  const now = new Date()
+  const now = vandaagAlsDatum()
 
   // Gerealiseerd t.e.m. nu binnen het boekjaar
   const lastRealized = year < now.getFullYear() ? 11 : year > now.getFullYear() ? -1 : now.getMonth()

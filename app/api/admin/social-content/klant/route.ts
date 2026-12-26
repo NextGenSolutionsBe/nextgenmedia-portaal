@@ -5,7 +5,7 @@ import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { rijOfFout } from '@/lib/leesfout'
-import { leesMedia, zetStilAkkoord } from '@/lib/content/stil-akkoord-server'
+import { mediaOfFout, zetStilAkkoord } from '@/lib/content/stil-akkoord-server'
 import { MEDIA_PAKKET_KEYS } from '@/lib/werking/instellingen'
 
 export const dynamic = 'force-dynamic'
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const [klant, media, dienst, open] = await Promise.all([
       admin.from('clients').select('media_pakket, media_opties, media_start, media_start_bron, stil_akkoord, stil_akkoord_sinds').eq('id', id).maybeSingle(),
-      leesMedia(admin),
+      mediaOfFout(admin),
       admin.from('client_services').select('active').eq('client_id', id).eq('service_slug', 'social-media').maybeSingle(),
       admin.from('content_goedkeuring_deadlines').select('maanden, deadline').eq('client_id', id).eq('status', 'open'),
     ])

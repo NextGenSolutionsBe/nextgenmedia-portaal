@@ -66,10 +66,14 @@ export function getal(v: unknown, standaard = 0): number {
   return leesGetal(v) ?? standaard
 }
 
+/** Een aantal heeft hoogstens vier cijfers na de komma, een korting in procent twee: zo staan ze op de factuur en worden ze bewaard. */
+const rondAantal = (n: number): number => Math.round(n * 10000) / 10000
+const rondPct = (n: number): number => Math.round(Math.min(100, Math.max(0, n || 0)) * 100) / 100
+
 /** De centen van één regel: aantal × prijs, min korting, dan btw op het afgeronde exclusieve bedrag. */
 function regelCenten(r: Pick<FactuurRegel, 'aantal' | 'prijs_excl' | 'btw_pct' | 'korting_pct' | 'korting_eur'>): { excl: number; btw: number } {
-  const bruto = r.aantal * r.prijs_excl
-  const netto = bruto * (1 - Math.min(100, Math.max(0, r.korting_pct || 0)) / 100) - Math.max(0, r.korting_eur || 0)
+  const bruto = rondAantal(r.aantal) * r.prijs_excl
+  const netto = bruto * (1 - rondPct(r.korting_pct) / 100) - Math.max(0, r.korting_eur || 0)
   // Een korting maakt een regel nooit negatief.
   const excl = Math.max(0, centen(netto))
   const btw = Math.round(excl * (r.btw_pct || 0) / 100)
@@ -117,6 +121,19 @@ export function nieuweRegel(deel: Partial<FactuurRegel> = {}, btw = 21): Factuur
   return {
     id: null, volgnr: deel.volgnr ?? 1, artikel: '', omschrijving: '', aantal: 1, eenheid: 'stuk', prijs_excl: 0, btw_pct: btw,
     korting_pct: 0, korting_eur: 0, is_extra: false, classificatie: 'dienst', opmerking: null, ...deel,
+  }
+}
+
+type OpgeslagenArtikel = { naam: string; beschrijving: string | null; eenheid: string; prijs_excl: number | null; btw_pct: number; soort: 'dienst' | 'doorgerekende_kost' }
+
+/** Een opgeslagen artikel op de regel zetten. Koos je er eerder een ander (`vorig`), dan gaan zijn prijs en beschrijving weg; wat je zelf typte, blijft. */
+export function metArtikel(r: FactuurRegel, a: OpgeslagenArtikel, vorig: OpgeslagenArtikel | null): FactuurRegel {
+  const doorgerekend = a.soort === 'doorgerekende_kost'
+  return {
+    ...r, artikel: a.naam, eenheid: a.eenheid, btw_pct: a.btw_pct,
+    omschrijving: a.beschrijving ?? (vorig?.beschrijving && r.omschrijving === vorig.beschrijving ? '' : r.omschrijving),
+    prijs_excl: a.prijs_excl ?? (vorig?.prijs_excl != null && r.prijs_excl === vorig.prijs_excl ? 0 : r.prijs_excl),
+    is_extra: doorgerekend, classificatie: doorgerekend ? 'doorgerekende_kost' : 'dienst',
   }
 }
 
@@ -170,11 +187,11 @@ export function normaliseerRegels(input: unknown, btwStandaard = 21): FactuurReg
       volgnr: uit.length + 1,
       artikel: artikel || omschrijving.slice(0, 120),
       omschrijving: omschrijving || artikel,
-      aantal: Math.max(0, getal(raw.aantal, 1)),
+      aantal: rondAantal(Math.max(0, getal(raw.aantal, 1))),
       eenheid,
       prijs_excl: Math.round(getal(raw.prijs_excl, 0) * fijn) / fijn,
       btw_pct: Math.min(100, Math.max(0, getal(raw.btw_pct, btwStandaard))),
-      korting_pct: Math.min(100, Math.max(0, getal(raw.korting_pct, 0))),
+      korting_pct: rondPct(getal(raw.korting_pct, 0)),
       korting_eur: Math.max(0, Math.round(getal(raw.korting_eur, 0) * 100) / 100),
       is_extra: raw.is_extra === true || raw.is_extra === 'true',
       classificatie: klass,

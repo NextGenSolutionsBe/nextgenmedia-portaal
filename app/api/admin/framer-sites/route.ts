@@ -1,5 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
-import { rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { volgendeVerlenging, dagenTotVerlenging, perMaand, type Facturatie } from '@/lib/framer-sites'
@@ -62,11 +62,10 @@ export async function GET() {
       throw new Error(error.message)
     }
 
-    // LET OP: de kolom heet company_name, niet name. Met 'name' faalt de query
-    // stil en blijft de klantenlijst leeg zonder foutmelding.
-    const { data: clientRijen } = await admin
-      .from('clients').select('id, company_name').order('company_name')
-    const clients = ((clientRijen ?? []) as { id: string; company_name: string | null }[])
+    // LET OP: de kolom heet company_name, niet name. Niet te lezen = een fout: anders staat elke site er
+    // als "niet gekoppeld aan een klant" en is er in het venster geen klant te kiezen.
+    const clients = (await lijstOfFout<{ id: string; company_name: string | null }>(admin
+      .from('clients').select('id, company_name').order('company_name')))
       .map((c) => ({ id: c.id, name: c.company_name }))
     const naamVan = new Map(clients.map((c) => [c.id, c.name]))
 

@@ -7,6 +7,7 @@ import { secondsOf, hoursText, euro, earnedCents } from '@/lib/sales/earnings'
 import { uitFormulier, valideerPeriode } from '@/lib/sales/tijd-invoer'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 import { dagBrussel, uurBrussel } from '@/lib/personeel/tijd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Entry = {
   id: string
@@ -42,6 +43,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
 }) {
   const [entries, setEntries] = useState<Entry[]>([])
   const [loading, setLoading] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   // Handmatig bijboeken: van–tot op één dag.
   const [openForm, setOpenForm] = useState(false)
@@ -62,8 +64,8 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
       if (setterId) p.set('setter', setterId)
       const r = await fetch(`/api/admin/sales/time?${p}`, { cache: 'no-store' })
       const j = await r.json(); if (!geldt()) return; if (!r.ok) throw new Error(j.error)
-      setEntries(j.entries ?? [])
-    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+      setEntries(j.entries ?? []); setMislukt(false)
+    } catch (e) { if (geldt()) { setEntries([]); setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } }
     finally { if (geldt()) setLoading(false) }
   }, [month, setterId, vraag])
   const load = useNieuwste(loadKeuze)
@@ -169,7 +171,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
       <div className="px-4 py-3 border-b border-gray-100 flex items-center gap-2">
         <Clock className="h-4 w-4 text-gray-400" />
         <h2 className="text-sm font-semibold text-gray-900">Gewerkte periodes</h2>
-        <span className="text-xs text-gray-400">({entries.length})</span>
+        {!mislukt && <span className="text-xs text-gray-400">({entries.length})</span>}
         <button onClick={() => setOpenForm((v) => !v)}
           className="ml-auto btn-secondary text-xs py-1 px-2">
           {openForm ? <><X className="h-3.5 w-3.5" />Sluiten</> : <><Plus className="h-3.5 w-3.5" />Tijd toevoegen</>}
@@ -213,7 +215,9 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
         </div>
       )}
 
-      {entries.length === 0 ? (
+      {mislukt ? (
+        <div className="px-4 py-2"><LaadFout klein opnieuw={load} /></div>
+      ) : entries.length === 0 ? (
         <div className="empty-state text-sm">Deze maand is er nog geen tijd geregistreerd.</div>
       ) : (
         <div className="divide-y divide-gray-50 max-h-[26rem] overflow-y-auto">

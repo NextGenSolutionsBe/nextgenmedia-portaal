@@ -32,6 +32,8 @@ export default function NewClientPage() {
   const thisMonth = dagBrussel(new Date()).slice(0, 7)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** Deze onderneming bestaat al als klant (zelfde btw-nummer). */
+  const [bestaand, setBestaand] = useState<{ id: string; naam: string } | null>(null)
 
   const [form, setForm] = useState({
     company_name: '',
@@ -101,6 +103,7 @@ export default function NewClientPage() {
     if (isGeenBedrag(form.ads_budget)) { setError(GEEN_BEDRAG); return }
     setLoading(true)
     setError(null)
+    setBestaand(null)
     try {
       const service_configs: Record<string, ServiceCfg> = {}
       for (const slug of form.services) service_configs[slug] = getServiceCfg(slug)
@@ -137,7 +140,7 @@ export default function NewClientPage() {
         }),
       })
       const json = await res.json()
-      if (!res.ok) throw new Error(json.error ?? 'Mislukt')
+      if (!res.ok) { setBestaand(json.bestaand ?? null); throw new Error(json.error ?? 'Mislukt') }
       // De klant is aangemaakt, maar niet alles is bewaard. Een toast zou met de pagina verdwijnen.
       if (json.waarschuwing) window.alert(json.waarschuwing)
       // Hard redirect — bypasses Router Cache so the clients list always shows the new client
@@ -454,6 +457,7 @@ export default function NewClientPage() {
         {error && (
           <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg px-4 py-3">
             {error}
+            {bestaand && <> <Link href={`/admin/clients/${bestaand.id}`} className="underline underline-offset-2 font-medium">Open {bestaand.naam}</Link></>}
           </div>
         )}
 

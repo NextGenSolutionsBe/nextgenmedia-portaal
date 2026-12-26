@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
-import { rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout } from '@/lib/leesfout'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { mijnContractIds } from '@/lib/contracten/zicht-server'
@@ -160,8 +160,7 @@ export async function GET(req: NextRequest) {
     const [contracten, verzendingen] = await Promise.all([laadContracten(admin, ik.userId), laadVerzendingen(admin, ontvanger)])
 
     // Welke contracten hebben een certificaat klaarliggen?
-    const { data: arch } = await admin.from('contract_archief').select('contract_id').limit(5000)
-    const metArchief = new Set(((arch ?? []) as { contract_id: string }[]).map((r) => r.contract_id))
+    const metArchief = new Set((await lijstOfFout<{ contract_id: string }>(admin.from('contract_archief').select('contract_id').limit(5000))).map((r) => r.contract_id))
     const per = new Map(verzendingen.map((r) => [r.contract_id, r]))
 
     const items = contracten.map((c) => ({

@@ -4,7 +4,7 @@ import {
   controleerCall, klantenVoorCall, gebeldIn, callNodig, callTegen, callVerantwoordelijke, aandeelGebeld, lopendContract, maandVan,
   type CallContract, type CallRij,
 } from './klantcall'
-import { lijstOfFout, nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Maandelijkse klantcall op de server (werking versie 3, fase 5). Regels in
@@ -46,7 +46,8 @@ export async function klantcallStand(admin: Admin, clientId: unknown): Promise<K
   nietTeLezen(klantR.error)
   if (!klantR.data) throw new KlantcallFout('Klant niet gevonden.', 404)
   const klant = klantR.data as Klant
-  const calls = (callsR.error ? [] : (callsR.data ?? [])) as (CallLog & CallRij)[]
+  stopBijLeesfout(callsR) // anders lijkt er deze maand nog niet gebeld
+  const calls = (callsR.data ?? []) as (CallLog & CallRij)[]
   const maand = maandVan(vandaag)
   const gebeld = gebeldIn(calls, maand).has(clientId)
   const telt = klantenVoorCall([klant], contracten, vandaag).length > 0

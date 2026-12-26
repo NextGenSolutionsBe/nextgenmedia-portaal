@@ -3,6 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { eisPersoneel, leesMeldingInstellingen, audit } from '@/lib/personeel/server'
 import { normaliseerMeldingInstellingen } from '@/lib/personeel/model'
 import { opNieuwste } from '@/lib/op-nieuwste'
+import { lijstOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,12 +11,12 @@ export const dynamic = 'force-dynamic'
 export async function GET() {
   try {
     const g = await eisPersoneel('bekijken'); if (!g.ok) return g.response
-    const [{ data }, instellingen] = await Promise.all([
-      g.admin.from('personeel_meldingen').select('*').is('personeel_id', null).order('created_at', { ascending: false }).limit(100),
+    const [meldingen, instellingen] = await Promise.all([
+      lijstOfFout(g.admin.from('personeel_meldingen').select('*').is('personeel_id', null).order('created_at', { ascending: false }).limit(100)),
       // Nooit de standaard tonen als de echte instellingen niet te lezen zijn: Bewaren zou ze dan overschrijven.
       leesMeldingInstellingen(g.admin, true),
     ])
-    return NextResponse.json({ meldingen: data ?? [], instellingen })
+    return NextResponse.json({ meldingen, instellingen })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

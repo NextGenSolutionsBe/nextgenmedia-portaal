@@ -63,12 +63,15 @@ test('niet te lezen wie erop staat: een fout, nooit een taak met niemand erop (h
   }
 })
 
-test('shoots: niet te lezen welk adres bij wie hoort = even geen shoot, nooit een shoot met niemand erbij', async () => {
-  maak()
-  const shoot = async () => { const [st, j] = await haal(PERIODE); assert.equal(st, 200); return j.items.filter((i: Rij) => i.bron === 'shoot').map((i: Rij) => i.toegewezen) }
-  assert.deepEqual(await shoot(), [[MARCO]])
-  stuk = (t, kol) => t === 'ag_personen' && kol === 'id, email, user_id'
-  assert.deepEqual(await shoot(), [])
+test('shoots: zijn ze, hun klant of wie erbij is niet te lezen, dan een fout: nooit een week zonder shoots of een shoot met niemand erbij', async () => {
+  const db = maak()
+  Object.assign(db.tabellen.shoot_briefings[0], { client_id: U(99), titel: null }); db.tabellen.clients = [{ id: U(99), company_name: 'Voorbeeld' }]
+  const shoot = async () => { const [st, j] = await haal(PERIODE); return st === 200 ? j.items.filter((i: Rij) => i.bron === 'shoot').map((i: Rij) => [i.titel, i.toegewezen]) : st }
+  assert.deepEqual(await shoot(), [['Shoot Voorbeeld', [MARCO]]])
+  for (const [t, k] of [['ag_personen', 'id, email, user_id'], ['shoot_briefings', ''], ['clients', 'id, company_name']] as const) {
+    stuk = (tabel, kol) => tabel === t && kol.startsWith(k)
+    assert.ok(Number(await shoot()) >= 400, t)
+  }
 })
 
 test('met wie je deelt: niet gelezen is null en geen lege lijst (elke keuze bewaart de hele lijst)', async () => {

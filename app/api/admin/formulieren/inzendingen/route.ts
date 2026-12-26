@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { formulierGuard, migratieAntwoord, isUuid } from '@/lib/formulieren/server'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,9 +22,10 @@ export async function GET(req: NextRequest) {
       .eq('client_id', klant).order('created_at', { ascending: false }).limit(10)
     if (error) return migratieAntwoord(error.message) ?? NextResponse.json({ error: safeMessage(error, 'formulier-klant') }, { status: 500 })
     const ids = [...new Set((data ?? []).map((r) => r.formulier_id as string))]
-    const { data: f } = ids.length ? await admin.from('formulieren').select('id, titel').in('id', ids) : { data: [] }
-    const titel = new Map(((f ?? []) as { id: string; titel: string }[]).map((x) => [x.id, x.titel]))
-    const { count: openLinks } = await admin.from('formulier_links').select('id', { count: 'exact', head: true }).eq('client_id', klant).is('ingetrokken_op', null)
+    const f = ids.length ? await lijstOfFout<{ id: string; titel: string }>(admin.from('formulieren').select('id, titel').in('id', ids)) : []
+    const titel = new Map(f.map((x) => [x.id, x.titel]))
+    const { count: openLinks, error: linkFout } = await admin.from('formulier_links').select('id', { count: 'exact', head: true }).eq('client_id', klant).is('ingetrokken_op', null)
+    stopBijLeesfout({ error: linkFout })
     return NextResponse.json({
       inzendingen: (data ?? []).map((r) => ({ ...r, formulier_titel: titel.get(r.formulier_id as string) ?? 'Formulier' })),
       open_links: openLinks ?? 0,

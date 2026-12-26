@@ -316,3 +316,12 @@ test('een mailbox: niet te lezen of het aanmelden geweigerd werd = deze ronde ni
     assert.equal(aangemeld, 1)
   } finally { FakeImap.prototype.connect = connect; delete process.env.VERCEL_DEPLOYMENT_ID }
 })
+
+test('Gmail: niet te lezen welke Gmails gekoppeld zijn = dat zegt de ronde, de andere mailbox leest gewoon door', async () => {
+  BRONNEN['een mailbox']()
+  rijen('aankoop_gmail').push({ account_email: GMAIL, access_token: 'x', refresh_token: 'x' })
+  mails = [mail(100, 'F1')]
+  db.leesfout = (t) => (t === 'aankoop_gmail' ? TIMEOUT : null)
+  const uit = await ronde()
+  assert.deepEqual(uit.map((r) => [r.mailbox, r.nieuw, r.fout]), [[BUS, 1, null], ['Gmail', 0, 'Kon nu niet gelezen worden.']])
+})

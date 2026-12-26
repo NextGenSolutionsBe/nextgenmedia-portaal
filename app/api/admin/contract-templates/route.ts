@@ -1,4 +1,5 @@
 import { safeMessage } from '@/lib/api-error'
+import { lijstOfFout } from '@/lib/leesfout'
 import { MAX_UPLOAD_MB, fileTooBig } from '@/lib/upload'
 import { haalOpgeladenPdf, isOpgeladenPad, ruimOpgeladenOp, waaromNietTeTekenen } from '@/lib/contracten/pdf-opgeladen-server'
 import { NextRequest, NextResponse } from 'next/server'
@@ -22,11 +23,11 @@ export async function GET() {
     const user = await requireAdminUser()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const { data } = await admin
+    const templates = await lijstOfFout(admin
       .from('contract_templates')
       .select('id, name, category, pdf_path, detected_fields, active, created_at')
-      .order('created_at', { ascending: false })
-    return NextResponse.json({ templates: data ?? [] })
+      .order('created_at', { ascending: false }))
+    return NextResponse.json({ templates })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { metricoolConfigured, listScheduledPosts, type MetricoolPost } from '@/lib/metricool'
 import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
 import { stopBijLeesfout } from '@/lib/leesfout'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
     if (!metricoolConfigured()) return NextResponse.json({ configured: false, posts: [] })
 
     const sp = req.nextUrl.searchParams
-    const today = new Date()
+    const today = vandaagAlsDatum()
     const start = sp.get('start') || new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0, 10)
     const end = sp.get('end') || new Date(today.getFullYear(), today.getMonth() + 2, 0).toISOString().slice(0, 10)
     const filter = (sp.get('clientIds') || '').split(',').map((s) => s.trim()).filter(Boolean)

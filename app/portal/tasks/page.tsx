@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { ListChecks } from 'lucide-react'
 import { PortalTasks, type PortalTask } from './portal-tasks'
 import { requirePortalView, sessionCan } from '@/lib/portal-auth'
+import { lijstOfFout } from '@/lib/leesfout'
 
 export default async function PortalTasksPage() {
   const session = await requirePortalView('tasks')
@@ -12,11 +13,10 @@ export default async function PortalTasksPage() {
   let tasks: PortalTask[] = []
   {
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('client_tasks')
+    const rows = await lijstOfFout<PortalTask & { attachment_path: string | null }>(admin.from('client_tasks')
       .select('id, title, description, deadline, priority, status, client_note, completed_at, attachment_path, attachment_name')
       .eq('client_id', session.clientId)
-      .order('created_at', { ascending: false })
-    const rows = (data ?? []) as Array<PortalTask & { attachment_path: string | null }>
+      .order('created_at', { ascending: false }))
     // Veilige, tijdelijke download-URL per bijlage (private bucket, alleen server).
     tasks = await Promise.all(rows.map(async (t) => {
       let attachmentUrl: string | null = null

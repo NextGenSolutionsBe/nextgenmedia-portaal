@@ -143,7 +143,8 @@ export function verlengingNodig(c: { status: string | null; end_date: string | n
  * Media, "daarna telkens", beginwaarde 12). Enkel een voorstel.
  */
 export function verlengingVoorstel(eind: string, maanden: number): { van: string; tot: string; maanden: number } {
-  const van = new Date(`${eind.slice(0, 10)}T12:00:00Z`); van.setUTCDate(van.getUTCDate() + 1)
+  // De einddatum op de 1ste is de eerste dag na de looptijd (zoals de app ze zet): daar begint de verlenging. Anders de dag erna.
+  const van = new Date(`${eind.slice(0, 10)}T12:00:00Z`); if (van.getUTCDate() !== 1) van.setUTCDate(van.getUTCDate() + 1)
   const n = Math.max(1, Math.round(maanden))
   // Tot = dezelfde dag n maanden later, min één dag (1 feb + 12 maanden = 31 jan). Een maand zonder die dag = de laatste dag.
   const j = van.getUTCFullYear(), m = van.getUTCMonth() + n, d = van.getUTCDate()

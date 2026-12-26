@@ -38,6 +38,8 @@ export function ContractGegevens({ contractId, begin, isSigned, klanten: beginKl
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Opslaan mislukt')
       toast.success('Contractgegevens bewaard.'); setOpen(false); router.refresh()
+      // Een andere klant: aan facturen verandert de app zelf niets, dus zeggen wat nog op de vorige staat.
+      if (j.facturen) toast.warning(j.facturen, { duration: 20000, action: { label: 'Naar Facturen', onClick: () => router.push('/admin/invoices') } })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt') } finally { setBezig(false) }
   }
   return (

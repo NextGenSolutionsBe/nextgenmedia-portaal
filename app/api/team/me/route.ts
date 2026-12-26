@@ -3,6 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { eisTeamLid, BUCKET } from '@/lib/personeel/server'
 import { SESSIE_KOLOMMEN, PLANNING_KOLOMMEN, sessieVoorMedewerker, planningVoorMedewerker, profielVoorMedewerker, bevatFinancieel } from '@/lib/personeel/rechten'
 import { dagBrussel, plusDagen } from '@/lib/personeel/tijd'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,6 +24,8 @@ export async function GET() {
       admin.from('personeel_meldingen').select('id', { count: 'exact', head: true }).eq('personeel_id', lid.id).is('gelezen_op', null),
       admin.from('clients').select('id, company_name').limit(2000),
     ])
+    // Een lopende werksessie of de planning niet te lezen is niet "je bent niet ingeklokt" of "niets gepland".
+    stopBijLeesfout(actief, planning, recent, meldingen, klanten)
     const klantNaam = new Map(((klanten.data ?? []) as { id: string; company_name: string }[]).map((k) => [k.id, k.company_name]))
     const metKlant = (r: Record<string, unknown> | null) => (r ? { ...r, klant: r.client_id ? klantNaam.get(String(r.client_id)) ?? null : null } : null)
     let fotoUrl: string | null = null

@@ -150,13 +150,16 @@ test('een tabel die nog niet bestaat (vóór een migratie) telt als leeg, een an
   assert.deepEqual([r.mislukt, r.gemaakt], [[], 2])
 })
 
-test('schermen: één kleine lezing die mislukt, haalt de pagina niet onderuit; wat een bedrag of aandeel bepaalt wel', async () => {
+test('schermen: wie tekende, welk certificaat er is en wat een bedrag of aandeel bepaalt, moet gelezen zijn; het Command Center mist enkel dat ene', async () => {
   const db = await volleWereld()
   const met = async <T>(tabel: string, doe: () => Promise<T>) => { db.fout = (t, s) => (t === tabel && s === 'select' ? FOUTEN[0] : undefined); try { return await stil(doe) } finally { db.fout = null } }
-  assert.equal((await met('vennoot_regels_handtekeningen', () => laadVennotenData(db as never, null))).uitgaven.length, 1)
-  assert.equal((await met('vesting_regels_handtekeningen', () => laadVestingRegels(db as never, null))).versie?.versie, 1)
-  assert.equal((await met('vesting_certificaten', () => laadVestingData(db as never))).akkoordContract.size, 1)
-  for (const tabel of ['vesting_kosten', 'vesting_contracten', 'vesting_wam_termijnen']) await assert.rejects(met(tabel, () => laadVestingData(db as never)), tabel)
+  assert.equal((await laadVennotenData(db as never, null)).uitgaven.length, 1)
+  assert.equal((await laadVestingRegels(db as never, null)).versie?.versie, 1)
+  assert.equal((await laadVestingData(db as never)).akkoordContract.size, 1)
+  // Anders staat er dat nog niemand tekende, of dat het certificaat er nog niet is.
+  await assert.rejects(met('vennoot_regels_handtekeningen', () => laadVennotenData(db as never, null)))
+  await assert.rejects(met('vesting_regels_handtekeningen', () => laadVestingRegels(db as never, null)))
+  for (const tabel of ['vesting_certificaten', 'vesting_kosten', 'vesting_contracten', 'vesting_wam_termijnen']) await assert.rejects(met(tabel, () => laadVestingData(db as never)), tabel)
   await assert.rejects(met('vennoot_regels', () => laadVennotenData(db as never, null)))
   // Command Center: enkel de contracten om tegen te tekenen ontbreken even, de rest staat er.
   const alles = (await teTekenenOverzicht(db as never)).map((t) => t.soort)
@@ -257,11 +260,12 @@ test('facturen: kan de stand van een contract niet gelezen worden, dan komt er g
   db.fout = (t, s) => (t === 'contracts' && s === 'select' ? FOUTEN[0] : undefined)
   await assert.rejects(syncFactuurTaken(db as never), { message: FOUTEN[0] })
   assert.deepEqual(db.tabellen.ag_items, [])
-  // Het scherm van Facturen toont de factuur ook dan, enkel zonder de titel van het contract.
-  const { momenten } = await laadMomenten(db as never, dag(0), dag(30), dag(0))
-  assert.deepEqual(momenten.map((m) => [m.invoice_id, m.contract_titel]), [[U(30), null]])
-  // Getekend: dan komt de taak er wel.
+  // Het scherm van Facturen zegt dan ook dat het niet lukte: zonder de contracten leek deze factuur gewoon te factureren.
+  const scherm = () => laadMomenten(db as never, dag(0), dag(30), dag(0))
+  await assert.rejects(scherm(), { message: FOUTEN[0] })
   db.fout = null
+  assert.deepEqual((await scherm()).momenten.map((m) => [m.invoice_id, m.contract_titel, m.status]), [[U(30), 'Nog niet getekend', 'wacht_op_contract']])
+  // Getekend: dan komt de taak er wel.
   db.tabellen.contracts[0].status = 'signed'
   assert.deepEqual(await syncFactuurTaken(db as never), { ...nul, gemaakt: 1 })
 })

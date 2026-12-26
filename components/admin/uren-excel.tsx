@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Download, FileSpreadsheet, X } from 'lucide-
 import { NaarBody } from '@/components/admin/naar-body'
 import { PERIODE_SOORTEN, periodeVan, type PeriodeSoort } from '@/lib/uitvoering/uren-export'
 import { dagInBrussel } from '@/lib/uitvoering/tijd'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
 
 const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-1'
 const plus = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
@@ -61,7 +62,7 @@ export function UrenExcel({ zaakvoerder = false, knop = 'licht', standaard = 'da
                 <button type="button" onClick={() => schuif(1)} aria-label="Volgende" className={`h-9 w-9 shrink-0 rounded-lg border border-gray-200 flex items-center justify-center hover:border-gray-400 ${focusRing}`}><ChevronRight className="h-4 w-4" /></button>
               </div>
               <div className="flex items-center justify-between gap-2 text-xs">
-                <input type="date" value={datum} max={vandaag} onChange={(e) => e.target.value && setDatum(e.target.value)} aria-label="Datum" className="input-base !py-1 !text-xs !w-auto" />
+                <DatumInvoer waarde={datum} max={vandaag} onKies={setDatum} aria-label="Datum" className="input-base !py-1 !text-xs !w-auto" />
                 {p.van <= vandaag && p.tot >= vandaag
                   ? <span className="text-gray-500">{soort === 'dag' ? 'Vandaag' : soort === 'week' ? 'Deze week' : 'Deze maand'}</span>
                   : <button type="button" onClick={() => setDatum(vandaag)} className={`font-semibold text-gray-700 underline underline-offset-2 ${focusRing}`}>Naar {soort === 'dag' ? 'vandaag' : soort === 'week' ? 'deze week' : 'deze maand'}</button>}

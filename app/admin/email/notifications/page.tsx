@@ -5,6 +5,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { formatDate } from '@/lib/utils'
 import { Bell, Clock } from 'lucide-react'
 import { ReportNowButton } from './report-button'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   sent: { label: 'Verzonden', cls: 'bg-green-100 text-green-700' },
@@ -17,20 +18,17 @@ const KIND_LABEL: Record<string, string> = {
 }
 
 export default async function NotificationsPage() {
-  let lastRun: string | null = null
-  let rows: Array<{
+  const admin = createAdminSupabaseClient()
+  const [state, msgs] = await Promise.all([
+    admin.from('admin_notify_state').select('last_run_at').eq('id', 'singleton').maybeSingle(),
+    admin.from('email_messages').select('id, created_at, to_email, status, trigger_type, item_count, kind').eq('audience', 'admin').order('created_at', { ascending: false }).limit(50),
+  ])
+  stopBijLeesfout(state, msgs)
+  const lastRun: string | null = state.data?.last_run_at ?? null
+  const rows = (msgs.data ?? []) as Array<{
     id: string; created_at: string; to_email: string; status: string
     trigger_type: string | null; item_count: number | null; kind: string | null
-  }> = []
-  try {
-    const admin = createAdminSupabaseClient()
-    const [{ data: state }, { data: msgs }] = await Promise.all([
-      admin.from('admin_notify_state').select('last_run_at').eq('id', 'singleton').maybeSingle(),
-      admin.from('email_messages').select('id, created_at, to_email, status, trigger_type, item_count, kind').eq('audience', 'admin').order('created_at', { ascending: false }).limit(50),
-    ])
-    lastRun = state?.last_run_at ?? null
-    rows = (msgs ?? []) as typeof rows
-  } catch { /* tabel ontbreekt */ }
+  }>
 
   return (
     <div className="space-y-4">

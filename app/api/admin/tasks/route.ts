@@ -176,7 +176,8 @@ export async function DELETE(req: NextRequest) {
     if (!id || !UUID.test(id)) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     if (!(await magTaak(admin, actor.id, id))) return NextResponse.json({ error: 'Taak niet gevonden' }, { status: 404 })
-    const { data: task } = await admin.from('client_tasks').select('attachment_path').eq('id', id).maybeSingle()
+    const { data: task, error: taakFout } = await admin.from('client_tasks').select('attachment_path').eq('id', id).maybeSingle()
+    nietTeLezen(taakFout) // nog niets weggehaald
     const { error } = await admin.from('client_tasks').delete().eq('id', id)
     if (error) throw new Error(error.message)
     // De bijlage pas als de taak weg is: lukt het weghalen niet, dan staat ze er nog met haar bestand.

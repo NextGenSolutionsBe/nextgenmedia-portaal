@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { brandProfielen, mcVraag, metricoolConfigured } from '@/lib/metricool'
 import { BRONNEN, bronSleutel, isNetwerk, reeksUit, type Bron, type Netwerk, type Punt, type Rij, type StatPost } from '@/lib/metricool-stats'
 import { schrijfRijen } from '@/lib/rij-per-rij'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
@@ -132,11 +133,10 @@ async function haalPosts(blogId: string, from: string, to: string, fouten: Fout[
   return uit
 }
 
-/** Eén merk bijwerken. Werpt niet: wat misloopt staat in `fouten` (ook bewaard in metricool_sync). */
+/** Eén merk bijwerken. Wat misloopt staat in `fouten` (ook bewaard in metricool_sync). Werpt enkel als de vorige stand niet te lezen is: dan gebeurde er nog niets. */
 export async function syncMerk(admin: Admin, blogId: string, opties: { volledig?: boolean; netwerken?: Netwerk[]; deadline?: number } = {}): Promise<SyncUitkomst> {
   const deadline = opties.deadline ?? Date.now() + 50_000
-  const { data } = await admin.from('metricool_sync').select('*').eq('blog_id', blogId).maybeSingle()
-  const vroeger = data as SyncRij | null
+  const vroeger = rijOfFout(await admin.from('metricool_sync').select('*').eq('blog_id', blogId).maybeSingle()) as SyncRij | null
   // Eén keer per week een volledige ronde: zo komen nieuwe kanalen en bronnen vanzelf mee.
   const volledig = !!opties.volledig || !vroeger?.volledig_op || Date.parse(vroeger.volledig_op) < Date.now() - 7 * 86_400_000
   const vandaag = vandaagBrussel()
@@ -215,11 +215,12 @@ export async function syncVolgende(admin: Admin, opties: { budgetMs?: number } =
   if (!metricoolConfigured()) return { configured: false, gedaan: [], wachtend: 0 }
   const start = Date.now()
   const budget = opties.budgetMs ?? 50_000
-  const { data: klanten } = await admin.from('clients').select('metricool_blog_id').not('metricool_blog_id', 'is', null)
-  const blogs = Array.from(new Set(((klanten ?? []) as { metricool_blog_id: string | null }[]).map((k) => String(k.metricool_blog_id ?? '').trim()).filter(Boolean)))
+  const klanten = await lijstOfFout(admin.from('clients').select('metricool_blog_id').not('metricool_blog_id', 'is', null))
+  const blogs = Array.from(new Set((klanten as { metricool_blog_id: string | null }[]).map((k) => String(k.metricool_blog_id ?? '').trim()).filter(Boolean)))
   if (!blogs.length) return { configured: true, gedaan: [], wachtend: 0 }
-  const { data: syncs } = await admin.from('metricool_sync').select('blog_id, laatst_op, bezig_sinds').in('blog_id', blogs)
-  const per = new Map(((syncs ?? []) as Pick<SyncRij, 'blog_id' | 'laatst_op' | 'bezig_sinds'>[]).map((s) => [s.blog_id, s]))
+  // Niet te lezen: dan deze ronde niet, anders lijkt elk merk nog nooit bijgewerkt en telt "bezig" niet.
+  const syncs = await lijstOfFout(admin.from('metricool_sync').select('blog_id, laatst_op, bezig_sinds').in('blog_id', blogs))
+  const per = new Map((syncs as Pick<SyncRij, 'blog_id' | 'laatst_op' | 'bezig_sinds'>[]).map((s) => [s.blog_id, s]))
   const grens = Date.now() - VERS_UUR * 3600_000
   const teDoen = blogs
     .filter((b) => { const s = per.get(b); return !s?.laatst_op || Date.parse(s.laatst_op) < grens })
@@ -230,20 +231,21 @@ export async function syncVolgende(admin: Admin, opties: { budgetMs?: number } =
   for (const blog of teDoen) {
     // Een merk vraagt een dertigtal vragen aan één per seconde: enkel beginnen als dat nog past.
     if (gedaan.length && Date.now() - start > budget - 35_000) break
-    gedaan.push(await syncMerk(admin, blog, { netwerken: profielen.get(blog), deadline: start + budget }))
+    try { gedaan.push(await syncMerk(admin, blog, { netwerken: profielen.get(blog), deadline: start + budget })) }
+    catch (e) { console.error('[metricool-stats]', blog, e) } // dit merk volgt de volgende ronde
   }
   return { configured: true, gedaan, wachtend: Math.max(0, teDoen.length - gedaan.length) }
 }
 
 export type StatistiekenData = { rijen: Rij[]; posts: StatPost[]; laatstOp: string | null; netwerken: string[] }
 
-/** De dagcijfers van één merk vanaf een dag, uit onze databank (per 1000 rijen, in een vaste volgorde: anders komt een rij op twee pagina's of op geen enkele). */
+/** De dagcijfers van één merk vanaf een dag, uit onze databank (per 1000 rijen, in een vaste volgorde: anders komt een rij op twee pagina's of op geen enkele). Niet te lezen is een fout, geen lager cijfer. */
 export async function laadRijen(admin: Admin, blogId: string, vanaf: string): Promise<Rij[]> {
   const uit: Rij[] = []
   for (let i = 0; i < 20; i++) {
     const { data, error } = await admin.from('metricool_statistieken').select('netwerk, kpi, datum, waarde')
       .eq('blog_id', blogId).gte('datum', vanaf).order('datum').order('netwerk').order('kpi').range(i * 1000, i * 1000 + 999)
-    if (error) break
+    stopBijLeesfout({ error })
     const blok = (data ?? []) as { netwerk: string; kpi: string; datum: string; waarde: number | string }[]
     uit.push(...blok.map((r) => ({ netwerk: r.netwerk, kpi: r.kpi, datum: String(r.datum).slice(0, 10), waarde: Number(r.waarde) })))
     if (blok.length < 1000) break
@@ -256,11 +258,10 @@ export async function laadStatistieken(admin: Admin, blogId: string): Promise<St
   const vanaf = plusDagen(vandaagBrussel(), -VOLLEDIG_DAGEN)
   const [rijen, posts, sync] = await Promise.all([
     laadRijen(admin, blogId, vanaf),
-    admin.from('metricool_posts').select('netwerk, post_id, gepubliceerd_op, soort, tekst, link, beeld, metrics')
-      .eq('blog_id', blogId).gte('gepubliceerd_op', `${vanaf}T00:00:00Z`).order('gepubliceerd_op', { ascending: false }).limit(600)
-      .then((r) => (r.error ? [] : ((r.data ?? []) as StatPost[]))),
+    lijstOfFout(admin.from('metricool_posts').select('netwerk, post_id, gepubliceerd_op, soort, tekst, link, beeld, metrics')
+      .eq('blog_id', blogId).gte('gepubliceerd_op', `${vanaf}T00:00:00Z`).order('gepubliceerd_op', { ascending: false }).limit(600)) as Promise<StatPost[]>,
     admin.from('metricool_sync').select('laatst_op, netwerken').eq('blog_id', blogId).maybeSingle()
-      .then((r) => (r.data as { laatst_op: string | null; netwerken: string[] | null } | null)),
+      .then((r) => rijOfFout(r) as { laatst_op: string | null; netwerken: string[] | null } | null),
   ])
   return { rijen, posts, laatstOp: sync?.laatst_op ?? null, netwerken: sync?.netwerken ?? [] }
 }

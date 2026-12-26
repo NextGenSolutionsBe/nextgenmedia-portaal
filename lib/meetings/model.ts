@@ -487,3 +487,25 @@ export function plusDagen(d: string, n: number): string {
   const t = new Date(Date.UTC(j, m - 1, dd + n))
   return t.toISOString().slice(0, 10)
 }
+
+/** Wat het planvenster zelf invulde uit de gekozen klant. */
+export type UitKlant = { gast: { naam: string; email: string } | null; titel: string }
+
+/**
+ * Een klant kiezen, wisselen of loskoppelen in het planvenster: de genodigde en de titel die uit de vorige klant kwamen,
+ * schuiven mee naar de nieuwe of gaan weg. Wat iemand zelf typte of erbij zette, blijft. Anders vertrekt de uitnodiging
+ * met de Meet-link naar de klant die eerst per vergissing gekozen was.
+ */
+export function metKlantInMeeting<G extends { naam: string; email: string }>(nu: { genodigden: G[]; titel: string }, vorige: UitKlant | null, nieuw: UitKlant | null): { genodigden: (G | { naam: string; email: string })[]; titel: string } {
+  const adres = (g: { email: string } | null | undefined) => g?.email.trim().toLowerCase() || null
+  const van = adres(vorige?.gast), naar = adres(nieuw?.gast)
+  let genodigden: (G | { naam: string; email: string })[] = nu.genodigden
+  if (van && van !== naar && genodigden.some((g) => adres(g) === van)) {
+    const staatEr = !!naar && genodigden.some((g) => adres(g) === naar)
+    genodigden = genodigden.flatMap((g) => (adres(g) !== van ? [g] : nieuw?.gast && !staatEr ? [nieuw.gast] : []))
+  }
+  // Nog niemand ingevuld: het adres van de klant.
+  if (!genodigden.some((g) => adres(g))) genodigden = nieuw?.gast ? [nieuw.gast] : genodigden.length ? genodigden : [{ naam: '', email: '' }]
+  const titel = !nu.titel.trim() || (vorige && nu.titel === vorige.titel) ? nieuw?.titel ?? '' : nu.titel
+  return { genodigden, titel }
+}

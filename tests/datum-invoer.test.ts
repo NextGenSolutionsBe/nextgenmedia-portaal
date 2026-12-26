@@ -8,13 +8,15 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createElement, useState } from 'react'
 import { DatumInvoer } from '../components/ui/datum-invoer'
-import { isKlaarGetypt } from '../lib/datum-typen'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { isKlaarGetypt, metEeuw } from '../lib/datum-typen'
+import { vulJaarAan } from '../lib/vangnetten'
 import { useEenTegelijk } from '../lib/een-tegelijk'
 
 const wacht = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /** Het veld op een scherm dat bewaart; `weiger` = de server bewaart niet. */
-async function veld(begin: string, o: { leegMag?: boolean; type?: 'date' | 'time'; weiger?: boolean } = {}) {
+async function veld(begin: string, o: { leegMag?: boolean; type?: 'date' | 'time' | 'month'; weiger?: boolean } = {}) {
   const bewaard: string[] = []
   function Scherm() {
     const [w, setW] = useState(begin)
@@ -31,6 +33,56 @@ test('een jaar dat nog getypt wordt is geen datum', () => {
   for (const v of ['', '0002-12-31', '0020-12-31', '0202-12-31', '1902-12-31', '2026-12']) assert.equal(isKlaarGetypt(v), false, v)
   assert.equal(isKlaarGetypt('2026-12-31'), true)
   assert.deepEqual(['14:30', '24:00', '', '9:00'].map((v) => isKlaarGetypt(v, 'time')), [true, false, false, false])
+  assert.deepEqual(['2027-01', '0027-01', '2027-13', '2027-1', ''].map((v) => isKlaarGetypt(v, 'month')), [true, false, false, false, false])
+})
+
+test('15/01/27 is 2027, een geboortejaar 1987, en een half getypt jaar blijft staan', () => {
+  assert.deepEqual(['0027-01-15', '0024-12-31', '0087-03-02', '0005-06-01', '0027-01', '0027-01-15T10:00'].map((v) => metEeuw(v, 2026)),
+    ['2027-01-15', '2024-12-31', '1987-03-02', '2005-06-01', '2027-01', '2027-01-15T10:00'])
+  for (const v of ['0002-12-31', '0020-12-31', '0001-12-31', '0019-12-31', '0202-12-31', '2026-12-31', '', '14:30']) assert.equal(metEeuw(v, 2026), v, v)
+})
+
+test('het jaar wordt aangevuld in het veld zelf, en het scherm hoort het', () => {
+  const veldVan = (type: string, value: string) => { const gemeld: string[] = []; return { gemeld, el: { type, value, dispatchEvent: (e: Event) => { gemeld.push(e.type); return true } } as unknown as HTMLInputElement } }
+  const zet = (el: HTMLInputElement, v: string) => { el.value = v }
+  const a = veldVan('date', '0027-01-15')
+  assert.equal(vulJaarAan(a.el, zet), true)
+  assert.deepEqual([a.el.value, a.gemeld], ['2027-01-15', ['input']])
+  for (const [type, v] of [['date', '2027-01-15'], ['date', ''], ['date', '0020-01-15'], ['text', '0027-01-15']] as const) {
+    const b = veldVan(type, v)
+    assert.equal(vulJaarAan(b.el, zet), false, `${type} ${v}`)
+    assert.deepEqual([b.el.value, b.gemeld], [v, []])
+  }
+})
+
+test('15/01/2027 typen: de 0 van januari maakt het veld leeg, en toch komt er januari uit', async () => {
+  const f = await veld('2026-12-26')
+  // Zo meldt de browser het: 15, dan de 0 van 01 (een leeg veld), dan de 1, en dan het jaar cijfer per cijfer.
+  for (const [k, v] of [['1', '2026-12-01'], ['5', '2026-12-15'], ['0', ''], ['1', '2026-01-15'], ['2', '0002-01-15'], ['0', '0020-01-15'], ['2', '0202-01-15'], ['7', '2027-01-15']]) await f.toets(k, v)
+  await f.uit()
+  assert.deepEqual([f.bewaard, f.staat()], [['2027-01-15'], '2027-01-15'])
+})
+
+test('nergens een datum- of uurveld dat een lege waarde weigert: dat springt terug terwijl je typt', () => {
+  const uit: string[] = []
+  const loop = (map: string) => {
+    for (const n of readdirSync(map)) {
+      const p = `${map}/${n}`
+      if (statSync(p).isDirectory()) { loop(p); continue }
+      if (!p.endsWith('.tsx')) continue
+      const s = readFileSync(p, 'utf8')
+      for (let i = s.indexOf('<input'); i >= 0; i = s.indexOf('<input', i + 6)) {
+        // Tot het einde van dit ene veld: een > die niet in een accolade staat.
+        let diep = 0, j = i
+        for (; j < s.length && !(s[j] === '>' && diep === 0); j++) diep += s[j] === '{' ? 1 : s[j] === '}' ? -1 : 0
+        const el = s.slice(i, j + 1)
+        if (!/\stype="(date|time|month|datetime-local)"/.test(el)) continue
+        if (/target\.value\s*&&|if\s*\([^)]*target\.value|test\(\w+\.target\.value\)|target\.value\s*\|\|(?!\s*(?:null\b|''|undefined\b))/.test(el)) uit.push(`${p}: ${el.slice(0, 160)}`)
+      }
+    }
+  }
+  loop('app'); loop('components')
+  assert.deepEqual(uit, [], 'gebruik DatumInvoer (components/ui/datum-invoer.tsx)')
 })
 
 test('getypt: één keer bewaard, met de hele datum', async () => {

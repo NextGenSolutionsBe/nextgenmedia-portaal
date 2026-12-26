@@ -7,11 +7,13 @@ import { FileText, Hourglass, Repeat2, CalendarClock } from 'lucide-react'
 import { loadCore, readPeriodParams } from '@/lib/finance-data'
 import { revActive, toMonthly } from '@/lib/finance'
 import { Kpi } from '../kpi'
+import { lijstOfFout } from '@/lib/leesfout'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 export default async function ContractwaardePage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { year } = readPeriodParams(await searchParams)
   const c = await loadCore(year)
-  const now = new Date()
+  const now = vandaagAlsDatum()
 
   const monthsCount = (start: string, end: string | null): number => {
     const s = new Date(start)
@@ -33,14 +35,14 @@ export default async function ContractwaardePage({ searchParams }: { searchParam
 
   // Contractverval — uit service_contracts (binnen 120 dagen / verlopen)
   const admin = createAdminSupabaseClient()
-  const { data: scRows } = await admin
+  const scRows = await lijstOfFout(admin
     .from('service_contracts')
     .select('id, client_id, service_slug, end_date')
     .not('end_date', 'is', null)
     .order('end_date', { ascending: true })
-    .limit(60)
+    .limit(60))
   const todayMs = Date.now()
-  const expiring = (scRows ?? [])
+  const expiring = scRows
     .map((sc: { id: string; client_id: string; service_slug: string; end_date: string }) => ({
       ...sc, daysLeft: Math.round((new Date(sc.end_date).getTime() - todayMs) / 86400000),
       client_name: c.clientMap.get(sc.client_id) ?? '—',

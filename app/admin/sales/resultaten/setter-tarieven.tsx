@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Users, Check, Info } from 'lucide-react'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Setter = {
   id: string
@@ -28,6 +29,7 @@ type Setter = {
 export function SetterTarieven() {
   const [rijen, setRijen] = useState<Setter[]>([])
   const [laden, setLaden] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
 
   const laad = useCallback(async () => {
@@ -35,8 +37,8 @@ export function SetterTarieven() {
     try {
       const res = await fetch('/api/admin/sales/setters')
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
-      setRijen(j.setters ?? [])
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
+      setRijen(j.setters ?? []); setMislukt(false)
+    } catch (e) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
   }, [])
   useEffect(() => { laad() }, [laad])
 
@@ -73,11 +75,11 @@ export function SetterTarieven() {
           // Met de bedragen in de sleutel toont een rij na het herladen altijd wat er bewaard staat.
           <Rij key={`${s.id}:${s.hourly_rate_cents}:${s.commission_pct}`} s={s} bezig={bezig === s.id} onBewaar={(p) => bewaar(s, p)} />
         ))}
-        {rijen.length === 0 && (
+        {rijen.length === 0 && (mislukt ? <LaadFout klein opnieuw={laad} /> : (
           <p className="text-sm text-gray-500">
             Nog geen setters. Een profiel ontstaat vanzelf zodra iemand zijn eerste afspraak boekt.
           </p>
-        )}
+        ))}
       </div>
     </div>
   )

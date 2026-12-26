@@ -9,7 +9,7 @@ import { sluitContractTaak } from '@/lib/opdrachten-offertes'
 import { waitUntil } from '@vercel/functions'
 import { maakUitvoeringKaarten } from '@/lib/uitvoering/server'
 import { weigerActie } from '@/lib/uitvoering/rechten-server'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,7 +41,8 @@ export async function POST(req: NextRequest) {
 
     let naam = k.klant_vrij, btw = k.btw_nummer
     if (k.client_id) {
-      const { data: c } = await admin.from('clients').select('company_name, btw_nummer').eq('id', k.client_id).maybeSingle()
+      // Niet te lezen is niet "ontbreekt": anders staat dat voorgoed in de tijdlijn.
+      const c = rijOfFout(await admin.from('clients').select('company_name, btw_nummer').eq('id', k.client_id).maybeSingle())
       naam = (c as { company_name?: string | null } | null)?.company_name ?? naam
       btw = (c as { btw_nummer?: string | null } | null)?.btw_nummer ?? btw
     }

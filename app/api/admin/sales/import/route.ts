@@ -2,7 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStaff } from '@/lib/supabase/server'
 import { oudeVerkoopFout } from '@/lib/sales/afscherming-server'
-import { createLead, getOrCreateSalesOrg } from '@/lib/sales/service'
+import { createLead, getOrCreateSalesOrg, type NewLeadResult } from '@/lib/sales/service'
 import { laadKlantIndex } from '@/lib/sales/klanten'
 import { listPipelines, defaultPipelineId } from '@/lib/sales/pipelines'
 import {
@@ -13,6 +13,7 @@ import { parseXlsxMetVerborgen } from '@/lib/sales/xlsx'
 import { schoonRijen } from '@/lib/sales/lead-schoon'
 import { poortNieuweLead, telefoonBE } from '@/lib/sales/lead-kwaliteit'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -213,7 +214,7 @@ export async function PUT(req: NextRequest) {
           name: r.contact.name, role: r.contact.role, email: r.contact.email,
           phone: nr(r.contact.phone), mobile: nr(r.contact.mobile), linkedin: r.contact.linkedin,
         },
-      })
+      }).catch((e): NewLeadResult => ({ ok: false, error: safeMessage(e) }))
       if (res.ok) {
         created++
         bekendeNummers.add(poort.telefoon.nsn)
@@ -247,7 +248,7 @@ async function laadActieveNummers(salesClientId: string): Promise<Set<string>> {
       .select('sales_companies(phone), sales_contacts(phone, mobile)')
       .eq('sales_client_id', salesClientId).is('archived_at', null)
       .order('id').range(van, van + 999)
-    if (error) return uit
+    stopBijLeesfout({ error })
     for (const l of (data ?? []) as unknown as { sales_companies: { phone: string | null } | null; sales_contacts: { phone: string | null; mobile: string | null } | null }[]) {
       for (const v of [l.sales_companies?.phone, l.sales_contacts?.phone, l.sales_contacts?.mobile]) {
         const t = telefoonBE(v)

@@ -11,6 +11,7 @@ import {
   SOORTEN, STATUSSEN, euro, standaardZichtbaar,
   type Bedrijf, type Soort, type ZichtbareOpdracht, type Samenvatting,
 } from '@/lib/kantoor/model'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { kantoorWerkmap } from '@/lib/excel/rapporten/kantoor'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
@@ -33,6 +34,7 @@ export function KantoorClient() {
   const [isAdmin, setIsAdmin] = useState(false)
   const [hint, setHint] = useState<string | null>(null)
   const [laden, setLaden] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [q, setQ] = useState('')
   const [nieuw, setNieuw] = useState(false)
   const [bewerk, setBewerk] = useState<Opdracht | null>(null)
@@ -40,7 +42,7 @@ export function KantoorClient() {
   const [wegBezig, setWegBezig] = useState(false)
 
   const laad = useCallback(async (bedrijfId?: string) => {
-    setLaden(true)
+    setLaden(true); setMislukt(false)
     try {
       const p = bedrijfId ? `?bedrijf=${bedrijfId}` : ''
       const res = await fetch(`/api/kantoor/opdrachten${p}`)
@@ -52,7 +54,7 @@ export function KantoorClient() {
       setIsAdmin(!!j.isAdmin)
       setHint(j.hint ?? null)
       if (j.actiefBedrijfId) setActiefId(j.actiefBedrijfId)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setRijen([]); setCijfers(null); setMislukt(true) } finally { setLaden(false) }
   }, [])
   useEffect(() => { laad() }, [laad])
 
@@ -106,7 +108,7 @@ export function KantoorClient() {
           </p>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <ExportKnop naar="/api/kantoor/export" werkmap={() => kantoorWerkmap({ bedrijfNaam: actief?.naam ?? 'Kantoor', rijen: zichtbaar, alleRijen: rijen, cijfers, zoekterm: q.trim() || undefined })} />
+          {!mislukt && <ExportKnop naar="/api/kantoor/export" werkmap={() => kantoorWerkmap({ bedrijfNaam: actief?.naam ?? 'Kantoor', rijen: zichtbaar, alleRijen: rijen, cijfers, zoekterm: q.trim() || undefined })} />}
           <button onClick={() => setNieuw(true)} className="btn-primary text-sm" disabled={!actief}>
             <Plus className="h-4 w-4" />Nieuwe samenwerking
           </button>
@@ -171,7 +173,7 @@ export function KantoorClient() {
 
       {laden ? (
         <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
-      ) : zichtbaar.length === 0 ? (
+      ) : mislukt ? <LaadFout opnieuw={() => laad(actiefId || undefined)} /> : zichtbaar.length === 0 ? (
         <div className="card-base text-center py-12 text-gray-500">
           <Handshake className="h-8 w-8 mx-auto text-gray-300 mb-2" />
           <p className="text-sm">

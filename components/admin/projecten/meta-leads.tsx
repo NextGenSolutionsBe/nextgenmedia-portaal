@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, RefreshCw, Link2, FileSpreadsheet, ExternalLink, Pause, Play, Plus } from 'lucide-react'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { DatumInvoer } from '@/components/ui/datum-invoer'
 
 type Recent = { naam: string | null; status: string; opdracht_id: string | null; lead_op: string | null; fout: string | null }
@@ -30,6 +31,8 @@ export function MetaLeadsVenster({ onClose }: { onClose: () => void }) {
   const [bronnen, setBronnen] = useState<Bron[]>([])
   const [googleKlaar, setGoogleKlaar] = useState(true)
   const [laden, setLaden] = useState(true)
+  // Nog niets kunnen lezen is niet "nog geen blad gekoppeld".
+  const [geladen, setGeladen] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
   const [nieuw, setNieuw] = useState<{ link: string; bedrijf: string } | null>(null)
 
@@ -37,7 +40,7 @@ export function MetaLeadsVenster({ onClose }: { onClose: () => void }) {
     try {
       const r = await fetch('/api/admin/leads/bronnen', { cache: 'no-store' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      setBronnen(j.bronnen ?? []); setGoogleKlaar(j.googleKlaar !== false)
+      setBronnen(j.bronnen ?? []); setGoogleKlaar(j.googleKlaar !== false); setGeladen(true)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
   }, [])
   useEffect(() => { void laad() }, [laad])
@@ -73,7 +76,7 @@ export function MetaLeadsVenster({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto">
-          {laden ? <div className="py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div> : (
+          {laden ? <div className="py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div> : !geladen ? <LaadFout klein opnieuw={laad} /> : (
             <>
               {!googleKlaar && <p className="text-sm rounded-lg border border-amber-200 bg-amber-50 text-amber-900 px-3 py-2">Google is nog niet ingesteld op de server (GOOGLE_CLIENT_ID en GOOGLE_CLIENT_SECRET).</p>}
               {bronnen.length === 0 && <p className="text-sm text-gray-500">Nog geen blad gekoppeld.</p>}

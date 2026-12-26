@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { logAudit } from '@/lib/audit'
 import { maandBereik, maandenTekst, tel, type Deadline, type Tellingen } from './deadline-model'
 import { logContentActiviteit } from './kalender-beheer-server'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Goedkeuringsdeadlines (server). Eén plek voor het lezen en tellen, en voor de
@@ -76,13 +76,14 @@ export async function leesDeadlines(admin: SupabaseClient, opts: { clientId?: st
   const rijen = (data ?? []) as Deadline[]
   if (!rijen.length) return []
   const klantIds = [...new Set(rijen.map((r) => r.client_id))]
-  const [{ data: klanten }, { data: mails }] = await Promise.all([
-    admin.from('clients').select('id, company_name').in('id', klantIds),
-    admin.from('email_messages').select('to_client_id, created_at').eq('kind', 'goedkeuring').in('to_client_id', klantIds).order('created_at', { ascending: false }).limit(500),
+  // Zonder de mails leek een termijn nog niet gemaild, en vertrok de vraag een tweede keer.
+  const [klanten, mails] = await Promise.all([
+    lijstOfFout(admin.from('clients').select('id, company_name').in('id', klantIds)),
+    lijstOfFout(admin.from('email_messages').select('to_client_id, created_at').eq('kind', 'goedkeuring').in('to_client_id', klantIds).order('created_at', { ascending: false }).limit(500)),
   ])
-  const naam = new Map(((klanten ?? []) as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name]))
+  const naam = new Map((klanten as { id: string; company_name: string | null }[]).map((k) => [k.id, k.company_name]))
   const laatste = new Map<string, string>()
-  for (const m of (mails ?? []) as { to_client_id: string; created_at: string }[]) if (!laatste.has(m.to_client_id)) laatste.set(m.to_client_id, m.created_at)
+  for (const m of mails as { to_client_id: string; created_at: string }[]) if (!laatste.has(m.to_client_id)) laatste.set(m.to_client_id, m.created_at)
   return Promise.all(rijen.map(async (r) => ({
     ...r,
     klant: naam.get(r.client_id) ?? null,
@@ -117,26 +118,20 @@ export async function conceptenNaarKlant(admin: SupabaseClient, clientId: string
   return aantal
 }
 
-/** Voor het klantenportaal: open termijnen met de content die op goedkeuring wacht. Nooit de interne notitie. */
+/** Voor het klantenportaal: open termijnen met de content die op goedkeuring wacht. Nooit de interne notitie. Niet te lezen is een fout, geen "niets te keuren". */
 export type PortaalGoedkeuring = {
   id: string; maanden: string[]; deadline: string; aangevraagdOp: string
   items: { id: string; title: string; planned_date: string; content_type: string }[]
 }
 export async function goedkeuringenVoorKlant(admin: SupabaseClient, clientId: string): Promise<PortaalGoedkeuring[]> {
-  try {
-    const { data } = await admin.from('content_goedkeuring_deadlines').select('*').eq('client_id', clientId).eq('status', 'open').order('deadline', { ascending: true })
-    const rijen = (data ?? []) as (Deadline & { created_at: string })[]
-    return Promise.all(rijen.map(async (d) => {
-      const items: PortaalGoedkeuring['items'] = []
-      for (const m of d.maanden) {
-        const b = maandBereik(m)
-        const { data: it } = await admin.from('social_content_items').select('id, title, planned_date, content_type')
-          .eq('client_id', clientId).eq('status', 'ready_for_review').gte('planned_date', b.van).lt('planned_date', b.tot).order('planned_date')
-        items.push(...((it ?? []) as PortaalGoedkeuring['items']))
-      }
-      return { id: d.id, maanden: d.maanden, deadline: d.deadline, aangevraagdOp: d.aangevraagd_op ?? d.created_at, items }
-    }))
-  } catch {
-    return [] // het overzicht is extra; het portaal mag er nooit door breken
-  }
+  const rijen = await lijstOfFout(admin.from('content_goedkeuring_deadlines').select('*').eq('client_id', clientId).eq('status', 'open').order('deadline', { ascending: true })) as (Deadline & { created_at: string })[]
+  return Promise.all(rijen.map(async (d) => {
+    const items: PortaalGoedkeuring['items'] = []
+    for (const m of d.maanden) {
+      const b = maandBereik(m)
+      items.push(...await lijstOfFout(admin.from('social_content_items').select('id, title, planned_date, content_type')
+        .eq('client_id', clientId).eq('status', 'ready_for_review').gte('planned_date', b.van).lt('planned_date', b.tot).order('planned_date')) as PortaalGoedkeuring['items'])
+    }
+    return { id: d.id, maanden: d.maanden, deadline: d.deadline, aangevraagdOp: d.aangevraagd_op ?? d.created_at, items }
+  }))
 }

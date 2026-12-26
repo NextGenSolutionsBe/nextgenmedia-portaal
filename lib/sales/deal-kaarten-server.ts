@@ -41,11 +41,11 @@ async function kopieerNotities(admin: Admin, kaartVan: Map<string, string>): Pro
   const dealIds = [...kaartVan.keys()]
   if (!dealIds.length) return 0
   const kaartIds = [...kaartVan.values()]
-  const [{ data: nots, error }, { data: al }] = await Promise.all([
+  const [{ data: nots, error }, { data: al, error: alFout }] = await Promise.all([
     admin.from('ngs_deal_notities').select('id, deal_id, tekst, soort, door, created_at').in('deal_id', dealIds).eq('soort', 'notitie').order('created_at', { ascending: true }).limit(5000),
     admin.from('opdracht_notities').select('ngs_notitie_id').in('opdracht_id', kaartIds).not('ngs_notitie_id', 'is', null).limit(10000),
   ])
-  if (error) return 0
+  if (error || alFout) return 0
   const gehad = new Set(((al ?? []) as { ngs_notitie_id: string }[]).map((r) => r.ngs_notitie_id))
   const nieuw = ((nots ?? []) as { id: string; deal_id: string; tekst: string; door: string | null; created_at: string }[])
     .filter((n) => !gehad.has(n.id) && kaartVan.has(n.deal_id) && n.tekst?.trim())

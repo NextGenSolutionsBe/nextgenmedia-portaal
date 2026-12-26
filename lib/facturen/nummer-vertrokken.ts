@@ -66,11 +66,12 @@ function patroon(nummer: string): string {
   return n ? `${n.jaar}-%${n.volgnr}` : ilikeExact(nummer.trim())
 }
 
-/** Vertrok dit nummer al op een ander item? Een mislukte verzending telt niet. Lukt het lezen niet, dan telt enkel de gewone controle. */
+/** Vertrok dit nummer al op een ander item? Een mislukte verzending telt niet. Niet te lezen is een fout: er mag nooit twee keer hetzelfde nummer vertrekken. */
 export async function vertrokOpAnder(admin: Admin, nummer: string, item: ZelfdeItem): Promise<boolean> {
   const [mails, peppol] = await Promise.all([
     admin.from('factuur_links').select('nummer, item_id, invoice_id').ilike('nummer', patroon(nummer)).neq('status', 'mislukt').limit(1000),
     admin.from('factuur_peppol').select('nummer, item_id, invoice_id').ilike('nummer', patroon(nummer)).in('status', ['bezig', 'verstuurd']).limit(1000),
   ])
+  stopBijLeesfout(mails, peppol)
   return ([...(mails.data ?? []), ...(peppol.data ?? [])] as VertrokkenRij[]).some((r) => zelfdeFactuurnummer(r.nummer, nummer) && !isZelfdeItem(r, item))
 }

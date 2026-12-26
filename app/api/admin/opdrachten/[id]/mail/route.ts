@@ -14,7 +14,7 @@ import { MERK_STIJL } from '@/lib/merk-mail'
 import { laadOpvolgingen } from '@/lib/mail-opvolging/server'
 import { projectMailVoorstellen, standaardVoorstel, isProjectMailSoort, type ProjectMailInfo } from '@/lib/opdrachten-mail'
 import { dagBrussel } from '@/lib/personeel/tijd'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -48,13 +48,15 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const magContract = !!o.contract_id && !!(await magIk('contracts', 'bekijken')) && (await magRijZien(ik.isAdmin ? null : ik.userId, 'contracts', o.contract_id))
 
     const [klantR, contractR, offerteR, inR, opv, ident] = await Promise.all([
-      o.client_id ? admin.from('clients').select('company_name, contact_name, email').eq('id', o.client_id).maybeSingle() : Promise.resolve({ data: null }),
-      magContract ? admin.from('contracts').select('id, title, status, sent_at, expires_at, access_token, signer_email, signer_name').eq('id', o.contract_id).maybeSingle() : Promise.resolve({ data: null }),
+      o.client_id ? admin.from('clients').select('company_name, contact_name, email').eq('id', o.client_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+      magContract ? admin.from('contracts').select('id, title, status, sent_at, expires_at, access_token, signer_email, signer_name').eq('id', o.contract_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
       admin.from('offertes').select('id, titel, status, verstuurd_op, geldig_tot, token, ontvanger_email').eq('opdracht_id', id).eq('status', 'verstuurd').order('verstuurd_op', { ascending: false }).limit(1),
       admin.from('mail_berichten').select('van, verzonden_op').eq('opdracht_id', id).eq('richting', 'in').order('verzonden_op', { ascending: false }).limit(1),
       laadOpvolgingen(admin, { opdrachtId: id }).catch(() => []),
       leesAdminIdentiteit().catch(() => null),
     ])
+    // Niet te lezen is niet "geen contract of offerte": anders gaat de mail zonder link, of naar een ander adres dan dat van de ondertekenaar.
+    stopBijLeesfout(klantR, contractR, offerteR, inR)
     const klant = klantR.data as { company_name: string | null; contact_name: string | null; email: string | null } | null
     const c = contractR.data as { id: string; title: string | null; status: string | null; sent_at: string | null; expires_at: string | null; access_token: string | null; signer_email: string | null; signer_name: string | null } | null
     const of = ((offerteR.data ?? []) as { id: string; titel: string; verstuurd_op: string | null; geldig_tot: string | null; token: string | null; ontvanger_email: string | null }[])[0] ?? null
@@ -100,18 +102,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const emailId = typeof b.email_id === 'string' && UUID.test(b.email_id) ? b.email_id : null
     if (!emailId) return NextResponse.json({ error: 'Onbekende mail' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const [{ data: o }, { data: m }] = await Promise.all([
+    // Lukt er iets niet, dan een fout: het venster blijft open en nog eens klikken noteert ze alsnog, zonder tweede mail.
+    const nietGenoteerd = () => NextResponse.json({ error: 'De mail staat nog niet op de kaart. Probeer opnieuw.' }, { status: 503 })
+    const [{ data: o, error: oFout }, { data: m, error: mFout }] = await Promise.all([
       admin.from('opdrachten').select('id, client_id').eq('id', id).maybeSingle(),
       admin.from('email_messages').select('id, status, to_email, from_email, subject, created_at').eq('id', emailId).maybeSingle(),
     ])
+    if (oFout || mFout) return nietGenoteerd()
     if (!o) return NextResponse.json({ error: 'Project niet gevonden' }, { status: 404 })
     // Enkel een mail die echt vertrok, telt.
     if (!m || m.status !== 'sent') return NextResponse.json({ error: 'Deze mail is niet verstuurd.' }, { status: 400 })
     const aan = String(m.to_email ?? '').split(/[,;]/).map((x) => x.trim().toLowerCase()).filter(Boolean)
     const soort = isProjectMailSoort(b.soort) ? b.soort : 'eigen'
     const naam = p.naam ?? p.email ?? null
-    // Lukt een van beide niet, dan een fout: het venster blijft open en nog eens klikken noteert ze alsnog, zonder tweede mail.
-    const nietGenoteerd = () => NextResponse.json({ error: 'De mail staat nog niet op de kaart. Probeer opnieuw.' }, { status: 503 })
     // In de opvolging: telt als "wij mailden" (de mail vertrok via de app, dus de mailbox ziet ze niet). Eén rij per mail (message_id is uniek).
     const { error } = await admin.from('mail_berichten').insert({
       message_id: `app:${m.id}`, mailbox: 'app', map: 'verzonden', richting: 'uit', van: m.from_email ?? null, aan,

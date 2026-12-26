@@ -166,8 +166,8 @@ export type CalendarActions = {
   onCreateOnDay?: (planned_date: string) => void
   onApprove?: (id: string) => Promise<void>
   onRequestChanges?: (id: string, feedback: string) => Promise<void>
-  /** Opmerking bij een item (verandert niets aan inhoud of status); geeft de bijgewerkte activiteit terug. */
-  onOpmerking?: (id: string, tekst: string) => Promise<ContentActiviteit[]>
+  /** Opmerking bij een item (verandert niets aan inhoud of status); geeft de bijgewerkte activiteit terug (null: even niet te lezen). */
+  onOpmerking?: (id: string, tekst: string) => Promise<ContentActiviteit[] | null>
   /** Admin: een aanpassingsronde boven het aantal inbegrepen rondes bevestigen. */
   onRondeBevestigen?: (id: string) => Promise<void>
   /** Knop Ingepland aan of uit (los van de status; verandert niets aan goedkeuring of Metricool). */
@@ -177,6 +177,7 @@ export type CalendarActions = {
 /** Zonder rechten (zou niet mogen gebeuren in het portaal): enkel kijken. */
 const ALLEEN_KIJKEN: KalenderRechten = { rol: 'bekijken', bekijken: true, opmerkingen: false, aanmaken: false, bewerkbaar: [], verwijderen: 'nooit', goedkeuren: [], afkeuren: [], overgangen: {}, startStatussen: [] }
 const tijdstip = (iso: string) => new Date(iso).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+const NIET_GELADEN = 'Dit kon even niet geladen worden.'
 const wie = (a: ContentActiviteit) => a.door ?? (a.rol === 'klant' ? 'Klant' : 'NextGenMedia')
 
 export function ContentCalendar({
@@ -680,12 +681,14 @@ function ScriptPanel({
   // Type dat net gekozen werd en nog bewaard wordt (meteen zichtbaar in de knoppen).
   const [typeNu, setTypeNu] = useState<string | null>(null)
   const [activiteit, setActiviteit] = useState<ContentActiviteit[] | null>(null)
+  // Niet te lezen is niet "nog geen opmerkingen".
+  const [actMislukt, setActMislukt] = useState(false)
   const laadActiviteit = actions.onLaadActiviteit
   useEffect(() => {
-    setActiviteit(null); setPubliceer(null)
+    setActiviteit(null); setActMislukt(false); setPubliceer(null)
     if (!item || !laadActiviteit) return
     let weg = false
-    laadActiviteit(item.id).then((a) => { if (!weg) setActiviteit(a) }).catch(() => { if (!weg) setActiviteit([]) })
+    laadActiviteit(item.id).then((a) => { if (!weg) setActiviteit(a) }).catch(() => { if (!weg) setActMislukt(true) })
     return () => { weg = true }
   }, [item?.id, item?.status, item?.klant_gewijzigd_op, laadActiviteit]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -754,7 +757,7 @@ function ScriptPanel({
   const plaatsOpmerking = async () => {
     if (!actions.onOpmerking || !opmerking.trim()) return
     setBusy(true)
-    try { setActiviteit(await actions.onOpmerking(item.id, opmerking)); setOpmerking('') } catch { /* melding komt van de handler */ } finally { setBusy(false) }
+    try { const a = await actions.onOpmerking(item.id, opmerking); setActiviteit(a); setActMislukt(!a); setOpmerking('') } catch { /* melding komt van de handler */ } finally { setBusy(false) }
   }
   const zetStatus = async (naar: SocialContentStatus) => {
     setBusy(true)
@@ -988,7 +991,7 @@ function ScriptPanel({
         {laadActiviteit && (opmerkingen.length > 0 || actions.onOpmerking) && (
           <div>
             <div className="text-[10px] text-gray-500 mb-1">Opmerkingen</div>
-            {activiteit === null ? <p className="text-xs text-gray-400">Laden…</p> : opmerkingen.length === 0 ? <p className="text-xs text-gray-400">Nog geen opmerkingen.</p> : (
+            {activiteit === null ? <p className="text-xs text-gray-400">{actMislukt ? NIET_GELADEN : 'Laden…'}</p> : opmerkingen.length === 0 ? <p className="text-xs text-gray-400">Nog geen opmerkingen.</p> : (
               <ul className="space-y-1.5">
                 {opmerkingen.map((o, i) => (
                   <li key={i} className={`rounded-lg border px-2.5 py-1.5 ${o.rol === 'klant' ? 'border-amber-100 bg-amber-50/60' : 'border-gray-100 bg-gray-50'}`}>
@@ -1013,7 +1016,7 @@ function ScriptPanel({
         {laadActiviteit && (
           <div>
             <div className="text-[10px] text-gray-500 mb-1">Activiteit</div>
-            {activiteit === null ? <p className="text-xs text-gray-400">Laden…</p> : overigeActiviteit.length === 0 ? <p className="text-xs text-gray-400">Nog geen activiteit geregistreerd.</p> : (
+            {activiteit === null ? <p className="text-xs text-gray-400">{actMislukt ? NIET_GELADEN : 'Laden…'}</p> : overigeActiviteit.length === 0 ? <p className="text-xs text-gray-400">Nog geen activiteit geregistreerd.</p> : (
               <ul className="space-y-1">
                 {overigeActiviteit.slice(0, 12).map((a, i) => (
                   <li key={i} className="text-xs text-gray-600 flex gap-2">

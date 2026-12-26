@@ -29,6 +29,7 @@ import { useGeenDubbel, DubbelBadge, type DubbelRegel } from '../dubbel'
 import { DatumMenu } from '../datum-snel'
 import { SamenvoegBalk, SamenvoegVenster } from './samenvoegen'
 import { PeppolTellerKaart } from './peppol-teller'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
 
 /**
  * Facturen = interne facturatieplanner en communicatietool. Het team geeft aan
@@ -393,7 +394,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
             <span className="text-xs text-gray-500">Op geplande facturatiedatum{filtersActief(filters) ? ' · met je zoekopdracht/filters' : ''}</span>
           </div>
         )}
-        {weergave !== 'lijst' && <div className="flex items-center gap-2 flex-wrap">{maandNav}<input type="month" value={ym} onChange={(e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) setAnker(`${e.target.value}-01`) }} className={sel} aria-label="Maand kiezen" /></div>}
+        {weergave !== 'lijst' && <div className="flex items-center gap-2 flex-wrap">{maandNav}<DatumInvoer type="month" waarde={ym} onKies={(m) => setAnker(`${m}-01`)} className={sel} aria-label="Maand kiezen" /></div>}
 
         {toonFilters && (
           <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-5 gap-2 pt-2 border-t border-gray-100">
@@ -457,7 +458,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
               </div>
             )}
             {lijst.map((m) => { const gef = tabVan(m) === 'gefactureerd'; const grijs = !tabVan(m); return (
-              <div key={m.id} className={`flex items-stretch ${gef ? 'bg-[#f1f7f3] text-gray-900 shadow-[inset_3px_0_0_#166534]' : grijs ? 'bg-gray-50 text-gray-500' : gekozenIds.includes(m.id) ? 'bg-gray-100' : 'bg-white'}`}>
+              <div key={m.id} className={`flex items-stretch ${gef ? 'bg-[#f1f7f3] dark:bg-green-50 text-gray-900 shadow-[inset_3px_0_0_#166534]' : grijs ? 'bg-gray-50 text-gray-500' : gekozenIds.includes(m.id) ? 'bg-gray-100' : 'bg-white'}`}>
                 {kanKiezen(m) && <label className="pl-3 flex items-center cursor-pointer"><input type="checkbox" className="h-4 w-4" checked={gekozenIds.includes(m.id)} onChange={(e) => kies(m, e.target.checked)} aria-label={`${m.klant} aanduiden om samen te voegen`} /></label>}
                 <button type="button" onClick={() => bekijk(m)} className="flex-1 min-w-0 text-left px-3 py-3 space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
@@ -490,7 +491,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
             <tbody>
               {lijst.length === 0 && <tr><td colSpan={8}><LeegLijst tab={tab} onNieuw={() => setWizard({ datum: vandaag })} /></td></tr>}
               {lijst.map((m) => { const gef = tabVan(m) === 'gefactureerd'; const grijs = !tabVan(m); return (
-                <tr key={m.id} onClick={() => bekijk(m)} className={`cursor-pointer border-b ${gef ? 'bg-[#f1f7f3] text-gray-900 border-gray-100 shadow-[inset_3px_0_0_#166534] hover:bg-[#e7f1ea]' : grijs ? 'bg-gray-50 text-gray-500 border-gray-100 hover:bg-gray-100' : gekozenIds.includes(m.id) ? 'bg-gray-100 border-gray-100 hover:bg-gray-100' : 'bg-white border-gray-100 hover:bg-gray-100'}`}>
+                <tr key={m.id} onClick={() => bekijk(m)} className={`cursor-pointer border-b ${gef ? 'bg-[#f1f7f3] dark:bg-green-50 text-gray-900 border-gray-100 shadow-[inset_3px_0_0_#166534] hover:bg-[#e7f1ea] dark:hover:bg-green-100' : grijs ? 'bg-gray-50 text-gray-500 border-gray-100 hover:bg-gray-100' : gekozenIds.includes(m.id) ? 'bg-gray-100 border-gray-100 hover:bg-gray-100' : 'bg-white border-gray-100 hover:bg-gray-100'}`}>
                   <td className="pl-3 py-2.5" onClick={(e) => e.stopPropagation()}>
                     {kanKiezen(m) && <input type="checkbox" className="h-4 w-4 cursor-pointer align-middle" checked={gekozenIds.includes(m.id)} onChange={(e) => kies(m, e.target.checked)} aria-label={`${m.klant} aanduiden om samen te voegen`} title="Aanduiden om samen te voegen" />}
                   </td>
@@ -528,7 +529,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
               {filtersActief(filters) && <span className="text-[11px] text-gray-500">volgens je zoekopdracht/filters</span>}
             </div>
             <div className="lg:ml-auto grid grid-cols-3 gap-2 text-xs rounded-xl border border-gray-200 bg-white p-2.5 min-w-0" aria-label="Volledige maand">
-              <div><div className="text-gray-500">Al gefactureerd</div><div className="font-semibold tabular-nums text-[#166534]">{euro2(overzicht.gefactureerd)}</div></div>
+              <div><div className="text-gray-500">Al gefactureerd</div><div className="font-semibold tabular-nums text-green-800">{euro2(overzicht.gefactureerd)}</div></div>
               <div><div className="text-gray-500">Nog te factureren</div><div className="font-semibold tabular-nums">{euro2(overzicht.open)}</div></div>
               <div><div className="text-gray-500">Verwacht maandtotaal</div><div className="font-bold tabular-nums">{euro2(overzicht.totaal)}</div></div>
               <div className="col-span-3 text-[10px] text-gray-400 capitalize">{maandNaam(ym)} · volledige maand · excl. btw</div>

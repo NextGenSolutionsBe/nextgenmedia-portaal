@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { canonicalStatus, statusInfo } from '@/lib/contract-status'
 import { leesInstellingen } from '@/lib/instellingen/laden'
@@ -15,12 +16,15 @@ export async function GET() {
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const vast = await vastVoor(actor.id)
-    const [{ data: alleKlanten }, { data: alleContracten }, inst, mijnKlanten] = await Promise.all([
+    const [klantenVan, contractenVan, inst, mijnKlanten] = await Promise.all([
       admin.from('clients').select('id, company_name, btw_nummer').is('archived_at', null).order('company_name'),
       admin.from('contracts').select('id, title, status, client_id, created_at, bestelbon_nummer, bedrijf, created_by').neq('status', 'template').order('created_at', { ascending: false }).limit(400),
       leesInstellingen(),
       vast ? klantenVoor(actor.id, vast) : null,
     ])
+    // Zonder de lijst lijkt elke klant nieuw en een factuur zonder contract.
+    stopBijLeesfout(klantenVan, contractenVan)
+    const alleKlanten = klantenVan.data, alleContracten = contractenVan.data
     // Wie aan één bedrijf vastzit, kiest enkel uit de klanten en contracten van dat bedrijf.
     const klanten = mijnKlanten ? (alleKlanten ?? []).filter((k) => mijnKlanten.has(k.id)) : alleKlanten
     const contracten = vast ? (alleContracten ?? []).filter((c) => rijVanVast(vast, actor.id, c)) : alleContracten

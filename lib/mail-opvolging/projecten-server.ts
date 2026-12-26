@@ -5,7 +5,7 @@ import { kolomInfo, kolomVan, dienstInfo, isBedrijf, normaliseerDiensten, projec
 import { vandaagISO } from '@/lib/opdrachten'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { inBlokken } from '@/lib/alle-rijen'
-import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { isWeigering } from '@/lib/rij-per-rij'
 import { mailboxen, mapPaden, veiligeFout } from './mailboxen'
 import { beoordeelProject } from './ai'
@@ -276,15 +276,14 @@ const UUID = /^[0-9a-f-]{36}$/i
 /** Open voorstellen en de beslissingen van de laatste 30 dagen. */
 export async function mailProjectenLijst(admin: Admin): Promise<MailProject[]> {
   const sinds = new Date(Date.now() - 45 * 86_400_000).toISOString()
-  const { data, error } = await admin.from('mail_projecten').select('*').gte('ontvangen_op', sinds).neq('status', 'al_op_bord').order('ontvangen_op', { ascending: false }).limit(200)
-  if (error) return []
-  const rijen = (data ?? []) as Record<string, unknown>[]
+  const rijen = await lijstOfFout<Record<string, unknown>>(admin.from('mail_projecten').select('*').gte('ontvangen_op', sinds).neq('status', 'al_op_bord').order('ontvangen_op', { ascending: false }).limit(200))
   const ids = (k: string) => [...new Set(rijen.map((r) => r[k]).filter((x): x is string => typeof x === 'string' && UUID.test(x)))]
   const kaartIds = [...new Set([...ids('opdracht_id'), ...ids('lopende_opdracht_id')])]
   const [kl, op] = await Promise.all([
-    ids('client_id').length ? admin.from('clients').select('id, company_name').in('id', ids('client_id')) : { data: [] },
-    kaartIds.length ? admin.from('opdrachten').select('id, titel, status').in('id', kaartIds) : { data: [] },
+    ids('client_id').length ? admin.from('clients').select('id, company_name').in('id', ids('client_id')) : { data: [], error: null },
+    kaartIds.length ? admin.from('opdrachten').select('id, titel, status').in('id', kaartIds) : { data: [], error: null },
   ])
+  stopBijLeesfout(kl, op) // anders lijkt een klant een onbekende, zonder lopende kaart
   const naam = new Map(((kl.data ?? []) as { id: string; company_name: string }[]).map((k) => [k.id, k.company_name]))
   const kaart = new Map(((op.data ?? []) as { id: string; titel: string; status: string }[]).map((k) => [k.id, k]))
   return rijen.map((r) => {
@@ -354,9 +353,10 @@ export async function maakKaartUitMail(
 
   // Eerst het voorstel vastnemen: wie tweemaal klikt, maakt geen tweede kaart.
   const nu = new Date().toISOString()
-  const { data: genomen } = await admin.from('mail_projecten').update({ status: 'ja', beslist_door: door.naam ?? door.email, beslist_op: nu, updated_at: nu }).eq('id', id).eq('status', 'voorstel').select('id')
+  const { data: genomen, error: neemFout } = await admin.from('mail_projecten').update({ status: 'ja', beslist_door: door.naam ?? door.email, beslist_op: nu, updated_at: nu }).eq('id', id).eq('status', 'voorstel').select('id')
+  if (neemFout) throw new Error(neemFout.message)
   if (!(genomen as unknown[] | null)?.length) {
-    const { data: nog } = await admin.from('mail_projecten').select('status, opdracht_id').eq('id', id).maybeSingle()
+    const nog = rijOfFout(await admin.from('mail_projecten').select('status, opdracht_id').eq('id', id).maybeSingle())
     const n = nog as { status: string; opdracht_id: string | null } | null
     if (n?.status === 'ja' && n.opdracht_id) return { opdrachtId: n.opdracht_id }
     throw new MailProjectFout('Hierover werd net al beslist.', 409)
@@ -416,6 +416,7 @@ export async function maakKaartUitMail(
 export async function zetMailProject(admin: Admin, id: string, naar: 'nee' | 'voorstel', door: string | null): Promise<void> {
   const van = naar === 'nee' ? 'voorstel' : 'nee'
   const nu = new Date().toISOString()
-  const { data } = await admin.from('mail_projecten').update({ status: naar, beslist_door: naar === 'nee' ? door : null, beslist_op: naar === 'nee' ? nu : null, updated_at: nu }).eq('id', id).eq('status', van).select('id')
+  const { data, error } = await admin.from('mail_projecten').update({ status: naar, beslist_door: naar === 'nee' ? door : null, beslist_op: naar === 'nee' ? nu : null, updated_at: nu }).eq('id', id).eq('status', van).select('id')
+  if (error) throw new Error(error.message)
   if (!(data as unknown[] | null)?.length) throw new MailProjectFout(naar === 'nee' ? 'Hierover werd al beslist.' : 'Dit voorstel staat niet op nee.', 409)
 }

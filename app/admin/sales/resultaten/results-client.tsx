@@ -121,7 +121,7 @@ export function ResultsClient() {
       <div className="flex items-center gap-2 flex-wrap">
         <div className="flex items-center gap-1">
           <button onClick={() => shift(-1)} className="btn-secondary px-2" aria-label="Vorige maand"><ChevronLeft className="h-4 w-4" /></button>
-          <button onClick={() => setMonth(new Date(new Date().getFullYear(), new Date().getMonth(), 1))} className="btn-secondary text-sm">
+          <button onClick={() => setMonth(new Date(vandaagAlsDatum().getFullYear(), vandaagAlsDatum().getMonth(), 1))} className="btn-secondary text-sm">
             Deze maand
           </button>
           <button onClick={() => shift(1)} className="btn-secondary px-2" aria-label="Volgende maand"><ChevronRight className="h-4 w-4" /></button>

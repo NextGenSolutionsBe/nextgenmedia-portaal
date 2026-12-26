@@ -401,7 +401,7 @@ export function OntlenerFormulier({ ontlener, doe, onSluit }: { ontlener: Ontlen
   const [v, setV] = useState({ voornaam: ontlener?.voornaam ?? '', achternaam: ontlener?.achternaam ?? '', email: ontlener?.email ?? '', telefoon: ontlener?.telefoon ?? '', type: ontlener?.type ?? '' })
   const begin = useRef({ ...v, type: v.type || null })
   const [bezig, setBezig] = useState(false)
-  const uitPersoneel = !!ontlener?.personeel_id
+  const uitPersoneel = !!ontlener?.personeel_id, adresUitPersoneel = !!ontlener?.email_uit_personeel
   const bewaar = async () => {
     setBezig(true)
     const velden = { ...v, type: v.type || null }
@@ -412,12 +412,12 @@ export function OntlenerFormulier({ ontlener, doe, onSluit }: { ontlener: Ontlen
     if (r) { toast.success(ontlener ? 'Medewerker bijgewerkt.' : `${v.voornaam} toegevoegd.`); onSluit() }
   }
   return (
-    <Modal titel={ontlener ? 'Medewerker bewerken' : 'Medewerker toevoegen'} sub={uitPersoneel ? 'Gekoppeld aan Personeel: de naam beheer je daar.' : 'Bv. een externe freelancer — een account is niet nodig.'} onSluit={onSluit}
+    <Modal titel={ontlener ? 'Medewerker bewerken' : 'Medewerker toevoegen'} sub={uitPersoneel ? `Gekoppeld aan Personeel: de naam${adresUitPersoneel ? ' en het e-mailadres' : ''} beheer je daar.` : 'Bv. een externe freelancer — een account is niet nodig.'} onSluit={onSluit}
       voet={<><button type="button" onClick={onSluit} className="btn-secondary text-sm">Annuleren</button><button type="button" onClick={bewaar} disabled={bezig} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}{ontlener ? 'Opslaan' : 'Toevoegen'}</button></>}>
       <div className="grid grid-cols-2 gap-3">
         <div><label className={lbl}>Voornaam *</label><input className={INP} disabled={uitPersoneel} value={v.voornaam} onChange={(e) => setV({ ...v, voornaam: e.target.value })} /></div>
         <div><label className={lbl}>Achternaam *</label><input className={INP} disabled={uitPersoneel} value={v.achternaam} onChange={(e) => setV({ ...v, achternaam: e.target.value })} /></div>
-        <div className="col-span-2"><label className={lbl}>E-mailadres * <span className="text-gray-400 font-normal">— voor de bevestigingsmails</span></label><input type="email" className={INP} value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} /></div>
+        <div className="col-span-2"><label className={lbl}>E-mailadres * <span className="text-gray-400 font-normal">— voor de bevestigingsmails</span></label><input type="email" className={INP} disabled={adresUitPersoneel} value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} /></div>
         <div><label className={lbl}>Type</label><select className={INP} value={v.type} onChange={(e) => setV({ ...v, type: e.target.value })}><option value="">—</option>{ONTLENER_TYPES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select></div>
         <div><label className={lbl}>Telefoon</label><input className={INP} value={v.telefoon} onChange={(e) => setV({ ...v, telefoon: e.target.value })} /></div>
       </div>

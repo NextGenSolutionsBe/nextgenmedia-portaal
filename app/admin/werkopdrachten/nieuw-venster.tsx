@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { ChevronDown, File as FileIcon, Loader2, Mic, Paperclip, Plus, Send, Sparkles, Undo2, X } from 'lucide-react'
@@ -13,9 +13,11 @@ import type { Voortgang } from '@/lib/grote-upload'
 import { haalKlanten } from '@/lib/klanten-lijst'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
 import { brusselNaarIso } from '@/lib/personeel/tijd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 const API = maakApi('/api/admin/werkopdrachten')
 
+type Koppel = { id: string; titel: string; status: string }
 type Formulier = {
   titel: string; klant: string; opdracht: string; contract: string; mensen: string[]
   briefing: string; deliverables: string; doel: string; werkwijze: string; intern: string
@@ -34,9 +36,10 @@ type Formulier = {
 export function NieuwVenster({ onDicht, begin }: { onDicht: () => void; begin?: { clientId?: string | null; opdrachtId?: string | null; contractId?: string | null; titel?: string } }) {
   const router = useRouter()
   const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
-  const [kaarten, setKaarten] = useState<{ id: string; titel: string; status: string }[]>([])
-  const [contracten, setContracten] = useState<{ id: string; titel: string; status: string }[]>([])
+  const [kaarten, setKaarten] = useState<Koppel[]>([])
+  const [contracten, setContracten] = useState<Koppel[]>([])
   const [medewerkers, setMedewerkers] = useState<Mens[]>([])
+  const [wieMislukt, setWieMislukt] = useState(false)
   const [f, setF] = useState<Formulier>({
     titel: begin?.titel ?? '', klant: begin?.clientId ?? '', opdracht: begin?.opdrachtId ?? '', contract: begin?.contractId ?? '', mensen: [],
     briefing: '', deliverables: '', doel: '', werkwijze: '', intern: '',
@@ -57,16 +60,23 @@ export function NieuwVenster({ onDicht, begin }: { onDicht: () => void; begin?: 
   const [leest, setLeest] = useState(false)
   const [uitkomst, setUitkomst] = useState<{ vorig: Formulier; v: InspraakVoorstel } | null>(null)
 
+  const laadMedewerkers = useCallback(() => {
+    API.get<{ medewerkers: Mens[] }>('?medewerkers=1').then((j) => { setMedewerkers(j.medewerkers); setWieMislukt(false) })
+      .catch((e: { status?: number }) => setWieMislukt(e.status !== 403))
+  }, [])
   useEffect(() => {
     void haalKlanten().then(setKlanten)
-    API.get<{ medewerkers: Mens[] }>('?medewerkers=1').then((j) => setMedewerkers(j.medewerkers)).catch(() => setMedewerkers([]))
-  }, [])
+    laadMedewerkers()
+  }, [laadMedewerkers])
   const vraag = useLaatsteVraag()
-  useEffect(() => {
+  const [koppelMislukt, setKoppelMislukt] = useState(false)
+  const laadKoppelen = useCallback(() => {
     const geldt = vraag()
-    if (!f.klant) { setKaarten([]); setContracten([]); return }
-    API.get<{ kaarten: typeof kaarten; contracten: typeof contracten }>(`?koppelen=${f.klant}`).then((j) => { if (geldt()) { setKaarten(j.kaarten); setContracten(j.contracten) } }).catch(() => undefined)
+    // Een andere klant: de kaarten en contracten van de vorige mogen hier nooit te kiezen blijven.
+    setKaarten([]); setContracten([]); setKoppelMislukt(false)
+    if (f.klant) API.get<{ kaarten: Koppel[]; contracten: Koppel[] }>(`?koppelen=${f.klant}`).then((j) => { if (geldt()) { setKaarten(j.kaarten); setContracten(j.contracten) } }).catch(() => { if (geldt()) setKoppelMislukt(true) })
   }, [f.klant, vraag])
+  useEffect(() => { laadKoppelen() }, [laadKoppelen])
 
   const leesInspraak = async () => {
     setLeest(true)
@@ -167,7 +177,7 @@ export function NieuwVenster({ onDicht, begin }: { onDicht: () => void; begin?: 
 
         <div>
           <div className="label-mono text-[11px] text-gray-500 mb-1.5">Voor wie</div>
-          {medewerkers.length === 0 ? <p className="text-sm text-gray-500">Nog geen medewerkers met een login. Nodig ze uit via Personeel.</p> : (
+          {wieMislukt ? <LaadFout klein opnieuw={laadMedewerkers} /> : medewerkers.length === 0 ? <p className="text-sm text-gray-500">Nog geen medewerkers met een login. Nodig ze uit via Personeel.</p> : (
             <div className="flex flex-wrap gap-2">
               {medewerkers.map((m) => {
                 const aan = f.mensen.includes(m.id)
@@ -200,6 +210,7 @@ export function NieuwVenster({ onDicht, begin }: { onDicht: () => void; begin?: 
                 {contracten.map((c) => <option key={c.id} value={c.id}>{c.titel}</option>)}
               </select>
             </label>
+            {koppelMislukt && <LaadFout klein opnieuw={laadKoppelen} tekst="De projecten en contracten van deze klant konden even niet geladen worden." />}
           </div>
         </div>
         <p className="text-[11px] text-gray-500 -mt-2">De medewerker ziet het contract en de bedragen nooit. Is alles opgeleverd, dan komt de projectkaart op Afgerond.</p>

@@ -7,7 +7,7 @@ import { laadAankoopActor, rechtenVoor } from '@/lib/aankopen/rechten'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 import { pastBijFilter } from '@/lib/bedrijven/model'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { PurchaseForm } from './purchase-form'
 import { FoundersSetup } from './founders-setup'
 import { PurchaseCard, type Purchase, type Approval, type Certificaat, type Wijziging, type Rechten } from './purchase-card'
@@ -17,21 +17,21 @@ export default async function PurchasesPage() {
   const currentEmail = user?.email ?? ''
 
   const admin = createAdminSupabaseClient()
-  const [aankopen, akkoorden, { data: cRows }, { data: eRows }, actor] = await Promise.all([
+  const [aankopen, akkoorden, bewijzen, wijzigingen, actor] = await Promise.all([
     admin.from('purchases').select('*').order('created_at', { ascending: false }),
     admin.from('purchase_approvals').select('*'),
     admin.from('purchase_certificates').select('purchase_id, version, certificate_no, file_name, status, generated_at').order('version', { ascending: false }),
     admin.from('purchase_edits').select('id, purchase_id, version, actie, actor_email, oud, nieuw, opmerking, created_at').order('created_at', { ascending: false }).limit(500),
     laadAankoopActor(),
   ])
-  stopBijLeesfout(aankopen, akkoorden)
+  stopBijLeesfout(aankopen, akkoorden, bewijzen, wijzigingen)
   const aRows = akkoorden.data
   const alle = (aankopen.data ?? []) as Purchase[]
   // Klantnaam bij aankopen die aan een klant hangen (fase 7).
   const klantIds = [...new Set(alle.map((p) => p.client_id).filter((x): x is string => !!x))]
   if (klantIds.length) {
-    const { data: kl } = await admin.from('clients').select('id, company_name').in('id', klantIds)
-    const naam = new Map(((kl ?? []) as { id: string; company_name: string }[]).map((k) => [k.id, k.company_name]))
+    const kl = await lijstOfFout<{ id: string; company_name: string }>(admin.from('clients').select('id, company_name').in('id', klantIds))
+    const naam = new Map(kl.map((k) => [k.id, k.company_name]))
     for (const p of alle) if (p.client_id) p.klant_naam = naam.get(p.client_id) ?? null
   }
   // De weergave Alles / Media / Solutions (versie 3): enkel wat bij het gekozen bedrijf hoort.
@@ -45,9 +45,9 @@ export default async function PurchasesPage() {
   const approvalsByPurchase: Record<string, Approval[]> = {}
   for (const a of (aRows ?? []) as (Approval & { purchase_id: string })[]) (approvalsByPurchase[a.purchase_id] ??= []).push(a)
   const certByPurchase: Record<string, Certificaat[]> = {}
-  for (const c of (cRows ?? []) as (Certificaat & { purchase_id: string })[]) (certByPurchase[c.purchase_id] ??= []).push(c)
+  for (const c of (bewijzen.data ?? []) as (Certificaat & { purchase_id: string })[]) (certByPurchase[c.purchase_id] ??= []).push(c)
   const editsByPurchase: Record<string, Wijziging[]> = {}
-  for (const e of (eRows ?? []) as (Wijziging & { purchase_id: string })[]) (editsByPurchase[e.purchase_id] ??= []).push(e)
+  for (const e of (wijzigingen.data ?? []) as (Wijziging & { purchase_id: string })[]) (editsByPurchase[e.purchase_id] ??= []).push(e)
   const rechtenVan = (p: Purchase): Rechten | undefined => (actor ? rechtenVoor(actor, p as never) : undefined)
   const magArchief = !!actor && (actor.isAdmin || actor.isFounder)
 

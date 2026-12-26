@@ -1,6 +1,6 @@
 import 'server-only'
 import { createAdminSupabaseClient, insertResilient } from '@/lib/supabase/server'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { STAGES, type StageKey } from '@/lib/sales/stages'
 import { isInboundBron, leadbronLabel, normaliseerLeadbron, type Leadbron } from '@/lib/sales/leadbron'
 import { companyDedupeKey, normalizePhone, isBekendeKlant, type KlantIndex } from '@/lib/sales/dedupe'
@@ -21,7 +21,7 @@ export type SalesClient = {
 
 export async function getSalesClient(id: string): Promise<SalesClient | null> {
   const admin = createAdminSupabaseClient()
-  const { data } = await admin.from('sales_clients').select('*').eq('id', id).maybeSingle()
+  const data = rijOfFout(await admin.from('sales_clients').select('*').eq('id', id).maybeSingle())
   return (data as SalesClient) ?? null
 }
 
@@ -51,9 +51,9 @@ export async function getOrCreateSalesOrg(): Promise<SalesClient> {
 
   if (list.length === 1) return list[0]
   if (list.length > 1) {
-    const { data: conns } = await admin
-      .from('sales_calendar_connections').select('sales_client_id')
-    const withCal = new Set((conns ?? []).map((c) => (c as { sales_client_id: string }).sales_client_id))
+    const conns = await lijstOfFout(admin
+      .from('sales_calendar_connections').select('sales_client_id'))
+    const withCal = new Set(conns.map((c) => (c as { sales_client_id: string }).sales_client_id))
     return list.find((c) => withCal.has(c.id)) ?? list[0]
   }
 
@@ -160,17 +160,17 @@ export async function createLead(input: NewLeadInput): Promise<NewLeadResult> {
 
   // Het bedrijfsdossier is gedeeld over beide pipelines: dezelfde firma hoeft
   // maar één keer te bestaan.
-  const { data: existingCompany } = await admin
+  const existingCompany = rijOfFout(await admin
     .from('sales_companies').select('id')
-    .eq('sales_client_id', input.salesClientId).eq('dedupe_key', dedupe).maybeSingle()
+    .eq('sales_client_id', input.salesClientId).eq('dedupe_key', dedupe).maybeSingle())
 
   let companyId = existingCompany?.id as string | undefined
 
   if (companyId) {
-    const { data: openLead } = await admin
+    const openLead = rijOfFout(await admin
       .from('sales_leads').select('id, labels')
       .eq('sales_client_id', input.salesClientId).eq('company_id', companyId)
-      .is('archived_at', null).maybeSingle()
+      .is('archived_at', null).maybeSingle())
     if (openLead) {
       /**
        * Wél de labels overnemen.

@@ -180,4 +180,11 @@ test('V6. Factuur over twee contracten: een kost aan een regel volgt het contrac
   assert.equal(w.kostenCent, 10000)
 })
 
+test('gewerkte uren zijn herkenbaar in het overzicht (ze wachten niet op de handtekening), een gewone factuur niet', () => {
+  const f = { id: 'u', contract_id: 'c', invoice_date: '2026-12-31', description: 'Uren', status: 'te_versturen', amount_excl: 100, contract_bedrag_excl: 100 }
+  assert.equal(itemUitFactuur({ ...f, voorstel_sleutel: 'uren:kaart:2026-12' }, [], 'c')!.uren, true)
+  assert.equal(itemUitFactuur({ ...f, voorstel_sleutel: 'c:2026-12' }, [], 'c')!.uren, undefined)
+  assert.equal(itemUitFactuur(f, [], 'c')!.uren, undefined)
+})
+
 console.log(`\n${n} tests geslaagd\n`)

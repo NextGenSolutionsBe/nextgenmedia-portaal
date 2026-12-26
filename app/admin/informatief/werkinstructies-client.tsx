@@ -129,9 +129,10 @@ export function WerkinstructiesClient() {
 function Versies({ id }: { id: string }) {
   const [v, setV] = useState<{ versie: number; titel: string; inhoud: string; opgeslagen_door: string | null; created_at: string }[] | null>(null)
   const [open, setOpen] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const toon = () => {
-    setOpen(true)
-    if (!v) fetch(`/api/admin/werkinstructies?versies=${id}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => setV(j.versies ?? [])).catch(() => setV([]))
+    setOpen(true); setMislukt(false)
+    if (!v) fetch(`/api/admin/werkinstructies?versies=${id}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (j.versies) setV(j.versies); else setMislukt(true) }).catch(() => setMislukt(true))
   }
   return (
     <>
@@ -140,7 +141,7 @@ function Versies({ id }: { id: string }) {
         <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between"><h3 className="font-semibold">Eerdere versies</h3><button type="button" onClick={() => setOpen(false)} aria-label="Sluiten"><X className="h-4 w-4" /></button></div>
-            {!v ? <Loader2 className="h-5 w-5 animate-spin text-gray-400" /> : v.map((x) => (
+            {!v ? (mislukt ? <LaadFout opnieuw={toon} klein /> : <Loader2 className="h-5 w-5 animate-spin text-gray-400" />) : v.map((x) => (
               <details key={x.versie} className="rounded-xl border border-gray-100 p-3">
                 <summary className="cursor-pointer text-sm"><b>Versie {x.versie}</b> · {x.titel} <span className="text-gray-400">· {x.opgeslagen_door ?? '—'}, {datum(x.created_at)}</span></summary>
                 <div className="text-sm text-gray-700 whitespace-pre-wrap mt-2">{x.inhoud}</div>

@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic'
 import { redirect } from 'next/navigation'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { readPeriodParams } from '@/lib/finance-data'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { BvClient } from './bv-client'
 
 /**
@@ -22,6 +23,8 @@ export default async function BvTransitiePage({ searchParams }: { searchParams: 
     admin.from('ez_fiscaal').select('*').eq('jaar', year),
     admin.from('ez_aannames').select('*').eq('jaar', year).maybeSingle(),
   ])
+  // Anders staat er € 0 of de beginwaarde, en Bewaren schrijft dat over de echte cijfers.
+  stopBijLeesfout(rechten, kosten, verdeling, ez, aannames)
 
   return (
     <BvClient

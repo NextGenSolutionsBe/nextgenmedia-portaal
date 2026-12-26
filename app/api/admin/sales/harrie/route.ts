@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { maakToken } from '@/lib/harrie/auth'
 import { listPipelines } from '@/lib/sales/pipelines'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +18,7 @@ export async function GET() {
     if (!(await requireAdmin())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
 
-    const [{ data: tokens }, { data: instellingen }, { data: events }, pipelines] = await Promise.all([
+    const [tokens, instellingen, events, pipelines] = await Promise.all([
       admin.from('harrie_tokens')
         .select('id, naam, prefix, created_at, laatst_gebruikt, aantal_verzoeken, ingetrokken_op')
         .order('created_at', { ascending: false }),
@@ -28,21 +29,22 @@ export async function GET() {
       listPipelines(),
     ])
 
-    const [{ count: leads }, { count: klanten }, { count: bedrijven }] = await Promise.all([
+    const [leads, klanten, bedrijven] = await Promise.all([
       admin.from('sales_leads').select('id', { count: 'exact', head: true }).is('archived_at', null),
       admin.from('clients').select('id', { count: 'exact', head: true }),
       admin.from('kantoor_bedrijven').select('id', { count: 'exact', head: true }),
     ])
+    stopBijLeesfout(tokens, instellingen, events, leads, klanten, bedrijven)
 
     return NextResponse.json({
-      tokens: tokens ?? [],
-      instellingen: instellingen ?? { pipeline_id: null },
-      events: events ?? [],
+      tokens: tokens.data ?? [],
+      instellingen: instellingen.data ?? { pipeline_id: null },
+      events: events.data ?? [],
       pipelines,
       // Wat er via de koppeling te zien is. Bewust met `count: 'exact'` geteld
       // en niet door rijen op te halen: PostgREST kapt elke query af op 1000,
       // dus tellen in code gaf hier een verkeerd (te laag) beeld.
-      omvang: { leads: leads ?? 0, klanten: klanten ?? 0, kantoorbedrijven: bedrijven ?? 0 },
+      omvang: { leads: leads.count ?? 0, klanten: klanten.count ?? 0, kantoorbedrijven: bedrijven.count ?? 0 },
     })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

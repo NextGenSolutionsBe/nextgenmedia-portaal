@@ -108,7 +108,7 @@ export function WerkingTab({ id }: { id: string }) {
                 return (
                   <li key={s.key} className="py-1.5 flex items-center gap-2 text-sm flex-wrap">
                     <span className="flex-1 min-w-0">{s.label} <span className="text-gray-500">· keurt {s.tak === 'media' ? d.beoordelaars.media : d.beoordelaars.solutions}</span></span>
-                    <span className={`text-xs tabular-nums ${klaar ? 'text-[#166534] font-semibold' : 'text-gray-600'}`}>{klaar ? 'Verstuurt zelf' : `${n} van ${d.drempel}`}</span>
+                    <span className={`text-xs tabular-nums ${klaar ? 'text-green-800 font-semibold' : 'text-gray-600'}`}>{klaar ? 'Verstuurt zelf' : `${n} van ${d.drempel}`}</span>
                     {n > 0 && <button type="button" disabled={!!bezig} onClick={() => { if (confirm(`De teller voor "${s.label}" terug op nul? Het nakijken begint dan opnieuw.`)) void doe(`t${s.key}`, { actie: 'nakijken.terug', user_id: p.auth_user_id, soort: s.key }, 'Teller teruggezet.') }} className="text-xs inline-flex items-center gap-1 text-gray-500 hover:text-gray-900"><RotateCcw className="h-3 w-3" />Terugzetten</button>}
                   </li>
                 )

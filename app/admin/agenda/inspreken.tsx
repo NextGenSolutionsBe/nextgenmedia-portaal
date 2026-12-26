@@ -8,6 +8,7 @@ import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { zoneNaarIso, plusDagen, snelleDeadlines, vandaag, dag, uur } from '@/lib/agenda/model'
 import type { InspreekVoorstel } from '@/lib/agenda/inspreken'
 import { actie, api, MapKiezer, MapLabel, BedrijfLijstKnoppen, WieKiezer, LabelKeuze, labelVoorstel, focusRing, type BoomData } from './gedeeld'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
 
 /**
  * Een taak of afspraak inspreken (of typen). De AI vult het formulier in; jij
@@ -121,7 +122,7 @@ function Formulier({ boom, begin, zin, onTerug, onSluit, onToegevoegd }: {
         <div>
           <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5 flex items-center gap-1"><Clock className="h-3 w-3" />Deadline</div>
           <div className="flex flex-wrap gap-1.5">
-            <input type="date" value={f.deadline_dag ?? ''} onChange={(e) => setF((x) => ({ ...x, deadline_dag: e.target.value || null, deadline_uur: e.target.value ? x.deadline_uur ?? '17:00' : null }))} className="input-base !py-1 !px-2 text-sm !w-[9.5rem]" aria-label="Datum deadline" />
+            <DatumInvoer leegMag waarde={f.deadline_dag ?? ''} onKies={(d) => setF((x) => ({ ...x, deadline_dag: d || null, deadline_uur: d ? x.deadline_uur ?? '17:00' : null }))} className="input-base !py-1 !px-2 text-sm !w-[9.5rem]" aria-label="Datum deadline" />
             <input type="time" step={300} value={hm(f.deadline_uur)} onChange={(e) => setF((x) => ({ ...x, deadline_uur: e.target.value || null, deadline_dag: x.deadline_dag ?? vandaag() }))} className="input-base !py-1 !px-2 text-sm !w-[6.5rem]" aria-label="Uur deadline" />
           </div>
           <div className="flex flex-wrap gap-1.5 mt-1.5">
@@ -135,7 +136,7 @@ function Formulier({ boom, begin, zin, onTerug, onSluit, onToegevoegd }: {
         <div>
           <div className="label-mono text-[10px] uppercase text-gray-500 mb-1.5 flex items-center gap-1"><CalendarPlus className="h-3 w-3" />Ingepland op (niet verplicht)</div>
           <div className="flex flex-wrap gap-1.5">
-            <input type="date" value={f.dag ?? ''} onChange={(e) => setF((x) => ({ ...x, dag: e.target.value || null, ...(e.target.value ? {} : { van: null, tot: null }) }))} className="input-base !py-1 !px-2 text-sm !w-[9.5rem]" aria-label="Datum" />
+            <DatumInvoer leegMag waarde={f.dag ?? ''} onKies={(d) => setF((x) => ({ ...x, dag: d || null, ...(d ? {} : { van: null, tot: null }) }))} className="input-base !py-1 !px-2 text-sm !w-[9.5rem]" aria-label="Datum" />
             {f.dag && <>
               <input type="time" step={300} value={hm(f.van)} onChange={(e) => zet('van', e.target.value || null)} className="input-base !py-1 !px-2 text-sm !w-[6.5rem]" aria-label="Van" />
               {f.van && <input type="time" step={300} value={hm(f.tot)} onChange={(e) => zet('tot', e.target.value || null)} className="input-base !py-1 !px-2 text-sm !w-[6.5rem]" aria-label="Tot" />}

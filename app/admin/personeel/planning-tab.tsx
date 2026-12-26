@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Plus, Ban, Trash2, RefreshCw, CalendarCheck, CalendarPlus, Users, Send } from 'lucide-react'
 import { Dialoog } from '@/app/admin/instellingen/ui'
@@ -10,6 +10,7 @@ import { WERKSTATUS, PRIORITEITEN, type BeschikbaarheidStatus, type Werkstatus }
 import { bevestigingVan, binnenBeschikbaarheid, BEVESTIGING_INFO, TELT_ALS_BESCHIKBAAR } from '@/lib/personeel/planning'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Mw = { id: string; voornaam: string; achternaam: string | null; actief: boolean; kleur: string | null; type?: string | null }
 type Beschikbaar = { id: string; personeel_id: string; datum: string; start_tijd: string; eind_tijd: string; opmerking: string | null; status: BeschikbaarheidStatus }
@@ -46,12 +47,14 @@ export function PlanningTab({ personeelId }: { personeelId?: string }) {
   const [blok, setBlok] = useState<Partial<Werkblok> | null>(null)
   const [inboeken, setInboeken] = useState<Inboeking | null>(null)
   const [bewerk, setBewerk] = useState<Beschikbaar | null>(null)
+  const [mislukt, setMislukt] = useState(false)
 
   const vraag = useLaatsteVraag()
   const laadKeuze = useCallback(async () => {
     const geldt = vraag()
     const q = new URLSearchParams({ van: maandag, tot: plusDagen(maandag, 6), ...(personeelId ? { personeel_id: personeelId } : {}) })
-    try { const j = await api<Data>(`/api/admin/personeel/planning?${q}`); if (geldt()) setData(j) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    // Niet geladen: dat staat er dan, nooit een lege week waarin niemand vrij lijkt.
+    try { const j = await api<Data>(`/api/admin/personeel/planning?${q}`); if (geldt()) { setData(j); setMislukt(false) } } catch (e) { if (geldt()) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } }
   }, [maandag, personeelId, vraag])
   const laad = useNieuwste(laadKeuze)
   useEffect(() => { laadKeuze() }, [laadKeuze])
@@ -152,7 +155,8 @@ export function PlanningTab({ personeelId }: { personeelId?: string }) {
           : `Sleep over een dag om beschikbaarheid in te vullen voor ${mw.get(voorWie)?.voornaam ?? '…'}. Klik op een blok om het aan te passen of te verwijderen.`}
       </p>
 
-      {!data ? <div className="py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      {mislukt ? <LaadFout opnieuw={laad} />
+        : !data ? <div className="py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
         : <WeekKalender maandag={maandag} items={items} lanen={actief.map((m) => m.id)} vandaag={vandaag} onSelectie={kies} />}
 
       {(wacht.length > 0 || nee.length > 0) && (
@@ -319,6 +323,19 @@ function BeschikbaarheidDialoog({ b, naam, onSluit, onKlaar, onInboeken }: { b: 
   )
 }
 
+/** Eén link per regel. Wat je typt, blijft hier staan zoals je het typt: anders verdween een Enter meteen weer en lukte een tweede link niet. */
+function LinksVak({ links, onChange }: { links: LinkItem[]; onChange: (l: LinkItem[]) => void }) {
+  const begin = useRef(links)
+  const [tekst, setTekst] = useState(() => links.map((l) => l.url ?? '').filter(Boolean).join('\n'))
+  return (
+    <textarea rows={2} className={INP} value={tekst} placeholder="https://drive.google.com/…" onChange={(e) => {
+      setTekst(e.target.value)
+      // Een link die er al stond, houdt haar naam.
+      onChange(e.target.value.split('\n').map((u) => u.trim()).filter(Boolean).map((u) => begin.current.find((l) => l.url === u) ?? { naam: u, url: u }))
+    }} />
+  )
+}
+
 /** Gedeelde velden: klant, project, taak, briefing, locatie… */
 function Details({ v, zet, data }: { v: Record<string, unknown>; zet: (k: string, w: unknown) => void; data: Data }) {
   const opdr = data.opdrachten.filter((o) => !v.client_id || o.client_id === v.client_id)
@@ -335,7 +352,7 @@ function Details({ v, zet, data }: { v: Record<string, unknown>; zet: (k: string
       <div><label className={LBL}>Locatie</label><div className="flex gap-2 items-center"><input className={INP} value={String(v.locatie ?? '')} onChange={(e) => zet('locatie', e.target.value)} disabled={!!v.thuiswerk} placeholder="bv. kantoor Hasselt" /><label className="text-xs whitespace-nowrap flex items-center gap-1"><input type="checkbox" checked={!!v.thuiswerk} onChange={(e) => zet('thuiswerk', e.target.checked)} />Thuiswerk</label></div></div>
       <div className="col-span-2"><label className={LBL}>Briefing</label><textarea rows={4} className={INP} value={String(v.briefing ?? '')} onChange={(e) => zet('briefing', e.target.value)} /></div>
       <div className="col-span-2"><label className={LBL}>Concrete deliverables</label><textarea rows={2} className={INP} value={String(v.deliverables ?? '')} onChange={(e) => zet('deliverables', e.target.value)} /></div>
-      <div className="col-span-2"><label className={LBL}>Links (één per regel)</label><textarea rows={2} className={INP} value={links.map((l) => l.url ?? '').filter(Boolean).join('\n')} onChange={(e) => zet('links', e.target.value.split('\n').map((u) => u.trim()).filter(Boolean).map((u) => ({ naam: u, url: u })))} placeholder="https://drive.google.com/…" /></div>
+      <div className="col-span-2"><label className={LBL}>Links (één per regel)</label><LinksVak links={links} onChange={(l) => zet('links', l)} /></div>
     </div>
   )
 }
@@ -380,7 +397,8 @@ function WerkblokDialoog({ w, data, onSluit, onKlaar }: { w: Partial<Werkblok>; 
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   // Wanneer is deze medewerker vrij? De komende 6 weken, om aan te klikken.
-  const [vrij, setVrij] = useState<Beschikbaar[] | null>(null)
+  const [vrij, setVrij] = useState<Beschikbaar[] | 'mislukt' | null>(null)
+  const [poging, setPoging] = useState(0)
   const pid = String(v.personeel_id ?? '')
   useEffect(() => {
     if (bestaand || !pid) { setVrij(null); return }
@@ -388,9 +406,9 @@ function WerkblokDialoog({ w, data, onSluit, onKlaar }: { w: Partial<Werkblok>; 
     let weg = false
     api<Data>(`/api/admin/personeel/planning?van=${van}&tot=${tot}&personeel_id=${pid}`)
       .then((d) => { if (!weg) setVrij(d.beschikbaarheid.filter((b) => (TELT_ALS_BESCHIKBAAR as readonly string[]).includes(b.status))) })
-      .catch(() => { if (!weg) setVrij([]) })
+      .catch(() => { if (!weg) setVrij('mislukt') })
     return () => { weg = true }
-  }, [pid, bestaand])
+  }, [pid, bestaand, poging])
   const bev = bevestigingVan(w)
   return (
     <Dialoog titel={bestaand ? 'Werkblok' : 'Medewerker inplannen'} onSluit={onSluit} breed>
@@ -405,6 +423,7 @@ function WerkblokDialoog({ w, data, onSluit, onKlaar }: { w: Partial<Werkblok>; 
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-2.5">
             <div className="text-xs font-semibold text-gray-600 mb-1.5 flex items-center gap-1"><CalendarCheck className="h-3.5 w-3.5" />Wanneer is {naamVan(data.medewerkers.find((m) => m.id === pid)).split(' ')[0]} vrij?</div>
             {vrij === null ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
+              : vrij === 'mislukt' ? <LaadFout opnieuw={() => { setVrij(null); setPoging((n) => n + 1) }} klein />
               : vrij.length === 0 ? <div className="text-xs text-amber-800">Geen beschikbaarheid opgegeven voor de komende weken. Inplannen kan pas wanneer de medewerker aangeeft vrij te zijn.</div>
               : <div className="flex flex-wrap gap-1.5">{vrij.map((b) => {
                   const actief = v.datum === b.datum && kortUur(String(v.start_tijd ?? '')) >= kortUur(b.start_tijd) && kortUur(String(v.eind_tijd ?? '')) <= kortUur(b.eind_tijd)

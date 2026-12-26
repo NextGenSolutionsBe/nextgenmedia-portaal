@@ -43,7 +43,7 @@ export function SamenvoegBalk({ gekozen, vanKlant, onAlleVanKlant, onWis, onSame
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2 flex-wrap justify-end shrink-0">
+          <div className="flex items-center gap-2 flex-wrap justify-end">
             {vanKlant.length > 0 && !reden && (
               <button type="button" onClick={onAlleVanKlant} className="rounded-full border border-white/30 px-3 py-1.5 text-xs font-medium hover:bg-white/10">
                 Ook de andere {vanKlant.length} aanduiden

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { lijstOfFout, rijOfFout } from '@/lib/leesfout'
 import { magKlantZien, magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { magIk } from '@/lib/instellingen/laden'
 import { stelClassificatieVoor, type Classificatie } from '@/lib/facturen/kosten-winst'
@@ -60,9 +61,9 @@ export async function GET(req: NextRequest) {
     const logQuery = ref.invoice_id
       ? admin.from('invoice_cost_log').select('*').eq('invoice_id', ref.invoice_id)
       : admin.from('invoice_cost_log').select('*').eq('recurring_id', ref.recurring_id).eq('maand', ref.maand)
-    const { data: log } = await logQuery.order('created_at', { ascending: false }).limit(30)
+    const log = await lijstOfFout(logQuery.order('created_at', { ascending: false }).limit(30))
     const vesting = await raaktVesting(admin, f.kop.contract_id)
-    return NextResponse.json({ kop: f.kop, lijnen: f.lijnen, kosten: f.kosten, berekend: f.berekend, log: log ?? [], raaktVesting: vesting })
+    return NextResponse.json({ kop: f.kop, lijnen: f.lijnen, kosten: f.kosten, berekend: f.berekend, log, raaktVesting: vesting })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
@@ -82,11 +83,11 @@ export async function POST(req: NextRequest) {
     // De referentie: rechtstreeks, of via de lijn/kost die gewijzigd wordt.
     let ref = refUit(b)
     if (!ref && tekst(b.cost_id)) {
-      const { data } = await admin.from('invoice_costs').select('invoice_id, recurring_id, maand').eq('id', String(b.cost_id)).maybeSingle()
+      const data = rijOfFout(await admin.from('invoice_costs').select('invoice_id, recurring_id, maand').eq('id', String(b.cost_id)).maybeSingle())
       if (data) ref = refUit(data as Record<string, unknown>)
     }
     if (!ref && tekst(b.line_id)) {
-      const { data } = await admin.from('invoice_lines').select('invoice_id, recurring_id').eq('id', String(b.line_id)).maybeSingle()
+      const data = rijOfFout(await admin.from('invoice_lines').select('invoice_id, recurring_id').eq('id', String(b.line_id)).maybeSingle())
       // Een lijn van een recurring factuur: de maand komt uit het verzoek.
       if (data) ref = refUit({ ...(data as Record<string, unknown>), maand: b.maand })
     }

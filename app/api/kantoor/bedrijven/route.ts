@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { sendEmail, baseUrl } from '@/lib/email'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,6 +26,13 @@ const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)
 /** Kortste wachtwoord dat we aanvaarden. Korter is geen wachtwoord maar een gok. */
 const MIN_WACHTWOORD = 10
 
+/** Alle logins. Niet te lezen = een fout: anders lijkt iedereen "nog geen account" te hebben. */
+async function logins(admin: ReturnType<typeof createAdminSupabaseClient>) {
+  const { data, error } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 })
+  if (error) throw new Error('De accounts konden even niet gelezen worden. Probeer het opnieuw.')
+  return data.users
+}
+
 /**
  * Het auth-account bij een e-mailadres, mét de twee velden die zeggen of het
  * ooit gebruikt is. Supabase heeft geen "zoek op e-mail", vandaar de lijst.
@@ -34,20 +41,15 @@ async function zoekAuthGebruiker(
   admin: ReturnType<typeof createAdminSupabaseClient>,
   email: string,
 ): Promise<{ id: string; last_sign_in_at?: string | null; email_confirmed_at?: string | null } | null> {
-  try {
-    const { data: lijst } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 })
-    const u = lijst?.users.find((x) => (x.email ?? '').toLowerCase() === email.toLowerCase())
-    return u ? { id: u.id, last_sign_in_at: u.last_sign_in_at, email_confirmed_at: u.email_confirmed_at } : null
-  } catch {
-    return null
-  }
+  const u = (await logins(admin)).find((x) => (x.email ?? '').toLowerCase() === email.toLowerCase())
+  return u ? { id: u.id, last_sign_in_at: u.last_sign_in_at, email_confirmed_at: u.email_confirmed_at } : null
 }
 
 export async function GET() {
   try {
     if (!(await requireAdmin())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const [{ data: bedrijven, error }, { data: leden }] = await Promise.all([
+    const [{ data: bedrijven, error }, { data: leden, error: ledenFout }] = await Promise.all([
       admin.from('kantoor_bedrijven').select('id, naam, is_eigen, email, actief').order('is_eigen', { ascending: false }).order('naam'),
       admin.from('kantoor_leden').select('id, bedrijf_id, email, naam, actief, auth_user_id, uitgenodigd_op'),
     ])
@@ -57,6 +59,7 @@ export async function GET() {
       }
       throw new Error(error.message)
     }
+    stopBijLeesfout({ error: ledenFout })
     /**
      * De ECHTE toestand van elk account erbij zoeken.
      *
@@ -72,16 +75,13 @@ export async function GET() {
     }[])
 
     const perEmail = new Map<string, { bevestigd: boolean; laatsteLogin: string | null }>()
-    try {
-      const { data: lijst } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 })
-      for (const u of lijst?.users ?? []) {
-        if (!u.email) continue
-        perEmail.set(u.email.toLowerCase(), {
-          bevestigd: !!u.email_confirmed_at,
-          laatsteLogin: u.last_sign_in_at ?? null,
-        })
-      }
-    } catch { /* zonder deze lijst tonen we gewoon "onbekend" i.p.v. te falen */ }
+    for (const u of await logins(admin)) {
+      if (!u.email) continue
+      perEmail.set(u.email.toLowerCase(), {
+        bevestigd: !!u.email_confirmed_at,
+        laatsteLogin: u.last_sign_in_at ?? null,
+      })
+    }
 
     // auth_user_id gaat niet naar de browser; enkel de afgeleide toestand.
     const veiligeLeden = rijen.map(({ auth_user_id, ...rest }) => {
@@ -155,8 +155,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: `Een wachtwoord van minstens ${MIN_WACHTWOORD} tekens, graag.` }, { status: 400 })
       }
 
-      const { data: bedrijf } = await admin.from('kantoor_bedrijven')
+      const { data: bedrijf, error: bedrijfFout } = await admin.from('kantoor_bedrijven')
         .select('id, naam').eq('id', bedrijfId).maybeSingle()
+      nietTeLezen(bedrijfFout)
       if (!bedrijf) return NextResponse.json({ error: 'Dat bedrijf bestaat niet.' }, { status: 400 })
       const bedrijfNaam = (bedrijf as { naam: string }).naam
 
@@ -270,8 +271,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: `Een wachtwoord van minstens ${MIN_WACHTWOORD} tekens, graag.` }, { status: 400 })
       }
 
-      const { data: lid } = await admin.from('kantoor_leden')
+      const { data: lid, error: lidFout } = await admin.from('kantoor_leden')
         .select('id, email, auth_user_id').eq('id', lidId).maybeSingle()
+      nietTeLezen(lidFout)
       if (!lid) return NextResponse.json({ error: 'Dit lid bestaat niet (meer).' }, { status: 404 })
       const l = lid as { id: string; email: string; auth_user_id: string | null }
 
@@ -394,8 +396,9 @@ export async function DELETE(req: NextRequest) {
     const bedrijfId = req.nextUrl.searchParams.get('bedrijf') ?? ''
     if (bedrijfId) {
       const admin = createAdminSupabaseClient()
-      const { data: bedrijf } = await admin.from('kantoor_bedrijven')
+      const { data: bedrijf, error: bedrijfFout } = await admin.from('kantoor_bedrijven')
         .select('id, naam').eq('id', bedrijfId).maybeSingle()
+      nietTeLezen(bedrijfFout)
       if (!bedrijf) return NextResponse.json({ error: 'Bedrijf niet gevonden' }, { status: 404 })
 
       /**

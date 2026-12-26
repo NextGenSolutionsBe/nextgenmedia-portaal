@@ -251,7 +251,7 @@ function ShootCard({ shoot, base, clientId, onEdit, onDeleted }: {
                   {IDEA_STATUS.map(s => <option key={s.v} value={s.v}>{s.l}</option>)}
                 </select>
               </div>
-              <input key={i.admin_note} defaultValue={i.admin_note ?? ''} onBlur={(e) => { if (e.target.value !== (i.admin_note ?? '')) patchIdea(i.id, { admin_note: e.target.value }) }}
+              <input defaultValue={i.admin_note ?? ''} onBlur={(e) => { if (e.target.value !== (i.admin_note ?? '')) patchIdea(i.id, { admin_note: e.target.value }) }}
                 placeholder="Interne notitie…" className="w-full px-2.5 py-1.5 text-xs border border-gray-200 rounded-lg" />
             </div>
           ))}

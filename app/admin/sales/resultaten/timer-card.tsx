@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Play, Square, Timer } from 'lucide-react'
 import { clockText, liveEuro, euro, earnedCents } from '@/lib/sales/earnings'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Running = { id: string; startedAt: string }
 type Me = { id: string; name: string; hourlyRateCents: number; commissionPct: number }
@@ -25,6 +26,7 @@ export function TimerCard({ alreadyEarnedCents, onChanged }: {
   const [me, setMe] = useState<Me | null>(null)
   const [running, setRunning] = useState<Running | null>(null)
   const [loading, setLoading] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
   const [busy, setBusy] = useState(false)
   const [, setTick] = useState(0)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -35,7 +37,8 @@ export function TimerCard({ alreadyEarnedCents, onChanged }: {
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       setMe(j.setter ?? null)
       setRunning(j.running ?? null)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Timer laden mislukt') }
+      setMislukt(false)
+    } catch (e) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Timer laden mislukt') }
     finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -64,6 +67,8 @@ export function TimerCard({ alreadyEarnedCents, onChanged }: {
   if (loading) {
     return <div className="card-base py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
   }
+  // Niet geladen is niet "de timer staat stil".
+  if (mislukt) return <LaadFout opnieuw={load} tekst="De timer kon even niet geladen worden." />
 
   // Onbruikbare starttijd nooit laten doorwerken: dan liever 0 dan "NaN" op
   // het scherm en in de bedragen.

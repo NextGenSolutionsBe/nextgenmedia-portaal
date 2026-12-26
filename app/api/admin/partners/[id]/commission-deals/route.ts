@@ -71,12 +71,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!deal_id) return NextResponse.json({ error: 'deal_id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
 
-    const { data: deal } = await admin
+    const deal = rijOfFout(await admin
       .from('partner_commission_deals')
       .select('*')
       .eq('id', deal_id)
       .eq('freelancer_id', freelancerId)
-      .maybeSingle()
+      .maybeSingle())
     if (!deal) return NextResponse.json({ error: 'Doorverwijzing niet gevonden' }, { status: 404 })
 
     // ── Add a sale → compute commission for that year → ledger + sale row ────
@@ -176,13 +176,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (action === 'edit_sale') {
       const saleId = String(body.sale_id ?? '')
       if (!saleId) return NextResponse.json({ error: 'sale_id vereist' }, { status: 400 })
-      const { data: sale } = await admin
+      const sale = rijOfFout(await admin
         .from('partner_commission_sales')
         .select('*')
         .eq('id', saleId)
         .eq('deal_id', deal_id)
         .eq('freelancer_id', freelancerId)
-        .maybeSingle()
+        .maybeSingle())
       if (!sale) return NextResponse.json({ error: 'Verkoop niet gevonden' }, { status: 404 })
 
       const saleAmount = body.sale_amount !== undefined ? Number(body.sale_amount) : Number(sale.sale_amount)

@@ -1,7 +1,7 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { alleRijen } from '@/lib/alle-rijen'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { directeKostenVoorContracten } from '@/lib/facturen/kosten-data'
 import { dagBrussel } from '@/lib/facturatie/planner-model'
 import { btwOfStandaard } from '@/lib/invoices'
@@ -105,7 +105,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
     admin.from('vesting_wam').select('*').order('nr'),
     admin.from('vesting_wam_termijnen').select('*').order('factuurdatum').order('volgnr'),
   ])
-  stopBijLeesfout(inst, contracten, registratieRijen, moduleContracten, kostLijnen, instellingen, wamRes, wamTermijnRes)
+  stopBijLeesfout(inst, contracten, registratieRijen, oud, moduleContracten, klanten, contractTermijnen, kostLijnen, instellingen, certificaatRijen, wamRes, wamTermijnRes)
   const setting = (k: string) => ((instellingen.data ?? []) as { key: string; value: unknown }[]).find((r) => r.key === k)?.value
   const ids = (setting(NIET_MEETELLEN_SLEUTEL) as { ids?: unknown } | undefined)?.ids
   const nietMeetellen = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
@@ -134,13 +134,11 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
     // stopt hier: anders rekent (en tekent) iedereen op een contract zonder zijn kosten.
     directeKostenVoorContracten(admin, gekoppeld).catch((e: Error) => { if (/does not exist|could not find the table/i.test(String(e?.message))) return null; throw e }),
     (async (): Promise<GekoppeldeFactuur[]> => {
-      try {
-        if (!gekoppeld.length) return []
-        const { data } = await admin.from('invoices')
-          .select('id, reference, invoice_date, invoice_month, amount_excl, amount_incl, status, betaalstatus, betaald_bedrag, betaald_op, cancelled_at, credited_at, contract_id')
-          .in('contract_id', gekoppeld)
-        return ((data ?? []) as Record<string, unknown>[]).map(factuurUitRij)
-      } catch { return [] /* enkel handmatige status */ }
+      if (!gekoppeld.length) return []
+      // Ook hier: zonder de facturen lijkt een gefactureerd of betaald contract dat niet.
+      return (await lijstOfFout<Record<string, unknown>>(admin.from('invoices')
+        .select('id, reference, invoice_date, invoice_month, amount_excl, amount_incl, status, betaalstatus, betaald_bedrag, betaald_op, cancelled_at, credited_at, contract_id')
+        .in('contract_id', gekoppeld))).map(factuurUitRij)
     })(),
   ])
   if (k) {

@@ -68,7 +68,7 @@ function Tegel({ titel, waarde, sub, toon, actie }: { titel: string; waarde: str
   return (
     <div className={`rounded-xl border p-3 min-w-0 ${toon === 'sterk' ? 'border-black bg-black text-white' : 'border-gray-200 bg-white'}`}>
       <div className={`text-[11px] font-medium flex items-center justify-between gap-1 ${toon === 'sterk' ? 'text-gray-300' : 'text-gray-500'}`}><span className="truncate">{titel}</span>{actie}</div>
-      <div className={`text-lg sm:text-xl font-semibold tabular-nums mt-0.5 truncate ${toon === 'rood' ? 'text-red-700' : toon === 'groen' ? 'text-[#166534]' : toon === 'grijs' ? 'text-gray-400' : ''}`}>{waarde}</div>
+      <div className={`text-lg sm:text-xl font-semibold tabular-nums mt-0.5 truncate ${toon === 'rood' ? 'text-red-700' : toon === 'groen' ? 'text-green-800' : toon === 'grijs' ? 'text-gray-400' : ''}`}>{waarde}</div>
       {sub && <div className={`text-[11px] mt-0.5 ${toon === 'sterk' ? 'text-gray-300' : 'text-gray-500'}`}>{sub}</div>}
     </div>
   )
@@ -140,6 +140,10 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
   const a = afl?.aflettering ?? null
   const w = afl?.winst ?? null
   const items = useMemo(() => (afl?.items ?? []).filter((i) => toonAfgesloten || isActiefItem(i.status)), [afl, toonAfgesloten])
+  // Gewerkte uren wachten niet op de handtekening: staat er niets anders open, dan is er ook niets te melden.
+  const teDoen = (afl?.items ?? []).filter((i) => i.status === 'te_factureren')
+  const metUren = teDoen.some((i) => i.uren)
+  const enkelUren = metUren && teDoen.every((i) => i.uren)
   const verborgen = (afl?.items.length ?? 0) - (afl?.items.filter((i) => isActiefItem(i.status)).length ?? 0)
   const telling = useMemo(() => {
     const t: Partial<Record<AflStatus, number>> = {}
@@ -212,11 +216,11 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
       )}
 
       {/* Facturen van een niet-getekend contract staan nog niet bij "te factureren" in Facturen. */}
-      {!isSigned && (
+      {!isSigned && !enkelUren && (
         <div className={`rounded-xl border px-3 py-2 text-sm ${nietDoorgegaan ? 'border-gray-200 bg-gray-50 text-gray-700' : 'border-blue-200 bg-blue-50 text-blue-900'}`}>
           {nietDoorgegaan
-            ? 'Dit contract ging niet door. De facturen hieronder worden niet verstuurd en tellen nergens mee.'
-            : 'Nog niet getekend: de facturen hieronder staan nog niet bij Te factureren. Ze verschijnen daar zodra het contract getekend is.'}
+            ? `Dit contract ging niet door. De facturen hieronder worden niet verstuurd en tellen nergens mee.${metUren ? ' Gewerkte uren wel.' : ''}`
+            : `Nog niet getekend: de facturen hieronder staan nog niet bij Te factureren. Ze verschijnen daar zodra het contract getekend is.${metUren ? ' Gewerkte uren staan er al.' : ''}`}
         </div>
       )}
 

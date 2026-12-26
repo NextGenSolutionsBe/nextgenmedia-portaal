@@ -5,6 +5,7 @@ import { inferAssignmentOrigin } from '@/lib/utils'
 import { BOEKING_NAKIJKEN, isOpdrachtGeboekt, werkBoekingBij, type Boeking } from '@/lib/partner-boeking'
 import { revalidatePath } from 'next/cache'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -16,11 +17,12 @@ export async function POST(req: NextRequest) {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
 
-    const { data: partner } = await supabase
+    const { data: partner, error: partnerFout } = await supabase
       .from('freelancers')
       .select('id, name, active')
       .eq('user_id', user.id)
       .maybeSingle()
+    nietTeLezen(partnerFout)
     if (!partner) return NextResponse.json({ error: 'Geen partneraccount' }, { status: 403 })
     if (partner.active === false) return NextResponse.json({ error: 'Je partneraccount is niet meer actief.' }, { status: 403 })
 
@@ -124,8 +126,9 @@ export async function PATCH(req: NextRequest) {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
 
-    const { data: partner } = await supabase
+    const { data: partner, error: partnerFout } = await supabase
       .from('freelancers').select('id, active').eq('user_id', user.id).maybeSingle()
+    nietTeLezen(partnerFout)
     if (!partner) return NextResponse.json({ error: 'Geen partneraccount' }, { status: 403 })
     if (partner.active === false) return NextResponse.json({ error: 'Je partneraccount is niet meer actief.' }, { status: 403 })
 
@@ -137,13 +140,14 @@ export async function PATCH(req: NextRequest) {
     const admin = createAdminSupabaseClient()
 
     // Load the assignment (scoped to this partner) to enforce direction rules.
-    const { data: existing } = await admin
+    const { data: existing, error: leesFout } = await admin
       .from('freelancer_assignments')
       .select('*')
       .eq('id', id)
       .eq('freelancer_id', partner.id)
       .maybeSingle()
 
+    nietTeLezen(leesFout)
     if (!existing) {
       return NextResponse.json({ error: 'Opdracht niet gevonden' }, { status: 404 })
     }

@@ -4,14 +4,16 @@ import { createAdminSupabaseClient, requireAdmin, requireStaff } from '@/lib/sup
 import { andersBedrijfFout, magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { MEDIA } from '@/lib/bedrijven/model'
 import { framerConfigured, framerApiKey, diagnoseFramer, probeWriteFramer } from '@/lib/framer-cms'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 /** Adres en sleutel van de Framer-site van deze klant, of het antwoord waarom het niet kan. */
 async function koppeling(id: string): Promise<{ url: string; key: string } | NextResponse> {
-  const { data: client } = await createAdminSupabaseClient()
+  const { data: client, error } = await createAdminSupabaseClient()
     .from('clients').select('id, framer_project_url, framer_api_key').eq('id', id).maybeSingle()
+  nietTeLezen(error)
   if (!client) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
   if (!framerConfigured(client)) return NextResponse.json({ error: 'Framer nog niet geconfigureerd' }, { status: 400 })
   return { url: client.framer_project_url as string, key: framerApiKey(client) }

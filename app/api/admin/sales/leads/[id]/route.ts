@@ -13,7 +13,7 @@ import { listPipelines } from '@/lib/sales/pipelines'
 import { magLeadRij, vasteVerkoop } from '@/lib/sales/afscherming-server'
 import { GEEN_GEHOOR_UREN, MAX_GEEN_GEHOOR } from '@/lib/sales/focus-queue'
 import { normalizePhone, companyDedupeKey } from '@/lib/sales/dedupe'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,22 +38,24 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       r.waarde_cents = verwachteOmzet(r.verwachte_omzet_cents as number | null | undefined)
       return NextResponse.json({ lead: r })
     }
-    const [{ data: lead }, { data: events }, { data: afspraken }] = await Promise.all([
+    const [{ data: lead, error: leadFout }, events, afspraken] = await Promise.all([
       admin.from('sales_leads')
         .select(`*, sales_companies ( * ), sales_contacts ( * )`)
         .eq('id', id).maybeSingle(),
       admin.from('sales_lead_events').select('*').eq('lead_id', id).order('created_at', { ascending: false }).limit(100),
       admin.from('sales_appointments').select('*').eq('lead_id', id).order('starts_at', { ascending: false }).limit(5),
     ])
+    nietTeLezen(leadFout)
     if (!lead || !(await magLeadRij(actor.id, lead))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
-    const afsprakenUit = ((afspraken ?? []) as Record<string, unknown>[]).map((a) => ({
+    stopBijLeesfout(events, afspraken)
+    const afsprakenUit = ((afspraken.data ?? []) as Record<string, unknown>[]).map((a) => ({
       id: a.id, starts_at: a.starts_at, ends_at: a.ends_at, status: a.status, outcome: a.outcome ?? null,
       titel: a.titel ?? null, adres: a.adres ?? null, meet_url: a.meet_url ?? null,
       notes: a.notes ?? null, client_note: a.client_note ?? null,
     }))
     const l = lead as Record<string, unknown>
     l.stage_key = normaliseerStage(l.stage_key as string)
-    return NextResponse.json({ lead: l, events: events ?? [], afspraken: afsprakenUit })
+    return NextResponse.json({ lead: l, events: events.data ?? [], afspraken: afsprakenUit })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
@@ -259,6 +261,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (nieuw !== (current.assigned_to ?? null)) { patch.assigned_to = nieuw; verantwoordelijkeGewijzigd = true }
     }
 
+    // Vóór er iets bewaard is: zonder de naam en website van nu klopt de sleutel tegen dubbels niet meer.
+    const huidig = b.company && typeof b.company === 'object' && current.company_id
+      ? ((rijOfFout(await admin.from('sales_companies').select('id, name, website').eq('id', current.company_id).maybeSingle()) ?? { name: '', website: null }) as { name: string; website: string | null })
+      : null
+
     if (Object.keys(patch).length > 0) {
       let { error } = await admin.from('sales_leads').update(patch).eq('id', id)
       // Kolommen uit een migratie die nog niet gedraaid is: laten vallen en de
@@ -272,10 +279,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
 
     // ── Bedrijfsgegevens ────────────────────────────────────────────────────
-    if (b.company && typeof b.company === 'object' && current.company_id) {
-      const { data: bedrijf } = await admin.from('sales_companies')
-        .select('id, name, website').eq('id', current.company_id).maybeSingle()
-      const huidig = (bedrijf ?? { name: '', website: null }) as { name: string; website: string | null }
+    if (huidig) {
       const c: Record<string, unknown> = {}
       for (const k of ['website', 'sector', 'city', 'region', 'country', 'phone', 'linkedin', 'gatekeeper_naam', 'dmu_naam', 'dmu_functie', 'email', 'werkklasse'] as const) {
         if (b.company[k] !== undefined) c[k] = String(b.company[k] ?? '').trim() || null

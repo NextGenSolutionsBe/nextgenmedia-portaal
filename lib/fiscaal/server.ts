@@ -5,7 +5,7 @@ import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
 import { leesWerking, verantwoordelijkeVanDomein } from '@/lib/werking/instellingen'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { opBewaard } from '@/lib/op-bewaard'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { billingDateFor, termijnOfStandaard } from '@/lib/invoices'
 import { maandInhoud } from '@/lib/facturatie/reeks'
 import { APP_MAAKT_FACTUREN, factuurDag, vervaldagOpFactuur } from '@/lib/facturen/export'
@@ -286,8 +286,8 @@ export async function zetAgenda(admin: Admin, taken: FiscaleTaak[]): Promise<num
     const refs = teMaken.map((t) => `fiscaal:${t.sleutel}`)
     const al = new Map<string, string>()
     for (let i = 0; i < refs.length; i += 200) {
-      const { data } = await admin.from('ag_items').select('id, bron_ref').in('bron_ref', refs.slice(i, i + 200)).is('verwijderd_op', null)
-      for (const r of (data ?? []) as { id: string; bron_ref: string }[]) al.set(r.bron_ref, r.id)
+      const bestaand = await lijstOfFout<{ id: string; bron_ref: string }>(admin.from('ag_items').select('id, bron_ref').in('bron_ref', refs.slice(i, i + 200)).is('verwijderd_op', null))
+      for (const r of bestaand) al.set(r.bron_ref, r.id)
     }
     const rijen = teMaken.filter((t) => !al.has(`fiscaal:${t.sleutel}`)).map((t) => {
       const sp = spiegelVoor(t)

@@ -65,8 +65,8 @@ beforeEach(() => { leegDb(); heel(); vast = null; console.error = () => {}; cons
 test('Media Planning openen: klantafspraken of reeksen die niet te lezen zijn, komen nooit als leeg op het scherm', async () => {
   rijen('cp_klanten').push({ client_id: K1, actief: true, extra_taken: [{ key: 'a', titel: 'Vast overleg', reeks: 1 }] })
   const open = () => vraag(planning.GET, null, 'GET', '?van=2027-01-04&tot=2027-01-04')
-  for (const tabel of ['cp_klanten', 'month_planning_overrides']) { leesStuk(tabel); isFout(await open()); heel() }
-  leesStuk('batches') // een detail: de rest van de planning opent gewoon
+  // Ook de batches: zonder hen leek elke klant op het klantenbord zonder batch te zitten.
+  for (const tabel of ['cp_klanten', 'month_planning_overrides', 'batches']) { leesStuk(tabel); isFout(await open()); heel() }
   assert.equal((await open()).j.cpKlanten[0].extra_taken[0].titel, 'Vast overleg')
 })
 

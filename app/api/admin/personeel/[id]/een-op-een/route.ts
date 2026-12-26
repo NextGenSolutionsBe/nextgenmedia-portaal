@@ -4,7 +4,7 @@ import { eisPersoneel, audit } from '@/lib/personeel/server'
 import { isUuid } from '@/lib/personeel/invoer'
 import { magEenOpEenZien, controleerActie, leesActies } from '@/lib/ritme/model'
 import { opNieuwste } from '@/lib/op-nieuwste'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,6 +19,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!isUuid(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const g = await eisPersoneel('bekijken'); if (!g.ok) return g.response
     const { data, error } = await g.admin.from('een_op_een').select('*').eq('personeel_id', id).is('verwijderd_op', null).order('datum', { ascending: false }).limit(100)
+    stopBijLeesfout({ error }) // enkel een tabel die er nog niet is, is "nog niet beschikbaar"
     if (error) return NextResponse.json({ gesprekken: [], fout: '1-op-1\'s zijn nog niet beschikbaar (migratie).' })
     const ik = { isAdmin: g.persoon.isAdmin, userId: g.persoon.userId }
     return NextResponse.json({ gesprekken: ((data ?? []) as { medewerker_user_id: string | null; met_user_id: string | null }[]).filter((r) => magEenOpEenZien(ik, r)).map((r) => ({ ...r, afspraken: leesActies((r as { afspraken?: unknown }).afspraken) })) })

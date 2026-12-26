@@ -8,6 +8,7 @@ import {
 } from '@/lib/kantoor/model'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesGetal } from '@/lib/getal'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -58,7 +59,7 @@ export async function GET(req: NextRequest) {
     if (!bedrijf) return NextResponse.json({ error: 'Geen bedrijf gekoppeld' }, { status: 403 })
 
     const admin = createAdminSupabaseClient()
-    const [{ data: rijen, error }, { data: bedrijven }] = await Promise.all([
+    const [{ data: rijen, error }, { data: bedrijven, error: bedrijvenFout }] = await Promise.all([
       admin.from('kantoor_opdrachten').select(KOLOMMEN)
         .or(`factureert_id.eq.${bedrijf.id},ontvangt_id.eq.${bedrijf.id}`)
         .order('created_at', { ascending: false }).limit(1000),
@@ -69,6 +70,7 @@ export async function GET(req: NextRequest) {
       if (MIST.test(error.message)) return NextResponse.json({ opdrachten: [], hint: HINT, bedrijven: [], mijnBedrijven: sessie.bedrijven })
       throw new Error(error.message)
     }
+    stopBijLeesfout({ error: bedrijvenFout }) // anders heet elke partner "Onbekend"
 
     const naamVan = new Map(((bedrijven ?? []) as { id: string; naam: string }[]).map((b) => [b.id, b.naam]))
     const eigen = new Set(((bedrijven ?? []) as { id: string; is_eigen: boolean }[]).filter((b) => b.is_eigen).map((b) => b.id))

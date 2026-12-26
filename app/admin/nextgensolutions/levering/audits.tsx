@@ -5,6 +5,7 @@ import { FileText, Loader2 } from 'lucide-react'
 import { faseLabel } from '@/lib/ngs/model'
 import { RapportVenster } from '../rapport'
 import { dagKort } from '../ui'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Audit = { id: string; bedrijf: string; fase: string; auditdag_op: string | null; presentatie_op: string | null; rapport_afgerond_op: string | null; workflows: number }
 
@@ -15,10 +16,15 @@ type Audit = { id: string; bedrijf: string; fase: string; auditdag_op: string | 
 export function AuditsLijst() {
   const [lijst, setLijst] = useState<Audit[] | null>(null)
   const [open, setOpen] = useState<string | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const laad = useCallback(() => {
-    fetch('/api/admin/nextgensolutions/levering/rapport?audits=1', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : { audits: [] })).then((j) => setLijst(j.audits ?? [])).catch(() => setLijst([]))
+    setMislukt(false)
+    fetch('/api/admin/nextgensolutions/levering/rapport?audits=1', { cache: 'no-store' })
+      .then((r) => { if (r.status >= 500) throw new Error(); return r.ok ? r.json() : { audits: [] } })
+      .then((j) => setLijst(j.audits ?? [])).catch(() => setMislukt(true))
   }, [])
   useEffect(() => { laad() }, [laad])
+  if (!lijst && mislukt) return <LaadFout opnieuw={laad} />
   if (!lijst) return <div className="card-base py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
   if (!lijst.length) return <div className="card-base text-sm text-gray-500 text-center py-10">Er loopt geen audit.</div>
   return (

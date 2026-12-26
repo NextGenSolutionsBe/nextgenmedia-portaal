@@ -2,7 +2,7 @@ import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { framerConfigured, framerApiKey, listCollectionsWithSchema, getCollectionItems } from '@/lib/framer-cms'
 import { mirrorSyncedItems } from '@/lib/cms-mirror'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 export type ImportSummary = { collections: number; items: number; editableCollections: number }
 
@@ -16,8 +16,9 @@ export type ImportSummary = { collections: number; items: number; editableCollec
  */
 export async function importFramerCms(clientId: string): Promise<ImportSummary> {
   const admin = createAdminSupabaseClient()
-  const { data: client } = await admin
+  const { data: client, error: klantFout } = await admin
     .from('clients').select('id, framer_project_url, framer_api_key').eq('id', clientId).maybeSingle()
+  nietTeLezen(klantFout)
   if (!client) throw new Error('Klant niet gevonden')
   if (!framerConfigured(client)) throw new Error('Projectlink + API-sleutel eerst instellen')
 

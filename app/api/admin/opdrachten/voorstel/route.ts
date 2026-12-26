@@ -10,6 +10,7 @@ import {
   leesVoorstel, zetVoorstel, voorstelKlaar, werkVan, uploadLink, bewaarBestand, bewaarLink, haalBijlageWeg, bijlageAdres,
 } from '@/lib/uitvoering/werk-server'
 import { nietTeLezen } from '@/lib/leesfout'
+import { appPersonen } from '@/lib/agenda/app-taken-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +18,7 @@ export const dynamic = 'force-dynamic'
  * Voorstel voorbereiden op een pipelinekaart (2 dec 2026): wie maakt het, wat
  * moet erin, tegen wanneer, met bestanden en links. Wie het maakt krijgt een
  * taak in de agenda. Toegang: module Pipeline (middleware op /api/admin/opdrachten).
- *  GET ?opdracht=<id>   → { voorstel, bijlagen }
+ *  GET ?opdracht=<id>   → { voorstel, bijlagen, personen }
  *  GET ?bijlage=<id>    → het bestand (link van 2 minuten) of de website
  *  POST { actie: zet | klaar | bijlage.upload | bijlage.bewaar | bijlage.link | bijlage.weg, opdracht_id, … }
  */
@@ -58,8 +59,9 @@ export async function GET(req: NextRequest) {
     }
     const k = await kaart(admin, sp.get('opdracht'))
     if (!(await magKaartZien(ik.id, k.id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const [voorstel, werk] = await Promise.all([leesVoorstel(admin, k.id), werkVan(admin, { soort: 'opdracht', id: k.id })])
-    return NextResponse.json({ voorstel, bijlagen: werk.bijlagen }, { headers: { 'Cache-Control': 'no-store' } })
+    // Wie je kan kiezen: iedereen met een account, want de taak komt in de agenda.
+    const [voorstel, werk, personen] = await Promise.all([leesVoorstel(admin, k.id), werkVan(admin, { soort: 'opdracht', id: k.id }), appPersonen(admin as never)])
+    return NextResponse.json({ voorstel, bijlagen: werk.bijlagen, personen: personen.map((p) => p.naam) }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e) { return fout(e, 'voorstel.GET') }
 }
 

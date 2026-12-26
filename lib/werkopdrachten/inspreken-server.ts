@@ -1,5 +1,6 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { lijstOfFout } from '@/lib/leesfout'
 import { kiesbareMedewerkers } from './server'
 import { inspraakPrompt, leesInspraakVoorstel, type InspraakContext, type InspraakVoorstel } from './inspreken'
 
@@ -14,14 +15,14 @@ export async function leesInspraak(admin: SupabaseClient, tekst: unknown, spreke
   if (zin.length < 10) throw new Error('Spreek of typ eerst wat er moet gebeuren.')
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error('Het lezen van de tekst is niet beschikbaar. Vul het formulier zelf in.')
-  const [medewerkers, { data: klanten }] = await Promise.all([
+  const [medewerkers, klanten] = await Promise.all([
     kiesbareMedewerkers(admin),
-    admin.from('clients').select('id, company_name').order('company_name').limit(800),
+    lijstOfFout<{ id: string; company_name: string | null }>(admin.from('clients').select('id, company_name').order('company_name').limit(800)),
   ])
   const ctx: InspraakContext = {
     vandaag: new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Brussels' }),
     medewerkers: medewerkers.map((m) => ({ id: m.id, naam: `${m.voornaam} ${m.achternaam ?? ''}`.trim(), functie: m.functie })),
-    klanten: ((klanten ?? []) as { id: string; company_name: string | null }[]).filter((k) => k.company_name && (!enkel || enkel.has(k.id))).map((k) => ({ id: k.id, naam: k.company_name! })),
+    klanten: klanten.filter((k) => k.company_name && (!enkel || enkel.has(k.id))).map((k) => ({ id: k.id, naam: k.company_name! })),
   }
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',

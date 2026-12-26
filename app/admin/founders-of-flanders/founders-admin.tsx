@@ -11,6 +11,7 @@ import { EigenVideo } from '@/components/media/eigen-video'
 import { herkenEmbed } from '@/lib/embeds'
 import { youtubeId, youtubeKijkUrl } from '@/lib/youtube'
 import { naarFoundersVideo, type FoundersVideo } from '@/lib/founders-of-flanders'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Concept = { titel: string; ondernemer: string; bedrijf: string; beschrijving: string; youtube: string; formaat: 'liggend' | 'staand' }
 const LBL = 'block text-xs font-medium text-gray-600 mb-1'
@@ -24,6 +25,7 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 
 export function FoundersAdmin({ magAanpassen }: { magAanpassen: boolean }) {
   const [videos, setVideos] = useState<FoundersVideo[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [open, setOpen] = useState(0)
   const [kanaal, setKanaal] = useState<string>('')
   const [kanaalBezig, setKanaalBezig] = useState(false)
@@ -36,8 +38,8 @@ export function FoundersAdmin({ magAanpassen }: { magAanpassen: boolean }) {
     catch (e) { toast.error(e instanceof Error ? e.message : 'Ophalen mislukt'); laad() } finally { setHaalt(null) }
   }
   const laad = useCallback(async () => {
-    try { const j = await api<{ videos: FoundersVideo[]; open_aanvragen: number; kanaal: string | null }>('/api/admin/founders-of-flanders'); setVideos(j.videos.map((v) => naarFoundersVideo(v as unknown as Record<string, unknown>))); setOpen(j.open_aanvragen); setKanaal(j.kanaal ?? '') }
-    catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setVideos([]) }
+    try { const j = await api<{ videos: FoundersVideo[]; open_aanvragen: number; kanaal: string | null }>('/api/admin/founders-of-flanders'); setVideos(j.videos.map((v) => naarFoundersVideo(v as unknown as Record<string, unknown>))); setOpen(j.open_aanvragen); setKanaal(j.kanaal ?? ''); setMislukt(false) }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [])
   useEffect(() => { laad() }, [laad])
 
@@ -54,6 +56,8 @@ export function FoundersAdmin({ magAanpassen }: { magAanpassen: boolean }) {
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); laad() }
   }
 
+  // Zonder antwoord ook geen "0 open aanvragen" of een leeg kanaal dat je zo zou bewaren.
+  if (mislukt && videos === null) return <LaadFout opnieuw={laad} />
   return (
     <div className="space-y-4">
       <Link href="/admin/aanvragen?soort=founders" className="card-base !p-4 flex items-center gap-3 hover:ring-2 hover:ring-gray-200">

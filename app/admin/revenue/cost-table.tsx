@@ -8,6 +8,7 @@ import { Trash2, Loader2, Repeat2, ArrowDownRight, CircleStop, RotateCcw, Pencil
 import { CostDialog } from './cost-form'
 import { formatEuro, formatDate } from '@/lib/utils'
 import { toast } from 'sonner'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 export type Cost = {
   id: string
@@ -33,7 +34,7 @@ const FREQ_LABEL: Record<string, string> = { monthly: 'maandelijks', quarterly: 
 
 /** Loopt dit abonnement vandaag nog? Vergelijkt op maand, net als de rekenkern:
  *  een einddatum halverwege de maand betekent dat die maand nog meetelt. */
-function loopt(c: Cost, nu = new Date()): boolean {
+function loopt(c: Cost, nu = vandaagAlsDatum()): boolean {
   if (c.type !== 'recurring') return false
   const maand = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
   const nuKey = maand(nu)
@@ -77,7 +78,7 @@ export function CostTable({ costs, setterCostFY = 0, year, door = {} }: {
   const [fout, setFout] = useState<string | null>(null)
 
   const openStop = (c: Cost) => {
-    const nu = new Date()
+    const nu = vandaagAlsDatum()
     // Standaard deze maand: een abonnement dat je vandaag opzegt heb je voor
     // deze maand meestal al betaald.
     setLaatsteMaand(`${nu.getFullYear()}-${String(nu.getMonth() + 1).padStart(2, '0')}`)

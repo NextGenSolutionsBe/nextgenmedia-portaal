@@ -4,6 +4,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { leesOfferte, publiekeLink, OfferteFout } from '@/lib/offertes-server'
 import { kopieInhoud, kopieReden, maakOpgemaakteOfferte, wijzigOpgemaakteOfferte } from '@/lib/offertes-opmaak-server'
 import { GELDIG_DAGEN } from '@/lib/offertes'
+import { lijstOfFout } from '@/lib/leesfout'
 import { fout } from '../../_fout'
 import { controleerInvoer, magOfferte, nietGevonden } from '../../_toegang'
 
@@ -38,13 +39,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (b.actie !== 'kopie') return NextResponse.json({ error: 'Onbekende actie.' }, { status: 400 })
     if (!(await magOfferte(user.id, id))) return nietGevonden()
     const admin = createAdminSupabaseClient()
-    const [bron, { data: ev }] = await Promise.all([
+    const [bron, ev] = await Promise.all([
       leesOfferte(admin, id),
-      admin.from('offerte_events').select('meta').eq('offerte_id', id).eq('soort', 'onder_minimum').order('created_at', { ascending: false }).limit(1),
+      lijstOfFout(admin.from('offerte_events').select('meta').eq('offerte_id', id).eq('soort', 'onder_minimum').order('created_at', { ascending: false }).limit(1)),
     ])
     if (!bron) throw new OfferteFout('Offerte niet gevonden.', 404)
     if (bron.bron !== 'opgemaakt' || !bron.inhoud) throw new OfferteFout('Enkel een offerte die in de app opgemaakt werd, kan je kopiëren.', 409)
-    const reden = (ev?.[0] as { meta?: { reden?: unknown } | null } | undefined)?.meta?.reden
+    const reden = (ev[0] as { meta?: { reden?: unknown } | null } | undefined)?.meta?.reden
     const o = await maakOpgemaakteOfferte(admin, {
       minimum_reden: kopieReden(reden, bron.offertenummer ?? bron.titel),
       client_id: bron.client_id, klant_naam: bron.klant_naam, opdracht_id: bron.opdracht_id, merk: bron.merk, verantwoordelijke: bron.verantwoordelijke,

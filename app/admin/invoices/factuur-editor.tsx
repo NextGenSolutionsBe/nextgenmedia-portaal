@@ -184,7 +184,8 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
         fetch('/api/admin/invoices/keuzes', { cache: 'no-store' }).then((r) => r.json()),
         id ? fetch(`/api/admin/invoices/${id}`, { cache: 'no-store' }).then((r) => r.json()) : Promise.resolve(null),
       ])
-      setKlanten(k.klanten ?? []); setContracten(k.contracten ?? [])
+      // Zonder de keuzes lijkt er geen klant of contract te zijn. Laden we opnieuw na een actie, dan staan ze er al.
+      if (!k.error) { setKlanten(k.klanten ?? []); setContracten(k.contracten ?? []) } else if (!geladen.current.length) throw new Error(k.error)
       if (f) {
         if (f.error) throw new Error(f.error)
         setVertrokken(f.vertrokken ?? null)
@@ -204,8 +205,8 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
     if (b) setKop((k) => (k.klant_referentie ? k : { ...k, klant_referentie: b }))
   }, [nieuw, kop.contract_id, contracten])
 
-  // Een bestaande factuur die nog niet gelezen is: dan tonen we haar niet leeg, want opslaan zou de echte wissen.
-  const nietGelezen = !nieuw && !factuur
+  // Een bestaande factuur die nog niet gelezen is: dan tonen we haar niet leeg, want opslaan zou de echte wissen. Een nieuwe heeft de klanten en contracten nodig.
+  const nietGelezen = nieuw ? !!laadFout : !factuur
   const btw = getal(kop.vat_pct, DEFAULT_VAT)
   const totalen = useMemo(() => berekenTotalen(regels), [regels])
   const vuil = nieuw || JSON.stringify({ k: kop, r: regels, v: verzendDatum }) !== origineel

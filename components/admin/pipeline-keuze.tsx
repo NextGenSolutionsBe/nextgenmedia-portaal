@@ -5,6 +5,7 @@ import { AlertTriangle, CheckCircle2, KanbanSquare, Loader2, Search } from 'luci
 import { KlantAanvullenVenster } from '@/app/admin/invoices/klant-gegevens'
 import { ontbreektTekst } from '@/lib/opdrachten-keuze'
 import { zoekVeld } from '@/lib/zoekveld'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 /**
  * Pipeline bij een contract of voorstel (21 dec 2026, op vraag): altijd kiezen tussen een
@@ -43,6 +44,7 @@ export function PipelineKeuze({ clientId, voor, waarde, onWaarde, onKlantOk }: {
   const [klant, setKlant] = useState<Klant | null>(null)
   const [kaarten, setKaarten] = useState<Kaart[]>([])
   const [laden, setLaden] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const [q, setQ] = useState('')
   const [aanvullen, setAanvullen] = useState(false)
   const [ronde, setRonde] = useState(0)
@@ -59,8 +61,8 @@ export function PipelineKeuze({ clientId, voor, waarde, onWaarde, onKlantOk }: {
         if (weg) return
         if (!r.ok) throw new Error(j.error || 'Laden mislukt')
         setKlant(j.klant ?? null)
-        setKaarten(j.kaarten ?? [])
-      } catch { if (!weg) { setKlant(null); setKaarten([]) } } finally { if (!weg) setLaden(false) }
+        setKaarten(j.kaarten ?? []); setMislukt(false)
+      } catch { if (!weg) { setKlant(null); setKaarten([]); setMislukt(true) } } finally { if (!weg) setLaden(false) }
     }, q ? 300 : 0)
     return () => { weg = true; clearTimeout(t) }
   }, [clientId, voor, q, ronde])
@@ -90,6 +92,8 @@ export function PipelineKeuze({ clientId, voor, waarde, onWaarde, onKlantOk }: {
         {optie('bestaand', 'Aan een bestaande kaart toevoegen', `Het ${doc} hoort bij een kaart die er al staat.`)}
       </div>
 
+      {mislukt && !laden && <LaadFout klein opnieuw={() => setRonde((n) => n + 1)} />}
+
       {/* De klant: altijd bedrijfsnaam, btw-nummer en adres. */}
       {!clientId && <p className="text-xs text-amber-800 flex gap-1.5"><AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />Kies eerst de klant (of voeg ze toe). Een kaart heeft altijd een bedrijfsnaam, btw-nummer en adres.</p>}
       {clientId && !klant && laden && <p className="text-xs text-gray-400 inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Klant nakijken…</p>}
@@ -110,7 +114,7 @@ export function PipelineKeuze({ clientId, voor, waarde, onWaarde, onKlantOk }: {
             <input {...zoekVeld()} className="input-base pl-8 text-sm" placeholder="Andere kaart zoeken op naam…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           {laden && <p className="text-xs text-gray-400 inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Kaarten laden…</p>}
-          {!laden && kaarten.length === 0 && <p className="text-xs text-gray-500">{clientId ? 'Geen lopende kaart van deze klant' : 'Geen lopende kaarten gevonden'}{voor === 'contract' ? ' zonder contract' : ''}. Zoek op naam of maak een nieuwe kaart.</p>}
+          {!laden && !mislukt && kaarten.length === 0 && <p className="text-xs text-gray-500">{clientId ? 'Geen lopende kaart van deze klant' : 'Geen lopende kaarten gevonden'}{voor === 'contract' ? ' zonder contract' : ''}. Zoek op naam of maak een nieuwe kaart.</p>}
           <ul className="max-h-56 overflow-y-auto space-y-1">
             {kaarten.map((k) => (
               <li key={k.id}>

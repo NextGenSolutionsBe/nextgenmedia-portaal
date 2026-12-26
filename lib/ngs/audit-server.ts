@@ -2,7 +2,7 @@ import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { leesGetal } from '@/lib/getal'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import {
   leesBetrokkenen, urenPerWeek, voorstelVoor, controleerPrijs, waaromNietApart, waaromNietAfronden, workflowUren, maatVan, gemiddeldBespaard,
   type Proces, type Workflow, type Prijzen, type ProcesVoorstel,
@@ -68,12 +68,11 @@ export async function laadRapport(admin: Admin, dealId: unknown): Promise<Rappor
 
 /** De audits die lopen of net af zijn, voor wie het rapport schrijft (zonder dealwaarden). */
 export async function auditLijst(admin: Admin): Promise<(Pick<RapportDeal, 'id' | 'bedrijf' | 'fase' | 'auditdag_op' | 'presentatie_op' | 'rapport_afgerond_op'> & { workflows: number })[]> {
-  const { data } = await admin.from('ngs_deals').select('id, bedrijf, fase, auditdag_op, presentatie_op, rapport_afgerond_op').in('fase', ['audit', 'opvolgen_rapport', 'won']).is('verwijderd_op', null).not('auditdag_op', 'is', null).order('auditdag_op', { ascending: false }).limit(100)
-  const rijen = (data ?? []) as (Pick<RapportDeal, 'id' | 'bedrijf' | 'fase' | 'auditdag_op' | 'presentatie_op' | 'rapport_afgerond_op'>)[]
+  const rijen = await lijstOfFout(admin.from('ngs_deals').select('id, bedrijf, fase, auditdag_op, presentatie_op, rapport_afgerond_op').in('fase', ['audit', 'opvolgen_rapport', 'won']).is('verwijderd_op', null).not('auditdag_op', 'is', null).order('auditdag_op', { ascending: false }).limit(100)) as (Pick<RapportDeal, 'id' | 'bedrijf' | 'fase' | 'auditdag_op' | 'presentatie_op' | 'rapport_afgerond_op'>)[]
   if (!rijen.length) return []
-  const { data: w } = await admin.from('ngs_workflows').select('deal_id').in('deal_id', rijen.map((r) => r.id)).is('verwijderd_op', null)
+  const w = await lijstOfFout(admin.from('ngs_workflows').select('deal_id').in('deal_id', rijen.map((r) => r.id)).is('verwijderd_op', null))
   const tel = new Map<string, number>()
-  for (const x of (w ?? []) as { deal_id: string }[]) tel.set(x.deal_id, (tel.get(x.deal_id) ?? 0) + 1)
+  for (const x of w as { deal_id: string }[]) tel.set(x.deal_id, (tel.get(x.deal_id) ?? 0) + 1)
   return rijen.map((r) => ({ ...r, workflows: tel.get(r.id) ?? 0 }))
 }
 
@@ -167,12 +166,14 @@ export async function rapportActie(admin: Admin, b: Record<string, unknown>, doo
     return { ok: true }
   }
   if (actie === 'proces.nieuw') {
-    const { count } = await admin.from('ngs_audit_processen').select('id', { count: 'exact', head: true }).eq('deal_id', deal.id).is('verwijderd_op', null)
+    const { count, error } = await admin.from('ngs_audit_processen').select('id', { count: 'exact', head: true }).eq('deal_id', deal.id).is('verwijderd_op', null)
+    stopBijLeesfout({ error }) // anders komt het bovenaan het rapport
     return { ok: true, id: await voegProcesToe(admin, deal.id, b, prijzen, (count ?? 0) + 1) }
   }
   if (actie === 'voorstel.overnemen') {
     const lijst = (Array.isArray(b.processen) ? b.processen : []).slice(0, 20) as ProcesVoorstel[]
-    const { count } = await admin.from('ngs_audit_processen').select('id', { count: 'exact', head: true }).eq('deal_id', deal.id).is('verwijderd_op', null)
+    const { count, error } = await admin.from('ngs_audit_processen').select('id', { count: 'exact', head: true }).eq('deal_id', deal.id).is('verwijderd_op', null)
+    stopBijLeesfout({ error })
     let i = count ?? 0
     for (const x of lijst) await voegProcesToe(admin, deal.id, { naam: x.naam, betrokkenen: x.betrokkenen, oplossing: x.oplossing }, prijzen, ++i)
     await systeem(admin, deal.id, `Voorstel van de AI overgenomen: ${lijst.length} ${lijst.length === 1 ? 'proces' : 'processen'}`, door)
@@ -291,13 +292,14 @@ export async function rapportActie(admin: Admin, b: Record<string, unknown>, doo
 
 /** Gemiddeld bespaard per workflow uit afgeronde rapporten (Cijfers). */
 export async function gemiddeldPerWorkflow(admin: Admin): Promise<{ aantal: number; gemiddeld: number | null }> {
-  const { data: deals } = await admin.from('ngs_deals').select('id').not('rapport_afgerond_op', 'is', null).is('verwijderd_op', null)
-  const ids = ((deals ?? []) as { id: string }[]).map((d) => d.id)
+  const deals = await lijstOfFout(admin.from('ngs_deals').select('id').not('rapport_afgerond_op', 'is', null).is('verwijderd_op', null))
+  const ids = (deals as { id: string }[]).map((d) => d.id)
   if (!ids.length) return { aantal: 0, gemiddeld: null }
-  const [{ data: w }, { data: p }] = await Promise.all([
+  const [w, p] = await Promise.all([
     admin.from('ngs_workflows').select('id, soort').in('deal_id', ids).is('verwijderd_op', null).eq('soort', 'tijd'),
     admin.from('ngs_audit_processen').select('workflow_id, uren_per_week').in('deal_id', ids).is('verwijderd_op', null),
   ])
-  const pr = ((p ?? []) as { workflow_id: string | null; uren_per_week: number }[]).map((x) => ({ workflow_id: x.workflow_id, uren_per_week: Number(x.uren_per_week) }))
-  return gemiddeldBespaard(((w ?? []) as { id: string }[]).map((x) => ({ uren: workflowUren(x, pr) })))
+  stopBijLeesfout(w, p)
+  const pr = ((p.data ?? []) as { workflow_id: string | null; uren_per_week: number }[]).map((x) => ({ workflow_id: x.workflow_id, uren_per_week: Number(x.uren_per_week) }))
+  return gemiddeldBespaard(((w.data ?? []) as { id: string }[]).map((x) => ({ uren: workflowUren(x, pr) })))
 }

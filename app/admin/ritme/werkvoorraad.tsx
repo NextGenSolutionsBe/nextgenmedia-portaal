@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { BAND_TEKST } from '@/lib/ritme/model'
 import { weekdagenTekst } from '@/lib/werk/capaciteit-v3'
 
@@ -8,7 +9,7 @@ type Rij = { bedrijf: string; teFactureren: number; gefactureerd13: number; weke
 type Bouw = { naam: string; inBouw: number; wachtrij: number; tegelijk: number | null; dagen: number | null; weekdagen: number[]; rood: boolean }
 type MediaWeek = { week: string; gepland: number; beschikbaar: number; vol: number | null; rood: boolean }
 const NAAM: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgensolutions: 'NextGenSolutions' }
-const KLEUR = { kort: 'text-red-700', goed: 'text-gray-900', lang: 'text-[#166534]' } as const
+const KLEUR = { kort: 'text-red-700', goed: 'text-gray-900', lang: 'text-green-800' } as const
 const EUR = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 const uren = (min: number) => `${Math.round(min / 60)} u`
 const weekKort = (ma: string) => new Date(`${ma}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
@@ -22,13 +23,21 @@ export function WerkvoorraadBlok() {
   const [rijen, setRijen] = useState<Rij[] | null>(null)
   const [bouw, setBouw] = useState<Bouw[]>([])
   const [media, setMedia] = useState<MediaWeek[]>([])
-  useEffect(() => {
-    fetch('/api/admin/ritme?deel=werkvoorraad', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null))
-      .then((j) => { setRijen(j?.werkvoorraad ?? []); setBouw(j?.bouw ?? []); setMedia(j?.media ?? []) }).catch(() => setRijen([]))
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(async () => {
+    setMislukt(false)
+    try {
+      const r = await fetch('/api/admin/ritme?deel=werkvoorraad', { cache: 'no-store' })
+      if (!r.ok) throw new Error('Laden mislukt')
+      const j = await r.json()
+      setRijen(j.werkvoorraad ?? []); setBouw(j.bouw ?? []); setMedia(j.media ?? [])
+    } catch { setMislukt(true) }
   }, [])
+  useEffect(() => { void laad() }, [laad])
   const bouwZichtbaar = bouw.filter((c) => c.inBouw > 0 || c.wachtrij > 0 || c.tegelijk !== null)
   const rood = { nextgensolutions: bouwZichtbaar.some((c) => c.rood), nextgenmedia: !!media[0]?.rood }
   const zichtbaar = (rijen ?? []).filter((r) => r.weken !== null || r.teFactureren > 0 || (r.bedrijf === 'nextgensolutions' && bouwZichtbaar.length > 0) || (r.bedrijf === 'nextgenmedia' && (media[0]?.beschikbaar ?? 0) > 0))
+  if (mislukt) return <section className="card-base"><h2 className="font-semibold text-sm">Werkvoorraad</h2><LaadFout opnieuw={laad} klein /></section>
   if (!zichtbaar.length) return null
   return (
     <section className="card-base">

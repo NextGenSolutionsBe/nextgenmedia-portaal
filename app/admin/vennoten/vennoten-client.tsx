@@ -42,14 +42,19 @@ const kortDag = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('nl
 export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoordFilter = false }: { data: VennotenData; vandaag: string; beginVennoot: Vennoot | null; regelsOpen: boolean; akkoordFilter?: boolean }) {
   const router = useRouter()
   const huidigeMaand = vandaag.slice(0, 7)
-  const [soort, setSoort] = useState<PeriodeSoort | 'alles'>('alles')
-  const [periode, setPeriode] = useState<Periode>(() => periodeVan('maand', huidigeMaand))
+  // De link "wacht op jouw akkoord": enkel die uitgaven. Wacht er enkel extra budget, dan opent de maand waar het staat (anders bleef de lijst leeg).
+  const [begin] = useState(() => {
+    const o = akkoordFilter && data.ik ? openAkkoorden(data, data.ik) : null
+    return { wacht: !!o?.uitgaven.length, maand: o && !o.uitgaven.length ? o.extras.filter((e) => !isVanaf(e)).map((e) => e.maand).sort()[0] ?? null : null }
+  })
+  const [soort, setSoort] = useState<PeriodeSoort | 'alles'>(begin.maand ? 'maand' : 'alles')
+  const [periode, setPeriode] = useState<Periode>(() => periodeVan('maand', begin.maand ?? huidigeMaand))
   // Standaard je eigen rekening (zoals je loonrekening); klik op een kaart voor een andere, of Alle vennoten.
   const [vennoot, setVennoot] = useState<Vennoot | null>(beginVennoot ?? (akkoordFilter ? null : data.ik))
   const [archief, setArchief] = useState(false)
   const [open, setOpen] = useState<Open | null>(null)
   const [regels, setRegels] = useState<RegelsBegin | null>(regelsOpen ? 'bekijk' : null)
-  const [enkelWacht, setEnkelWacht] = useState(akkoordFilter)
+  const [enkelWacht, setEnkelWacht] = useState(begin.wacht)
   const [akkoordBezig, setAkkoordBezig] = useState<string | null>(null)
   const [richting, setRichting] = useState<Richting>('alles')
   const klaar = (melding: string) => { setOpen(null); toast.success(melding); router.refresh() }

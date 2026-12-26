@@ -5,6 +5,7 @@ import { controleerInplanning, werkblokDetails } from '@/lib/personeel/werkblok'
 import { dagOf, uuidOf, tekst } from '@/lib/personeel/invoer'
 import { dagBrussel, plusDagen } from '@/lib/personeel/tijd'
 import { clickupTaakIdUit } from '@/lib/clickup'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,6 +30,7 @@ export async function GET(req: NextRequest) {
       g.admin.from('clients').select('id, company_name').order('company_name').limit(2000),
       g.admin.from('opdrachten').select('id, titel, client_id, status').order('created_at', { ascending: false }).limit(1000),
     ])
+    stopBijLeesfout(planning, beschikbaar, mensen, klanten, opdrachten)
     return NextResponse.json({
       van, tot, planning: planning.data ?? [], beschikbaarheid: beschikbaar.data ?? [],
       medewerkers: mensen.data ?? [], klanten: klanten.data ?? [], opdrachten: opdrachten.data ?? [],

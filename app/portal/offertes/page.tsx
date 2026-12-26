@@ -5,6 +5,7 @@ import { FileSignature, Download, CheckCircle2, Clock, ArrowRight } from 'lucide
 import { magOfferteAanvaarden, requirePortalView, sessionCan } from '@/lib/portal-auth'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { MERK_STIJL, mailMerkVan } from '@/lib/merk-mail'
+import { lijstOfFout } from '@/lib/leesfout'
 
 type Rij = {
   id: string; titel: string; token: string; status: string; merk: string; bedrag_excl: number | null; geldig_tot: string | null
@@ -24,11 +25,7 @@ export default async function PortalOffertesPage() {
   const magDownloaden = sessionCan(session, 'offertes', 'download')
   const magAanvaarden = magOfferteAanvaarden(session, { client_id: session.clientId })
   const admin = createAdminSupabaseClient()
-  let rijen: Rij[] = []
-  try {
-    const { data } = await admin.from('offertes').select('*').eq('client_id', session.clientId).in('status', ['verstuurd', 'geaccepteerd']).order('verstuurd_op', { ascending: false, nullsFirst: false }).limit(100)
-    rijen = (data ?? []) as Rij[]
-  } catch { rijen = [] }
+  const rijen = await lijstOfFout<Rij>(admin.from('offertes').select('*').eq('client_id', session.clientId).in('status', ['verstuurd', 'geaccepteerd']).order('verstuurd_op', { ascending: false, nullsFirst: false }).limit(100))
   const vandaag = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 
   return (

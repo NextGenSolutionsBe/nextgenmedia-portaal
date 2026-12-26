@@ -17,7 +17,7 @@ export function OnboardingClient() {
     try {
       const r = await fetch('/api/admin/account/onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stap: s.id, gedaan }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      setStappen(j.stappen)
+      setStappen((l) => j.stappen ?? l?.map((x) => (x.id === s.id ? { ...x, gedaan_op: gedaan ? new Date().toISOString() : null } : x)) ?? l)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
   return (

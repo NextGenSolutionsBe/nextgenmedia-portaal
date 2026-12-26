@@ -9,6 +9,7 @@ import { tekst, dagOf, getal, isUuid, verschillen } from '@/lib/personeel/invoer
 import { isExpertise } from '@/lib/aanvragen/model'
 import { internAccount } from '@/lib/personeel/koppeling'
 import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { opNieuwste } from '@/lib/op-nieuwste'
 
 export const dynamic = 'force-dynamic'
 
@@ -59,11 +60,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       admin.from('personeel_planning').select('*').eq('personeel_id', id).gte('datum', van).lte('datum', tot).order('datum').order('start_tijd'),
       admin.from('personeel_beschikbaarheid').select('*').eq('personeel_id', id).gte('datum', van).lte('datum', tot).order('datum').order('start_tijd'),
       admin.from('personeel_audit').select('id, entiteit, entiteit_id, actie, oud, nieuw, reden, actor_email, created_at').eq('personeel_id', id).order('created_at', { ascending: false }).limit(300),
-      financieel ? admin.from('personeel_kostenposten').select('*').eq('personeel_id', id).order('periode', { ascending: false }).order('versie', { ascending: false }).limit(200) : Promise.resolve({ data: [] }),
+      financieel ? admin.from('personeel_kostenposten').select('*').eq('personeel_id', id).order('periode', { ascending: false }).order('versie', { ascending: false }).limit(200) : Promise.resolve({ data: [], error: null }),
     ])
 
     // Een leeg formulier zou de bewaarde gegevens wissen zodra iemand bewaart: dan liever een foutmelding.
-    stopBijLeesfout(gev)
+    // En nooit "nog geen documenten" of "nog geen uren" terwijl ze er wel zijn.
+    stopBijLeesfout(gev, docs, sessies, planning, beschikbaar, logboek, posten)
 
     // Documenten: gevoelige mappen enkel voor bevoegden; tijdelijke links (1 uur).
     const zichtbareDocs = ((docs.data ?? []) as Record<string, unknown>[]).filter((d) => gevoelig || !GEVOELIGE_MAPPEN.includes(String(d.map)))
@@ -88,7 +90,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       verborgenDocumenten: ((docs.data ?? []) as unknown[]).length - zichtbareDocs.length,
       sessies: sessies.data ?? [], planning: planning.data ?? [], beschikbaarheid: beschikbaar.data ?? [],
       logboek: log, tarieven, kostenposten: posten.data ?? [],
-      intern: await internAccount(admin, { auth_user_id: p.auth_user_id ?? null, email: p.email ?? null }).catch(() => ({ gekoppeld: null, kandidaat: null })),
+      intern: await internAccount(admin, { auth_user_id: p.auth_user_id ?? null, email: p.email ?? null }),
       magFinancieel: financieel, magGevoelig: gevoelig,
     })
   } catch (err) {
@@ -96,7 +98,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   }
 }
 
-/** PATCH — werkgegevens en contactgegevens aanpassen (gevoelige gegevens: zie /gevoelig). */
+/**
+ * PATCH — werkgegevens en contactgegevens aanpassen (gevoelige gegevens: zie /gevoelig). Werkdagen en expertises gaan
+ * als hele lijst mee, met `…_gezien` = wat het formulier toonde: wat een collega intussen aanduidde, blijft.
+ */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
@@ -117,7 +122,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     zet('startdatum', dagOf(b.startdatum)); zet('einddatum', dagOf(b.einddatum))
     if ('actief' in b) patch.actief = b.actief !== false
     zet('verantwoordelijke', tekst(b.verantwoordelijke, 120))
-    if ('standaard_werkdagen' in b) patch.standaard_werkdagen = Array.isArray(b.standaard_werkdagen) ? [...new Set((b.standaard_werkdagen as unknown[]).map(Number).filter((n) => n >= 1 && n <= 7))].sort() : []
+    if ('standaard_werkdagen' in b) patch.standaard_werkdagen = opNieuwste(Array.isArray(b.standaard_werkdagen) ? [...new Set((b.standaard_werkdagen as unknown[]).map(Number).filter((n) => n >= 1 && n <= 7))] : [], b.standaard_werkdagen_gezien, oud.standaard_werkdagen ?? []).sort()
     zet('max_uren_dag', getal(b.max_uren_dag)); zet('max_uren_week', getal(b.max_uren_week)); zet('max_uren_maand', getal(b.max_uren_maand))
     zet('interne_notities', tekst(b.interne_notities, 5000))
     // Kleur in de algemene planningskalender (#rrggbb).
@@ -125,7 +130,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // Expertprofiel: of klanten deze persoon als expert mogen kiezen, met rollen en expertises.
     if ('expert_zichtbaar' in b) patch.expert_zichtbaar = b.expert_zichtbaar === true
     if ('expert_rollen' in b) patch.expert_rollen = [...new Set((Array.isArray(b.expert_rollen) ? b.expert_rollen : []).map((r) => tekst(r, 40)).filter((r): r is string => !!r))].slice(0, 4)
-    if ('expertises' in b) patch.expertises = [...new Set((Array.isArray(b.expertises) ? b.expertises : []).filter(isExpertise))]
+    if ('expertises' in b) patch.expertises = opNieuwste([...new Set((Array.isArray(b.expertises) ? b.expertises : []).filter(isExpertise))], b.expertises_gezien, oud.expertises ?? [])
     // ClickUp-gebruiker: op wie de ClickUp-taak van een aanvraag komt te staan.
     if ('clickup_user_id' in b) { const n = Number(b.clickup_user_id); patch.clickup_user_id = b.clickup_user_id && Number.isSafeInteger(n) && n > 0 ? n : null }
     if (!Object.keys(patch).length) return NextResponse.json({ ok: true })
@@ -182,11 +187,13 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     let loginVerwijderd = false
     if (p.auth_user_id) {
       const uid = String(p.auth_user_id)
-      const [{ gekoppeld }, rolRij, { data: u }] = await Promise.all([
+      const [{ gekoppeld }, rolRij, { data: u, error: uFout }] = await Promise.all([
         internAccount(admin, { auth_user_id: uid, email: p.email ?? null }),
         admin.from('user_roles').select('role').eq('user_id', uid).maybeSingle(),
         admin.auth.admin.getUserById(uid),
       ])
+      // 404 = de login is al weg. Een andere fout: eerst kunnen nakijken, anders blijft een login zonder dossier achter.
+      if (uFout && uFout.status !== 404) throw new Error('De login kon niet nagekeken worden. Probeer het opnieuw.')
       const enkelDitDossier = !gekoppeld && !rijOfFout(rolRij) && String(u?.user?.user_metadata?.personeel_id ?? '') === id
       if (enkelDitDossier) {
         const { error: delErr } = await admin.auth.admin.deleteUser(uid)

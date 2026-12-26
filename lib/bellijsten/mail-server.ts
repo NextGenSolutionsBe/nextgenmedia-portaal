@@ -6,6 +6,7 @@ import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { eigenAgenda, isEmail } from '@/lib/meetings/model'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { BelFout, type Ik } from './server'
 import { isBelBedrijf, type BelBedrijf, type BelLead, type BelLijst } from './model'
 import {
@@ -70,7 +71,8 @@ export type BelMailContext = {
   voorstellen: ReturnType<typeof belMailVoorstellen>
   merk: BelBedrijf
   van: string
-  agenda: Record<BelBedrijf, { naam: string; eigen: boolean } | null>
+  /** null = er is geen agenda; ontbreekt het bedrijf, dan was ze even niet te lezen. */
+  agenda: Partial<Record<BelBedrijf, { naam: string; eigen: boolean } | null>>
   eerder: { op: string; door: string | null; onderwerp: string | null; aan: string } | null
   vandaag: number
   max: number
@@ -84,13 +86,14 @@ export async function belMailContext(admin: Admin, lead: BelLead & { lijst: BelL
   const merk: BelBedrijf = voorkeur ?? (isBelBedrijf(lead.lijst?.bedrijf) ? lead.lijst!.bedrijf : isBelBedrijf(lead.bedrijf) ? lead.bedrijf : 'nextgenmedia')
   const sinds = new Date(Date.now() - 24 * 3600_000).toISOString()
   const [media, solutions, eerderRes, telRes] = await Promise.all([
-    // Enkel voor het voorbeeld: bij het versturen kijken we opnieuw.
-    afspraakAgenda(admin, ik.email, 'nextgenmedia').catch(() => null),
-    afspraakAgenda(admin, ik.email, 'nextgensolutions').catch(() => null),
+    // Enkel voor het voorbeeld: niet te lezen = onbekend (nooit "er is geen agenda"); bij het versturen kijken we opnieuw.
+    afspraakAgenda(admin, ik.email, 'nextgenmedia').catch(() => undefined),
+    afspraakAgenda(admin, ik.email, 'nextgensolutions').catch(() => undefined),
     admin.from('bel_afspraak_links').select('verstuurd_op, afzender_naam, onderwerp, ontvanger_email').eq('lead_id', lead.id).not('verstuurd_op', 'is', null)
       .gte('verstuurd_op', new Date(Date.now() - BEL_MAIL_EERDER_DAGEN * 86400_000).toISOString()).order('verstuurd_op', { ascending: false }).limit(1),
     admin.from('bel_afspraak_links').select('id', { count: 'exact', head: true }).eq('afzender_id', ik.userId).gte('verstuurd_op', sinds),
   ])
+  stopBijLeesfout(eerderRes, telRes) // anders lijkt het of deze lead nog geen mail kreeg
   const e = ((eerderRes.data ?? []) as { verstuurd_op: string; afzender_naam: string | null; onderwerp: string | null; ontvanger_email: string }[])[0]
   const telefoon = media?.eigen ? media.telefoon : solutions?.eigen ? solutions.telefoon : null
   const afz = belMailAfzender({ naam: ik.naam, email: ik.email })
@@ -99,7 +102,7 @@ export async function belMailContext(admin: Admin, lead: BelLead & { lijst: BelL
     adresVoorstellen: adresVoorstellen({ email: lead.email, website: lead.website, contactpersoon: lead.contactpersoon }),
     voorstellen: belMailVoorstellen({ voornaam: voornaamVan(lead.contactpersoon), afzender: { naam: ik.naam, telefoon } }),
     merk, van: afz.from,
-    agenda: { nextgenmedia: media ? { naam: media.naam, eigen: media.eigen } : null, nextgensolutions: solutions ? { naam: solutions.naam, eigen: solutions.eigen } : null },
+    agenda: { nextgenmedia: media && { naam: media.naam, eigen: media.eigen }, nextgensolutions: solutions && { naam: solutions.naam, eigen: solutions.eigen } },
     eerder: e ? { op: e.verstuurd_op, door: e.afzender_naam, onderwerp: e.onderwerp, aan: e.ontvanger_email } : null,
     vandaag: telRes.count ?? 0, max: BEL_MAIL_MAX_PER_DAG, websites: BEL_MAIL_WEBSITE, knop: KNOP_AFSPRAAK, knop2: KNOP_WEBSITE,
   }
@@ -128,7 +131,7 @@ export async function verstuurBelMail(admin: Admin, lead: BelLead & { lijst: Bel
   const soort = ['terugbellen', 'afspraak', 'voorstellen'].includes(String(b.soort)) ? String(b.soort) as BelMailSoort : null
 
   // Al verstuurd met deze sleutel? Dan niets opnieuw.
-  const { data: al } = await admin.from('bel_afspraak_links').select('id, email_id, verstuurd_op, lead_id').eq('verzend_sleutel', sleutel).maybeSingle()
+  const al = rijOfFout(await admin.from('bel_afspraak_links').select('id, email_id, verstuurd_op, lead_id').eq('verzend_sleutel', sleutel).maybeSingle())
   const bestaand = al as { id: string; email_id: string | null; verstuurd_op: string | null; lead_id: string } | null
   if (bestaand && bestaand.lead_id !== lead.id) throw new BelFout('Ververs het venster en probeer opnieuw.', 409)
   if (bestaand?.verstuurd_op) return { id: bestaand.email_id, verstuurd_op: bestaand.verstuurd_op, al_verstuurd: true }
@@ -231,15 +234,15 @@ export type VerstuurdeMail = {
  * (zonder de persoonlijke link). Enkel lezen.
  */
 export async function mailsVan(admin: Admin, leadId: string): Promise<VerstuurdeMail[]> {
-  const { data } = await admin.from('bel_afspraak_links')
+  const data = await lijstOfFout(admin.from('bel_afspraak_links')
     .select('id, verstuurd_op, afzender_naam, ontvanger_email, ontvanger_naam, onderwerp, bedrijf, email_id')
-    .eq('lead_id', leadId).not('verstuurd_op', 'is', null).order('verstuurd_op', { ascending: false }).limit(20)
-  const rijen = (data ?? []) as { id: string; verstuurd_op: string; afzender_naam: string | null; ontvanger_email: string; ontvanger_naam: string | null; onderwerp: string | null; bedrijf: string | null; email_id: string | null }[]
+    .eq('lead_id', leadId).not('verstuurd_op', 'is', null).order('verstuurd_op', { ascending: false }).limit(20))
+  const rijen = data as { id: string; verstuurd_op: string; afzender_naam: string | null; ontvanger_email: string; ontvanger_naam: string | null; onderwerp: string | null; bedrijf: string | null; email_id: string | null }[]
   const ids = rijen.map((r) => r.email_id).filter((x): x is string => !!x)
   const tekst = new Map<string, string>()
   if (ids.length) {
-    const { data: m } = await admin.from('email_messages').select('id, body').in('id', ids)
-    for (const r of (m ?? []) as { id: string; body: string | null }[]) if (r.body) tekst.set(r.id, r.body)
+    const m = await lijstOfFout(admin.from('email_messages').select('id, body').in('id', ids))
+    for (const r of m as { id: string; body: string | null }[]) if (r.body) tekst.set(r.id, r.body)
   }
   return rijen.map((r) => ({
     id: r.id, op: r.verstuurd_op, door: r.afzender_naam, aan: r.ontvanger_email, aan_naam: r.ontvanger_naam,

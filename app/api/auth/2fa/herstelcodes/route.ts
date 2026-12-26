@@ -4,6 +4,7 @@ import { nieuweHerstelcodes } from '@/lib/twofa/kern'
 import { wachtwoordMetLimiet } from '@/lib/twofa/server'
 import { anderenUitloggen, csrfFout, eigenAccount, logSecurity } from '@/lib/twofa/route'
 import { stuurBeveiligingsmelding } from '@/lib/twofa/meldingen'
+import { naAntwoord } from '@/lib/na-antwoord'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest) {
     if (!r.ok) return NextResponse.json({ error: r.fout }, { status: r.status })
     const waarschuwing = await anderenUitloggen(g.sessie)
     logSecurity(req, g.sessie, g.rol, 'auth.2fa.herstelcodes_vernieuwd', 'Nieuwe herstelcodes aangemaakt (vorige ongeldig)')
-    if (g.rol === 'klant') void stuurBeveiligingsmelding(g.sessie.user.email, 'herstelcodes')
+    if (g.rol === 'klant') naAntwoord(stuurBeveiligingsmelding(g.sessie.user.email, 'herstelcodes'), 'beveiligingsmail')
     return NextResponse.json({ ok: true, herstelcodes: r.herstelcodes, waarschuwing }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

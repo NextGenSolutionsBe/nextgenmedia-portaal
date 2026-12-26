@@ -22,7 +22,7 @@ M._load = function (req: string, parent: unknown, isMain: boolean) {
   return origineel.call(this, req, parent, isMain)
 }
 const admin = (require('../lib/supabase/admin-client') as typeof import('../lib/supabase/admin-client')).createAdminSupabaseClient()
-const { POST } = require('../app/api/admin/materiaal/route') as typeof import('../app/api/admin/materiaal/route')
+const { GET, POST } = require('../app/api/admin/materiaal/route') as typeof import('../app/api/admin/materiaal/route')
 const foto = require('../app/api/admin/materiaal/foto/route') as typeof import('../app/api/admin/materiaal/foto/route')
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
@@ -99,4 +99,17 @@ test('foto weghalen: het bestand gaat pas weg als het item er niet meer naar wij
     db.weiger = null
     assert.deepEqual([await haalWeg(), weg, rijen('materiaal_items')[0].foto_pad], [200, ['materiaal/camera.jpg'], null])
   } finally { globalThis.fetch = databank }
+})
+
+test('een e-mailadres uit Personeel pas je daar aan, een ander gewoon hier', async () => {
+  rijen('personeel').push(
+    { id: id(6), voornaam: 'Bo', achternaam: 'Test', email: ['bo', 'voorbeeld.test'].join('@'), telefoon: null, type: 'werknemer', actief: true },
+    { id: id(7), voornaam: 'Cas', achternaam: 'Test', email: null, telefoon: null, type: 'student', actief: true })
+  rijen('materiaal_ontleners').push(
+    { id: id(8), personeel_id: id(6), voornaam: 'Bo', achternaam: 'Test', email: ['oud', 'voorbeeld.test'].join('@'), gearchiveerd_op: null },
+    { id: id(9), personeel_id: id(7), voornaam: 'Cas', achternaam: 'Test', email: null, gearchiveerd_op: null })
+  for (const i of rijen('materiaal_items')) i.foto_pad = null
+  const { ontleners } = (await (await GET()).json()) as { ontleners: { voornaam: string; email: string | null; email_uit_personeel: boolean }[] }
+  assert.deepEqual(ontleners.map((o) => [o.voornaam, o.email_uit_personeel]).sort(), [['An', false], ['Bo', true], ['Cas', false]])
+  assert.equal(ontleners.find((o) => o.voornaam === 'Bo')!.email, ['bo', 'voorbeeld.test'].join('@'))
 })

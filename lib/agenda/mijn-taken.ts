@@ -15,9 +15,11 @@ export const GROEPEN: { key: Groep; label: string }[] = [
 export type MijnTaak = {
   id: string
   titel: string
-  /** Deadline, anders het einde of begin van wanneer je eraan werkt. */
+  /** Deadline, anders wanneer je eraan werkt. */
   wanneer: string | null
   soortDatum: 'deadline' | 'gepland' | null
+  /** Een deadline heeft altijd een uur; een taak zonder uur niet (haar tijdstip in de databank zegt niets). */
+  metUur: boolean
   groep: Groep
   urgent: boolean
   pad: string
@@ -30,6 +32,16 @@ export type MijnTaak = {
 export const TZ = 'Europe/Brussels'
 const dagVan = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: TZ })
 const plus = (dag: string, n: number) => { const d = new Date(`${dag}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
+
+type Tijden = { deadline_op: string | null; start_op: string | null; eind_op: string | null; heel_dag: boolean | null }
+
+/** Wat er op het scherm staat als "wanneer": de deadline, anders het begin op die dag, en bij meerdere dagen de laatste. */
+export function wanneerVan(t: Tijden): Pick<MijnTaak, 'wanneer' | 'soortDatum' | 'metUur'> {
+  if (t.deadline_op) return { wanneer: t.deadline_op, soortDatum: 'deadline', metUur: true }
+  const eenDag = t.start_op && t.eind_op && dagVan(t.start_op) === dagVan(t.eind_op)
+  const wanneer = (eenDag ? t.start_op : t.eind_op ?? t.start_op) ?? null
+  return { wanneer, soortDatum: wanneer ? 'gepland' : null, metUur: !!wanneer && !t.heel_dag }
+}
 
 /** In welke groep valt een taak? `vandaag` = yyyy-mm-dd in Belgische tijd. Een deadline die al voorbij is (ook vandaag) = te laat. */
 export function groepVan(t: { deadline_op: string | null; start_op: string | null; eind_op: string | null }, vandaag: string, nu: Date = new Date()): Groep {

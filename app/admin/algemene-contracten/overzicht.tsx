@@ -598,13 +598,17 @@ function OpladenVenster({ mappen, beginMap, beginKlant = null, labels, onSluit, 
   // De PDF staat al in de opslag (bij het kiezen opgeladen), en wat de app eruit las.
   const [opgeladen, setOpgeladen] = useState<{ pad: string; bestand: File } | null>(null)
   const [lezen, setLezen] = useState(false)
-  const [ingevuld, setIngevuld] = useState<null | { velden: string[]; terug: () => void }>(null)
+  const [ingevuld, setIngevuld] = useState<null | { velden: string[]; terug: () => void; titelWas: string | null }>(null)
   // De andere partij met haar gegevens uit de pdf: voorstel om als klant te kiezen of aan te maken.
   const [docKlant, setDocKlant] = useState<KlantUitDocument | null>(null)
   const geraakt = useRef(new Set<string>())
   const huidig = useRef({ titel, mapId, tegenpartij, email, lbls, begin, eind, notitie, onsNodig, tekenaars, partijNodig, klantId })
   huidig.current = { titel, mapId, tegenpartij, email, lbls, begin, eind, notitie, onsNodig, tekenaars, partijNodig, klantId }
   const standaardTitel = useRef('')
+  /** De pdf die nu telt: het antwoord over een vorige pdf vult niets meer in. */
+  const beurt = useRef(0)
+  /** Andere partij die uit de gekozen klant kwam: schuift mee als je een andere klant kiest. */
+  const partijUitKlant = useRef('')
   const raak = (veld: string) => geraakt.current.add(veld)
   const LBL = 'block text-xs font-medium text-gray-600 mb-1'
 
@@ -624,7 +628,8 @@ function OpladenVenster({ mappen, beginMap, beginKlant = null, labels, onSluit, 
     const terug: (() => void)[] = []
     const zet = <T,>(veld: string, leeg: boolean, nieuw: T | null | undefined, oud: T, set: (x: T) => void, naam: string) => {
       if (nieuw === null || nieuw === undefined || (Array.isArray(nieuw) && !nieuw.length) || !vrij(veld, leeg)) return
-      set(nieuw); terug.push(() => set(oud)); velden.push(naam)
+      // Paste iemand het daarna zelf aan, dan blijft dat staan.
+      set(nieuw); terug.push(() => { if (!geraakt.current.has(veld)) set(oud) }); velden.push(naam)
     }
     zet('titel', !nu.titel.trim() || nu.titel === standaardTitel.current, v.titel, nu.titel, setTitel, 'titel')
     zet('map', !nu.mapId, v.map_id, nu.mapId, setMapId, 'map')
@@ -640,24 +645,29 @@ function OpladenVenster({ mappen, beginMap, beginKlant = null, labels, onSluit, 
     // De andere partij heet precies zoals één klant: die klant als voorstel.
     zet('klant', !nu.klantId, klantVoorPartij(v.tegenpartij ?? nu.tegenpartij, klantenRef.current ?? []), nu.klantId, setKlantId, 'klant')
     setDocKlant(v.klant ?? null)
-    if (velden.length) setIngevuld({ velden, terug: () => { terug.forEach((f) => f()); setIngevuld(null) } })
+    if (velden.length) setIngevuld({ velden, titelWas: velden.includes('titel') ? nu.titel : null, terug: () => { terug.forEach((f) => f()); setIngevuld(null) } })
   }
 
   const kies = async (f: File | null) => {
     if (!f) return
     if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') { toast.error('Enkel PDF. Een Word-document sla je eerst op als PDF (Bestand → Opslaan als → PDF).'); return }
     if (f.size > 50 * 1024 * 1024) { toast.error('Het bestand is groter dan 50 MB.'); return }
+    const ik = ++beurt.current
+    // Een andere pdf: wat uit de vorige kwam (partij, adres, datums, wie tekent) gaat eerst weer weg.
+    const titelNu = ingevuld?.titelWas != null && !geraakt.current.has('titel') ? ingevuld.titelWas : huidig.current.titel
+    ingevuld?.terug()
     setBestand(f); setOpgeladen(null); setIngevuld(null); setDocKlant(null)
     const t = f.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim()
-    if (!huidig.current.titel.trim() || huidig.current.titel === standaardTitel.current) { setTitel(t); standaardTitel.current = t }
+    if (!titelNu.trim() || titelNu === standaardTitel.current) { setTitel(t); standaardTitel.current = t }
     setLezen(true)
     try {
       const pad = await upload(f)
+      if (ik !== beurt.current) return
       setOpgeladen({ pad, bestand: f })
       const r = await fetch('/api/admin/algemene-contracten/lezen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pad }) })
       const j = await r.json().catch(() => ({}))
-      if (r.ok && j.voorstel) vulIn(j.voorstel as AcVoorstel)
-    } catch { /* lezen is een hulp: lukt het niet, dan vul je zelf in */ } finally { setLezen(false) }
+      if (ik === beurt.current && r.ok && j.voorstel) vulIn(j.voorstel as AcVoorstel)
+    } catch { /* lezen is een hulp: lukt het niet, dan vul je zelf in */ } finally { if (ik === beurt.current) setLezen(false) }
   }
 
   const bewaar = async () => {
@@ -709,7 +719,11 @@ function OpladenVenster({ mappen, beginMap, beginKlant = null, labels, onSluit, 
           <div>
             <label className={LBL}>Klant <span className="text-gray-400 font-normal">(optioneel)</span></label>
             <KlantVeld id="ac-klant" klanten={klanten} waarde={klantId} tegenpartij={tegenpartij} tegenpartijEmail={email} docKlant={docKlant} docBezig={lezen} onNieuw={nieuweKlant}
-              onKies={(k) => { raak('klant'); setKlantId(k?.id ?? ''); if (k && !huidig.current.tegenpartij.trim()) setTegenpartij(k.company_name) }} />
+              onKies={(k) => {
+                raak('klant'); setKlantId(k?.id ?? '')
+                const nu = huidig.current.tegenpartij
+                if (k && (!nu.trim() || nu === partijUitKlant.current)) { setTegenpartij(k.company_name); partijUitKlant.current = k.company_name }
+              }} />
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
             <div>

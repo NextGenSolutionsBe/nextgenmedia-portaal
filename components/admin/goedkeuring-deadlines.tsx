@@ -10,6 +10,7 @@ import { dagenTot, maandLabel, maandenTekst, vandaagBrussel, type Tellingen } fr
 import { LaadFout } from '@/components/ui/laad-fout'
 import { useNieuwste } from '@/lib/laatste-vraag'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 type Rij = {
   id: string; client_id: string; maanden: string[]; deadline: string; status: 'open' | 'afgerond'; notitie: string | null
@@ -22,7 +23,7 @@ const datumTijd = (s: string) => new Date(s).toLocaleString('nl-BE', { day: '2-d
 
 /** De komende maanden (en de huidige) om aan te duiden. */
 function maandKeuzes(extra: string[] = []): string[] {
-  const n = new Date()
+  const n = vandaagAlsDatum()
   const uit: string[] = []
   for (let i = -1; i <= 6; i++) {
     const d = new Date(Date.UTC(n.getFullYear(), n.getMonth() + i, 1))
@@ -156,7 +157,7 @@ export function GoedkeuringDeadlines({ clientId, onKiesKlant, vernieuw = 0, clie
                       {r.notitie && <span className="italic">“{r.notitie}”</span>}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     {open && (
                       <button type="button" disabled={keurt === r.id} onClick={() => allesGoedkeuren(r)} className={`${n < 0 ? 'btn-primary' : 'btn-secondary'} text-xs`} title="Wat nog bij de klant staat goedkeuren en de deadline afronden">
                         {keurt === r.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCheck className="h-3.5 w-3.5" />}Alles goedkeuren{r.tellingen.bij_klant ? ` (${r.tellingen.bij_klant})` : ''}

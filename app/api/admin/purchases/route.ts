@@ -12,7 +12,7 @@ import { GOEDKEUR_VELDEN, zagDezelfde, zelfdeInhoud } from '@/lib/aankopen/gezie
 import { magKaartZien, magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
 import { dagBrussel } from '@/lib/personeel/tijd'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -133,7 +133,7 @@ async function patchMetAkkoord(req: NextRequest) {
       // Goedkeuren geldt enkel voor wat de goedkeurder op zijn scherm zag; de aanvrager kan intussen iets aangepast hebben.
       if (decision === 'approved' && !zagDezelfde(body.gezien, p)) return NextResponse.json({ error: AANGEPAST }, { status: 409 })
       // upsert beslissing (één per goedkeurder)
-      const { data: existing } = await admin.from('purchase_approvals').select('id').eq('purchase_id', purchase_id).eq('approver_email', actor.email).maybeSingle()
+      const existing = rijOfFout(await admin.from('purchase_approvals').select('id').eq('purchase_id', purchase_id).eq('approver_email', actor.email).maybeSingle())
       const payload = { purchase_id, approver_user_id: actor.id, approver_email: actor.email, decision, comment: body.comment?.trim() || null, decided_at: new Date().toISOString() }
       // Loopt er iets mis, dan gaat de beslissing er weer af: wie al besliste krijgt geen knop meer en de aanvraag zou blijven wachten.
       const neemTerug = async () => {

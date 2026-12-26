@@ -27,7 +27,7 @@ export function ClientContracten({ clientId, klant, bibliotheek, toonBibliotheek
   bibliotheek: BibliotheekRij[]
   /** Zaakvoerders: de contractbibliotheek is enkel voor hen. */
   toonBibliotheek: boolean
-  /** Knop Nieuw contract (niet voor wie aan één bedrijf vastzit). */
+  /** Knop Nieuw contract (enkel wie contracten mag toevoegen, en niet voor wie aan één bedrijf vastzit). */
   nieuwContract: boolean
 }) {
   const [tab, setTab] = useState<Tab>('alle')
@@ -82,7 +82,7 @@ export function ClientContracten({ clientId, klant, bibliotheek, toonBibliotheek
             <Link href={`/admin/algemene-contracten?klant=${clientId}&opladen=1`} className="btn-secondary text-xs"><Upload className="h-3.5 w-3.5" />Opladen in de bibliotheek</Link>
           )}
           {nieuwContract && toon !== 'bibliotheek' && (
-            <Link href="/admin/contracts/new" className="btn-secondary text-xs"><FileText className="h-3.5 w-3.5" />Nieuw contract</Link>
+            <Link href={`/admin/contracts/new?client=${clientId}`} className="btn-secondary text-xs"><FileText className="h-3.5 w-3.5" />Nieuw contract</Link>
           )}
         </div>
       </div>

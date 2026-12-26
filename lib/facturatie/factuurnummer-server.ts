@@ -80,6 +80,7 @@ export async function nummerAlGebruikt(admin: Admin, nummer: string | null | und
     // Hoort deze factuur bij een maand van een reeks, dan is wat voor die maand vertrok ook van haar.
     zelf.invoice_id ? admin.from('recurring_invoice_months').select('recurring_id, month').eq('invoice_id', zelf.invoice_id).limit(1) : Promise.resolve({ data: [] }),
   ])
+  stopBijLeesfout(maand) // anders lijkt haar eigen nummer dat van een andere factuur
   const m = ((maand.data ?? []) as { recurring_id: string; month: string }[])[0]
   return anderMetNummer(gebruikt, nummer, [zelf, ...(m ? [{ recurring_id: m.recurring_id, maand: m.month }] : [])])?.waar ?? null
 }

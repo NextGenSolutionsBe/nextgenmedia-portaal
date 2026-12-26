@@ -1,6 +1,7 @@
 import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { kwartalen, shootsTeLaat, cyclusVoorMaand, maandPlus, type Maand, type CyclusTaak } from './kwartaal'
+import { lijstOfFout } from '@/lib/leesfout'
 
 /**
  * Kwartaalcyclus op de server (nieuwe werking fase 7). Een shoot "ligt vast" als
@@ -16,20 +17,21 @@ type Bron = 'planner' | 'hand'
 async function vastgelegdPerKlant(admin: Admin, ids: string[], van: string): Promise<Map<string, Map<Maand, Bron>>> {
   const uit = new Map<string, Map<Maand, Bron>>()
   if (!ids.length) return uit
-  const [{ data: s }, { data: h }] = await Promise.all([
-    admin.from('shoot_briefings').select('client_id, shoot_date, status').in('client_id', ids).gte('shoot_date', van),
-    admin.from('media_kwartaal_shoots').select('client_id, shoot_maand').in('client_id', ids),
+  // Niet te lezen is niet "ligt nog niet vast": dan een fout, en geen lijst met shoots die er al staan.
+  const [s, h] = await Promise.all([
+    lijstOfFout(admin.from('shoot_briefings').select('client_id, shoot_date, status').in('client_id', ids).gte('shoot_date', van)),
+    lijstOfFout(admin.from('media_kwartaal_shoots').select('client_id, shoot_maand').in('client_id', ids)),
   ])
   // Een shoot in de planner gaat voor op het vinkje met de hand.
   const zet = (id: string, m: Maand, b: Bron) => { const x = uit.get(id) ?? new Map<Maand, Bron>(); if (x.get(m) !== 'planner') x.set(m, b); uit.set(id, x) }
-  for (const r of (h ?? []) as { client_id: string; shoot_maand: string }[]) zet(r.client_id, r.shoot_maand, 'hand')
-  for (const r of (s ?? []) as { client_id: string; shoot_date: string | null; status: string | null }[]) if (r.shoot_date && r.status !== 'geannuleerd') zet(r.client_id, r.shoot_date.slice(0, 7), 'planner')
+  for (const r of h as { client_id: string; shoot_maand: string }[]) zet(r.client_id, r.shoot_maand, 'hand')
+  for (const r of s as { client_id: string; shoot_date: string | null; status: string | null }[]) if (r.shoot_date && r.status !== 'geannuleerd') zet(r.client_id, r.shoot_date.slice(0, 7), 'planner')
   return uit
 }
 
 export async function mediaKlanten(admin: Admin): Promise<KwartaalKlant[]> {
-  const { data } = await admin.from('clients').select('id, company_name, media_start, media_start_bron').not('media_start', 'is', null).limit(1000)
-  return ((data ?? []) as { id: string; company_name: string; media_start: string; media_start_bron: string | null }[]).map((c) => ({ id: c.id, naam: c.company_name, media_start: c.media_start, media_start_bron: c.media_start_bron }))
+  const data = await lijstOfFout(admin.from('clients').select('id, company_name, media_start, media_start_bron').not('media_start', 'is', null).limit(1000))
+  return (data as { id: string; company_name: string; media_start: string; media_start_bron: string | null }[]).map((c) => ({ id: c.id, naam: c.company_name, media_start: c.media_start, media_start_bron: c.media_start_bron }))
 }
 
 /** Op te volgen: shoots van het volgende kwartaal die op de eerste van de maand nog niet vastliggen. */

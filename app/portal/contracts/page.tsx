@@ -4,6 +4,8 @@ import Link from 'next/link'
 import { FileText, CheckCircle2, Download, Eye, Clock, ShieldCheck } from 'lucide-react'
 import { canonicalStatus, statusInfo, zichtbaarInKlantapp } from '@/lib/contract-status'
 import { requirePortalView, canAccessContract } from '@/lib/portal-auth'
+import { lijstOfFout } from '@/lib/leesfout'
+import { bedrijfVoorMerk } from '@/lib/contracten/tegenhandtekening'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,18 +19,14 @@ export default async function PortalContractsPage() {
 
   // Use select('*') so missing columns (e.g. signed_pdf_path before migration) never
   // cause a silent PostgREST error that returns null data.
-  const { data: contractsRaw, error: fetchErr } = await admin
+  const contractsRaw = await lijstOfFout(admin
     .from('contracts')
-    .select('*')
+    .select('*, contract_signatures(id)')
     .eq('client_id', session.clientId)
-    .order('created_at', { ascending: false })
-
-  if (fetchErr) {
-    console.error('[portal/contracts] fetch error:', fetchErr.message)
-  }
+    .order('created_at', { ascending: false }))
 
   const contracts = await Promise.all(
-    (contractsRaw ?? []).filter(zichtbaarInKlantapp).map(async (c) => {
+    contractsRaw.filter(zichtbaarInKlantapp).map(async (c) => {
       // Both signed and original URLs in parallel
       const [signedPdfUrl, originalPdfUrl] = await Promise.all([
         // Try stored path, then conventional fallback
@@ -141,10 +139,11 @@ export default async function PortalContractsPage() {
                           <div className="text-xs text-gray-400 mt-0.5">
                             {c.signed_at ? `Getekend op ${formatDate(c.signed_at)}` : formatDate(c.created_at)}
                           </div>
-                          {/* Wij tekenen na de klant: dan is het exemplaar hieronder dat met beide handtekeningen. */}
+                          {/* Wij tekenen na de klant: dan is het exemplaar hieronder dat met beide handtekeningen. Wat buiten de app
+                              getekend werd (papier, bestelbon, getekende pdf) tekenen we niet meer tegen: daar volgt niets. */}
                           {c.tegengetekend_op
                             ? <div className="text-xs text-green-700 mt-0.5">Door beide partijen ondertekend · {c.tegengetekend_bedrijf ?? 'NextGenMedia'} op {formatDate(c.tegengetekend_op)}</div>
-                            : <div className="text-xs text-gray-500 mt-0.5">Handtekening van NextGenMedia volgt</div>}
+                            : c.contract_signatures?.length > 0 && <div className="text-xs text-gray-500 mt-0.5">Handtekening van {bedrijfVoorMerk(c.bedrijf)} volgt</div>}
                         </div>
                       </div>
                       <div className="flex items-center gap-2 flex-wrap sm:shrink-0">

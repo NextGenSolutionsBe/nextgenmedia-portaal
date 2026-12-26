@@ -42,7 +42,8 @@ export async function POST(req: NextRequest) {
     nietTeLezen(itemFout)
     if (!item) return NextResponse.json({ error: 'Item niet gevonden' }, { status: 404 })
     await plaatsOpmerking(admin, { item_id: item.id, client_id: item.client_id, door: i.user.email ?? null, rol: 'nextgenmedia', tekst })
-    return NextResponse.json({ ok: true, activiteit: await leesContentActiviteit(admin, item.id) })
+    // De opmerking staat er: is de lijst even niet te lezen, dan is dat geen fout meer (anders plaats je ze nog eens).
+    return NextResponse.json({ ok: true, activiteit: await leesContentActiviteit(admin, item.id).catch(() => null) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

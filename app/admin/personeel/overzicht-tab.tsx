@@ -10,6 +10,8 @@ import { api, Avatar, Chip, euro, uren, datumNl, kortUur, INP, LBL } from '@/com
 import { MEDEWERKER_TYPES, typeLabel, typeKleur, ACCOUNT_LABEL, type AccountStatus } from '@/lib/personeel/model'
 import { zoekVeld } from '@/lib/zoekveld'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Mw = {
   id: string; voornaam: string; achternaam: string | null; email: string | null; type: string; functie: string | null; actief: boolean; foto_url: string | null
@@ -33,11 +35,14 @@ export function OverzichtTab() {
   const [functie, setFunctie] = useState('')
   const [sorteer, setSorteer] = useState<'naam' | 'uren' | 'kost' | 'volgende'>('naam')
   const [nieuw, setNieuw] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
 
   const vraag = useLaatsteVraag()
   const laad = useCallback(async () => {
     const geldt = vraag()
-    try { const j = await api<Antwoord>(`/api/admin/personeel?van=${periode.van}&tot=${periode.tot}`); if (geldt()) setData(j) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    setMislukt(false)
+    // Niet geladen: de uren van de vorige maand mogen niet onder de nieuwe blijven staan.
+    try { const j = await api<Antwoord>(`/api/admin/personeel?van=${periode.van}&tot=${periode.tot}`); if (geldt()) setData(j) } catch (e) { if (geldt()) { setData(null); setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } }
   }, [periode.van, periode.tot, vraag])
   useEffect(() => { laad() }, [laad])
 
@@ -71,7 +76,7 @@ export function OverzichtTab() {
         <select className={sel} value={status} onChange={(e) => setStatus(e.target.value as typeof status)}><option value="actief">Actief</option><option value="inactief">Inactief</option><option value="">Actief en inactief</option></select>
         <select className={sel} value={functie} onChange={(e) => setFunctie(e.target.value)}><option value="">Alle functies</option>{functies.map((f) => <option key={f} value={f}>{f}</option>)}</select>
         <select className={sel} value={sorteer} onChange={(e) => setSorteer(e.target.value as typeof sorteer)}><option value="naam">Sorteer: naam</option><option value="uren">Sorteer: gewerkte uren</option>{data?.magFinancieel && <option value="kost">Sorteer: personeelskost</option>}<option value="volgende">Sorteer: eerstvolgend werkmoment</option></select>
-        <label className="text-xs text-gray-500">Periode<input type="month" className={`${sel} block`} value={periode.van.slice(0, 7)} onChange={(e) => e.target.value && setPeriode(maandBereik(e.target.value))} /></label>
+        <label className="text-xs text-gray-500">Periode<DatumInvoer type="month" className={`${sel} block`} waarde={periode.van.slice(0, 7)} onKies={(m) => setPeriode(maandBereik(m))} /></label>
         <button type="button" onClick={() => setNieuw(true)} className="btn-primary text-sm"><Plus className="h-4 w-4" />Medewerker toevoegen</button>
       </div>
 
@@ -92,7 +97,7 @@ export function OverzichtTab() {
         </div>
       )}
 
-      {!data ? <div className="py-12 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div> : lijst.length === 0 ? (
+      {mislukt ? <LaadFout opnieuw={laad} /> : !data ? <div className="py-12 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div> : lijst.length === 0 ? (
         <div className="card-base text-center py-12 text-sm text-gray-400">Geen medewerkers voor deze filters.</div>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

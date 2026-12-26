@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
 import { framerConfigured, framerApiKey, pushItems, removeItems, publishSite, type FramerField, type PushItem } from '@/lib/framer-cms'
 import { rondRijAf } from '@/lib/framer-publiceren'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -17,8 +18,9 @@ export async function POST(req: NextRequest) {
   const admin = createAdminSupabaseClient()
   let begonnen: string | null = null
   try {
-    const { data: client } = await admin
+    const { data: client, error: klantFout } = await admin
       .from('clients').select('id, cms_enabled, framer_project_url, framer_api_key').eq('id', g.session.clientId).maybeSingle()
+    nietTeLezen(klantFout)
     if (!client?.cms_enabled) return NextResponse.json({ error: 'CMS niet ingeschakeld' }, { status: 400 })
     if (!framerConfigured(client)) return NextResponse.json({ error: 'Framer niet geconfigureerd' }, { status: 400 })
 

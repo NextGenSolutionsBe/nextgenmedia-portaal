@@ -11,7 +11,7 @@ export type Item = {
   factuur_pad?: string | null; factuur_naam?: string | null
 }
 export type Categorie = { id: string; naam: string; volgorde: number }
-export type Ontlener = { id: string; personeel_id: string | null; voornaam: string; achternaam: string | null; email: string | null; telefoon: string | null; type: string | null; gearchiveerd_op: string | null }
+export type Ontlener = { id: string; personeel_id: string | null; voornaam: string; achternaam: string | null; email: string | null; email_uit_personeel?: boolean; telefoon: string | null; type: string | null; gearchiveerd_op: string | null }
 export type Activiteit = { id: number; op: string; soort: string; item_id: string | null; ontlener_id: string | null; uitlening_id: string | null; door: string | null; opmerking: string | null; meta: Record<string, unknown> | null }
 export type Data = {
   items: Item[]; categorieen: Categorie[]; ontleners: Ontlener[]; uitleningen: Uitlening[]; activiteiten: Activiteit[]

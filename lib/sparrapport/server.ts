@@ -3,7 +3,7 @@ import { baseUrl } from '@/lib/email'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { vandaagBrussel } from '@/lib/content/deadline-model'
 import { appPersonen, kiesPersoon, maakAppTaak } from '@/lib/agenda/app-taken-server'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { maakSparrapportPdf } from './pdf'
 import { voorstelSparrapport } from './ai'
 import {
@@ -53,6 +53,7 @@ function naarRapport(r: Record<string, unknown>): Sparrapport {
 async function leesSparMeeting(admin: Admin, id: string): Promise<SparMeeting> {
   const { data, error } = await admin.from('klant_meetings').select(MEETING_KOL).eq('id', moetId(id, 'Meeting')).maybeSingle()
   if (error && /meeting_soort/.test(error.message ?? '')) throw new SparFout('Het sparrapport is er pas na de migratie van 28 november 2026.', 503)
+  nietTeLezen(error)
   if (!data) throw new SparFout('Meeting niet gevonden.', 404)
   return data as SparMeeting
 }
@@ -100,10 +101,10 @@ export async function rapportVoorMeeting(admin: Admin, meetingId: string, userId
 export async function sparsessiesVanKlant(admin: Admin, clientId: string) {
   const id = moetId(clientId, 'Klant')
   const { data: ms, error } = await admin.from('klant_meetings').select(MEETING_KOL).eq('client_id', id).eq('meeting_soort', 'sparren').neq('status', 'geannuleerd').order('starts_at', { ascending: false }).limit(24)
-  if (error) return { sessies: [] }
+  stopBijLeesfout({ error })
   const meetings = (ms ?? []) as SparMeeting[]
-  const { data: rs } = meetings.length ? await admin.from('sparrapporten').select('id, meeting_id, status, verstuurd_op, titel').in('meeting_id', meetings.map((m) => m.id)) : { data: [] }
-  const per = new Map(((rs ?? []) as { id: string; meeting_id: string; status: RapportStatus; verstuurd_op: string | null; titel: string }[]).map((r) => [r.meeting_id, r]))
+  const rs = meetings.length ? await lijstOfFout(admin.from('sparrapporten').select('id, meeting_id, status, verstuurd_op, titel').in('meeting_id', meetings.map((m) => m.id))) : []
+  const per = new Map((rs as { id: string; meeting_id: string; status: RapportStatus; verstuurd_op: string | null; titel: string }[]).map((r) => [r.meeting_id, r]))
   return { sessies: meetings.map((m) => ({ ...m, voorbij: sessieVoorbij(m), rapport: per.get(m.id) ?? null })) }
 }
 
@@ -168,11 +169,11 @@ export async function heropen(admin: Admin, id: unknown): Promise<Sparrapport> {
 export async function mailVoorstel(admin: Admin, id: unknown, afzender: string | null) {
   const r = await leesRapport(admin, id)
   if (r.status === 'concept') throw new SparFout('Bevestig het rapport eerst; dan kan je het versturen.')
-  const [{ data: k }, m] = await Promise.all([
+  const [k, m] = await Promise.all([
     admin.from('clients').select('contact_name, email').eq('id', r.client_id).maybeSingle(),
     r.meeting_id ? leesSparMeeting(admin, r.meeting_id) : Promise.resolve(null),
   ])
-  const klant = k as { contact_name: string | null; email: string | null } | null
+  const klant = rijOfFout(k) as { contact_name: string | null; email: string | null } | null
   const sessieDag = m ? dagBrussel(m.starts_at) : dagBrussel(r.created_at)
   const mail = sparMail({ titel: r.titel, sessieDag, afzender, stappenKlant: r.stappen.filter((s) => s.wie === 'klant').length, bijTaken: r.stappen.some((s) => s.wie === 'klant' && !!s.klanttaak_id) })
   const voornaam = (klant?.contact_name ?? '').trim().split(/\s+/)[0] || ''
@@ -188,7 +189,8 @@ export async function markeerVerstuurd(admin: Admin, id: unknown, emailId: unkno
   if (r.status === 'concept') throw new SparFout('Bevestig het rapport eerst.')
   const eid = typeof emailId === 'string' && UUID.test(emailId) ? emailId : null
   if (!eid) throw new SparFout('Geen verzonden mail gevonden.')
-  const { data: mail } = await admin.from('email_messages').select('id, status, kind, to_client_id').eq('id', eid).maybeSingle()
+  const { data: mail, error: mailFout } = await admin.from('email_messages').select('id, status, kind, to_client_id').eq('id', eid).maybeSingle()
+  nietTeLezen(mailFout)
   const ok = mail as { status: string; kind: string | null; to_client_id: string | null } | null
   if (!ok || ok.status !== 'sent' || ok.kind !== 'sparrapport' || (ok.to_client_id && ok.to_client_id !== r.client_id)) throw new SparFout('Geen verzonden mail gevonden.')
   if (r.status === 'verstuurd') return r
@@ -281,11 +283,11 @@ export async function sparOpvolging(admin: Admin): Promise<{ meeting: SparMeetin
   const vandaag = vandaagBrussel()
   const sinds = new Date(Date.now() - 120 * 86400000).toISOString()
   const { data: ms, error } = await admin.from('klant_meetings').select(MEETING_KOL).eq('meeting_soort', 'sparren').neq('status', 'geannuleerd').lte('ends_at', nu()).gte('ends_at', sinds).order('ends_at').limit(300)
-  if (error) return []
+  stopBijLeesfout({ error })
   const meetings = (ms ?? []) as SparMeeting[]
   if (!meetings.length) return []
-  const { data: rs } = await admin.from('sparrapporten').select('id, meeting_id, status').in('meeting_id', meetings.map((m) => m.id))
-  const per = new Map(((rs ?? []) as { id: string; meeting_id: string; status: RapportStatus }[]).map((r) => [r.meeting_id, r]))
+  const rs = await lijstOfFout(admin.from('sparrapporten').select('id, meeting_id, status').in('meeting_id', meetings.map((m) => m.id)))
+  const per = new Map((rs as { id: string; meeting_id: string; status: RapportStatus }[]).map((r) => [r.meeting_id, r]))
   return meetings.map((m) => {
     const rapport = per.get(m.id) ?? null
     const deadline = rapportTeLaat(m, rapport, dagen, vandaag)
@@ -293,21 +295,22 @@ export async function sparOpvolging(admin: Admin): Promise<{ meeting: SparMeetin
   }).filter((x): x is NonNullable<typeof x> => !!x)
 }
 
-/** Klantapp: enkel wat verstuurd is, altijd op de geresolveerde klant. */
+/** Klantapp: enkel wat verstuurd is, altijd op de geresolveerde klant. Niet te lezen is een fout, geen "nog geen rapport". */
 export async function portaalRapporten(admin: Admin, clientId: string): Promise<KlantRapport[]> {
   const { data, error } = await admin.from('sparrapporten').select('*').eq('client_id', moetId(clientId, 'Klant')).eq('status', 'verstuurd').order('verstuurd_op', { ascending: false }).limit(100)
-  if (error) return []
+  stopBijLeesfout({ error })
   const rapporten = ((data ?? []) as Record<string, unknown>[]).map(naarRapport)
   const ids = rapporten.map((r) => r.meeting_id).filter((x): x is string => !!x)
-  const { data: ms } = ids.length ? await admin.from('klant_meetings').select('id, starts_at').in('id', ids) : { data: [] }
-  const start = new Map(((ms ?? []) as { id: string; starts_at: string }[]).map((m) => [m.id, m.starts_at]))
+  const ms = ids.length ? await lijstOfFout(admin.from('klant_meetings').select('id, starts_at').in('id', ids)) : []
+  const start = new Map((ms as { id: string; starts_at: string }[]).map((m) => [m.id, m.starts_at]))
   return rapporten.map((r) => klantWeergave(r, dagBrussel(start.get(r.meeting_id ?? '') ?? r.created_at)))
 }
 
 /** Klantapp: de pdf van één verstuurd rapport van deze klant, of null. */
 export async function portaalPdf(admin: Admin, clientId: string, id: unknown): Promise<string | null> {
   if (typeof id !== 'string' || !UUID.test(id)) return null
-  const { data } = await admin.from('sparrapporten').select('pdf_pad, status, client_id').eq('id', id).maybeSingle()
+  const { data, error } = await admin.from('sparrapporten').select('pdf_pad, status, client_id').eq('id', id).maybeSingle()
+  nietTeLezen(error)
   const r = data as { pdf_pad: string | null; status: string; client_id: string } | null
   if (!r || r.client_id !== clientId || r.status !== 'verstuurd' || !r.pdf_pad) return null
   return pdfLink(admin, r, 5)

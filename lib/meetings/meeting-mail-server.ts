@@ -8,6 +8,7 @@ import { veiligeFout, type MeetingRij } from '@/lib/meetings/server'
 import { splitsAdressen, INFO_ADRES } from '@/lib/meetings/meeting-mail'
 import { controleerAfzender } from '@/lib/meetings/afzender'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
+import { rijOfFout } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -49,7 +50,7 @@ export async function verstuurMeetingMail(admin: Admin, m: MeetingRij, b: Meetin
   const kopie = b.kopie_info === true && !aan.includes(INFO_ADRES)
 
   // Dezelfde klik nog eens (dubbelklik, netwerk dat opnieuw probeert): nooit twee keer.
-  const { data: al } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
+  const al = rijOfFout<{ id: string; status: string; created_at: string } | null>(await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle())
   if (al?.status === 'sent') return { ok: true, id: String(al.id), al_verstuurd: true, verstuurd_op: al.created_at, van: EMAIL_FROM, provider_id: null, aan, kopie }
   if (al?.status === 'bezig') return fout(409, 'Deze mail wordt al verstuurd. Wacht even en vernieuw.')
 

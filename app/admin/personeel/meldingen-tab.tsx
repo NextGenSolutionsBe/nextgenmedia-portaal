@@ -9,6 +9,7 @@ import { Loader2, CheckCheck, Save, Bell, Mail } from 'lucide-react'
 import { api } from '@/components/personeel/ui'
 import { MELDING_EVENTS, type MeldingInstellingen } from '@/lib/personeel/model'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Melding = { id: string; titel: string; tekst: string | null; link: string | null; gelezen_op: string | null; created_at: string }
 
@@ -18,12 +19,14 @@ export function MeldingenTab() {
   const [inst, setInst] = useState<MeldingInstellingen | null>(null)
   const getoond = useRef<MeldingInstellingen | null>(null)
   const [bezig, setBezig] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const laad = useCallback(async () => {
+    setMislukt(false)
     try { const j = await api<{ meldingen: Melding[]; instellingen: MeldingInstellingen }>('/api/admin/personeel/meldingen'); setLijst(j.meldingen)
       // Vinkjes die je nog niet bewaarde, blijven staan als je intussen een melding op gelezen zet.
       const vorig = getoond.current; getoond.current = j.instellingen
       setInst((p) => (p && vorig ? { ...j.instellingen, ...enkelGewijzigd(p, vorig) } : j.instellingen))
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    } catch (e) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [])
   useEffect(() => { laad() }, [laad])
   const gelezen = async (id: string) => { await api('/api/admin/personeel/meldingen', { method: 'PATCH', body: { gelezen: id } }).catch(() => {}); laad() }
@@ -35,7 +38,7 @@ export function MeldingenTab() {
     <div className="grid lg:grid-cols-[1fr_420px] gap-4">
       <div className="space-y-2">
         <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Meldingen</h2>{(lijst ?? []).some((m) => !m.gelezen_op) && <button type="button" onClick={async () => { await api('/api/admin/personeel/meldingen', { method: 'PATCH', body: { gelezen: 'alles' } }).catch(() => {}); laad() }} className="btn-secondary text-xs"><CheckCheck className="h-3.5 w-3.5" />Alles gelezen</button>}</div>
-        {lijst === null && <div className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>}
+        {lijst === null && (mislukt ? <LaadFout opnieuw={laad} /> : <div className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>)}
         {lijst && lijst.length === 0 && <div className="card-base text-sm text-gray-400 text-center py-8">Nog geen meldingen.</div>}
         {(lijst ?? []).map((m) => (
           <div key={m.id} className={`card-base p-3 ${m.gelezen_op ? '' : 'border-gray-300 bg-gray-50'}`}>
@@ -47,7 +50,7 @@ export function MeldingenTab() {
       </div>
       <div className="card-base p-4 space-y-3 h-fit">
         <div><h2 className="text-sm font-semibold">Notificaties instellen</h2><p className="text-xs text-gray-500 mt-0.5">Per soort apart: in de app en/of per e-mail. Meldingen voor de admins gaan per mail naar het e-mailadres uit Instellingen → Bedrijf.</p></div>
-        {!inst ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" /> : (
+        {!inst ? !mislukt && <Loader2 className="h-4 w-4 animate-spin text-gray-400" /> : (
           <div className="table-wrap"><KaartTabel><table className="w-full text-sm">
             <thead><tr className="text-[11px] text-gray-500"><th className="text-left font-medium py-1">Soort</th><th className="font-medium"><Bell className="h-3.5 w-3.5 inline" /> App</th><th className="font-medium"><Mail className="h-3.5 w-3.5 inline" /> Mail</th></tr></thead>
             <tbody className="divide-y divide-gray-50">

@@ -16,10 +16,11 @@ import { klantZietShoot } from '@/lib/shoots/klant'
 import { ShootDocumentKnop } from '@/components/shoot-document-knop'
 import { getLang } from '@/lib/i18n-server'
 import { goedkeuringenVoorKlant } from '@/lib/content/goedkeuring-deadlines'
-import { leesMedia } from '@/lib/content/stil-akkoord-server'
+import { mediaOfFout } from '@/lib/content/stil-akkoord-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { juridischIngevuld } from '@/lib/werking/instellingen'
 import { alleRijen } from '@/lib/alle-rijen'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 type FeedbackRow = Feedback & { shoot_id: string }
 type IdeaRow = Idea & { shoot_id: string; attachment_path: string | null }
@@ -29,21 +30,23 @@ export default async function PortalSocialMediaPage({ searchParams }: { searchPa
   const clientId = session.clientId
   const admin = createAdminSupabaseClient()
 
-  const [{ data: client }, media, inst] = await Promise.all([
+  // Lukt het lezen niet, dan zegt de pagina dat (error.tsx): nooit een lege kalender, een andere termijn of "geen feedback".
+  const [klant, media, inst] = await Promise.all([
     admin.from('clients').select('id, company_name, stil_akkoord').eq('id', clientId).maybeSingle(),
-    leesMedia(admin),
+    mediaOfFout(admin),
     leesInstellingen().catch(() => null),
   ])
+  const client = rijOfFout(klant)
   // De clausule over stil akkoord (Instellingen → Werking → Juridische teksten), enkel zodra ze ingevuld is.
   const clausule = inst && juridischIngevuld(inst.werking.juridisch.stil_akkoord_clausule) ? inst.werking.juridisch.stil_akkoord_clausule : null
 
   // Guard: redirect if client doesn't have social-media service
-  const { data: svcRow } = await admin
+  const svcRow = rijOfFout(await admin
     .from('client_services')
     .select('active')
     .eq('client_id', clientId)
     .eq('service_slug', 'social-media')
-    .maybeSingle()
+    .maybeSingle())
   if (!svcRow?.active) redirect('/portal')
   // Wat deze gebruiker mag: de rol van de klant in de contentplanning × eigen portaalrechten.
   // "Geen toegang" opent de kalender niet (ook de API's weigeren).
@@ -64,30 +67,32 @@ export default async function PortalSocialMediaPage({ searchParams }: { searchPa
   const leesItems = (kolommen: string) => alleRijen<unknown>((a, b) => admin.from('social_content_items').select(kolommen).eq('client_id', clientId).order('planned_date', { ascending: true }).order('id').range(a, b))
     .then((data) => ({ data, error: null }), (e: Error) => ({ data: null, error: e }))
   let res = await leesItems(`${KOLOMMEN}, labels, ${GOEDKEURING}, ingepland_op`)
-  if (res.error) res = await leesItems(`${KOLOMMEN}, labels, ${GOEDKEURING}`)
-  if (res.error) res = await leesItems(`${KOLOMMEN}, labels`)
-  if (res.error && /labels/i.test(res.error.message)) res = await leesItems(KOLOMMEN)
+  const mistKolom = () => /does not exist|could not find/i.test(res.error?.message ?? '')
+  if (mistKolom()) res = await leesItems(`${KOLOMMEN}, labels, ${GOEDKEURING}`)
+  if (mistKolom()) res = await leesItems(`${KOLOMMEN}, labels`)
+  if (mistKolom()) res = await leesItems(KOLOMMEN)
+  stopBijLeesfout(res)
   const items = (res.data ?? []) as unknown as Array<{ status: string; platform: string; platforms: unknown } & Record<string, unknown>>
   const stijl = await leesKalenderStijl(admin, clientId).catch(() => leegStijl)
   const magModule = (m: PortalModule) => MODULE_IMPLEMENTED[m] && sessionCan(session, m, 'view')
   const cta = { diensten: magModule('diensten'), consultancy: magModule('consultancy'), meetings: magModule('meetings') }
 
   // Shoot briefings. Resilient: tabel kan nog ontbreken vóór de migratie.
-  const { data: shootRows } = await admin
+  const shootRows = await lijstOfFout(admin
     .from('shoot_briefings')
     .select('*')
     .eq('client_id', clientId)
-    .order('shoot_date', { ascending: false, nullsFirst: false })
-  const shoots = ((shootRows ?? []) as (Shoot & { laatst_verstuurd_op?: string | null })[]).filter(klantZietShoot)
+    .order('shoot_date', { ascending: false, nullsFirst: false }))
+  const shoots = (shootRows as (Shoot & { laatst_verstuurd_op?: string | null })[]).filter(klantZietShoot)
 
   const feedbackByShoot: Record<string, FeedbackRow[]> = {}
   if (shoots.length > 0) {
-    const { data: fbRows } = await admin
+    const fbRows = await lijstOfFout(admin
       .from('shoot_briefing_feedback')
       .select('*')
       .in('shoot_id', shoots.map((s) => s.id))
-      .order('created_at', { ascending: true })
-    for (const f of (fbRows ?? []) as FeedbackRow[]) {
+      .order('created_at', { ascending: true }))
+    for (const f of fbRows as FeedbackRow[]) {
       ;(feedbackByShoot[f.shoot_id] ??= []).push(f)
     }
   }
@@ -96,12 +101,12 @@ export default async function PortalSocialMediaPage({ searchParams }: { searchPa
   // de browser en heeft ook onze interne notitie.
   const ideasByShoot: Record<string, Idea[]> = {}
   if (shoots.length > 0) {
-    const { data: ideaRows } = await admin
+    const ideaRows = await lijstOfFout(admin
       .from('shoot_ideas')
       .select('id, shoot_id, title, description, status, created_at, attachment_path')
       .in('shoot_id', shoots.map((s) => s.id))
-      .order('created_at', { ascending: false })
-    for (const r of (ideaRows ?? []) as IdeaRow[]) {
+      .order('created_at', { ascending: false }))
+    for (const r of ideaRows as IdeaRow[]) {
       const attachment_url = r.attachment_path ? await trySignedUrl(admin, 'contracts', r.attachment_path) : null
       ;(ideasByShoot[r.shoot_id] ??= []).push({ id: r.id, title: r.title, description: r.description, status: r.status, created_at: r.created_at, attachment_url })
     }

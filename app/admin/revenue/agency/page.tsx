@@ -1,4 +1,4 @@
-import { dagBrussel } from '@/lib/personeel/tijd'
+import { brusselNaarIso, dagBrussel } from '@/lib/personeel/tijd'
 
 export const dynamic = 'force-dynamic'
 
@@ -6,12 +6,13 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { Users, Calendar, Camera, FileText, Globe, Wrench, UserSquare2, ArrowLeftRight, Briefcase } from 'lucide-react'
 import { Kpi, SectionTitle } from '../kpi'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 const cnt = (n: number | null | undefined) => String(n ?? 0)
 
 export default async function AgencyPage() {
   const admin = createAdminSupabaseClient()
-  const startMonth = new Date(); startMonth.setDate(1); startMonth.setHours(0, 0, 0, 0)
+  const startMonth = new Date(brusselNaarIso(`${dagBrussel(new Date()).slice(0, 7)}-01`, '00:00'))
   const todayISO = dagBrussel(new Date())
 
   const [
@@ -30,6 +31,7 @@ export default async function AgencyPage() {
     admin.from('partner_settlements').select('id', { count: 'exact', head: true }).neq('status', 'paid'),
     admin.from('freelancer_assignments').select('id', { count: 'exact', head: true }).in('status', ['open', 'in_progress']),
   ])
+  stopBijLeesfout(activeClients, newClients, svcRows, shoots, openScripts, openFeedback, openWebReq, activePartners, openSettlements, openAssignments)
 
   const perService: Record<string, number> = {}
   for (const r of (svcRows.data ?? []) as { service_slug: string }[]) perService[r.service_slug] = (perService[r.service_slug] ?? 0) + 1
