@@ -11,6 +11,8 @@
  * seconde aantikt, merk je dat.
  */
 
+import { dagBrussel } from '../personeel/tijd'
+
 export type Interval = { started_at: string; ended_at: string | null }
 
 /** Gewerkte seconden in één blok. Een lopende timer telt tot `now`. */
@@ -81,10 +83,9 @@ export function clockText(seconds: number): string {
   return [h, m, s].map((n) => String(n).padStart(2, '0')).join(':')
 }
 
-/** Eerste dag van de maand van deze datum, als YYYY-MM-DD. */
+/** Eerste dag van de maand waarin dit moment in België valt, als YYYY-MM-DD. */
 export function monthKey(d: Date | string): string {
-  const x = typeof d === 'string' ? new Date(d) : d
-  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-01`
+  return `${dagBrussel(typeof d === 'string' ? new Date(d) : d).slice(0, 7)}-01`
 }
 
 /** "augustus 2026" */

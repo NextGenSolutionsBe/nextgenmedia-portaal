@@ -7,6 +7,7 @@ import { Logo } from '@/components/logo'
 import { CodeInvoer } from '@/components/ui/code-invoer'
 import { binnenDeApp, onthoudTweedeStap, tweedeStapBleefNietHangen } from '@/lib/doorsturen'
 import { uitloggen } from '@/lib/uitloggen'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 /** Alleen doorsturen binnen deze app: een meegegeven ?redirect= mag nooit naar
  *  een externe site wijzen (open-redirect). */
@@ -259,7 +260,7 @@ export default function VerifyPage() {
           </Suspense>
         </div>
 
-        <p className="text-center text-xs text-gray-400 mt-6" suppressHydrationWarning>NextGen Agency © {new Date().getFullYear()}</p>
+        <p className="text-center text-xs text-gray-400 mt-6" suppressHydrationWarning>NextGen Agency © {vandaagAlsDatum().getFullYear()}</p>
       </div>
     </div>
   )

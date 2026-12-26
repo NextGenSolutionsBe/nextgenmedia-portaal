@@ -241,7 +241,7 @@ export async function berekenVrijeSlots(admin: Admin, opts: { nu?: Date; van?: n
 
   // Vaste blokken uit de teamagenda (Sales, Focuswerk …) van de agenda-eigenaar en het gekozen teamlid: nooit boekbaar.
   const blokken = (await Promise.all([{ id: agenda.clickup_assignee_id, naam: agenda.name }, ...(teamlid ? [{ id: teamlid.clickup_user_id, naam: teamlid.voornaam }] : [])]
-    .map((p) => vasteBlokkenVoor(admin, p.id, van, tot, p.naam, { streng: true })))
+    .map((p) => vasteBlokkenVoor(admin, p.id, van, tot, p.naam)))
     .catch((e) => { throw new BoekingFout(NIET_BETROUWBAAR, 503, veiligeFout(e)) })).flat().map((b) => ({ start: b.start, end: b.end }))
   const slots = vrijeSlots(kandidaten, { werkuren, bezet: [...zonderEigen(google), ...clickup, ...weg, ...meetings, ...blokken] })
   const waarde = { agendaId: agenda.id, slots }

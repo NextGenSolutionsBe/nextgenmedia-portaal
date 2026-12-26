@@ -6,6 +6,7 @@ import { maakAppTaak, sluitAppTaak, heropenAppTaak, lijstVoor, appPersonen, kies
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { bedrijfVanKaart, kolomInfo, kolomVan, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { inBlokken } from '@/lib/alle-rijen'
+import { naAntwoord } from '@/lib/na-antwoord'
 import { metReeksContract, zonderWachtend } from '@/lib/facturen/wacht-op-contract'
 import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { klantenVanBedrijf, magKaartZien, magKlantKoppelen, magMeetingZien } from '@/lib/bedrijven/afscherming-server'
@@ -313,7 +314,7 @@ export async function laadLijst(admin: Admin, id: string, vast: string | null): 
     return { id: String(r.id), naam: String(r.naam), s }
   })
   if (zonder.length) {
-    void Promise.all(zonder.slice(0, 2000).map((r) => admin.from('abm_bedrijven').update(sleutelKolommen(sleutelsVan(r as never))).eq('id', String(r.id)))).catch(() => undefined)
+    naAntwoord(Promise.all(zonder.slice(0, 2000).map((r) => admin.from('abm_bedrijven').update(sleutelKolommen(sleutelsVan(r as never))).eq('id', String(r.id)))), 'zoeksleutels van de bellijst')
   }
   const [ctx, media, solutions] = await Promise.all([
     maakContext(admin, eigen, id, eigen.map((e) => e.s), id, vast),

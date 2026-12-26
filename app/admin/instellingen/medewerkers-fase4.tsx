@@ -28,9 +28,13 @@ async function json<T>(r: Response): Promise<T> {
 
 export function useSjablonen() {
   const [sjablonen, setSjablonen] = useState<RolSjabloon[] | null>(null)
-  const laad = useCallback(() => fetch('/api/admin/instellingen/rollen', { cache: 'no-store' }).then((r) => json<{ sjablonen: RolSjabloon[] }>(r)).then((j) => setSjablonen(j.sjablonen)).catch(() => setSjablonen([])), [])
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => {
+    setMislukt(false)
+    return fetch('/api/admin/instellingen/rollen', { cache: 'no-store' }).then((r) => json<{ sjablonen: RolSjabloon[] }>(r)).then((j) => setSjablonen(j.sjablonen)).catch(() => setMislukt(true))
+  }, [])
   useEffect(() => { void laad() }, [laad])
-  return { sjablonen, laad }
+  return { sjablonen, laad, mislukt }
 }
 
 // ── Toegang per bedrijf ──────────────────────────────────────────────────────
@@ -59,7 +63,7 @@ function ModulesKiezer({ perms, setPerms }: { perms: string[]; setPerms: (p: str
 // ── Nieuw account in vier stappen ────────────────────────────────────────────
 
 export function NieuwAccount({ onSluit, onKlaar }: { onSluit: () => void; onKlaar: () => void }) {
-  const { sjablonen } = useSjablonen()
+  const { sjablonen, laad: laadSjablonen, mislukt: sjablonenMislukt } = useSjablonen()
   const [stap, setStap] = useState(0)
   const [voornaam, setVoornaam] = useState('')
   const [achternaam, setAchternaam] = useState('')
@@ -122,7 +126,7 @@ export function NieuwAccount({ onSluit, onKlaar }: { onSluit: () => void; onKlaa
 
         {stap === 1 && (
           <div className="space-y-3">
-            {!sjablonen ? <Laden /> : (
+            {!sjablonen ? (sjablonenMislukt ? <LaadFout opnieuw={laadSjablonen} klein /> : <Laden />) : (
               <div className="grid sm:grid-cols-2 gap-2">
                 {sjablonen.filter((s) => s.actief).map((s) => (
                   <button key={s.key} type="button" onClick={() => kiesSjabloon(s)}
@@ -191,7 +195,7 @@ const Regel = ({ k, v }: { k: string; v: string }) => <div className="flex gap-3
 // ── Onboarding ───────────────────────────────────────────────────────────────
 
 export function OnboardingVenster({ m, onSluit, onVeranderd }: { m: Medewerker; onSluit: () => void; onVeranderd: () => void }) {
-  const { sjablonen } = useSjablonen()
+  const { sjablonen, laad: laadSjablonen, mislukt: sjablonenMislukt } = useSjablonen()
   const [stappen, setStappen] = useState<OnboardingStap[] | null>(null)
   const [mislukt, setMislukt] = useState(false)
   const [nieuw, setNieuw] = useState('')
@@ -220,6 +224,7 @@ export function OnboardingVenster({ m, onSluit, onVeranderd }: { m: Medewerker; 
           {stappen.length === 0 && (
             <div className="text-sm text-gray-500 space-y-2">
               <p>Nog geen checklist. Neem die van een sjabloon over:</p>
+              {!sjablonen && sjablonenMislukt && <LaadFout opnieuw={laadSjablonen} klein />}
               <div className="flex flex-wrap gap-1.5">{(sjablonen ?? []).filter((s) => s.onboarding.length).map((s) => <button key={s.key} type="button" disabled={!!bezig} onClick={() => doe({ actie: 'sjabloon', sjabloon: s.key }, 'sj')} className="btn-secondary !py-1 !text-xs">{s.naam}</button>)}</div>
             </div>
           )}
@@ -302,9 +307,9 @@ export function OffboardingVenster({ m, onSluit, onKlaar }: { m: Medewerker; onS
 // ── Rolsjablonen ─────────────────────────────────────────────────────────────
 
 export function Rolsjablonen({ isAdmin }: { isAdmin: boolean }) {
-  const { sjablonen, laad } = useSjablonen()
+  const { sjablonen, laad, mislukt } = useSjablonen()
   const [bewerk, setBewerk] = useState<RolSjabloon | 'nieuw' | null>(null)
-  if (!sjablonen) return <div className="card-base"><Laden /></div>
+  if (!sjablonen) return <div className="card-base">{mislukt ? <LaadFout opnieuw={laad} klein /> : <Laden />}</div>
   return (
     <div className="card-base">
       <Kop titel="Rolsjablonen" tekst="Vertrekpunt voor een nieuw account: rol, modules, bedrijf, startpagina en onboarding. Achteraf pas je alles per persoon aan."

@@ -11,6 +11,7 @@ import { laadAlleLopende, laadBeltijd } from '@/lib/sales/beltijd-data'
 import { laadOpdrachtenPerLead } from '@/lib/sales/lead-opdrachten'
 import { leadWaardeCents } from '@/lib/sales/opdrachten-model'
 import { lijstOfFout } from '@/lib/leesfout'
+import { brusselNaarIso, dagBrussel, plusDagen } from '@/lib/personeel/tijd'
 
 /**
  * Het ophaalwerk achter de statistiekenpagina. Het rekenen zelf gebeurt in
@@ -27,19 +28,18 @@ export type Periode = { van: Date; tot: Date }
 
 /** De maand waarin `d` valt. */
 export function maandPeriode(d = new Date()): Periode {
-  return {
-    van: new Date(d.getFullYear(), d.getMonth(), 1),
-    tot: new Date(d.getFullYear(), d.getMonth() + 1, 1),
-  }
+  const [jaar, maand] = dagBrussel(d).split('-').map(Number)
+  const eerste = (n: number) => new Date(brusselNaarIso(new Date(Date.UTC(jaar, maand - 1 + n, 1)).toISOString().slice(0, 10), '00:00'))
+  return { van: eerste(0), tot: eerste(1) }
 }
+
+const isDag = (v: string | null): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
 
 /** Losse datums uit de URL (tot en met), met de huidige maand als terugval. */
 export function leesPeriode(van: string | null, tot: string | null): Periode {
-  const a = van ? new Date(`${van}T00:00:00`) : null
-  const b = tot ? new Date(`${tot}T00:00:00`) : null
-  if (!a || Number.isNaN(a.getTime()) || !b || Number.isNaN(b.getTime())) return maandPeriode()
-  const [start, eind] = a <= b ? [a, b] : [b, a]
-  return { van: start, tot: new Date(eind.getFullYear(), eind.getMonth(), eind.getDate() + 1) }
+  if (!isDag(van) || !isDag(tot)) return maandPeriode()
+  const [start, eind] = van <= tot ? [van, tot] : [tot, van]
+  return { van: new Date(brusselNaarIso(start, '00:00')), tot: new Date(brusselNaarIso(plusDagen(eind, 1), '00:00')) }
 }
 
 export type Filter = StatFilter & {

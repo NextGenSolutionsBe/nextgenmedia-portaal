@@ -1,7 +1,7 @@
 import 'server-only'
 import type { Admin } from './server'
 import { ilikeExact } from '@/lib/ilike'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { enigeOpEmail } from './koppel-regels'
 
 /**
@@ -52,6 +52,7 @@ export async function internAccount(admin: Admin, p: { auth_user_id: string | nu
   if (p.auth_user_id) {
     // Met de toegang per bedrijf (2 dec 2026, keuze Agency/Media/Solutions in het dossier); vóór die kolom zonder.
     let r = await admin.from('staff_members').select(`${kol}, bedrijven`).eq('auth_user_id', p.auth_user_id).maybeSingle()
+    nietTeLezen(r.error)
     if (r.error) r = await admin.from('staff_members').select(kol).eq('auth_user_id', p.auth_user_id).maybeSingle()
     const gekoppeld = rijOfFout(r)
     if (gekoppeld) return { gekoppeld, kandidaat: null }

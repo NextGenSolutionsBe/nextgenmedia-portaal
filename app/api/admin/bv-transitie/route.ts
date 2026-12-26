@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { PERSONEN, RECHT_TYPES, STANDAARD_AANNAMES } from '@/lib/bv-transitie'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 export const dynamic = 'force-dynamic'
 
@@ -112,7 +113,7 @@ function resourceVan(v: unknown): Resource | null {
 export async function GET(req: NextRequest) {
   try {
     if (!(await requireAdmin())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const jaar = Number(req.nextUrl.searchParams.get('jaar')) || new Date().getFullYear()
+    const jaar = Number(req.nextUrl.searchParams.get('jaar')) || vandaagAlsDatum().getFullYear()
     const admin = createAdminSupabaseClient()
     const [rechten, kosten, verdeling, ez, aannames] = await Promise.all([
       admin.from('bv_rechten').select('*').order('datum').order('created_at'),

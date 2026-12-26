@@ -17,6 +17,7 @@ import { LaadFout } from '@/components/ui/laad-fout'
 
 const API = maakApi('/api/admin/werkopdrachten')
 
+type Koppel = { id: string; titel: string; status: string }
 type Formulier = {
   titel: string; klant: string; opdracht: string; contract: string; mensen: string[]
   briefing: string; deliverables: string; doel: string; werkwijze: string; intern: string
@@ -35,8 +36,8 @@ type Formulier = {
 export function NieuwVenster({ onDicht, begin }: { onDicht: () => void; begin?: { clientId?: string | null; opdrachtId?: string | null; contractId?: string | null; titel?: string } }) {
   const router = useRouter()
   const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
-  const [kaarten, setKaarten] = useState<{ id: string; titel: string; status: string }[]>([])
-  const [contracten, setContracten] = useState<{ id: string; titel: string; status: string }[]>([])
+  const [kaarten, setKaarten] = useState<Koppel[]>([])
+  const [contracten, setContracten] = useState<Koppel[]>([])
   const [medewerkers, setMedewerkers] = useState<Mens[]>([])
   const [wieMislukt, setWieMislukt] = useState(false)
   const [f, setF] = useState<Formulier>({
@@ -68,11 +69,14 @@ export function NieuwVenster({ onDicht, begin }: { onDicht: () => void; begin?: 
     laadMedewerkers()
   }, [laadMedewerkers])
   const vraag = useLaatsteVraag()
-  useEffect(() => {
+  const [koppelMislukt, setKoppelMislukt] = useState(false)
+  const laadKoppelen = useCallback(() => {
     const geldt = vraag()
-    if (!f.klant) { setKaarten([]); setContracten([]); return }
-    API.get<{ kaarten: typeof kaarten; contracten: typeof contracten }>(`?koppelen=${f.klant}`).then((j) => { if (geldt()) { setKaarten(j.kaarten); setContracten(j.contracten) } }).catch(() => undefined)
+    // Een andere klant: de kaarten en contracten van de vorige mogen hier nooit te kiezen blijven.
+    setKaarten([]); setContracten([]); setKoppelMislukt(false)
+    if (f.klant) API.get<{ kaarten: Koppel[]; contracten: Koppel[] }>(`?koppelen=${f.klant}`).then((j) => { if (geldt()) { setKaarten(j.kaarten); setContracten(j.contracten) } }).catch(() => { if (geldt()) setKoppelMislukt(true) })
   }, [f.klant, vraag])
+  useEffect(() => { laadKoppelen() }, [laadKoppelen])
 
   const leesInspraak = async () => {
     setLeest(true)
@@ -206,6 +210,7 @@ export function NieuwVenster({ onDicht, begin }: { onDicht: () => void; begin?: 
                 {contracten.map((c) => <option key={c.id} value={c.id}>{c.titel}</option>)}
               </select>
             </label>
+            {koppelMislukt && <LaadFout klein opnieuw={laadKoppelen} tekst="De projecten en contracten van deze klant konden even niet geladen worden." />}
           </div>
         </div>
         <p className="text-[11px] text-gray-500 -mt-2">De medewerker ziet het contract en de bedragen nooit. Is alles opgeleverd, dan komt de projectkaart op Afgerond.</p>

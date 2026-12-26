@@ -7,6 +7,7 @@ import { MONTH_CLIENT_TYPES, MONTH_CLIENT_TYPE_LABEL, type MonthClientType } fro
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { EntryEditDialog } from '@/app/admin/maandplanning/entry-edit-dialog'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Entry = { id: string; plan_month: string; planning_type: string | null; note: string | null }
 
@@ -14,7 +15,7 @@ const monthLabel = (ym: string) => {
   const [y, m] = ym.split('-').map(Number)
   return new Date(y, m - 1, 1).toLocaleDateString('nl-BE', { month: 'long', year: 'numeric' })
 }
-const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
+const thisMonth = () => dagBrussel(new Date()).slice(0, 7)
 
 export function ClientMonths({ clientId }: { clientId: string }) {
   const [entries, setEntries] = useState<Entry[]>([])

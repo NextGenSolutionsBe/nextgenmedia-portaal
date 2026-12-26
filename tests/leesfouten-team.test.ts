@@ -235,6 +235,7 @@ const RIJEN: [naam: string, lezingen: string[], roep: () => Promise<unknown>][] 
   ['personeel: planning', ['personeel_planning', 'personeel_beschikbaarheid', 'personeel', 'clients', 'opdrachten'], () => route('admin/personeel/planning', 'GET')],
   ['personeel: meldingen', ['personeel_meldingen'], () => route('admin/personeel/meldingen', 'GET')],
   ['mijn werk: meldingen', ['personeel_meldingen'], alsJan(() => route('team/meldingen', 'GET'))],
+  ['mijn werk: planning en beschikbaarheid', ['personeel_planning', 'personeel_beschikbaarheid', 'clients', 'opdrachten'], alsJan(() => route('team/planning', 'GET'))],
   ['personeelskost van een maand', ['personeel', 'personeel_kostenposten', 'cost_entries'], () => lib('personeel/server').herboekMaand(bank, DOSSIER, dag(0).slice(0, 7), null, 'test')],
   ['werkinstructies', ['diensten_catalogus', 'werkinstructie_gelezen?naam'], () => route('admin/werkinstructies', 'GET')],
   ['werkinstructies van een medewerker', ['staff_members'], alsJan(() => route('admin/werkinstructies', 'GET'))],

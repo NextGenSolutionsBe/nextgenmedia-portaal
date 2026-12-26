@@ -4,7 +4,7 @@ import { eisPersoneel, magGevoelig, audit, ruimNieuwOp, BUCKET } from '@/lib/per
 import { isDocumentMap, mapLabel } from '@/lib/personeel/model'
 import { tekst, dagOf, isUuid, veiligeBestandsnaam, MAX_DOCUMENT_BYTES } from '@/lib/personeel/invoer'
 import { padOnder } from '@/lib/veilig-pad'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     let oud: Record<string, unknown> | null = null
     if (vervang) {
       if (!isUuid(vervang)) return NextResponse.json({ error: 'Ongeldig document' }, { status: 400 })
-      oud = (await g.admin.from('personeel_documenten').select('*').eq('id', vervang).eq('personeel_id', id).maybeSingle()).data
+      oud = rijOfFout(await g.admin.from('personeel_documenten').select('*').eq('id', vervang).eq('personeel_id', id).maybeSingle())
       if (!oud) return NextResponse.json({ error: 'Document niet gevonden' }, { status: 404 })
       if (!(await magMap(String(oud.map), g.persoon))) return NextResponse.json({ error: 'Deze map is enkel voor bevoegde admins.' }, { status: 403 })
     }

@@ -10,6 +10,7 @@ import { WERKSTATUS, type Werkstatus } from '@/lib/personeel/model'
 import { bevestigingVan, BEVESTIGING_INFO } from '@/lib/personeel/planning'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { Laden } from '@/components/ui/laad-fout'
 
 type Blok = {
   id: string; datum: string; start_tijd: string; eind_tijd: string; project: string | null; taak: string | null; klant: string | null; opdracht: string | null
@@ -28,13 +29,14 @@ export function TeamPlanning() {
   const [weergave, setWeergave] = useState<Weergave>('week')
   const [anker, setAnker] = useState(vandaagBE())
   const [data, setData] = useState<Data | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [open, setOpen] = useState<string | null>(zoek.get('blok'))
 
   const bereik = kalenderBereik(weergave, anker)
   const vraag = useLaatsteVraag()
   const laadKeuze = useCallback(async () => {
     const geldt = vraag()
-    try { const j = await api<Data>(`/api/team/planning?van=${bereik.van}&tot=${bereik.tot}`); if (geldt()) setData(j) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    try { const j = await api<Data>(`/api/team/planning?van=${bereik.van}&tot=${bereik.tot}`); if (geldt()) { setData(j); setMislukt(false) } } catch (e) { if (geldt()) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } }
   }, [bereik.van, bereik.tot, vraag])
   const laad = useNieuwste(laadKeuze)
   useEffect(() => { laadKeuze() }, [laadKeuze])
@@ -63,7 +65,7 @@ export function TeamPlanning() {
           ))}
         </div>
       )}
-      {!data ? <div className="py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      {!data ? <Laden mislukt={mislukt} opnieuw={() => { setMislukt(false); return laad() }} />
         : <Kalender items={items} weergave={weergave} anker={anker} onWeergave={setWeergave} onAnker={setAnker} />}
       {blok && <BlokDetail blok={blok} onSluit={() => setOpen(null)} onOpgeslagen={laad} />}
     </div>

@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { X, Loader2, CalendarDays, Sparkles, CheckCircle2, Info, Lightbulb } from 'lucide-react'
 import { KANALEN, normaliseerKanalen } from '@/lib/social-platforms'
 import { kalenderPuntGeldt } from '@/lib/contentplanning/model'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 const MONTH_NAMES = [
   'Januari', 'Februari', 'Maart', 'April', 'Mei', 'Juni',
@@ -43,7 +44,7 @@ function getDefaultMonths(startDate: string | null): SelectedMonth[] {
 }
 
 function getMonthOptions(): SelectedMonth[] {
-  const now = new Date()
+  const now = vandaagAlsDatum()
   // Current month + 12 months ahead = 13 selectable months
   return Array.from({ length: 13 }, (_, i) => {
     const d = new Date(now.getFullYear(), now.getMonth() + i, 1)

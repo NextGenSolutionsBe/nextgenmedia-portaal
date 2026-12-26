@@ -106,7 +106,7 @@ export async function kalenderData(admin: Admin, opts: {
   const syncP: Promise<Set<string> | undefined> = Promise.resolve(undefined)
   // Vaste blokken uit de teamagenda (Sales, Focuswerk …): klantboekingen nooit daarin, intern een waarschuwing.
   let blokkenFout: string | null = null
-  const blokkenP = vasteBlokkenVoor(admin, assignee, ruimVan, ruimTot, agenda.name, { streng: true })
+  const blokkenP = vasteBlokkenVoor(admin, assignee, ruimVan, ruimTot, agenda.name)
     .catch((e) => { blokkenFout = `De vaste blokken konden niet gelezen worden (${veiligeFout(e)}).`; return [] })
   const zichtP = opts.kijker ? kalenderZicht(admin, opts.kijker, clickupP) : Promise.resolve(null)
   const [cu, gg, mtRes, clickupMetMelding, blokken, zicht] = await Promise.all([clickupP, googleP, meetingsP, syncP, blokkenP, zichtP])

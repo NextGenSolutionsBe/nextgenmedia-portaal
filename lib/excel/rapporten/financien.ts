@@ -8,6 +8,7 @@ import type { DirecteKostenJaar } from '@/lib/facturen/kosten-data'
 import {
   type Werkmap, type Blad, type Cel, layoutVan, bladBereik, euro, pct, datum, aantal, formule, som,
 } from '../spec'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 /**
  * Excel-export van Financiën (Overzicht + Kosten), opgebouwd uit dezelfde
@@ -176,7 +177,7 @@ export function financienWerkmap(inv: FinancienExportInvoer): Werkmap {
   if (c.setterCostFY > 0) perCat['Appointment setters'] = (perCat['Appointment setters'] ?? 0) + c.setterCostFY
   const categories = Object.entries(perCat).sort(([, a], [, b]) => b - a).map(([name, value]) => ({ name, value: Math.round(value) }))
   const catTotal = categories.reduce((s, x) => s + x.value, 0)
-  const nu = new Date()
+  const nu = vandaagAlsDatum()
   const recurringCostFY = c.costs.filter((x) => x.type === 'recurring').reduce((s, x) => s + kostWaardeJaar(x, year), 0)
   const abonnementenNu = c.costs.filter((x) => x.type === 'recurring' && costActive(x, nu.getFullYear(), nu.getMonth())).length
   const oneTimeCostFY = c.costs.filter((x) => x.type === 'one_time').reduce((s, x) => s + kostWaardeJaar(x, year), 0)

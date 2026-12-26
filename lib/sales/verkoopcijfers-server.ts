@@ -23,7 +23,7 @@ export async function laadVerkoopcijfers(admin: Admin, van: string, tot: string)
     lijstOfFout(admin.from('ngs_deals').select('fase, bron, verloren_reden, created_at').is('verwijderd_op', null).gte('created_at', vanIso).lte('created_at', totIso).limit(5000)),
     alleRijen<AbmNotitie>((a, b) => admin.from('abm_notities').select('id, door, uitkomst, soort, created_at, abm_id').gte('created_at', vanIso).lte('created_at', totIso).order('id').range(a, b)),
     lijstOfFout(admin.from('sales_appointments').select('starts_at, ends_at, aanwezigheid, status').eq('aanwezigheid', 'gehouden').gte('starts_at', vanIso).lte('starts_at', totIso).limit(5000)),
-    laadReeksen(admin, van, tot, { streng: true }),
+    laadReeksen(admin, van, tot),
     lijstOfFout(admin.from('ag_personen').select('id, naam').limit(500)),
   ]) as [(KaartKort & { merk: string | null })[], DealKort[], AbmNotitie[], { starts_at: string; ends_at: string | null }[], Awaited<ReturnType<typeof laadReeksen>>, { id: string; naam: string }[]]
 

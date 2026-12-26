@@ -61,7 +61,7 @@ async function takenlijst(req: NextRequest) {
   // Net als in de agenda: ook shoots, vaste blokken en herhalende taken staan op de lijst van die dag.
   const [mt, alleShoots, reeksen] = await Promise.all([
     magMeetings ? meetingsInBereik(admin, van, tot, opEmail) : { items: [] as Item[], clickupIds: new Set<string>() },
-    magShoots ? shootsInBereik(admin, van, tot, opEmail, opAccount, { streng: true }) : [] as Item[],
+    magShoots ? shootsInBereik(admin, van, tot, opEmail, opAccount) : [] as Item[],
     reeksenInBereik(admin, z, van, tot),
   ])
   const shoots = alleShoots.filter((s) => opDag(s, d) && (!k.vast || s.bedrijf === k.vast || s.toegewezen.includes(k.persoonId)))

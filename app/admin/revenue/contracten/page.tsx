@@ -8,11 +8,12 @@ import { loadCore, readPeriodParams } from '@/lib/finance-data'
 import { revActive, toMonthly } from '@/lib/finance'
 import { Kpi } from '../kpi'
 import { lijstOfFout } from '@/lib/leesfout'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 export default async function ContractwaardePage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { year } = readPeriodParams(await searchParams)
   const c = await loadCore(year)
-  const now = new Date()
+  const now = vandaagAlsDatum()
 
   const monthsCount = (start: string, end: string | null): number => {
     const s = new Date(start)

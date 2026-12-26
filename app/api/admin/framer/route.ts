@@ -9,6 +9,7 @@ import {
   analyzeFramerProject, testPublish, friendlyMissing, testFramerConnection, logFramerAction, type FramerClientConfig,
 } from '@/lib/framer'
 import { lijstOfFout, nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
+import { brusselNaarIso, dagBrussel } from '@/lib/personeel/tijd'
 
 // Framer-verbindingen + publicaties zijn externe calls die kunnen aanslepen.
 export const maxDuration = 60
@@ -35,7 +36,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ logs: await lijstOfFout(admin.from('framer_logs').select('id, actie, status, foutmelding, created_at').eq('account_id', logsFor).order('created_at', { ascending: false }).limit(50)) })
     }
 
-    const startToday = new Date(); startToday.setHours(0, 0, 0, 0)
+    const startToday = new Date(brusselNaarIso(dagBrussel(new Date()), '00:00'))
     const [a, b, l] = await Promise.all([
       admin.from('blog_accounts').select('id, name, framer_project_url, framer_api_key, framer_blog_collection_id, framer_field_map, framer_last_sync, briefing').order('name'),
       admin.from('blogs').select('account_id, status'),

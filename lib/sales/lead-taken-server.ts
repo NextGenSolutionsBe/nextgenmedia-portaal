@@ -426,7 +426,8 @@ export async function takenOverzicht(admin: Admin, _opties: { live?: boolean } =
   ])
   let statusFout: string | null = null
   const lees = async (r: { data: unknown; error: unknown }, tabel: 'team_taken' | 'opdracht_taken') => {
-    const rijen = r.error ? [] : ((r.data ?? []) as TaakRij[])
+    const rijen = (r.data ?? []) as TaakRij[]
+    if (r.error) statusFout = 'Niet alle taken konden gelezen worden. Probeer het zo opnieuw.'
     try { return await metStand(admin, tabel, rijen) } catch (e) { statusFout = `De stand uit de agenda kon niet gelezen worden (${veiligeFout(e)}).`; return rijen }
   }
   const [teamRijen, opdrRijen] = await Promise.all([lees(team, 'team_taken'), lees(opdr, 'opdracht_taken')])

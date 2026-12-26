@@ -9,6 +9,7 @@ import type { BtwGegevens } from '@/lib/btw-register'
 import { itemVerschil } from '@/lib/content/item-verschil'
 import { GEEN_BEDRAG, getalAlsInvoer, isGeenBedrag, leesGetal } from '@/lib/getal'
 import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 const ALL_SERVICES = [
   { slug: 'social-media', label: 'Social Media Management' },
@@ -31,8 +32,7 @@ const DURATION_PRESETS = [1, 3, 6, 12, 18, 24, 36]
 
 type ServiceCfg = { start_month: string; contract_months: number }
 
-const nu = new Date()
-const thisMonth = `${nu.getFullYear()}-${String(nu.getMonth() + 1).padStart(2, '0')}`
+const thisMonth = () => dagBrussel(new Date()).slice(0, 7)
 
 type Client = {
   id: string
@@ -119,16 +119,16 @@ export function ClientEditForm({
   const hasAds = services.includes('ads')
 
   const getServiceCfg = (slug: string): ServiceCfg =>
-    serviceConfig[slug] ?? { start_month: thisMonth, contract_months: 12 }
+    serviceConfig[slug] ?? { start_month: thisMonth(), contract_months: 12 }
 
   const updateServiceCfg = (slug: string, patch: Partial<ServiceCfg>) =>
-    setServiceConfig(prev => ({ ...prev, [slug]: { ...(prev[slug] ?? { start_month: thisMonth, contract_months: 12 }), ...patch } }))
+    setServiceConfig(prev => ({ ...prev, [slug]: { ...(prev[slug] ?? { start_month: thisMonth(), contract_months: 12 }), ...patch } }))
 
   const toggleService = (slug: string) => {
     const isSelected = services.includes(slug)
     setServices(prev => isSelected ? prev.filter(s => s !== slug) : [...prev, slug])
     if (!isSelected) {
-      setServiceConfig(prev => ({ ...prev, [slug]: prev[slug] ?? { start_month: thisMonth, contract_months: 12 } }))
+      setServiceConfig(prev => ({ ...prev, [slug]: prev[slug] ?? { start_month: thisMonth(), contract_months: 12 } }))
     }
   }
 

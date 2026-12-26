@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { totalSeconds, earnedCents, monthKey, type Interval, gewogenWaardeCents, roi } from '@/lib/sales/earnings'
+import { brusselNaarIso, dagBrussel } from '@/lib/personeel/tijd'
 
 /**
  * Appointment setters: wie ze zijn, hoeveel ze werkten en wat ze verdienden.
@@ -119,9 +120,9 @@ export type Period = { from: Date; to: Date }
 
 /** De maand waarin `d` valt, van de eerste dag tot en met de laatste. */
 export function monthPeriod(d = new Date()): Period {
-  const from = new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0)
-  const to = new Date(d.getFullYear(), d.getMonth() + 1, 1, 0, 0, 0, 0)
-  return { from, to }
+  const [jaar, maand] = dagBrussel(d).split('-').map(Number)
+  const eerste = (n: number) => new Date(brusselNaarIso(new Date(Date.UTC(jaar, maand - 1 + n, 1)).toISOString().slice(0, 10), '00:00'))
+  return { from: eerste(0), to: eerste(1) }
 }
 
 /**

@@ -90,7 +90,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       verborgenDocumenten: ((docs.data ?? []) as unknown[]).length - zichtbareDocs.length,
       sessies: sessies.data ?? [], planning: planning.data ?? [], beschikbaarheid: beschikbaar.data ?? [],
       logboek: log, tarieven, kostenposten: posten.data ?? [],
-      intern: await internAccount(admin, { auth_user_id: p.auth_user_id ?? null, email: p.email ?? null }).catch(() => ({ gekoppeld: null, kandidaat: null })),
+      intern: await internAccount(admin, { auth_user_id: p.auth_user_id ?? null, email: p.email ?? null }),
       magFinancieel: financieel, magGevoelig: gevoelig,
     })
   } catch (err) {

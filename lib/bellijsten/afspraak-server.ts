@@ -132,7 +132,7 @@ export async function vrijeMomenten(admin: Admin, l: LinkRij, opts: { van?: numb
     const [appItems, shoots, afwezig, open, besch, dagen] = await Promise.all([
       persoon ? appItemsMetPlaats(admin, persoon, vanIso, totIso) : Promise.resolve([] as Item[]),
       persoon ? shootsVan(admin, persoon, email, vanIso, totIso) : Promise.resolve([] as Item[]),
-      persoon ? afwezigheidInBereik(admin, vanIso, totIso, { streng: true }).then((l2) => l2.filter((a) => a.personen.includes(persoon))) : Promise.resolve([]),
+      persoon ? afwezigheidInBereik(admin, vanIso, totIso).then((l2) => l2.filter((a) => a.personen.includes(persoon))) : Promise.resolve([]),
       admin.from('bel_afspraak_aanvragen').select('starts_at, ends_at, link_id').eq('agenda_id', agenda.id).eq('status', 'aangevraagd').lt('starts_at', totIso).gt('ends_at', vanIso),
       persoon ? admin.from('ag_beschikbaarheid').select('weekdag, van, tot').eq('persoon_id', persoon) : Promise.resolve({ data: [] }),
       admin.from('sales_availability_exceptions').select('date, closed, start_time, end_time, calendar_id').eq('sales_client_id', agenda.sales_client_id),
@@ -200,7 +200,7 @@ async function shootsVan(admin: Admin, persoon: string, email: string, vanIso: s
   const perEmail = new Map<string, string>()
   for (const e of [email, rij?.email].filter(Boolean) as string[]) perEmail.set(e.toLowerCase(), persoon)
   const perGebruiker = new Map<string, string>(rij?.user_id ? [[rij.user_id, persoon]] : [])
-  const items = await shootsInBereik(admin as never, vanIso, totIso, perEmail, perGebruiker, { streng: true })
+  const items = await shootsInBereik(admin as never, vanIso, totIso, perEmail, perGebruiker)
   return items.filter((s) => s.toegewezen.includes(persoon))
 }
 

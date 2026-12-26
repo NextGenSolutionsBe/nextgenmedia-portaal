@@ -44,7 +44,7 @@ export async function capaciteitV3(admin: Admin): Promise<CapaciteitV3> {
   const [wfs, personen, beschikbaarheid, items] = await Promise.all([
     alleRijen((a, b) => admin.from('ngs_workflows').select('id, naam, verantwoordelijke, fase').is('verwijderd_op', null).in('fase', ['gepland', 'bouw']).order('id').range(a, b)),
     appPersonen(admin),
-    laadBeschikbaarheid(admin, { streng: true }),
+    laadBeschikbaarheid(admin),
     alleRijen((a, b) => admin.from('ag_items').select('id, start_op, eind_op, heel_dag, deadline_op, ag_toegewezen(persoon_id)').is('verwijderd_op', null)
       .gte('start_op', `${van}T00:00:00Z`).lte('start_op', `${tot}T23:59:59Z`).not('eind_op', 'is', null).order('id').range(a, b)),
   ])

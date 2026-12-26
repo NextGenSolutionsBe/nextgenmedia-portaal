@@ -11,6 +11,7 @@ import { GroepUitvoering } from './groep-uitvoering'
 import { GroepMedewerkers } from './groep-medewerkers'
 import { KlantcontactGroep } from './werking-verkoop-v3'
 import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 /**
  * Werking (28 nov 2026): de afspraken van de nieuwe werking als instellingen.
@@ -211,7 +212,7 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
               </div>
             )
           })}
-          {!uit && <button type="button" className="btn-secondary text-xs" onClick={() => { const laatste = v.doelen.jaardoelen[v.doelen.jaardoelen.length - 1]; zet('doelen', { jaardoelen: [...v.doelen.jaardoelen, { jaar: (laatste?.jaar ?? new Date().getFullYear()) + 1, bedrag: laatste?.bedrag ?? 0 }] }) }}>Jaardoel toevoegen</button>}
+          {!uit && <button type="button" className="btn-secondary text-xs" onClick={() => { const laatste = v.doelen.jaardoelen[v.doelen.jaardoelen.length - 1]; zet('doelen', { jaardoelen: [...v.doelen.jaardoelen, { jaar: (laatste?.jaar ?? vandaagAlsDatum().getFullYear()) + 1, bedrag: laatste?.bedrag ?? 0 }] }) }}>Jaardoel toevoegen</button>}
         </div>
       </Groep>
 

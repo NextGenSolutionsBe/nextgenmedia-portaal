@@ -180,15 +180,13 @@ export async function laadBord(admin: Admin, bedrijf: UitvoeringBedrijf, opties:
   // Enkel als er iets ontbreekt (meestal niets), en hoogstens 30 per keer.
   if (bedrijf === 'nextgensolutions' && kandidaten.length && !opties.archief) {
     for (const k of kandidaten.slice(0, 30)) await maakKaarten(admin, k.id, null).catch(() => null)
-    const { data: opnieuw } = await admin.from('uitvoering_kaarten').select(KAART_VELDEN).eq('bedrijf', bedrijf).is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(1000)
-    kaarten = (opnieuw ?? kaarten) as UitvoeringKaart[]
+    kaarten = await lijstOfFout(admin.from('uitvoering_kaarten').select(KAART_VELDEN).eq('bedrijf', bedrijf).is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(1000)) as UitvoeringKaart[]
     kandidaten = []
   }
   const ids = kaarten.map((k) => k.id)
   const tellers = new Map<string, number>()
   if (ids.length) {
-    const { data: nots } = await admin.from('uitvoering_notities').select('kaart_id').in('kaart_id', ids).eq('soort', 'notitie').limit(10000)
-    for (const n of (nots ?? []) as { kaart_id: string }[]) tellers.set(n.kaart_id, (tellers.get(n.kaart_id) ?? 0) + 1)
+    for (const n of await lijstOfFout<{ kaart_id: string }>(admin.from('uitvoering_notities').select('kaart_id').in('kaart_id', ids).eq('soort', 'notitie').limit(10000))) tellers.set(n.kaart_id, (tellers.get(n.kaart_id) ?? 0) + 1)
   }
   const klantIds = [...new Set(kandidaten.map((k) => k.client_id).filter((x): x is string => !!x))]
   const contractIds = [...new Set(kandidaten.map((k) => k.contract_id).filter((x): x is string => !!x))]
@@ -196,6 +194,7 @@ export async function laadBord(admin: Admin, bedrijf: UitvoeringBedrijf, opties:
     klantIds.length ? admin.from('clients').select('id, company_name').in('id', klantIds) : Promise.resolve({ data: [] }),
     contractIds.length && bedrijf === 'nextgensolutions' ? admin.from('contracts').select('id, ngs_soort').in('id', contractIds) : Promise.resolve({ data: [] }),
   ])
+  stopBijLeesfout(klantenR, contractenR)
   const klantNaam = new Map(((klantenR.data ?? []) as { id: string; company_name: string | null }[]).map((c) => [c.id, c.company_name]))
   const contractSoort = new Map(((contractenR.data ?? []) as { id: string; ngs_soort: string | null }[]).map((c) => [c.id, c.ngs_soort]))
   const lopend = kandidaten.map((k) => ({

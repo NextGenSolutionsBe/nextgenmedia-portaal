@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/supabase/server'
 import { metricoolConfigured, listBrands, diagnoseScheduledPosts } from '@/lib/metricool'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ configured: false, hint: 'Zet METRICOOL_USER_TOKEN + METRICOOL_USER_ID in de omgeving.' })
     }
     const sp = req.nextUrl.searchParams
-    const today = new Date()
+    const today = vandaagAlsDatum()
     const start = sp.get('start') || today.toISOString().slice(0, 10)
     const end = sp.get('end') || new Date(today.getFullYear(), today.getMonth() + 1, 0).toISOString().slice(0, 10)
 

@@ -23,6 +23,7 @@ import { haalJson, uitGeheugen } from '@/lib/snel-laden'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
 import { MailProjecten } from '@/components/admin/mail-projecten'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 
@@ -57,9 +58,9 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   const wie = wieKeuze ?? ''
   const [dienst, setDienst] = useState<DienstKey | 'geen' | ''>('')
   const [periodeSoort, setPeriodeSoort] = useState<Periode['soort']>('alles')
-  const [jaar, setJaar] = useState(new Date().getFullYear())
-  const [maand, setMaand] = useState(new Date().getMonth() + 1)
-  const [kwartaal, setKwartaal] = useState<1 | 2 | 3 | 4>((Math.floor(new Date().getMonth() / 3) + 1) as 1 | 2 | 3 | 4)
+  const [jaar, setJaar] = useState(() => vandaagAlsDatum().getFullYear())
+  const [maand, setMaand] = useState(() => vandaagAlsDatum().getMonth() + 1)
+  const [kwartaal, setKwartaal] = useState<1 | 2 | 3 | 4>(() => (Math.floor(vandaagAlsDatum().getMonth() / 3) + 1) as 1 | 2 | 3 | 4)
   const [klantFilter, setKlantFilter] = useState('')
   const [bedrijf, setBedrijf] = useState<Bedrijf | ''>(startBedrijf)
   // Uitvoerder Solutions: de Pipeline zonder bedragen (2 dec 2026).
@@ -164,7 +165,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
 
   const periode: Periode = periodeSoort === 'alles' ? { soort: 'alles' } : periodeSoort === 'jaar' ? { soort: 'jaar', jaar } : periodeSoort === 'maand' ? { soort: 'maand', jaar, maand } : { soort: 'kwartaal', jaar, kwartaal }
   const jaren = useMemo(() => {
-    const nu = new Date().getFullYear()
+    const nu = vandaagAlsDatum().getFullYear()
     const min = Math.min(nu, ...rijen.map((o) => Number(String(o.datum ?? o.created_at).slice(0, 4))).filter((j) => j > 2000))
     return Array.from({ length: nu - min + 2 }, (_, i) => nu + 1 - i)
   }, [rijen])

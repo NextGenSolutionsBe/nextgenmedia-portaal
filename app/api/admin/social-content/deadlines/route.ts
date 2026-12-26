@@ -8,6 +8,7 @@ import { maandenTekst, valideerDeadline, isMaand, geldigeTermijn, deadlineNaDage
 import { revalidatePath } from 'next/cache'
 import { contentMaandenControle } from '@/lib/team/nakijken-server'
 import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 export const dynamic = 'force-dynamic'
 
@@ -56,7 +57,7 @@ export async function GET(req: NextRequest) {
     if (mijn && clientId && !mijn.has(clientId)) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const deadlines = (await leesDeadlines(admin, { clientId: clientId ?? undefined, alleenOpen: sp.get('open') === '1' })).filter((d) => !mijn || mijn.has(d.client_id))
     if (clientId && sp.get('voorbereiding') === '1') {
-      const n = new Date()
+      const n = vandaagAlsDatum()
       const maanden = Array.from({ length: 8 }, (_, i) => { const d = new Date(Date.UTC(n.getFullYear(), n.getMonth() + i - 1, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}` })
       const [{ data: k, error: kFout }, tellingen] = await Promise.all([
         admin.from('clients').select('company_name, contact_name, email').eq('id', clientId).maybeSingle(),

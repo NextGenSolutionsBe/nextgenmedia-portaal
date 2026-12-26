@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
       if (!r || !reeksZichtbaar(r, await laadZicht(admin, k))) throw new Error('Deze reeks bestaat niet meer.')
       return r
     }) })
-    if (q.get('beschikbaarheid')) return NextResponse.json({ beschikbaarheid: await laadBeschikbaarheid(admin, { streng: true }) })
+    if (q.get('beschikbaarheid')) return NextResponse.json({ beschikbaarheid: await laadBeschikbaarheid(admin) })
     if (q.get('ical')) return NextResponse.json({ links: await icalLinksVan(admin, k.persoonId) })
     if (q.get('verschillen')) {
       // Items die in de app aangepast werden terwijl ClickUp ondertussen iets anders zei (de import liet de app-versie staan).

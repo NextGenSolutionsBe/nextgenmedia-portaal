@@ -91,15 +91,15 @@ async function slaLijnenOp(admin: Admin, ref: FactuurRef, lijnen: unknown, actor
   for (const raw of lijnen as LijnInvoer[]) {
     const omschrijving = txt(raw.omschrijving) ?? txt(raw.artikel); if (!omschrijving) continue
     volgnr++
-    // De prijs op de cent (kilometers op vier decimalen), zoals ze overal gelezen wordt.
-    const prijs = normaliseerRegels([raw])[0].prijs_excl
+    // Prijs, aantal en korting zoals ze overal gelezen worden (de prijs op de cent, kilometers op vier decimalen).
+    const { prijs_excl: prijs, aantal, korting_pct, korting_eur } = normaliseerRegels([raw])[0]
     const classificatie: Classificatie = ['dienst', 'doorgerekende_kost', 'gemengd'].includes(String(raw.classificatie)) ? (raw.classificatie as Classificatie) : 'dienst'
     try {
       const { data: l, error } = await admin.from('invoice_lines').insert({
         invoice_id: ref.invoice_id ?? null, recurring_id: ref.recurring_id ?? null, volgnr, omschrijving,
-        aantal: num(raw.aantal) ?? 1, prijs_excl: prijs, btw_pct: num(raw.btw_pct) ?? DEFAULT_VAT, classificatie, opmerking: txt(raw.opmerking),
+        aantal, prijs_excl: prijs, btw_pct: num(raw.btw_pct) ?? DEFAULT_VAT, classificatie, opmerking: txt(raw.opmerking),
         artikel: txt(raw.artikel) ?? omschrijving.slice(0, 120), eenheid: txt(raw.eenheid) ?? 'stuk',
-        korting_pct: Math.min(100, Math.max(0, num(raw.korting_pct) ?? 0)), korting_eur: Math.max(0, num(raw.korting_eur) ?? 0), is_extra: raw.is_extra === true,
+        korting_pct, korting_eur, is_extra: raw.is_extra === true,
         service_slug: dienstVanRegel(raw),
       }).select('id').single()
       if (error || !l) { geweigerd.push(`artikel “${omschrijving}”`); continue }

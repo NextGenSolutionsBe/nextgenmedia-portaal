@@ -15,6 +15,7 @@ import {
   nakijkSoort, nakijkTekst, teller, verlofFout, dagenInPeriode, eenOpEenTeLaat, eenOpEenVennoot, controleerVerschuiving,
   controleerRegistratie, telGebroken, volgendeStap, gemisteDeadlines, gebrokenRef, magBeoordelen, magVerlofBeslissen, type NakijkSoort, type MedewerkerInstellingen, type Stap, type DeadlineItem,
 } from '@/lib/werking/medewerkers'
+import { rijenBijIds } from '@/lib/alle-rijen'
 
 /**
  * Medewerkers op de server (werking versie 3, fase 4): 1-op-1's, verlof en
@@ -337,23 +338,21 @@ export type AfwezigBezet = { start_op: string; eind_op: string; personen: string
 /**
  * Teamagenda: goedgekeurd verlof als Bezet, ziekte als Afwezig, op de dagen dat
  * iemand werkt (zijn beschikbaarheid, anders maandag tot vrijdag) en op zijn uren
- * (anders de werkuren uit Werking). Nooit wat het is of waarom.
+ * (anders de werkuren uit Werking). Nooit wat het is of waarom. Niet te lezen is een fout, nooit "niemand afwezig".
  */
-export async function afwezigheidInBereik(admin: Admin, vanIso: string, totIso: string, opties: { streng?: boolean } = {}): Promise<AfwezigBezet[]> {
-  /** Wie er vrije momenten uit afleidt, wil een fout in plaats van "niemand afwezig". */
-  const lees = <T,>(p: Parameters<typeof veilig>[0]) => (opties.streng ? Promise.resolve(p).then((r) => { stopBijLeesfout({ error: r.error?.message ? { message: r.error.message } : null }); return (r.data ?? []) as T[] }) : veilig<T>(p))
+export async function afwezigheidInBereik(admin: Admin, vanIso: string, totIso: string): Promise<AfwezigBezet[]> {
   const vanDag = brusselDag(vanIso), totDag = brusselDag(new Date(Date.parse(totIso) - 1))
-  const rijen = await lees<{ personeel_id: string; soort: string; van: string; tot: string }>(admin.from('personeel_afwezigheid').select('personeel_id, soort, van, tot').eq('status', 'goedgekeurd').lte('van', totDag).gte('tot', vanDag).limit(300))
+  const rijen = await gelezen<{ personeel_id: string; soort: string; van: string; tot: string }>(admin.from('personeel_afwezigheid').select('personeel_id, soort, van, tot').eq('status', 'goedgekeurd').lte('van', totDag).gte('tot', vanDag).limit(300))
   if (!rijen.length) return []
   const pids = [...new Set(rijen.map((r) => r.personeel_id))]
   const [pers, ag, { w }] = await Promise.all([
-    lees<{ id: string; auth_user_id: string | null; clickup_user_id: number | null }>(admin.from('personeel').select('id, auth_user_id, clickup_user_id').in('id', pids)),
-    lees<{ id: string; user_id: string | null; clickup_id: number | null }>(admin.from('ag_personen').select('id, user_id, clickup_id').limit(1000)),
+    gelezen<{ id: string; auth_user_id: string | null; clickup_user_id: number | null }>(admin.from('personeel').select('id, auth_user_id, clickup_user_id').in('id', pids)),
+    gelezen<{ id: string; user_id: string | null; clickup_id: number | null }>(admin.from('ag_personen').select('id, user_id, clickup_id').limit(1000)),
     instellingen(),
   ])
   const agVan = new Map(pers.map((p) => [p.id, agendaPersoonVan(p, ag)?.id ?? null]))
   const agIds = [...new Set([...agVan.values()].filter((x): x is string => !!x))]
-  const besch = agIds.length ? await lees<{ persoon_id: string; weekdag: number; van: string; tot: string }>(admin.from('ag_beschikbaarheid').select('persoon_id, weekdag, van, tot').in('persoon_id', agIds)) : []
+  const besch = agIds.length ? await gelezen<{ persoon_id: string; weekdag: number; van: string; tot: string }>(admin.from('ag_beschikbaarheid').select('persoon_id, weekdag, van, tot').in('persoon_id', agIds)) : []
   const uit: AfwezigBezet[] = []
   for (const r of rijen) {
     const persoon = agVan.get(r.personeel_id)
@@ -521,8 +520,11 @@ export async function gebrokenVoorstellen(admin: Admin): Promise<Voorstel[]> {
     gelezen<{ opvolg_ref: string | null }>(admin.from('team_taken').select('opvolg_ref').like('opvolg_ref', 'overleg:%')),
   ])
   const ids = [...new Set([...open, ...klaar].map((r) => r.id).concat(gemist.map((g) => g.item_id)))]
-  const gemisteItems = gemist.length ? await gelezen<Rij>(admin.from('ag_items').select(`${kol}, verwijderd_op`).in('id', [...new Set(gemist.map((g) => g.item_id))])) : []
-  const toeg = ids.length ? await gelezen<{ item_id: string; persoon_id: string }>(admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', ids)) : []
+  // In stukken: met honderden taken is één vraag te lang voor de databank.
+  const [gemisteItems, toeg] = await Promise.all([
+    rijenBijIds<Rij>([...new Set(gemist.map((g) => g.item_id))], (stuk, v, t) => admin.from('ag_items').select(`${kol}, verwijderd_op`).in('id', stuk).order('id').range(v, t)),
+    rijenBijIds<{ item_id: string; persoon_id: string }>(ids, (stuk, v, t) => admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', stuk).order('item_id').order('persoon_id').range(v, t)),
+  ])
   const userVan = new Map(personen.map((p) => [p.id, p.user_id!]))
   const naamVan = new Map(personen.map((p) => [p.user_id!, p.naam]))
   const wie = (id: string, eigenaar: string | null) => {
