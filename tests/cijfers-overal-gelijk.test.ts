@@ -1,8 +1,8 @@
 /**
  * Dezelfde facturen geven overal hetzelfde cijfer. Honderden willekeurige facturen, maanden van reeksen en contracten
  * (getekend of niet, geannuleerd, met of zonder eigen factuur, gewerkte uren) gaan door de echte code van Facturen, de
- * Omzetrapportage, de scorecard, de Werkvoorraad, de klantwaarde, Cijfers van NextGenSolutions, het contract en de
- * export voor de boekhouding. Wijkt er één af, dan toont ergens een scherm een ander bedrag.
+ * Omzetrapportage, de scorecard, de Werkvoorraad, de klantwaarde, Cijfers van NextGenSolutions, het contract, de
+ * export voor de boekhouding en de Financiële planning. Wijkt er één af, dan toont ergens een scherm een ander bedrag.
  * Draaien: npx tsx --test tests/cijfers-overal-gelijk.test.ts
  */
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
@@ -18,6 +18,7 @@ const laad = (Module as any)._load
   if (n === '@/lib/audit') return { logAudit: async () => undefined, requestMeta: () => ({ ip: null, userAgent: null }) }
   if (n === '@/lib/bedrijven/afscherming-server') return { vastVoor: async () => null }
   if (n === '@/lib/instellingen/laden') return { ...laad.call(this, n, ...r), magIk: async () => ({ userId: 'u', email: null, isAdmin: true }) }
+  if (n === '@/lib/sales/setters') return { ...laad.call(this, n, ...r), setterCostByMonth: async () => Array(12).fill(0) }
   const m = laad.call(this, n, ...r)
   return n === 'react' && !m.cache ? { ...m, cache: (f: unknown) => f } : m
 }
@@ -29,6 +30,7 @@ const { scorecard, werkvoorraadPerBedrijf } = require('../lib/ritme/server') as 
 const { klantWaardeVan } = require('../lib/financieel/fase7-server') as typeof import('../lib/financieel/fase7-server')
 const { gefactureerdSolutions } = require('../lib/ngs/levering-server') as typeof import('../lib/ngs/levering-server')
 const { laadAflettering } = require('../lib/contracten/aflettering-server') as typeof import('../lib/contracten/aflettering-server')
+const { laadPlanning } = require('../lib/financieel/planning/server') as typeof import('../lib/financieel/planning/server')
 const rapportage = require('../app/api/admin/revenue/analyse/route') as typeof import('../app/api/admin/revenue/analyse/route')
 const exporteer = require('../app/api/admin/invoices/export/route') as typeof import('../app/api/admin/invoices/export/route')
 const { billingDateFor, shiftYM } = require('../lib/invoices') as typeof import('../lib/invoices')
@@ -175,5 +177,18 @@ for (let zaad = 1; zaad <= 25; zaad++) {
     assert.ok(kol > 0, `kolommen: ${kop.join(' | ')}`)
     const getal = (s: string) => Number(s.replace(/"/g, '').replace(/\./g, '').replace(',', '.'))
     assert.equal(som(csv.slice(1), (l) => getal(l.split(';')[kol])), som(gef, (x) => x.bedrag), 'Export')
+
+    // Financiële planning, per maand van het boekjaar. Alles vertrok hier na de eerste factuur via Peppol, op de dag van de factuur.
+    db.tabellen.factuur_peppol = [{ id: uuid('7', 0), invoice_id: uuid('7', 1), recurring_id: null, maand: null, status: 'verstuurd', verstuurd_op: '2020-01-01T10:00:00Z' }]
+    for (const f of db.tabellen.invoices) if (f.status !== 'te_versturen' && f.status !== 'geannuleerd') f.sent_at = `${f.invoice_date}T10:00:00Z`
+    for (const m of db.tabellen.recurring_invoice_months) if (['verstuurd', 'betaald'].includes(m.status)) m.sent_at = `${m.billing_date ?? billingDateFor(m.month, t.recurring_invoices.find((x) => x.id === m.recurring_id)!.invoice_day)}T10:00:00Z`
+    db.tabellen.app_settings = [{ key: 'fiscaal', value: { bv: { eerste_boekjaar_start: '2026-10-01', eerste_boekjaar_einde: '2027-09-30', boekjaar_einde: '09-30' } } }]
+    const plan = await laadPlanning(null)
+    assert.equal(plan.basis.length, 12)
+    for (const b of plan.basis) {
+      const vanMaand = (x: Regel) => x.datum.startsWith(b.maand)
+      assert.equal(rond(b.omzetGefactureerd), som(gef.filter(vanMaand), (x) => x.bedrag), `Planning ${b.maand}: gefactureerd`)
+      assert.equal(rond(b.omzetTeFactureren), som(open.filter(vanMaand), (x) => x.bedrag), `Planning ${b.maand}: nog te factureren`)
+    }
   })
 }
