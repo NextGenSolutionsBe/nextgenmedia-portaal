@@ -45,9 +45,11 @@ async function laatVallen(e: React.DragEvent, doel: { soort: Soort; id: string; 
   try {
     if (itemId) {
       if (doel.soort !== 'lijst') return
+      const was = e.dataTransfer.getData('text/agenda-lijst') || null
+      if (was === doel.id) return
       await actie({ actie: 'item.wijzig', id: itemId, lijst_id: doel.id })
       onVernieuw()
-      toast.success(`Taak verplaatst naar ${doel.naam}`)
+      toast.success(`Taak verplaatst naar ${doel.naam}`, { action: { label: 'Ongedaan maken', onClick: () => { actie({ actie: 'item.wijzig', id: itemId, lijst_id: was }).then(onVernieuw).catch(() => toast.error('Terugzetten mislukt')) } } })
       return
     }
     const ruw = e.dataTransfer.getData(SLEEP_TYPE)

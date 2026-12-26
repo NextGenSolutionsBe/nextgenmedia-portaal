@@ -288,7 +288,7 @@ function Chip({ i, kleur, h, onOpen, onKlaar, personen, tijd, sleep, opDag, lang
     )
   }
   return (
-    <div data-item={voorladenId(i)} draggable={sleep} onDragStart={(e) => { e.dataTransfer.setData('text/agenda-item', i.id); e.dataTransfer.effectAllowed = 'move' }}
+    <div data-item={voorladenId(i)} draggable={sleep} onDragStart={(e) => { e.dataTransfer.setData('text/agenda-item', i.id); e.dataTransfer.setData('text/agenda-lijst', i.lijst_id ?? ''); e.dataTransfer.effectAllowed = 'move' }}
       onClick={open} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(i) }} {...houdProps}
       className={`group relative flex items-center gap-1.5 rounded-lg pl-2 pr-1 h-[30px] [container-type:inline-size] text-[13px] font-medium leading-none cursor-pointer select-none [-webkit-touch-callout:none] shadow-[0_1px_2px_rgba(0,0,0,0.05)] hover:brightness-[0.97] ${staatCls} ${focusRing}`}
       style={stijlVan(i, kleur)} title={h ? `${i.titel} · ${h.naam}` : i.titel}>
@@ -613,7 +613,7 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
     if (s.soort === 'zonderUur' && s.bewogen && s.doel) {
       const d = dagen[s.doel.dagIndex]
       if (s.doel.soort === 'uur') onVerplaats(s.item, { start_op: isoOp(d, s.doel.van), eind_op: isoOp(d, s.doel.van + DUUR_OP_ROOSTER), heel_dag: false })
-      else if (s.doel.dagIndex !== s.grijp) naarDag(s.item, d, s.doel.dagIndex - s.grijp)
+      else if (s.doel.dagIndex !== s.grijp) naarDag(s.item, s.doel.dagIndex - s.grijp)
     }
   }
   // Met de vinger tot aan de boven- of onderrand van het rooster: het rooster scrolt mee (pas als je al iets bewoog).
@@ -805,12 +805,12 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
     const van = pos ? Math.min(1440 - 60, snap(pos.min)) : 540
     onVerplaats(item, { start_op: isoOp(d, van), eind_op: isoOp(d, van + 60), heel_dag: false })
   }
-  /** Een taak uit de rij Hele dag `n` dagen verder (of terug); `d` = de dag waar ze dan staat. */
-  const naarDag = (item: Item, d: string, n: number) => {
-    if (enkelDeadline(item)) { if (n) onVerplaats(item, deadlineVerschoven(item, n)); return }
-    if (!n && item.heel_dag) return
-    if (item.heel_dag) onVerplaats(item, { start_op: verschuifDagen(item.start_op, n), eind_op: verschuifDagen(item.eind_op, n), heel_dag: true })
-    else onVerplaats(item, { start_op: item.start_op ? zoneNaarIso(d, '04:00') : null, eind_op: zoneNaarIso(d, '04:00'), heel_dag: true })
+  /** Een taak uit de rij Hele dag `n` dagen verder (of terug). */
+  const naarDag = (item: Item, n: number) => {
+    if (!n) return
+    if (enkelDeadline(item)) { onVerplaats(item, deadlineVerschoven(item, n)); return }
+    // Iets met uren over meerdere dagen staat ook in deze rij: het houdt zijn uren en zijn lengte.
+    onVerplaats(item, { start_op: verschuifDagen(item.start_op, n), eind_op: verschuifDagen(item.eind_op, n), heel_dag: item.heel_dag })
   }
   const dropOpDag = (e: React.DragEvent, d: string) => {
     const id = e.dataTransfer.getData('text/agenda-item')
@@ -819,7 +819,7 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
     e.preventDefault()
     const p = plaatsVan(item)
     const van = p ? (p.soort === 'dag' ? p.van : p.dag) : d
-    naarDag(item, d, dagenTussen(van, d))
+    naarDag(item, dagenTussen(van, d))
   }
 
   const vandaagD = vandaag()

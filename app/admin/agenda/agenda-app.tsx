@@ -46,6 +46,7 @@ import { binnenDeApp } from '@/lib/doorsturen'
 import { PipelineBijNieuw, maakPipelineKaart } from './pipeline-keuze'
 import { BestandenVenster, bestandenVan, type Plek } from './bestanden'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { wijzigingWacht } from '@/lib/wijziging-wacht'
 
 type Modus = Weergave | 'lijst'
 type Paneel = null | 'klaar' | 'prullenbak' | 'instellingen' | 'mail'
@@ -273,14 +274,19 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       })
       .catch(() => null)
   }, [])
+  // Wat je net versleepte of afvinkte, springt niet terug door een antwoord dat al onderweg was.
+  const vernieuwNu = useRef<() => void>(() => undefined)
+  const [wacht] = useState(() => wijzigingWacht(() => vernieuwNu.current()))
   const laadItemsKeuze = useCallback(async () => {
     const n = ++vraag.current
+    const geldt = wacht.vraag()
     const k = sleutelVan(bereik)
     const al = !team ? voorraad.current.get(k) : undefined
     if (al) { setItems(al.items); setItemsVan(k) }
     setLaden(!al)
     try {
       const j = await api<{ items: Item[]; reisTeBerekenen?: string[] } & Partial<TeamData>>(`/api/admin/agenda?van=${encodeURIComponent(bereik.van)}&tot=${encodeURIComponent(bereik.tot)}${team ? '&team=1' : ''}`)
+      if (!geldt(n === vraag.current)) return
       if (!team) bewaarVoorraad(k, j.items)
       if (n === vraag.current) { setItems(j.items); setItemsVan(k); if (team) setTeamData({ bezet: j.bezet ?? [], beschikbaarheid: j.beschikbaarheid ?? [] }) }
       if (n === vraag.current) vraagReistijd(j.reisTeBerekenen)
@@ -305,11 +311,12 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   const container = keuze && keuze.soort !== 'doc' ? keuze : null
   const vraagLijst = useLaatsteVraag()
   const laadLijstKeuze = useCallback(async () => {
-    const geldt = vraagLijst()
+    const geldt = vraagLijst(), vers = wacht.vraag()
     if (!container) { setLijstItems(null); return }
-    try { const j = await api<{ items: Item[] }>(`/api/admin/agenda?container=${container.soort}&id=${container.id}`); if (geldt()) setLijstItems(j.items) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Lijst laden mislukt') }
+    try { const j = await api<{ items: Item[] }>(`/api/admin/agenda?container=${container.soort}&id=${container.id}`); if (geldt() && vers()) setLijstItems(j.items) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Lijst laden mislukt') }
   }, [container?.soort, container?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const laadLijst = useNieuwste(laadLijstKeuze)
+  vernieuwNu.current = () => { if (modus === 'lijst') laadLijst(); else laadItems() }
   useEffect(() => { setLijstItems(null); if (container && modus === 'lijst') laadLijstKeuze() }, [laadLijstKeuze, modus]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Een lijst, map of space opent in de kalender (de lijst is een keuze); terug naar de volledige agenda = kalender.
@@ -399,15 +406,15 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       const klaar = i.status !== 'klaar'
       pasLokaalAan(i.id, { status: klaar ? 'klaar' : 'open', afgerond_op: klaar ? new Date().toISOString() : null })
       try {
-        const r = await actie<{ ok: true; vorige?: string }>({ actie: 'shoot.klaar', id: i.id, klaar })
-        const terug = () => { pasLokaalAan(i.id, { status: i.status, afgerond_op: i.afgerond_op }); actie({ actie: 'shoot.klaar', id: i.id, klaar: !klaar, status: r.vorige }).catch(() => toast.error('Terugzetten mislukt')) }
+        const r = await wacht.tijdens(actie<{ ok: true; vorige?: string }>({ actie: 'shoot.klaar', id: i.id, klaar }))
+        const terug = () => { pasLokaalAan(i.id, { status: i.status, afgerond_op: i.afgerond_op }); wacht.tijdens(actie({ actie: 'shoot.klaar', id: i.id, klaar: !klaar, status: r.vorige })).catch(() => toast.error('Terugzetten mislukt')) }
         toast.success(klaar ? `Completed: ${i.titel}` : `Terug open: ${i.titel}`, { action: { label: 'Ongedaan maken', onClick: terug } })
       } catch (e) { pasLokaalAan(i.id, { status: i.status, afgerond_op: i.afgerond_op }); toast.error(e instanceof Error ? e.message : 'Mislukt') }
       return
     }
     const status = i.status === 'klaar' ? 'open' : 'klaar'
     // Een meeting uit de Meeting Inplanner: enkel het vinkje in de agenda (de meeting zelf verandert niet).
-    const zet = (s: 'open' | 'klaar') => (i.bron === 'meeting' ? actie({ actie: 'meeting.klaar', id: i.id, klaar: s === 'klaar' }) : actie({ actie: 'item.wijzig', id: i.id, status: s }))
+    const zet = (s: 'open' | 'klaar') => wacht.tijdens(i.bron === 'meeting' ? actie({ actie: 'meeting.klaar', id: i.id, klaar: s === 'klaar' }) : actie({ actie: 'item.wijzig', id: i.id, status: s }))
     pasLokaalAan(i.id, { status, afgerond_op: status === 'klaar' ? new Date().toISOString() : null })
     try {
       await zet(status)
@@ -421,10 +428,10 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     const oud = { start_op: i.start_op, eind_op: i.eind_op, heel_dag: i.heel_dag, ...('deadline_op' in v ? { deadline_op: i.deadline_op } : {}) }
     pasLokaalAan(i.id, v)
     try {
-      await actie({ actie: 'item.wijzig', id: i.id, ...v })
+      await wacht.tijdens(actie({ actie: 'item.wijzig', id: i.id, ...v }))
       const wanneerTekst = !v.start_op && v.deadline_op ? `deadline ${kortDag(dagVan(v.deadline_op))} ${uurVan(v.deadline_op)}`
         : v.heel_dag || !v.start_op ? kortDag(dagVan(v.eind_op ?? v.start_op ?? new Date().toISOString())) : `${kortDag(dagVan(v.start_op))} ${uurVan(v.start_op)}`
-      toast.success(`Verplaatst naar ${wanneerTekst}`, { action: { label: 'Ongedaan maken', onClick: () => { pasLokaalAan(i.id, oud); actie({ actie: 'item.wijzig', id: i.id, ...oud }).catch(() => toast.error('Terugzetten mislukt')) } } })
+      toast.success(`Verplaatst naar ${wanneerTekst}`, { action: { label: 'Ongedaan maken', onClick: () => { pasLokaalAan(i.id, oud); wacht.tijdens(actie({ actie: 'item.wijzig', id: i.id, ...oud })).catch(() => toast.error('Terugzetten mislukt')) } } })
     } catch (e) { pasLokaalAan(i.id, oud); toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt') }
   }
   const open = (i: Item) => {
