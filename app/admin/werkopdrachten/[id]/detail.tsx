@@ -14,6 +14,7 @@ import { Bestanden } from '@/components/werkopdrachten/bestanden'
 import { Fases, Uren, Tijdlijn } from '@/components/werkopdrachten/onderdelen'
 import { Briefing } from '@/components/werkopdrachten/briefing'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 const API = maakApi('/api/admin/werkopdrachten')
 
@@ -147,10 +148,10 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
             <h2 className="font-semibold">Gegevens</h2>
             <dl className="space-y-2 text-sm">
               {d.project && (
-                <Rij label="Projectkaart"><Link href={`/admin/opdrachten?opdracht=${d.project.id}`} prefetch={false} className="inline-flex items-center gap-1 hover:underline">{d.project.titel}<ExternalLink className="h-3 w-3" /></Link></Rij>
+                <Rij label="Projectkaart"><PaginaLink href={`/admin/opdrachten?opdracht=${d.project.id}`} prefetch={false} className="group inline-flex items-center gap-1" klik="is-link hover:underline">{d.project.titel}<ExternalLink className="h-3 w-3 hidden group-[.is-link]:inline" /></PaginaLink></Rij>
               )}
               {d.contract && (
-                <Rij label="Contract"><Link href={`/admin/contracts/${d.contract.id}`} prefetch={false} className="inline-flex items-center gap-1 hover:underline"><FileSignature className="h-3.5 w-3.5" />{d.contract.titel}</Link><span className="ml-1 text-xs text-gray-500">{d.contract.getekend ? 'getekend' : d.contract.status}</span></Rij>
+                <Rij label="Contract"><PaginaLink href={`/admin/contracts/${d.contract.id}`} prefetch={false} className="inline-flex items-center gap-1" klik="hover:underline"><FileSignature className="h-3.5 w-3.5" />{d.contract.titel}</PaginaLink><span className="ml-1 text-xs text-gray-500">{d.contract.getekend ? 'getekend' : d.contract.status}</span></Rij>
               )}
               {!d.project && !d.contract && <p className="text-xs text-gray-500">Niet gekoppeld aan een projectkaart of contract.</p>}
               <p className="text-[11px] text-gray-500">De medewerker ziet het contract en de bedragen niet.</p>

@@ -7,6 +7,7 @@ import { Logo } from '@/components/logo'
 import { CodeInvoer } from '@/components/ui/code-invoer'
 import { binnenDeApp, onthoudTweedeStap, tweedeStapBleefNietHangen } from '@/lib/doorsturen'
 import { uitloggen } from '@/lib/uitloggen'
+import { naarKlembord } from '@/lib/kopieer'
 import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 /** Alleen doorsturen binnen deze app: een meegegeven ?redirect= mag nooit naar
@@ -158,7 +159,7 @@ function VerifyForm() {
           {codes.map((c) => <li key={c} className="font-mono text-xs sm:text-sm tracking-wider bg-gray-50 border border-gray-200 rounded-lg px-2 py-1.5 text-center">{c}</li>)}
         </ul>
         <div className="flex gap-2">
-          <button type="button" className="btn-secondary flex-1 justify-center" onClick={() => navigator.clipboard.writeText(tekst).then(() => setGekopieerd(true))}>{gekopieerd ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}<span>{gekopieerd ? 'Gekopieerd' : 'Kopiëren'}</span></button>
+          <button type="button" className="btn-secondary flex-1 justify-center" onClick={() => void naarKlembord(tekst).then((ok) => { setGekopieerd(ok); if (!ok) setWaarschuwing('Kopiëren lukte niet. Download de codes of schrijf ze op.') })}>{gekopieerd ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}<span>{gekopieerd ? 'Gekopieerd' : 'Kopiëren'}</span></button>
           <button type="button" className="btn-secondary flex-1 justify-center" onClick={() => {
             const url = URL.createObjectURL(new Blob([tekst], { type: 'text/plain' }))
             const a = document.createElement('a'); a.href = url; a.download = 'nextgen-herstelcodes.txt'; a.click(); URL.revokeObjectURL(url)

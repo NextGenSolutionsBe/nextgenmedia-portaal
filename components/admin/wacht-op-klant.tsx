@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import Link from 'next/link'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 import { Loader2, Hourglass, ChevronDown } from 'lucide-react'
 import { wachtPerKlant, wachtTekst, WACHT_LABEL, type WachtRij } from '@/lib/klant-wacht'
 
@@ -37,12 +37,12 @@ export function WachtOpKlant() {
             <ul className="divide-y divide-gray-50">
               {perKlant.map((k) => (
                 <li key={k.client_id} className="py-2">
-                  <div className="flex items-center gap-2"><Link href={`/admin/clients/${k.client_id}`} className="text-sm font-semibold hover:underline">{k.klant}</Link><span className={`text-[11px] ${k.dagen >= 7 ? 'text-red-700' : 'text-gray-500'}`}>{wachtTekst(k.dagen)}</span></div>
+                  <div className="flex items-center gap-2"><PaginaLink href={`/admin/clients/${k.client_id}`} className="text-sm font-semibold" klik="hover:underline">{k.klant}</PaginaLink><span className={`text-[11px] ${k.dagen >= 7 ? 'text-red-700' : 'text-gray-500'}`}>{wachtTekst(k.dagen)}</span></div>
                   <ul className="mt-0.5 space-y-0.5">
                     {k.rijen.map((r, i) => (
                       <li key={i} className="text-xs text-gray-600 flex gap-2">
                         <span className="w-36 shrink-0 text-gray-500">{WACHT_LABEL[r.soort]}</span>
-                        <Link href={r.href} className="flex-1 min-w-0 truncate hover:underline">{r.titel}</Link>
+                        <PaginaLink href={r.href} className="flex-1 min-w-0 truncate" klik="hover:underline">{r.titel}</PaginaLink>
                         <span className={`shrink-0 ${r.dagen >= 7 ? 'text-red-700' : 'text-gray-400'}`}>{wachtTekst(r.dagen)}</span>
                       </li>
                     ))}

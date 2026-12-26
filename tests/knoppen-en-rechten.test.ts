@@ -32,6 +32,13 @@ test('gedeelde schermen tonen geen link naar een andere module zonder eerst te k
   }
 })
 
+/** Combinaties die niet uit een sjabloon komen maar in het echt bestaan (Klanten zonder Offertes, Pipeline of Klantovereenkomsten). */
+const EIGEN_SETS: { key: string; modules: string[] }[] = [
+  { key: 'foto en video', modules: ['content', 'metricool', 'uploads', 'info', 'clients', 'formulieren', 'purchases', 'agenda', 'aanvragen', 'opleveringen', 'shoots', 'personeel', 'meetings'] },
+  { key: 'video met werkopdrachten', modules: ['clients', 'metricool', 'uploads', 'content', 'purchases', 'formulieren', 'info', 'agenda', 'events', 'shoots', 'meetings', 'werkopdrachten', 'email', 'nieuwsbrieven', 'opleveringen'] },
+  { key: 'grafisch ontwerp', modules: ['metricool', 'clients', 'uploads', 'email', 'formulieren', 'purchases', 'agenda', 'aanvragen', 'opleveringen', 'materiaal', 'onze_partners', 'shoots', 'nieuwsbrieven', 'events', 'content', 'meetings'] },
+]
+
 /** Schermen waar zo'n link wel mag staan, met waarom iedereen die hem ziet ook die pagina heeft. */
 const ELDERS_GEREGELD: Record<string, string> = {
   'components/admin/sidebar.tsx': 'toont enkel de modules die je hebt',
@@ -58,7 +65,7 @@ const ELDERS_GEREGELD: Record<string, string> = {
 }
 
 test('geen enkel scherm heeft een link naar een pagina die een startrol niet mag openen', () => {
-  const rollen = START_SJABLONEN.filter((s) => s.modules.length)
+  const rollen = [...START_SJABLONEN.filter((s) => s.modules.length), ...EIGEN_SETS]
   const mag = (modules: readonly string[], pad: string) => { const m = modulesForPagePath(pad); return !m || m.some((x) => (modules as string[]).includes(x)) }
   const schermen = (map: string): string[] => readdirSync(map, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? schermen(join(map, f.name)) : f.name.endsWith('.tsx') ? [join(map, f.name)] : []))
   const fout: string[] = [], gezien = new Set<string>()

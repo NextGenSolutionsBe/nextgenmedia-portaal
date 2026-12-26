@@ -1316,7 +1316,7 @@ function AfspraakVenster({ a, opties, onSluit, onVeranderd }: { a: Afspraak; opt
         <div><div className={lbl}>Prospect</div>{[a.bedrijf, a.contact].filter(Boolean).join(' · ') || '—'}{a.attendee_email && <div className="text-gray-600 break-words">{a.attendee_email}</div>}</div>
         <div><div className={lbl}>Agenda</div>{agenda?.naam ?? '—'}</div>
         {a.adres && <div><div className={lbl}>Adres</div>{a.adres}</div>}
-        {a.lead_id && mag('/admin/sales/pipeline') && <div><div className={lbl}>Pipeline</div><a className="underline underline-offset-2" href={`/admin/sales/pipeline?lead=${a.lead_id}`}>Lead openen</a></div>}
+        {a.lead_id && mag('/admin/opdrachten') && mag('/admin/sales/pipeline') && <div><div className={lbl}>Pipeline</div><a className="underline underline-offset-2" href={`/admin/sales/pipeline?lead=${a.lead_id}`}>Lead openen</a></div>}
       </div>
       <div className="divide-y divide-gray-100 border-y border-gray-100">
         {afspraakStappen(a).map((s, i) => (

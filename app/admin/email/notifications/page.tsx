@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic'
 
 import { KaartTabel } from '@/components/ui/kaart-tabel'
-import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { formatDate } from '@/lib/utils'
 import { Bell, Clock } from 'lucide-react'
 import { ReportNowButton } from './report-button'
@@ -19,9 +19,11 @@ const KIND_LABEL: Record<string, string> = {
 
 export default async function NotificationsPage() {
   const admin = createAdminSupabaseClient()
-  const [state, msgs] = await Promise.all([
+  const [state, msgs, zaakvoerder] = await Promise.all([
     admin.from('admin_notify_state').select('last_run_at').eq('id', 'singleton').maybeSingle(),
     admin.from('email_messages').select('id, created_at, to_email, status, trigger_type, item_count, kind').eq('audience', 'admin').order('created_at', { ascending: false }).limit(50),
+    // Het rapport nu versturen kan enkel een zaakvoerder (zo controleert de route het ook).
+    requireAdmin(),
   ])
   stopBijLeesfout(state, msgs)
   const lastRun: string | null = state.data?.last_run_at ?? null
@@ -41,7 +43,7 @@ export default async function NotificationsPage() {
               <span className="block mt-1 text-gray-400">Deze meldingen gaan uitsluitend naar admins — nooit naar klanten.</span>
             </p>
           </div>
-          <ReportNowButton />
+          {zaakvoerder && <ReportNowButton />}
         </div>
         <div className="mt-3 inline-flex items-center gap-1.5 text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg px-2.5 py-1.5">
           <Clock className="h-3.5 w-3.5" />Laatste rapport: {lastRun ? formatDate(lastRun) : 'nog niet verstuurd'}

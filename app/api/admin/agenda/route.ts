@@ -667,7 +667,9 @@ async function itemActie(c: Ctx, actie: string, b: Record<string, unknown>) {
   }
   if (actie === 'item.herstel') {
     const r = await zichtbaarItem(admin, z, b.id, true)
-    await bewaard(admin.from('ag_items').update({ verwijderd_op: null, verwijderd_door: null, in_app_gewijzigd_op: nu() }).eq('id', r.id))
+    const { error } = await admin.from('ag_items').update({ verwijderd_op: null, verwijderd_door: null, in_app_gewijzigd_op: nu() }).eq('id', r.id)
+    // Een taak die de app zelf zette (facturen, akkoorden, fiscaal) kwam er intussen opnieuw.
+    if (error) throw new Error(error.code === '23505' ? 'Hiervoor staat er al een nieuwe taak in de agenda.' : error.message)
     return { ok: true }
   }
   throw new Error('Onbekende actie')

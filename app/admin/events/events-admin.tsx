@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Ban, CalendarPlus, Copy, Loader2, MapPin, Monitor, Plus, RefreshCw, Send, Trash2, Users, X } from 'lucide-react'
 import { Bevestig } from '@/app/admin/instellingen/ui'
+import { kopieer } from '@/lib/kopieer'
 import { EventFormulier, leegFormulier, type Formulier } from './event-formulier'
 import { EventInschrijvingen, type InschrijvingRij } from './event-inschrijvingen'
 import { soortLabel, euro, naarFormulier, prijsTekst, wanneerTekst, aftelling, type KlantEvent } from '@/lib/events'
@@ -208,7 +209,7 @@ function EventPaneel({ id, kopie, agendas, standaard, magAanpassen, magVerwijder
     finally { setBezig(null); setVraag(null) }
   }
   const sluit = () => { if (gewijzigd && !window.confirm('Je wijzigingen zijn niet bewaard. Toch sluiten?')) return; onSluit() }
-  const kopieerMeet = async () => { try { await navigator.clipboard.writeText(event?.meet_url ?? ''); toast.success('Meet-link gekopieerd.') } catch { /* niets */ } }
+  const kopieerMeet = () => void kopieer(event?.meet_url ?? '', 'Meet-link gekopieerd.')
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/20" onMouseDown={(e) => { if (e.target === e.currentTarget) sluit() }}>

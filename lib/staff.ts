@@ -145,9 +145,9 @@ export function isStaffApiDenied(path: string): boolean {
 // gebruiken als hij ÉÉN van de vermelde modules heeft. Eerste match wint.
 const SHARED_API: Array<{ test: (p: string) => boolean; modules: string[] }> = [
   // Klant-subresources die in het content-dashboard (social-media) én de klant-hub
-  // opduiken. Strikt op /api/admin/clients/<id>/(clickup-sync|shoot-briefings) —
+  // opduiken. Strikt op /api/admin/clients/<id>/(clickup-sync|shoot-briefings|shoot-document) —
   // opdracht-sync (/api/admin/assignments/.../clickup-sync) valt hier bewust buiten.
-  { test: (p) => /^\/api\/admin\/clients\/[^/]+\/(clickup-sync|shoot-briefings|framer)(\/|\?|$)/.test(p), modules: ['content', 'clients'] },
+  { test: (p) => /^\/api\/admin\/clients\/[^/]+\/(clickup-sync|shoot-briefings|shoot-document|framer)(\/|\?|$)/.test(p), modules: ['content', 'clients'] },
   // Social media van één klant (pakket, start van de kwartaalcyclus, stil akkoord): content en de klantfiche.
   { test: (p) => p === '/api/admin/social-content/klant' || p.startsWith('/api/admin/social-content/klant?'), modules: ['content', 'clients'] },
   // Meeting Inplanner: de centrale meetingmodule. Setters (Verkoop) boeken er
@@ -164,21 +164,23 @@ const SHARED_API: Array<{ test: (p: string) => boolean; modules: string[] }> = [
   // het recht van het document na (Klantovereenkomsten of Offertes).
   { test: (p) => p === '/api/admin/clients/uit-document', modules: ['contracts', 'offertes', 'opdrachten', 'clients'] },
   // Pipeline bij een contract of voorstel (21 dec 2026): klantgegevens en kaarten om te kiezen (de route kijkt zelf na).
-  { test: (p) => p === '/api/admin/opdrachten/keuze' || p.startsWith('/api/admin/opdrachten/keuze?'), modules: ['contracts', 'offertes', 'opdrachten'] },
+  // Ook met enkel Klanten: een offerte begint ook op de klantfiche.
+  { test: (p) => p === '/api/admin/opdrachten/keuze' || p.startsWith('/api/admin/opdrachten/keuze?'), modules: ['contracts', 'offertes', 'opdrachten', 'clients'] },
   // Klantgegevens aanvullen (btw-nummer, adres) vóór een kaart: ook vanuit een contract of voorstel.
   { test: (p) => p === '/api/admin/invoices/klant' || p.startsWith('/api/admin/invoices/klant?'), modules: ['invoices', 'clients', 'contracts', 'offertes', 'opdrachten'] },
   // Offertes versturen kan ook vanuit een projectkaart of de klantdetail.
   { test: (p) => p === '/api/admin/offertes' || p.startsWith('/api/admin/offertes/') || p.startsWith('/api/admin/offertes?'), modules: ['offertes', 'opdrachten', 'clients'] },
+  // De projecten van een klant (enkel id en naam) bij een aankoop of een kost.
+  { test: (p) => p === '/api/admin/purchases/projecten' || p.startsWith('/api/admin/purchases/projecten?'), modules: ['purchases', 'finance', 'financiele_planning'] },
   // Kosten (cost_entries): in Financiën én in Financiële planning → Kosten (24 dec 2026).
   { test: (p) => p === '/api/admin/costs' || p.startsWith('/api/admin/costs/') || p.startsWith('/api/admin/costs?'), modules: ['finance', 'financiele_planning'] },
   // Excel van een scherm dat zijn cijfers al toont: de route leest zelf niets, ze maakt enkel het bestand.
   // Het recht "exporteren" op één van die modules geldt (actieVoorMethode).
   { test: (p) => p === '/api/admin/export/xlsx', modules: ['formulieren', 'invoices', 'sales', 'finance', 'kantoor'] },
-  // Mail-composer: content (scripts/shoot), klanten (hub), contracten, blogs, partners.
-  {
-    test: (p) => p.startsWith('/api/admin/email/send') || p.startsWith('/api/admin/email/context') || p.startsWith('/api/admin/email/templates'),
-    modules: ['email', 'content', 'clients', 'contracts', 'blogs', 'partners', 'formulieren'],
-  },
+  // Mail-composer: content (scripts/shoot), klanten (hub), contracten, blogs, partners, en alles waar een knop
+  // Mail sturen staat: de Pipeline (opvolging), Opleveringen, Levering van Solutions en sparrapporten (Meeting Inplanner).
+  { test: (p) => p.startsWith('/api/admin/email/send'), modules: ['email', 'content', 'clients', 'contracts', 'blogs', 'partners', 'formulieren', 'opdrachten', 'opleveringen', 'ngs_levering', 'nextgensolutions', 'meetings'] },
+  { test: (p) => p.startsWith('/api/admin/email/context') || p.startsWith('/api/admin/email/templates'), modules: ['email', 'content', 'clients', 'contracts', 'blogs', 'partners', 'formulieren', 'opleveringen'] },
 ]
 
 /**

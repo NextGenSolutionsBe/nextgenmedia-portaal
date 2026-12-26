@@ -8,6 +8,7 @@ import { GROEPEN, type MijnTaak } from '@/lib/agenda/mijn-taken'
 import { actie, api, focusRing } from './gedeeld'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /**
  * Mijn taken (2 dec 2026): het dashboard van een medewerker. Alle open taken waar
@@ -88,7 +89,7 @@ export function MijnTakenBlok({ begin }: { begin: MijnTaak[] | null }) {
                           </a>
                           <div className="text-xs text-gray-500 flex items-center gap-x-2 gap-y-0.5 flex-wrap mt-0.5">
                             {wanneerTekst(t) && <span className={`inline-flex items-center gap-1 ${t.groep === 'telaat' ? 'text-red-700 font-semibold' : ''}`}><Clock className="h-3 w-3" />{wanneerTekst(t)}</span>}
-                            {t.link && <Link href={t.link.href} className="inline-flex items-center gap-0.5 hover:underline">{t.link.label}<ArrowUpRight className="h-3 w-3" /></Link>}
+                            {t.link && <PaginaLink href={t.link.href} className="group inline-flex items-center gap-0.5" klik="is-link hover:underline">{t.link.label}<ArrowUpRight className="hidden h-3 w-3 group-[.is-link]:inline" /></PaginaLink>}
                             {!t.link && t.pad && <span className="truncate">{t.pad}</span>}
                             {t.van && <span>van {t.van.split(' ')[0]}</span>}
                           </div>

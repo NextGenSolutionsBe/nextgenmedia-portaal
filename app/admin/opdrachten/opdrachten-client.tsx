@@ -18,6 +18,7 @@ import { AanvullenDialoog } from './aanvullen-dialoog'
 import type { KaartOpdracht, Klant, ContractOptie, FactuurOptie, VerplaatsExtra } from './types'
 import { zoekVeld } from '@/lib/zoekveld'
 import { ReminderSettings } from '@/components/admin/projecten/instellingen-per-bedrijf'
+import { useMagModule } from '@/components/admin/mijn-modules'
 import { MetaLeadsVenster } from '@/components/admin/projecten/meta-leads'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
 import { LaadFout } from '@/components/ui/laad-fout'
@@ -71,6 +72,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   const [waardeSchijf, setWaardeSchijf] = useState('alle')
   const [archief, setArchief] = useState<{ op: string | null } | null>(null)
   const [instellingen, setInstellingen] = useState(false)
+  const mag = useMagModule()
   // Leads uit Meta (Google-blad, 8 dec 2026): ?leads=1 of de terugkeer van Google opent het venster.
   const [metaLeads, setMetaLeads] = useState(false)
   const [weergave, setWeergave] = useState<'bord' | 'lijst'>('bord')
@@ -270,8 +272,8 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
           </p>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
-          {/* Instellingen per bedrijf (lijsten, meldingen, herinneringsmail) horen bij de zaakvoerders, niet bij wie aan één bedrijf vastzit. */}
-          {!bedrijfVast && <button type="button" onClick={() => setInstellingen(true)} className="btn-secondary text-sm" title="Lijsten, meldingen en herinneringsmail per bedrijf"><Settings2 className="h-4 w-4" /><span className="hidden sm:inline">Instellingen</span></button>}
+          {/* Instellingen per bedrijf (lijsten, meldingen, herinneringsmail) horen bij de zaakvoerders en Verkoop, niet bij wie aan één bedrijf vastzit. */}
+          {!bedrijfVast && mag('sales') && <button type="button" onClick={() => setInstellingen(true)} className="btn-secondary text-sm" title="Lijsten, meldingen en herinneringsmail per bedrijf"><Settings2 className="h-4 w-4" /><span className="hidden sm:inline">Instellingen</span></button>}
           <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5" role="group" aria-label="Weergave">
             <button type="button" onClick={() => kiesWeergave('bord')} aria-pressed={weergave === 'bord'} className={`text-xs font-medium px-2.5 py-1.5 rounded-md flex items-center gap-1 ${weergave === 'bord' ? 'bg-gray-900 text-white' : 'text-gray-600'}`}><LayoutGrid className="h-3.5 w-3.5" />Bord</button>
             <button type="button" onClick={() => kiesWeergave('lijst')} aria-pressed={weergave === 'lijst'} className={`text-xs font-medium px-2.5 py-1.5 rounded-md flex items-center gap-1 ${weergave === 'lijst' ? 'bg-gray-900 text-white' : 'text-gray-600'}`}><List className="h-3.5 w-3.5" />Lijst</button>

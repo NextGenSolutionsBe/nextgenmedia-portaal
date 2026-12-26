@@ -39,7 +39,12 @@ export function useVeeg(el: HTMLElement | null, opts: { actief: boolean; stap: (
 
     // Met een carrousel (data-veeg-spoor: de vorige en volgende periode staan ernaast) schuift het
     // spoor 1-op-1 mee; zonder (teamweergave) schuift de inhoud wat mee en springt de nieuwe periode in.
-    const spoor = () => el.querySelector<HTMLElement>(':scope > [data-veeg-spoor]')
+    const spoor = () => {
+      const s = el.querySelector<HTMLElement>(':scope > [data-veeg-spoor]')
+      // Kwam de kalender er pas bij terwijl je veegde (ze kon eerst niet laden), dan staat het vak zelf nog opzij: terug recht.
+      if (s && el.style.transform) { el.style.transition = 'none'; el.style.transform = '' }
+      return s
+    }
     const breedte = () => (spoor() ? el.clientWidth : undefined)
     let bezigMetAnimatie = false
     const zet = (px: number, glad = false) => {

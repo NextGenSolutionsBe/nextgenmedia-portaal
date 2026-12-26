@@ -175,7 +175,7 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
     try {
       await actie({ actie: 'item.verwijder', id: d.item.id })
       onVerwijderd(d.item.id)
-      toast.success('Naar de prullenbak', { action: { label: 'Ongedaan maken', onClick: () => { actie({ actie: 'item.herstel', id: d.item.id }).then(onGewijzigd).catch(() => toast.error('Terugzetten mislukt')) } } })
+      toast.success('Naar de prullenbak', { action: { label: 'Ongedaan maken', onClick: () => { actie({ actie: 'item.herstel', id: d.item.id }).then(onGewijzigd).catch((e) => toast.error(e instanceof Error ? e.message : 'Terugzetten mislukt')) } } })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Verwijderen mislukt') }
   }
 

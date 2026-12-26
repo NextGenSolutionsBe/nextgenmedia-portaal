@@ -16,7 +16,9 @@ const UUID = /^[0-9a-f-]{36}$/i
  */
 export async function GET(req: NextRequest) {
   try {
-    const persoon = (await magIk('contracts', 'toevoegen')) ?? (await magIk('offertes', 'toevoegen')) ?? (await magIk('opdrachten', 'bekijken'))
+    const alles = (await magIk('contracts', 'toevoegen')) ?? (await magIk('offertes', 'toevoegen')) ?? (await magIk('opdrachten', 'bekijken'))
+    // Met enkel Klanten maak je een offerte vanuit de klantfiche: dan de kaarten van die klant, zonder zoeken in heel de Pipeline.
+    const persoon = alles ?? (await magIk('clients', 'toevoegen'))
     if (!persoon) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const s = req.nextUrl.searchParams
     const client = s.get('client') ?? ''
@@ -26,7 +28,7 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const [klant, kaarten] = await Promise.all([
       klantVoorKaart(admin, clientId),
-      kaartenVoorKeuze(admin, { clientId, voor, q: s.get('q'), mag: (id) => magKaartZien(persoon.userId, id) }),
+      kaartenVoorKeuze(admin, { clientId, voor, q: alles ? s.get('q') : null, mag: (id) => magKaartZien(persoon.userId, id) }),
     ])
     return NextResponse.json({ klant, kaarten })
   } catch (e) {

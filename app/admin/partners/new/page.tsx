@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronLeft, Loader2 } from 'lucide-react'
 import { GEEN_BEDRAG, isGeenBedrag, leesGetal } from '@/lib/getal'
+import { kopieer } from '@/lib/kopieer'
 
 const ROLES = [
   { slug: 'photographer', label: 'Fotograaf' },
@@ -92,7 +93,7 @@ export default function NewPartnerPage() {
         </div>
         <div className="flex gap-3 justify-center">
           <button
-            onClick={() => navigator.clipboard.writeText(inviteLink)}
+            onClick={() => void kopieer(inviteLink, 'Link gekopieerd.')}
             className="btn-secondary"
           >
             Kopiëren
