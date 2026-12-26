@@ -209,7 +209,9 @@ async function oudeRefs(admin: Admin): Promise<Ref[]> {
     })
     oudCache = { tot: Date.now() + 10 * 60_000, data: uit }
     return uit
-  } catch {
+  } catch (e) {
+    // Enkel leeg als de oude belpipeline er niet (meer) is. Niet te lezen is niet "nooit gebeld".
+    stopBijLeesfout({ error: e as Error })
     return []
   }
 }
@@ -1016,8 +1018,8 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const klantNaam = new Map<string, string>()
   const kl = [...klantIds]
   for (let i = 0; i < kl.length; i += 200) {
-    const { data } = await admin.from('clients').select('id, company_name, contact_name').in('id', kl.slice(i, i + 200))
-    for (const c of (data ?? []) as { id: string; company_name: string | null; contact_name: string | null }[]) klantNaam.set(c.id, c.company_name || c.contact_name || 'Klant')
+    const data = await lijstOfFout(admin.from('clients').select('id, company_name, contact_name').in('id', kl.slice(i, i + 200)))
+    for (const c of data as { id: string; company_name: string | null; contact_name: string | null }[]) klantNaam.set(c.id, c.company_name || c.contact_name || 'Klant')
   }
   // Geclosed = het contract is getekend. Meestal zet de Pipeline de kaart dan zelf op Contract getekend; hing het
   // contract niet aan deze kaart, dan telt een getekend contract van dezelfde klant en hetzelfde bedrijf na de afspraak ook.
@@ -1063,8 +1065,8 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const echte = contractRuw.filter((c) => kaartVanContract.has(c.id) && (!o.vast || (c.bedrijf ?? kaartVanContract.get(c.id)?.bedrijf) === o.vast))
   const cKlanten = [...new Set(echte.map((c) => c.client_id).filter((x): x is string => !!x && !klantNaam.has(x)))]
   for (let i = 0; i < cKlanten.length; i += 200) {
-    const { data } = await admin.from('clients').select('id, company_name, contact_name').in('id', cKlanten.slice(i, i + 200))
-    for (const c of (data ?? []) as { id: string; company_name: string | null; contact_name: string | null }[]) klantNaam.set(c.id, c.company_name || c.contact_name || 'Klant')
+    const data = await lijstOfFout(admin.from('clients').select('id, company_name, contact_name').in('id', cKlanten.slice(i, i + 200)))
+    for (const c of data as { id: string; company_name: string | null; contact_name: string | null }[]) klantNaam.set(c.id, c.company_name || c.contact_name || 'Klant')
   }
   const omzet = omzetPerCollega(echte.map((c) => ({
     id: c.id, titel: c.title || 'Contract', klant: (c.client_id ? klantNaam.get(c.client_id) : null) || 'Klant', clientId: c.client_id,

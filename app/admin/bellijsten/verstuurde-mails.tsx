@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { ChevronDown, Mail } from 'lucide-react'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type VerstuurdeMail = {
   id: string; op: string; door: string | null; aan: string; aan_naam: string | null
@@ -19,21 +20,25 @@ const BEDRIJF: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgens
 export function VerstuurdeMails({ leadId, ververs = 0, kader = true }: { leadId: string; ververs?: number; kader?: boolean }) {
   const [mails, setMails] = useState<VerstuurdeMail[] | null>(null)
   const [open, setOpen] = useState<Set<string>>(new Set())
+  const [mislukt, setMislukt] = useState(false)
+  const [poging, setPoging] = useState(0)
 
   useEffect(() => {
     let weg = false
+    setMislukt(false)
     fetch(`/api/admin/bellijsten?mails=${leadId}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : { mails: [] }))
+      .then((r) => { if (r.status >= 500) throw new Error(); return r.ok ? r.json() : { mails: [] } })
       .then((j: { mails?: VerstuurdeMail[] }) => {
         if (weg) return
         const lijst = Array.isArray(j.mails) ? j.mails : []
         setMails(lijst)
         setOpen(new Set(lijst[0] ? [lijst[0].id] : []))
       })
-      .catch(() => { if (!weg) setMails([]) })
+      .catch(() => { if (!weg) setMislukt(true) })
     return () => { weg = true }
-  }, [leadId, ververs])
+  }, [leadId, ververs, poging])
 
+  if (mislukt) return <LaadFout klein tekst="De verstuurde mails konden even niet geladen worden." opnieuw={() => setPoging((n) => n + 1)} />
   if (!mails || mails.length === 0) return null
   return (
     <section aria-label="Verstuurde mails" className={kader ? 'rounded-2xl border border-gray-200 bg-white p-4 space-y-2.5' : 'space-y-2.5'}>

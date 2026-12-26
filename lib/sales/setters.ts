@@ -1,6 +1,6 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { totalSeconds, earnedCents, monthKey, type Interval, gewogenWaardeCents, roi } from '@/lib/sales/earnings'
 
@@ -88,8 +88,8 @@ export async function getOrCreateSetter(
   const admin = createAdminSupabaseClient()
   const org = await getOrCreateSalesOrg()
 
-  const { data: existing } = await admin.from('sales_setters')
-    .select('*').eq('auth_user_id', authUserId).maybeSingle()
+  const existing = rijOfFout(await admin.from('sales_setters')
+    .select('*').eq('auth_user_id', authUserId).maybeSingle())
   if (existing) return existing as Setter
 
   const { data: created, error } = await admin.from('sales_setters').insert({
@@ -101,8 +101,8 @@ export async function getOrCreateSetter(
   if (error) {
     // Race: twee gelijktijdige verzoeken van dezelfde persoon. De unieke index
     // vangt dat af; we halen dan gewoon het bestaande profiel op.
-    const { data: again } = await admin.from('sales_setters')
-      .select('*').eq('auth_user_id', authUserId).maybeSingle()
+    const again = rijOfFout(await admin.from('sales_setters')
+      .select('*').eq('auth_user_id', authUserId).maybeSingle())
     return (again as Setter) ?? null
   }
   return created as Setter
@@ -111,9 +111,8 @@ export async function getOrCreateSetter(
 export async function listSetters(): Promise<Setter[]> {
   const admin = createAdminSupabaseClient()
   const org = await getOrCreateSalesOrg()
-  const { data } = await admin.from('sales_setters')
-    .select('*').eq('sales_client_id', org.id).order('name')
-  return (data ?? []) as Setter[]
+  return await lijstOfFout(admin.from('sales_setters')
+    .select('*').eq('sales_client_id', org.id).order('name')) as Setter[]
 }
 
 export type Period = { from: Date; to: Date }
@@ -371,7 +370,7 @@ export async function setterCostByMonth(year: number): Promise<number[]> {
   const to = new Date(year + 1, 0, 1)
   const now = Date.now()
 
-  const [{ data: times }, { data: appts }] = await Promise.all([
+  const [tijdR, afspraakR] = await Promise.all([
     admin.from('sales_time_entries')
       .select('setter_id, started_at, ended_at')
       .in('setter_id', ids)
@@ -382,6 +381,8 @@ export async function setterCostByMonth(year: number): Promise<number[]> {
       .in('setter_profile_id', ids)
       .eq('outcome', 'won'),
   ])
+  stopBijLeesfout(tijdR, afspraakR)
+  const times = tijdR.data, appts = afspraakR.data
 
   const centsPerMonth = Array.from({ length: 12 }, () => 0)
 

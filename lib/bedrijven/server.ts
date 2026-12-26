@@ -6,7 +6,7 @@ import {
   type Catalogus, type BedrijfRij, type DienstRij, type DienstInvoer, type KlassificatieRij, type KlassificatieVeld,
 } from './model'
 import { leesDeliverables, netteDeliverables, type Deliverable } from './deliverables'
-import { lijstOfFout, nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -97,12 +97,9 @@ type Ruw = { id: string; tabel: string; rij_id: string; veld: KlassificatieVeld;
 
 /** De open vragen met wat er op het scherm moet staan (titel, klant, datum). */
 export async function klassificatieLijst(admin: Admin = createAdminSupabaseClient()): Promise<KlassificatieRij[]> {
-  const { data, error } = await admin.from('te_classificeren')
+  const rijen = (await lijstOfFout<Ruw>(admin.from('te_classificeren')
     .select('id, tabel, rij_id, veld, voorstel, reden, aangemaakt_op')
-    .is('opgelost_op', null).order('aangemaakt_op', { ascending: true }).limit(500)
-  stopBijLeesfout({ error })
-  if (!data?.length) return []
-  const rijen = (data as Ruw[]).filter((r) => r.tabel in KLASSIFICATIE_TABELLEN)
+    .is('opgelost_op', null).order('aangemaakt_op', { ascending: true }).limit(500))).filter((r) => r.tabel in KLASSIFICATIE_TABELLEN)
 
   const perTabel = new Map<string, string[]>()
   for (const r of rijen) perTabel.set(r.tabel, [...(perTabel.get(r.tabel) ?? []), r.rij_id])
@@ -123,15 +120,14 @@ export async function klassificatieLijst(admin: Admin = createAdminSupabaseClien
   await Promise.all([...perTabel.entries()].map(async ([tabel, ids]) => {
     const s = SELECT[tabel]
     if (!s) return
-    const { data: d } = await admin.from(tabel).select(s.kolommen).in('id', ids)
-    for (const x of (d ?? []) as Record<string, unknown>[]) info.set(`${tabel}:${x.id}`, x)
+    // Niet te lezen is niet weg: anders verdwijnen de vragen van dit soort uit de lijst.
+    for (const x of await lijstOfFout<Record<string, unknown>>(admin.from(tabel).select(s.kolommen).in('id', ids))) info.set(`${tabel}:${x.id}`, x)
   }))
 
   const klantIds = [...new Set([...info.values()].map((x) => x.client_id).filter((v): v is string => typeof v === 'string'))]
   const klanten = new Map<string, string>()
   if (klantIds.length) {
-    const { data: k } = await admin.from('clients').select('id, company_name').in('id', klantIds)
-    for (const x of (k ?? []) as { id: string; company_name: string | null }[]) klanten.set(x.id, x.company_name ?? '')
+    for (const x of await lijstOfFout<{ id: string; company_name: string | null }>(admin.from('clients').select('id, company_name').in('id', klantIds))) klanten.set(x.id, x.company_name ?? '')
   }
 
   return rijen
@@ -234,12 +230,13 @@ export async function klassificeer(admin: Admin, vraagId: string, keuze: string,
 
 /** Alle open voorstellen van één soort in één keer bevestigen. */
 export async function bevestigVoorstellen(admin: Admin, tabel: string, veld: KlassificatieVeld, actor: Actor): Promise<{ ok: true; aantal: number; mislukt: number }> {
-  const { data } = await admin.from('te_classificeren').select('id, voorstel')
-    .eq('tabel', tabel).eq('veld', veld).is('opgelost_op', null).not('voorstel', 'is', null).limit(500)
+  const open = await lijstOfFout<{ id: string; voorstel: string }>(admin.from('te_classificeren').select('id, voorstel')
+    .eq('tabel', tabel).eq('veld', veld).is('opgelost_op', null).not('voorstel', 'is', null).limit(500))
   let aantal = 0
   let mislukt = 0
-  for (const v of (data ?? []) as { id: string; voorstel: string }[]) {
-    const r = await klassificeer(admin, v.id, v.voorstel, actor)
+  for (const v of open) {
+    // Eén vraag die niet lukt, houdt de andere niet tegen.
+    const r = await klassificeer(admin, v.id, v.voorstel, actor).catch(() => ({ ok: false as const }))
     if (r.ok) aantal++; else mislukt++
   }
   return { ok: true, aantal, mislukt }
@@ -248,7 +245,7 @@ export async function bevestigVoorstellen(admin: Admin, tabel: string, veld: Kla
 // ── Standaard-deliverables per dienst (fase 6, punt 65) ─────────────────────
 // Aparte vraag, zodat de catalogus blijft werken vóór de migratie.
 
-/** Per dienst de standaard-deliverables. Kolom ontbreekt = leeg; niet te lezen is een fout, nooit "niets afgesproken". */
+/** Per dienst de standaard-deliverables. Kolom ontbreekt = leeg; niet te lezen = een fout, anders lijkt er niets afgesproken en bewaar je er leeg over. */
 export async function laadDeliverables(admin: Admin = createAdminSupabaseClient()): Promise<Record<string, Deliverable[]>> {
   const uit: Record<string, Deliverable[]> = {}
   for (const r of await lijstOfFout<{ slug: string; deliverables: unknown }>(admin.from('diensten_catalogus').select('slug, deliverables'))) {
@@ -261,7 +258,7 @@ export async function laadDeliverables(admin: Admin = createAdminSupabaseClient(
 export async function bewaarDeliverables(admin: Admin, slug: string, tekst: string, actor: Actor): Promise<{ ok: true; deliverables: Deliverable[] } | { ok: false; fout: string }> {
   const cat = await laadCatalogus(admin)
   const dienst = vindDienst(cat, slug)
-  if (!dienst) return { ok: false, fout: 'Die dienst bestaat niet meer.' }
+  if (!dienst) return { ok: false, fout: cat === STANDAARD_CATALOGUS ? NIET_GELADEN : 'Die dienst bestaat niet meer.' }
   const lijst = leesDeliverables(tekst)
   const { error } = await admin.from('diensten_catalogus').update({ deliverables: lijst, updated_at: new Date().toISOString() }).eq('slug', slug)
   if (error) return { ok: false, fout: /deliverables/.test(error.message) ? 'De databank kent de deliverables nog niet (migratie).' : error.message }

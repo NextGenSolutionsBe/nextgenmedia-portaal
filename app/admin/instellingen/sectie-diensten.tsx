@@ -7,6 +7,7 @@ import { Kop, INP, Veld, Dialoog, Schakelaar, Badge, Laden } from './ui'
 import { boom, EENHEDEN, dienstenLijst, type Catalogus, type DienstRij, type Eenheid, type BedrijfRij } from '@/lib/bedrijven/model'
 import { deliverablesTekst, deliverableTekst, type Deliverable } from '@/lib/bedrijven/deliverables'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Concept = {
   naam: string; bedrijf: string; parent_slug: string; omschrijving: string
@@ -53,6 +54,7 @@ export function SectieDiensten() {
   const [inactief, setInactief] = useState(false)
   const [merk, setMerk] = useState<{ slug: string; v: Record<string, string>; begin: Record<string, string | null> } | null>(null)
   const [deliv, setDeliv] = useState<Record<string, Deliverable[]>>({})
+  const [mislukt, setMislukt] = useState(false)
 
   const bewaarMerk = async () => {
     if (!merk) return
@@ -73,11 +75,12 @@ export function SectieDiensten() {
   })
 
   const laad = useCallback(async () => {
+    setMislukt(false)
     try {
       const r = await fetch('/api/admin/bedrijven?deliverables=1', { cache: 'no-store' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Laden mislukt')
       setCat(j.catalogus); setDeliv(j.deliverables ?? {})
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    } catch (e) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [])
   useEffect(() => { laad() }, [laad])
 
@@ -97,7 +100,7 @@ export function SectieDiensten() {
         const d = await fetch('/api/admin/bedrijven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'deliverables', slug, tekst: c.deliverables }) })
         const dj = await d.json()
         if (!d.ok) toast.error(dj.error || 'Deliverables niet bewaard')
-        else setDeliv(dj.deliverables ?? {})
+        else if (dj.deliverables) setDeliv(dj.deliverables); else void laad()
       }
       setBewerk(null)
       toast.success(bewerk.slug ? 'Dienst aangepast.' : 'Dienst toegevoegd.')
@@ -105,7 +108,7 @@ export function SectieDiensten() {
     finally { setBezig(false) }
   }
 
-  if (!cat) return <Laden />
+  if (!cat) return mislukt ? <LaadFout opnieuw={laad} /> : <Laden />
   const groepen = boom(cat, inactief)
   const hoofddiensten = (bedrijf: string) => dienstenLijst(cat, { bedrijf, ookInactief: true }).filter((x) => !x.parent_slug && x.slug !== bewerk?.slug)
   const zet = (patch: Partial<Concept>) => setBewerk((b) => (b ? { ...b, c: { ...b.c, ...patch } } : b))

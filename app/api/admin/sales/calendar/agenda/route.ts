@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { SIGNATURES } from '@/lib/sales/signatures'
 import { listPipelines } from '@/lib/sales/pipelines'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,8 +26,8 @@ export async function PATCH(req: NextRequest) {
     const org = await getOrCreateSalesOrg()
 
     // Enkel een agenda van onszelf; een id van buiten mag hier niets uithalen.
-    const { data: own } = await admin.from('sales_calendar_connections')
-      .select('id').eq('id', id).eq('sales_client_id', org.id).maybeSingle()
+    const own = rijOfFout(await admin.from('sales_calendar_connections')
+      .select('id').eq('id', id).eq('sales_client_id', org.id).maybeSingle())
     if (!own) return NextResponse.json({ error: 'Agenda niet gevonden' }, { status: 404 })
 
     // Enkel wat meekomt verandert.
@@ -104,8 +105,8 @@ export async function DELETE(req: NextRequest) {
 
     const admin = createAdminSupabaseClient()
     const org = await getOrCreateSalesOrg()
-    const { data: own } = await admin.from('sales_calendar_connections')
-      .select('id, name').eq('id', id).eq('sales_client_id', org.id).maybeSingle()
+    const own = rijOfFout(await admin.from('sales_calendar_connections')
+      .select('id, name').eq('id', id).eq('sales_client_id', org.id).maybeSingle())
     if (!own) return NextResponse.json({ error: 'Agenda niet gevonden' }, { status: 404 })
     const naam = (own as { name: string | null }).name ?? 'deze agenda'
 

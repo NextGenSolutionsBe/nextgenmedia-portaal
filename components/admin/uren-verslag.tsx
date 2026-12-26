@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { ChevronDown, Clock, Copy, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { dagLang, duurTekst, factuurStand } from '@/lib/uitvoering/tijd'
 
 /**
@@ -31,6 +32,13 @@ function alsTekst(v: Verslag): string {
   return regels.join('\n')
 }
 
+/** Geen recht of geen uren: leeg, dan toont het blok niets. Een storing is een fout: dan staat er Opnieuw proberen. */
+async function haal<T>(vraag: string, leeg: T): Promise<T> {
+  const r = await fetch(`/api/admin/invoices/uren?${vraag}`, { cache: 'no-store' })
+  if (r.status >= 500) throw new Error()
+  return r.ok ? r.json() : leeg
+}
+
 function perDag(regels: Regel[]): [string, Regel[]][] {
   const m = new Map<string, Regel[]>()
   for (const r of regels) m.set(r.datum, [...(m.get(r.datum) ?? []), r])
@@ -39,16 +47,18 @@ function perDag(regels: Regel[]): [string, Regel[]][] {
 
 export function UrenVerslag({ invoiceId, zonderKop = false }: { invoiceId: string; zonderKop?: boolean }) {
   const [v, setV] = useState<Verslag | null | undefined>(undefined)
+  const [mislukt, setMislukt] = useState(false)
+  const [poging, setPoging] = useState(0)
   useEffect(() => {
     let weg = false
-    setV(undefined)
-    fetch(`/api/admin/invoices/uren?invoice_id=${invoiceId}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : { verslag: null }))
-      .then((j) => { if (!weg) setV((j.verslag as Verslag | null) ?? null) })
-      .catch(() => { if (!weg) setV(null) })
+    setV(undefined); setMislukt(false)
+    haal<{ verslag: Verslag | null }>(`invoice_id=${invoiceId}`, { verslag: null })
+      .then((j) => { if (!weg) setV(j.verslag ?? null) })
+      .catch(() => { if (!weg) setMislukt(true) })
     return () => { weg = true }
-  }, [invoiceId])
+  }, [invoiceId, poging])
 
+  if (mislukt) return <LaadFout klein tekst="Het urenverslag kon even niet geladen worden." opnieuw={() => setPoging((n) => n + 1)} />
   if (v === undefined) return zonderKop ? <div className="py-3 text-center text-gray-400"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div> : null
   if (!v) return zonderKop ? <p className="text-xs text-gray-500">Geen uren op deze factuur.</p> : null
 
@@ -112,17 +122,19 @@ export function UrenVerslag({ invoiceId, zonderKop = false }: { invoiceId: strin
 export function UrenFacturen({ contractId, clientId, titel = 'Uren per maand' }: { contractId?: string | null; clientId?: string | null; titel?: string }) {
   const [lijst, setLijst] = useState<Kort[] | null>(null)
   const [open, setOpen] = useState<string | null>(null)
+  const [mislukt, setMislukt] = useState(false)
+  const [poging, setPoging] = useState(0)
   useEffect(() => {
     if (!contractId && !clientId) return
     let weg = false
-    const q = contractId ? `contract_id=${contractId}` : `client_id=${clientId}`
-    fetch(`/api/admin/invoices/uren?${q}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : { facturen: [] }))
-      .then((j) => { if (!weg) setLijst((j.facturen as Kort[]) ?? []) })
-      .catch(() => { if (!weg) setLijst([]) })
+    setMislukt(false)
+    haal<{ facturen: Kort[] }>(contractId ? `contract_id=${contractId}` : `client_id=${clientId}`, { facturen: [] })
+      .then((j) => { if (!weg) setLijst(j.facturen ?? []) })
+      .catch(() => { if (!weg) setMislukt(true) })
     return () => { weg = true }
-  }, [contractId, clientId])
+  }, [contractId, clientId, poging])
 
+  if (mislukt) return <section className="card-base !p-4"><LaadFout klein tekst="De uren per maand konden even niet geladen worden." opnieuw={() => setPoging((n) => n + 1)} /></section>
   if (!lijst?.length) return null
   const totaal = lijst.reduce((s, f) => s + f.minuten, 0)
   const gefactureerd = lijst.filter((f) => factuurStand(f.status) === 'gefactureerd').reduce((s, f) => s + f.bedrag, 0)

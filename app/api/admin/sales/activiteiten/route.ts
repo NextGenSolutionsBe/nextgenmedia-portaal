@@ -5,6 +5,7 @@ import { oudeVerkoopFout } from '@/lib/sales/afscherming-server'
 import { registreerActiviteit } from '@/lib/sales/activiteiten'
 import { isActiviteitType, isUitkomst, type ActiviteitType } from '@/lib/sales/activiteiten-model'
 import { canTransition, isStageKey, normaliseerStage, transitionError } from '@/lib/sales/stages'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -70,8 +71,8 @@ export async function POST(req: NextRequest) {
     }
 
     const admin = createAdminSupabaseClient()
-    const { data: lead } = await admin.from('sales_leads')
-      .select('id, stage_key').eq('id', leadId).maybeSingle()
+    const lead = rijOfFout(await admin.from('sales_leads')
+      .select('id, stage_key').eq('id', leadId).maybeSingle())
     if (!lead) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const huidigeFase = normaliseerStage((lead as { stage_key: string }).stage_key)
 

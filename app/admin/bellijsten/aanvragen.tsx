@@ -6,12 +6,12 @@ import dynamic from 'next/dynamic'
 import { toast } from 'sonner'
 import { CalendarClock, Check, Loader2, Mail, Phone, X } from 'lucide-react'
 import { Modal } from '@/app/admin/materiaal/dialogen'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { BEL_BEDRIJVEN } from '@/lib/bellijsten/model'
 import type { OpenAanvraag } from '@/lib/bellijsten/afspraak-server'
 import type { Opties, Meeting } from '@/app/admin/meetings/meetings-client'
 import { api, post, ApiFout, focusRing, type AgendaLijsten } from './gedeeld'
 import { cn } from '@/lib/utils'
-import { LaadFout } from '@/components/ui/laad-fout'
 
 const PlanVenster = dynamic(() => import('@/app/admin/meetings/meetings-client').then((m) => m.PlanVenster), { ssr: false, loading: () => null })
 
@@ -39,7 +39,10 @@ export function AanvragenBlok({ open }: { open: string | null }) {
   const [mislukt, setMislukt] = useState(false)
 
   const laad = useCallback(() => {
-    api<Antwoord>('/api/admin/bellijsten?aanvragen=1').then((j) => { setData(j); setMislukt(false) }).catch(() => setMislukt(true))
+    api<Antwoord>('/api/admin/bellijsten?aanvragen=1').then((j) => { setData(j); setMislukt(false) }).catch((e) => {
+      // Zonder recht blijft het blok weg. Even niet te lezen: dat zeggen, en wat er al stond blijft staan.
+      if (e instanceof ApiFout && e.status < 500) { setData(null); setMislukt(false) } else setMislukt(true)
+    })
   }, [])
   useEffect(() => { laad() }, [laad])
   useEffect(() => {

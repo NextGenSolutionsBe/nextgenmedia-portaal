@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { insertResilient } from '@/lib/supabase/server'
 import { logLeadEvent } from '@/lib/sales/service'
 import { stageLabel } from '@/lib/sales/stages'
+import { lijstOfFout } from '@/lib/leesfout'
 import {
   ACTIVITEIT_LABEL, formatDuur, isActiviteitType, uitkomstLabel, type ActiviteitType,
 } from '@/lib/sales/activiteiten-model'
@@ -214,12 +215,12 @@ async function herberekenLaatsteNotitie(
   const { data: lead, error } = await admin.from('sales_leads').select('laatste_notitie').eq('id', leadId).maybeSingle()
   if (error || !lead) return
   if (((lead as { laatste_notitie: string | null }).laatste_notitie ?? '').trim() !== oud) return
-  const { data: ev } = await admin.from('sales_lead_events')
+  const ev = await lijstOfFout(admin.from('sales_lead_events')
     .select('kind, body, created_at').eq('lead_id', leadId).in('kind', ['note', 'call'])
-    .order('created_at', { ascending: false }).limit(25)
+    .order('created_at', { ascending: false }).limit(25))
   let tekst: string | null = null
   let op: string | null = null
-  for (const e of (ev ?? []) as { kind: string; body: string | null; created_at: string }[]) {
+  for (const e of ev as { kind: string; body: string | null; created_at: string }[]) {
     const body = (e.body ?? '').trim()
     // Bij een gesprek staat de notitie onder de kop ("Gebeld · Voicemail").
     const nl = body.indexOf('\n')

@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Check, Gift, Loader2 } from 'lucide-react'
 import { KlantKiezer, type KlantOptie } from '@/components/admin/klant-kiezer'
 import { haalKlanten } from '@/lib/klanten-lijst'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Rij = { id: string; door_client_id: string | null; door_naam: string | null; door_klant: string | null; cadeau_taak_id: string | null; cadeau_op: string | null }
 
@@ -19,18 +20,21 @@ export function DoorverwezenDoor({ api, waarbij }: { api: string; waarbij: { opd
   const [klant, setKlant] = useState('')
   const [naam, setNaam] = useState('')
   const [bezig, setBezig] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
+  const [poging, setPoging] = useState(0)
   const qs = new URLSearchParams(waarbij as Record<string, string>).toString()
 
   useEffect(() => {
     let weg = false
-    fetch(`${api}?${qs}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => {
+    setMislukt(false)
+    fetch(`${api}?${qs}`, { cache: 'no-store' }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j }).then((j) => {
       if (weg) return
       const d = (j.doorverwijzing ?? null) as Rij | null
       setRij(d); setKlant(d?.door_client_id ?? ''); setNaam(d?.door_naam ?? '')
-    }).catch(() => { if (!weg) setRij(null) })
+    }).catch(() => { if (!weg) setMislukt(true) })
     void haalKlanten().then((k) => { if (!weg) setKlanten(k) })
     return () => { weg = true }
-  }, [api, qs])
+  }, [api, qs, poging])
 
   const bewaar = async () => {
     setBezig(true)
@@ -42,6 +46,8 @@ export function DoorverwezenDoor({ api, waarbij }: { api: string; waarbij: { opd
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
 
+  // Nooit een leeg veld als er misschien al iemand staat.
+  if (mislukt) return <LaadFout klein opnieuw={() => setPoging((n) => n + 1)} />
   if (rij === undefined) return <Loader2 className="h-4 w-4 animate-spin text-gray-300" />
   const gewijzigd = (klant || null) !== (rij?.door_client_id ?? null) || (!klant && naam.trim() !== (rij?.door_naam ?? ''))
   return (

@@ -1,6 +1,6 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 
 /**
@@ -103,9 +103,8 @@ export async function listPipelines(): Promise<SalesPipeline[]> {
     // mogen daar nooit op stuklopen.
     const { error: zaaiErr } = await zaai(true)
     if (zaaiErr && /notify_email|PGRST204|could not find/i.test(zaaiErr.message)) await zaai(false)
-    const { data: again } = await admin.from('sales_pipelines')
-      .select('*').eq('sales_client_id', org.id).order('position')
-    rows = (again ?? []) as SalesPipeline[]
+    rows = await lijstOfFout(admin.from('sales_pipelines')
+      .select('*').eq('sales_client_id', org.id).order('position')) as SalesPipeline[]
 
     // Leads van vóór deze opsplitsing hebben nog geen merk. Zonder dit zouden
     // ze in geen van beide lijsten verschijnen — dus zetten we ze eenmalig in

@@ -6,6 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { doorgeven, DoorgevenFout } from '@/lib/sales/doorgeven-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,8 +21,8 @@ export async function GET() {
 /** Staat deze klant op deze kaart? (Of je de kaart mag zien, is dan al nagekeken.) */
 async function klantVanKaart(opdrachtId: unknown, clientId: string): Promise<boolean> {
   if (typeof opdrachtId !== 'string' || !/^[0-9a-f-]{36}$/i.test(opdrachtId)) return false
-  const { data } = await createAdminSupabaseClient().from('opdrachten').select('client_id').eq('id', opdrachtId).maybeSingle()
-  return (data as { client_id: string | null } | null)?.client_id === clientId
+  const kaart = rijOfFout(await createAdminSupabaseClient().from('opdrachten').select('client_id').eq('id', opdrachtId).maybeSingle())
+  return (kaart as { client_id: string | null } | null)?.client_id === clientId
 }
 
 /** Doorgeven aan het andere bedrijf (fase 6, punt 75). Module Projecten (middleware). */

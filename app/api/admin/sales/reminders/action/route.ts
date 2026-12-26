@@ -5,6 +5,7 @@ import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { cancelReminderManually, rescheduleReminder } from '@/lib/sales/reminders'
 import { magAfspraak, vasteVerkoop } from '@/lib/sales/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { lijstOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -33,10 +34,10 @@ export async function POST(req: NextRequest) {
     // Enkel afspraken van ons; ids van buiten vallen er hier uit.
     const admin = createAdminSupabaseClient()
     const org = await getOrCreateSalesOrg()
-    const { data: ownRows } = await admin.from('sales_appointments')
-      .select('id, pipeline_id').in('id', wanted).eq('sales_client_id', org.id)
+    const ownRows = await lijstOfFout<{ id: string; pipeline_id: string | null }>(admin.from('sales_appointments')
+      .select('id, pipeline_id').in('id', wanted).eq('sales_client_id', org.id))
     const v = await vasteVerkoop(actor.id)
-    const ids = ((ownRows ?? []) as { id: string; pipeline_id: string | null }[]).filter((r) => magAfspraak(v, r.pipeline_id)).map((r) => r.id)
+    const ids = ownRows.filter((r) => magAfspraak(v, r.pipeline_id)).map((r) => r.id)
     if (ids.length === 0) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
     const appointmentId = ids[0]
 
@@ -52,7 +53,7 @@ export async function POST(req: NextRequest) {
       const problems: string[] = []
       let done = 0
       for (const id of ids) {
-        const res = await cancelReminderManually(id, actor.id)
+        const res = await cancelReminderManually(id, actor.id).catch((e) => ({ ok: false as const, error: safeMessage(e) }))
         if (res.ok) done++
         else problems.push(res.error)
       }
@@ -80,11 +81,11 @@ export async function POST(req: NextRequest) {
       let target = ids
 
       if (hide) {
-        const { data: pending } = await admin.from('sales_appointment_reminders')
+        const pending = await lijstOfFout<{ appointment_id: string; cancelled_at: string | null; scheduled_for: string | null }>(admin.from('sales_appointment_reminders')
           .select('appointment_id, cancelled_at, scheduled_for')
-          .in('appointment_id', ids)
+          .in('appointment_id', ids))
         const stillGoing = new Set(
-          ((pending ?? []) as { appointment_id: string; cancelled_at: string | null; scheduled_for: string | null }[])
+          pending
             .filter((r) => !r.cancelled_at && r.scheduled_for && new Date(r.scheduled_for).getTime() > Date.now())
             .map((r) => r.appointment_id),
         )

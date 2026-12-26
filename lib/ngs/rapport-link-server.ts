@@ -14,7 +14,7 @@ import { akkoordVoorwaardenTekst, controleerAkkoord, eigenVoorwaardenVoor, zelfd
 import { klantWorkflow, type KlantWorkflow } from './audit'
 import { laadRapport } from './audit-server'
 import { controleerBuitenApp, controleerKeuze, gekozenTotaal, rapportMail, rapportStand, viaLabel, type RapportStand } from './verkoop-v3'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { tochBewaard } from '@/lib/toch-bewaard'
 import { haalBestand } from '@/lib/opslag-lezen'
 
@@ -87,8 +87,9 @@ async function leesDeal(admin: Admin, id: unknown): Promise<DealRij> {
 /** De workflows van het rapport in de klantversie, met wat de klant koos. */
 async function klantversie(admin: Admin, dealId: string): Promise<PubliekeWorkflow[]> {
   const r = await laadRapport(admin, dealId)
-  const { data } = await admin.from('ngs_workflows').select('id, klant_gekozen').eq('deal_id', dealId).is('verwijderd_op', null)
-  const keuze = new Map(((data ?? []) as { id: string; klant_gekozen: boolean | null }[]).map((w) => [w.id, w.klant_gekozen ?? null]))
+  // Niet te lezen: een fout, anders lijkt de klant alles genomen te hebben.
+  const data = await lijstOfFout<{ id: string; klant_gekozen: boolean | null }>(admin.from('ngs_workflows').select('id, klant_gekozen').eq('deal_id', dealId).is('verwijderd_op', null))
+  const keuze = new Map(data.map((w) => [w.id, w.klant_gekozen ?? null]))
   return r.workflows.map((w) => ({ ...klantWorkflow(w, r.processen, r.prijzen), id: w.id, gekozen: keuze.get(w.id) ?? null }))
 }
 
@@ -279,12 +280,12 @@ export type RapportAkkoord = {
 
 export async function rapportAkkoord(admin: Admin, dealId: unknown): Promise<RapportAkkoord> {
   const d = await leesDeal(admin, dealId)
-  const [{ data: links }, workflows, { data: extra }] = await Promise.all([
-    admin.from('ngs_rapport_links').select('email, created_at, geopend_op, verloopt_op').eq('deal_id', d.id).order('created_at', { ascending: false }).limit(20),
+  const [l, workflows, extraR] = await Promise.all([
+    lijstOfFout<RapportAkkoord['links'][number]>(admin.from('ngs_rapport_links').select('email, created_at, geopend_op, verloopt_op').eq('deal_id', d.id).order('created_at', { ascending: false }).limit(20)),
     d.rapport_afgerond_op || d.rapport_getekend_op ? klantversie(admin, d.id) : Promise.resolve([] as PubliekeWorkflow[]),
     admin.from('ngs_deals').select('rapport_bestelbon, rapport_getekend_notitie').eq('id', d.id).maybeSingle(),
   ])
-  const l = (links ?? []) as RapportAkkoord['links']
+  const extra = rijOfFout(extraR)
   const g = d.rapport_getekend_op ? getekendeWorkflows(d, workflows) : null
   return {
     stand: rapportStand(d, l.length > 0), afgerond: !!d.rapport_afgerond_op, links: l, workflows,
@@ -316,10 +317,11 @@ export async function rapportMailVoorstel(admin: Admin, dealId: unknown, afzende
   const d = await leesDeal(admin, dealId)
   if (!d.rapport_afgerond_op) throw new RapportLinkFout('Rond het rapport eerst af.')
   if (d.rapport_getekend_op) throw new RapportLinkFout('Het rapport is al getekend.', 409)
-  const [w, { count }] = await Promise.all([
+  const [w, { count, error }] = await Promise.all([
     werking(admin),
     admin.from('ngs_workflows').select('id', { count: 'exact', head: true }).eq('deal_id', d.id).is('verwijderd_op', null),
   ])
+  stopBijLeesfout({ error })
   const m = rapportMail({ contact: d.contactpersoon, bedrijf: d.bedrijf, workflows: count ?? 0, afzender, dagen: w.klantcontact.rapport_link_dagen })
   return { aan: d.email ?? '', ...m, client_id: d.client_id, dagen: w.klantcontact.rapport_link_dagen }
 }
@@ -341,7 +343,7 @@ export async function verstuurRapportMail(admin: Admin, dealId: unknown, b: Reco
   const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
   let mislukt: string | null = null
   if (sleutel) {
-    const { data: al } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
+    const al = rijOfFout<{ id: string; status: string; created_at: string } | null>(await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle())
     if (al?.status === 'sent') return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
     if (al?.status === 'bezig') throw new RapportLinkFout(MAIL_BEZIG, 409)
     if (al?.status === 'error') mislukt = al.id

@@ -4,7 +4,7 @@ import { schoonDocJson, markdownVanDoc, type DocNode } from '@/lib/agenda/doc-op
 import { leesLink, linkTitel, VERBODEN_BESTAND, MAX_BIJLAGE_MB } from '@/lib/agenda/bijlagen'
 import { appPersonen, kiesPersoon, maakAppTaak, sluitAppTaak, heropenAppTaak, heropenKoppeling, zetAppToegewezen, deadlineVan } from '@/lib/agenda/app-taken-server'
 import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { TEKST_BOTSING, tekstGekend } from '@/lib/op-nieuwste'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { BEDRIJF_NAAM, beginFase, isUitvoeringBedrijf, leesDeadline, leesWie, soortInfo, KIEZEN, type UitvoeringBedrijf } from './model'
@@ -46,8 +46,8 @@ export async function werkVan(admin: Admin, d: WerkDoel): Promise<{ bijlagen: We
   const items = (takR.data ?? []) as { id: string; titel: string; status: string; deadline_op: string | null; afgerond_op: string | null }[]
   const wieVan = new Map<string, string[]>()
   if (items.length) {
-    const { data: tw } = await admin.from('ag_toegewezen').select('item_id, ag_personen(naam)').in('item_id', items.map((i) => i.id))
-    for (const r of (tw ?? []) as { item_id: string; ag_personen: { naam: string } | { naam: string }[] | null }[]) {
+    const tw = await lijstOfFout(admin.from('ag_toegewezen').select('item_id, ag_personen(naam)').in('item_id', items.map((i) => i.id)))
+    for (const r of tw as { item_id: string; ag_personen: { naam: string } | { naam: string }[] | null }[]) {
       const p = Array.isArray(r.ag_personen) ? r.ag_personen[0] : r.ag_personen
       if (p?.naam) wieVan.set(r.item_id, [...(wieVan.get(r.item_id) ?? []), p.naam])
     }
@@ -106,7 +106,8 @@ export async function bewaarBestand(admin: Admin, d: WerkDoel, b: Record<string,
   // Staat het er echt? (de browser laadde rechtstreeks op)
   const map = pad.split('/').slice(0, 3).join('/')
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: lijst } = await (admin as any).storage.from(WERK_BUCKET).list(map, { limit: 5 })
+  const { data: lijst, error: lijstFout } = await (admin as any).storage.from(WERK_BUCKET).list(map, { limit: 5 })
+  nietTeLezen(lijstFout)
   const bestand = ((lijst ?? []) as { name: string; metadata?: { size?: number } | null }[]).find((f) => `${map}/${f.name}` === pad)
   if (!bestand) throw new UitvoeringFout('Het bestand is niet (volledig) opgeladen. Probeer opnieuw.')
   const naam = typeof b.naam === 'string' && b.naam.trim() ? b.naam.trim().slice(0, 200) : pad.split('/').pop()!
@@ -136,8 +137,7 @@ export async function haalBijlageWeg(admin: Admin, d: WerkDoel, id: unknown): Pr
 /** Waar een bijlage staat (na de toegangscontrole van de route): een link van 2 minuten of de website. */
 export async function bijlageAdres(admin: Admin, id: string): Promise<{ doel: WerkDoel; adres: string } | null> {
   if (!UUID.test(id)) return null
-  const { data } = await admin.from('werk_bijlagen').select('kaart_id, opdracht_id, pad, url').eq('id', id).is('verwijderd_op', null).maybeSingle()
-  const b = data as { kaart_id: string | null; opdracht_id: string | null; pad: string | null; url: string | null } | null
+  const b = rijOfFout(await admin.from('werk_bijlagen').select('kaart_id, opdracht_id, pad, url').eq('id', id).is('verwijderd_op', null).maybeSingle()) as { kaart_id: string | null; opdracht_id: string | null; pad: string | null; url: string | null } | null
   if (!b) return null
   const doel: WerkDoel = b.kaart_id ? { soort: 'kaart', id: b.kaart_id } : { soort: 'opdracht', id: b.opdracht_id! }
   if (!b.pad) { const u = leesLink(b.url); return u ? { doel, adres: u } : null }

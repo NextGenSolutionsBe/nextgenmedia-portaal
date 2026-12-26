@@ -7,6 +7,7 @@ import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenaarVanDomein } from '@/lib/werking/instellingen'
 import { bevatAdres, klantVoorLead } from '@/lib/leads/bestaand'
 import { geldigToken, leesBlad } from '@/lib/leads/google-sheets-server'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import {
   leesMetaRijen, nieuwGenoeg, telSleutel, klantNaam, kaartTitel, contactRegels, leadNotitie, leadDag,
   type MetaLead,
@@ -202,8 +203,7 @@ export async function leesAlleBronnen(admin: Admin, budgetMs = 50_000): Promise<
 }
 
 export async function laadBron(admin: Admin, id: string): Promise<LeadBron | null> {
-  const { data } = await admin.from('lead_bronnen').select(BRON_VELDEN).eq('id', id).maybeSingle()
-  return (data as LeadBron | null) ?? null
+  return (rijOfFout(await admin.from('lead_bronnen').select(BRON_VELDEN).eq('id', id).maybeSingle()) as LeadBron | null) ?? null
 }
 
 /** Wat het scherm ziet: nooit een token, enkel of er een koppeling is. */
@@ -223,17 +223,18 @@ export async function bronnenOverzicht(admin: Admin): Promise<BronOverzicht[]> {
   }
   const bronnen = (data ?? []) as LeadBron[]
   return Promise.all(bronnen.map(async (b) => {
-    const [{ data: recent }, { data: alle }] = await Promise.all([
+    const [recent, alle] = await Promise.all([
       admin.from('lead_bron_rijen').select('naam, status, opdracht_id, lead_op, fout').eq('bron_id', b.id).order('created_at', { ascending: false }).limit(12),
       admin.from('lead_bron_rijen').select('status').eq('bron_id', b.id).limit(5000),
     ])
+    stopBijLeesfout(recent, alle)
     const telling: Record<string, number> = {}
-    for (const r of (alle ?? []) as { status: string }[]) telling[r.status] = (telling[r.status] ?? 0) + 1
+    for (const r of (alle.data ?? []) as { status: string }[]) telling[r.status] = (telling[r.status] ?? 0) + 1
     return {
       id: b.id, naam: b.naam, link: `https://docs.google.com/spreadsheets/d/${b.sheet_id}/edit#gid=${b.tab_gid ?? 0}`,
       bedrijf: b.bedrijf, vanaf: b.vanaf, actief: b.actief, gekoppeld: !!b.refresh_token, account_email: b.account_email,
       laatst_gelezen_op: b.laatst_gelezen_op, laatste_fout: b.laatste_fout, rijen_gezien: b.rijen_gezien, telling,
-      recent: (recent ?? []) as BronOverzicht['recent'],
+      recent: (recent.data ?? []) as BronOverzicht['recent'],
     }
   }))
 }

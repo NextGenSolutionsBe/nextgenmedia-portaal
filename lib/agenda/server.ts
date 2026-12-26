@@ -12,7 +12,6 @@ import { magActie, rolVanStaff } from '@/lib/instellingen/model'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { lijstOfFout, nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { bestandZichtbaar } from '@/lib/agenda/bijlagen'
-import { stopBijLeesfout } from '@/lib/leesfout'
 import { mappenOnder } from '@/lib/agenda/container-recht'
 
 type Admin = SupabaseClient

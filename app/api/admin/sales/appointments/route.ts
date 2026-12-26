@@ -2,7 +2,7 @@ import { gebruikerVoorAgenda } from '@/lib/sales/verantwoordelijke'
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin, requireStaff } from '@/lib/supabase/server'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { getOrCreateSetter } from '@/lib/sales/setters'
 import { loadCalendar, logLeadEvent, getOrCreateSalesOrg, moveLeadToPipeline, listOwners, type CalendarOwner } from '@/lib/sales/service'
 import { isBookable } from '@/lib/sales/availability'
@@ -95,8 +95,8 @@ async function bepaalSetterProfiel(
   actor: { id: string; email?: string | null },
 ): Promise<string | null> {
   try {
-    const { data } = await admin.from('sales_setters')
-      .select('id').eq('auth_user_id', actor.id).maybeSingle()
+    const data = rijOfFout(await admin.from('sales_setters')
+      .select('id').eq('auth_user_id', actor.id).maybeSingle())
     const bestaand = (data as { id: string } | null)?.id
     if (bestaand) return bestaand
 
@@ -170,10 +170,10 @@ export async function POST(req: NextRequest) {
     let pipelineId: string | null = null
     let leadPipelineId: string | null = null
     if (leadId) {
-      const { data: lead } = await admin
+      const lead = rijOfFout(await admin
         .from('sales_leads')
         .select('id, contact_id, stage_key, pipeline_id, merken, sales_contacts ( id, email )')
-        .eq('id', leadId).eq('sales_client_id', salesClientId).maybeSingle()
+        .eq('id', leadId).eq('sales_client_id', salesClientId).maybeSingle())
       if (!lead || !(await magLeadRij(actor.id, lead))) return NextResponse.json({ error: 'Deze lead staat niet in de pipeline' }, { status: 400 })
       contactId = (lead as { contact_id: string | null }).contact_id
       leadStage = (lead as { stage_key: string }).stage_key
@@ -389,7 +389,7 @@ export async function POST(req: NextRequest) {
       // Vanaf "Afspraak gepland" hoort er een verantwoordelijke bij: nog niemand
       // gekoppeld → de eigenaar van de agenda (de closer).
       try {
-        const { data: l } = await admin.from('sales_leads').select('assigned_to').eq('id', leadId).maybeSingle()
+        const l = rijOfFout(await admin.from('sales_leads').select('assigned_to').eq('id', leadId).maybeSingle())
         if (!(l as { assigned_to?: string | null } | null)?.assigned_to) {
           const closer = await gebruikerVoorAgenda(admin, ownerId)
           if (closer) await admin.from('sales_leads').update({ assigned_to: closer }).eq('id', leadId)
@@ -471,16 +471,17 @@ export async function PATCH(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     // '*': clickup_task_id en titel bestaan pas na de migratie; een vaste
     // kolomlijst zou dan de hele query breken.
-    const { data: appt } = await admin.from('sales_appointments')
+    const { data: appt, error: apptFout } = await admin.from('sales_appointments')
       .select('*')
-      .eq('id', id).maybeSingle() as { data: {
+      .eq('id', id).maybeSingle() as { error: { message: string; code?: string } | null; data: {
         id: string; sales_client_id: string; external_event_id: string | null
         status: string; calendar_id: string | null; lead_id: string | null
         starts_at: string; ends_at: string; pipeline_id: string | null
         clickup_task_id?: string | null; attendee_email: string | null
         adres: string | null; notes: string | null; meet_url: string | null
-        client_note?: string | null; titel?: string | null; setter_id?: string | null
+        client_note?: string | null; titel?: string | null; setter_id?: string | null; bevestigd_op?: string | null
       } | null }
+    nietTeLezen(apptFout)
     const v = await vasteVerkoop(actor.id)
     if (!appt || !magAfspraak(v, appt.pipeline_id)) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
     if (v.vast && b.pipelineId && String(b.pipelineId) !== v.pipelineId) {
@@ -540,9 +541,9 @@ export async function PATCH(req: NextRequest) {
     if ('leadId' in b) {
       const newLeadId: string | null = b.leadId ? String(b.leadId) : null
       if (newLeadId) {
-        const { data: lead } = await admin.from('sales_leads')
+        const lead = rijOfFout(await admin.from('sales_leads')
           .select('id, contact_id, pipeline_id, merken, sales_contacts ( email )')
-          .eq('id', newLeadId).eq('sales_client_id', appt.sales_client_id as string).maybeSingle()
+          .eq('id', newLeadId).eq('sales_client_id', appt.sales_client_id as string).maybeSingle())
         if (!lead) return NextResponse.json({ error: 'Deze lead staat niet in de pipeline' }, { status: 400 })
         if (newLeadId !== appt.lead_id) {
           if (!(await magLeadRij(actor.id, lead))) return NextResponse.json({ error: 'Deze lead staat niet in de pipeline' }, { status: 400 })
@@ -728,9 +729,7 @@ export async function PATCH(req: NextRequest) {
     // persoon), dus die hoort weer op de bellijst.
     let reminderNote: string | null = null
     if (tijdGewijzigd || nieuweAgenda) {
-      const { data: was } = await admin.from('sales_appointments')
-        .select('bevestigd_op').eq('id', id).maybeSingle()
-      if ((was as { bevestigd_op: string | null } | null)?.bevestigd_op) {
+      if (appt.bevestigd_op) {
         await admin.from('sales_appointments')
           .update({ bevestigd_op: null, bevestigd_door: null }).eq('id', id)
         reminderNote = 'Deze afspraak was al telefonisch bevestigd. Omdat het uur of de agenda wijzigt staat hij weer op de bellijst.'
@@ -809,11 +808,12 @@ export async function DELETE(req: NextRequest) {
 
     const admin = createAdminSupabaseClient()
     // '*': zie PATCH — clickup_task_id kan op een oudere installatie ontbreken.
-    const { data: appt } = await admin.from('sales_appointments')
-      .select('*').eq('id', id).maybeSingle() as { data: {
+    const { data: appt, error: apptFout } = await admin.from('sales_appointments')
+      .select('*').eq('id', id).maybeSingle() as { error: { message: string; code?: string } | null; data: {
         id: string; external_event_id: string | null; calendar_id: string | null
         pipeline_id: string | null; clickup_task_id?: string | null
       } | null }
+    nietTeLezen(apptFout)
     if (!appt || !magAfspraak(await vasteVerkoop(actor.id), appt.pipeline_id)) return NextResponse.json({ error: 'Afspraak niet gevonden' }, { status: 404 })
 
     // Eerst onze eigen stand: lukt die niet, dan blijft ook Google ongemoeid.

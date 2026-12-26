@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { magLeadZien } from '@/lib/sales/afscherming-server'
 import { telefoonBE, websiteNorm, beoordeel, type Telefoon } from '@/lib/sales/lead-kwaliteit'
 import { controleerSite } from '@/lib/sales/site-controle'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -15,8 +16,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
     if (!(await magLeadZien(actor.id, id))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
-    const { data } = await createAdminSupabaseClient().from('sales_lead_controle').select('*').eq('lead_id', id).maybeSingle()
-    return NextResponse.json({ controle: data ?? null })
+    const controle = rijOfFout(await createAdminSupabaseClient().from('sales_lead_controle').select('*').eq('lead_id', id).maybeSingle())
+    return NextResponse.json({ controle: controle ?? null })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
@@ -34,9 +35,10 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     const { id } = await params
     if (!(await magLeadZien(actor.id, id))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
-    const { data: lead } = await admin.from('sales_leads')
+    const { data: lead, error: leadFout } = await admin.from('sales_leads')
       .select('id, sales_companies ( name, website, phone ), sales_contacts ( phone, mobile )')
       .eq('id', id).maybeSingle()
+    nietTeLezen(leadFout)
     if (!lead) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const l = lead as unknown as { sales_companies: { name: string; website: string | null; phone: string | null } | null; sales_contacts: { phone: string | null; mobile: string | null } | null }
 

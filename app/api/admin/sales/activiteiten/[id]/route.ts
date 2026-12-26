@@ -6,6 +6,7 @@ import { isUitkomst } from '@/lib/sales/activiteiten-model'
 import {
   ACTIVITEIT_RIJ_KOLOMMEN, tijdlijnNaAanpassen, tijdlijnNaVerwijderen, type ActiviteitRij,
 } from '@/lib/sales/activiteiten'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,8 +28,9 @@ async function magBewerken(id: string): Promise<
   const dicht = await oudeVerkoopFout(actor.id)
   if (dicht) return { ok: false, response: dicht }
   const admin = createAdminSupabaseClient()
-  const { data } = await admin.from('sales_activiteiten')
+  const { data, error } = await admin.from('sales_activiteiten')
     .select(ACTIVITEIT_RIJ_KOLOMMEN).eq('id', id).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(error)
   if (!data) return { ok: false, response: NextResponse.json({ error: 'Activiteit niet gevonden' }, { status: 404 }) }
   const rij = data as unknown as ActiviteitRij
   if (rij.medewerker_id !== actor.id && !(await requireAdmin())) {

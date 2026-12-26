@@ -8,6 +8,7 @@ import { beslisserBeantwoord, beslisserTekst, viaLabel } from '@/lib/ngs/verkoop
 import type { Deal } from '@/lib/ngs/model'
 import type { RapportAkkoord } from '@/lib/ngs/rapport-link-server'
 import { Chip, dagKort, eur, inp, lbl, post, tijdstip } from './ui'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 /**
  * Werking versie 3, fase 5 in het dealvenster: wie beslist (Afspraak) en het
@@ -89,12 +90,16 @@ export function BuitenAppVelden({ v, zet }: { v: BuitenWaarde; zet: (p: Partial<
 /** Haalt de stand van het rapport bij de klant op (links, geopend, getekend, keuze). */
 export function useRapportAkkoord(dealId: string, aan = true) {
   const [r, setR] = useState<RapportAkkoord | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const laad = useCallback(() => {
     if (!aan) return
-    fetch(`/api/admin/nextgensolutions?rapport=${dealId}`, { cache: 'no-store' }).then((x) => (x.ok ? x.json() : null)).then((j) => setR(j)).catch(() => setR(null))
+    setMislukt(false)
+    fetch(`/api/admin/nextgensolutions?rapport=${dealId}`, { cache: 'no-store' })
+      .then((x) => { if (x.status >= 500) throw new Error(); return x.ok ? x.json() : null })
+      .then((j) => setR(j)).catch(() => { setR(null); setMislukt(true) })
   }, [dealId, aan])
   useEffect(() => { laad() }, [laad])
-  return { r, laad }
+  return { r, laad, mislukt }
 }
 
 /**
@@ -103,12 +108,12 @@ export function useRapportAkkoord(dealId: string, aan = true) {
  * buiten de app getekend werd met de workflows die de klant neemt.
  */
 export function RapportTekenBlok({ deal, onVernieuw, altijd = false }: { deal: Deal; onVernieuw: () => void; altijd?: boolean }) {
-  const { r, laad } = useRapportAkkoord(deal.id)
+  const { r, laad, mislukt } = useRapportAkkoord(deal.id)
   const [buiten, setBuiten] = useState(false)
   const [v, setV] = useState<BuitenWaarde>(LEEG_BUITEN)
   const [kies, setKies] = useState<Set<string> | null>(null)
   const [bezig, setBezig] = useState(false)
-  if (!r) return null
+  if (!r) return mislukt ? <LaadFout klein tekst="De stand van het rapport bij de klant kon even niet geladen worden." opnieuw={laad} /> : null
   const ververs = () => { laad(); onVernieuw() }
   const gekozen = kies ?? new Set(r.workflows.map((w) => w.id))
   const bewaarBuiten = async () => {

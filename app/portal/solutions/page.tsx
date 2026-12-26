@@ -21,6 +21,7 @@ import { UrenKlant } from './uren-klant'
 export default async function PortalSolutionsPage() {
   const session = await requirePortalView('solutions')
   const admin = createAdminSupabaseClient()
+  // Niet te lezen: Opnieuw proberen, nooit "er loopt nog geen project".
   const [data, inst, diensten] = await Promise.all([
     portaalSolutions(admin, session.clientId),
     leesInstellingen().catch(() => null),
@@ -28,6 +29,7 @@ export default async function PortalSolutionsPage() {
   ])
   // AI software op maat (13 dec 2026): de uren van deze maand, wat we deden en wat je verschuldigd bent.
   const uren = heeftAiSoftware(diensten) ? await klantUrenVoorApp(admin, session.clientId) : null
+  if (heeftAiSoftware(diensten) && !uren) throw new Error('De uren konden even niet geladen worden.')
   // Voorwaarden van Care (Instellingen → Werking → Juridische teksten): enkel zodra ze ingevuld zijn.
   const careVoorwaarden = inst && juridischIngevuld(inst.werking.juridisch.care_voorwaarden) ? inst.werking.juridisch.care_voorwaarden : null
   return (

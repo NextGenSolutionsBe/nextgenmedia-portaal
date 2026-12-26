@@ -23,6 +23,7 @@ import type { Vervolg } from '@/lib/ngs/server'
 import type { WerkingInstellingen } from '@/lib/werking/instellingen'
 import { naarInvoer, vanInvoer, LAATSTE_MOMENT } from '@/lib/personeel/tijd'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Velden = {
   bedrijf: string; contactpersoon: string; email: string; telefoon: string; titel: string; diensten: string[]
@@ -143,6 +144,7 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
   const [buiten, setBuiten] = useState<BuitenWaarde>(LEEG_BUITEN)
   const [bezig, setBezig] = useState(false)
   const [notities, setNotities] = useState<Notitie[] | null>(null)
+  const [notitiesMislukt, setNotitiesMislukt] = useState(false)
   const [nieuweNotitie, setNieuweNotitie] = useState('')
   const [notitieBezig, setNotitieBezig] = useState(false)
   const zet = (p: Partial<Velden>) => setV((x) => ({ ...x, ...p }))
@@ -152,9 +154,11 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
 
   const laadNotities = useCallback(async () => {
     if (!deal) return
-    const r = await fetch(`/api/admin/nextgensolutions?deal=${deal.id}`, { cache: 'no-store' })
-    const j = await r.json().catch(() => ({}))
-    setNotities(Array.isArray(j.notities) ? j.notities : [])
+    setNotitiesMislukt(false)
+    const r = await fetch(`/api/admin/nextgensolutions?deal=${deal.id}`, { cache: 'no-store' }).catch(() => null)
+    const j = await r?.json().catch(() => null)
+    if (r?.ok && Array.isArray(j?.notities)) setNotities(j.notities)
+    else setNotitiesMislukt(true)
   }, [deal])
   useEffect(() => { laadNotities() }, [laadNotities])
 
@@ -259,7 +263,7 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
           <div className="absolute right-1.5 top-1.5"><DicteerKnop klein zet={(f) => setNieuweNotitie(f)} context={deal.bedrijf} /></div>
         </div>
         {nieuweNotitie.trim() && <button type="button" onClick={voegNotitieToe} disabled={notitieBezig} className="btn-secondary text-sm">{notitieBezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Notitie toevoegen</button>}
-        {notities === null ? <Loader2 className="h-4 w-4 animate-spin text-gray-300" /> : notities.length === 0 ? <p className="text-xs text-gray-400">Nog niets.</p> : (
+        {notitiesMislukt ? <LaadFout klein tekst="De notities konden even niet geladen worden." opnieuw={laadNotities} /> : notities === null ? <Loader2 className="h-4 w-4 animate-spin text-gray-300" /> : notities.length === 0 ? <p className="text-xs text-gray-400">Nog niets.</p> : (
           <ul className="space-y-1.5">
             {notities.map((n) => (
               <li key={n.id} className={n.soort === 'systeem' ? 'text-[11px] text-gray-500 px-1' : 'rounded-lg bg-gray-50 border border-gray-100 px-3 py-2'}>

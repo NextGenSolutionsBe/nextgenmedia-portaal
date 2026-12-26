@@ -1,7 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { magAfspraak, vasteVerkoop } from '@/lib/sales/afscherming-server'
 import { dagVeranderd, isTijdzone, leesUitzonderingen, leesWerkuren, type RegelRij, type UitzonderingRij } from '@/lib/sales/werkuren'
@@ -73,16 +73,16 @@ export async function POST(req: NextRequest) {
     const v = await vasteVerkoop(actor.id)
     const scope: string | null = b.calendarId ? String(b.calendarId) : null
     if (scope) {
-      const { data: eigen } = UUID.test(scope)
-        ? await admin.from('sales_calendar_connections').select('id, pipeline_id').eq('id', scope).eq('sales_client_id', client).maybeSingle()
-        : { data: null }
+      const eigen = UUID.test(scope)
+        ? rijOfFout(await admin.from('sales_calendar_connections').select('id, pipeline_id').eq('id', scope).eq('sales_client_id', client).maybeSingle())
+        : null
       if (!eigen) return NextResponse.json({ error: 'Agenda niet gevonden' }, { status: 400 })
       if (eigen.pipeline_id && !magAfspraak(v, eigen.pipeline_id as string)) return NextResponse.json({ error: 'Deze agenda hoort bij het andere bedrijf.' }, { status: 403 })
     }
     if (v.vast) {
       // Uren voor alle agenda's en de boekingsregels gelden voor beide bedrijven. Het venster stuurt
       // die regels altijd mee: enkel een wijziging weigeren.
-      const { data: nu } = await admin.from('sales_clients').select('*').eq('id', client).maybeSingle()
+      const nu = rijOfFout(await admin.from('sales_clients').select('*').eq('id', client).maybeSingle())
       const anders = Object.keys(settings).some((k) => JSON.stringify(settings[k]) !== JSON.stringify((nu as Record<string, unknown> | null)?.[k] ?? (k === 'reminder_days_before' ? [] : null)))
       if (anders || (!scope && (werkuren || uitzonderingen))) {
         return NextResponse.json({ error: 'Dit geldt voor beide bedrijven. Vraag een beheerder om het aan te passen.' }, { status: 403 })

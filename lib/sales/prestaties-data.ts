@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { listSalesMedewerkers } from '@/lib/sales/medewerkers'
 import { leesActorNamen } from '@/lib/actor-namen'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { berekenPrestaties, INGEPLAND_FASES, ONBEKEND, uitkomstUitOudeTekst, type PActiviteit, type PAfspraak, type PLead, type PUitkomst } from '@/lib/sales/prestaties'
 
 /**
@@ -41,7 +42,7 @@ export async function laadPrestaties(admin: SupabaseClient, van: Date, tot: Date
     .order('created_at').order('id').range(a, b))
 
   // Oude belregistraties van vóór de activiteitentabel: gesprek zonder bron/uitkomst.
-  const { data: eerste } = await admin.from('sales_activiteiten').select('created_at').order('created_at').limit(1).maybeSingle()
+  const eerste = rijOfFout(await admin.from('sales_activiteiten').select('created_at').order('created_at').limit(1).maybeSingle())
   const legacyTot = (eerste as { created_at?: string } | null)?.created_at ?? totIso
   if (legacyTot > vanIso) {
     const oud = await allePaginas<{ id: string; lead_id: string; actor_id: string | null; body: string | null; created_at: string }>((a, b) => admin.from('sales_lead_events')
@@ -92,7 +93,7 @@ export async function laadPrestaties(admin: SupabaseClient, van: Date, tot: Date
 export async function laadRegistraties(admin: SupabaseClient, van: Date, tot: Date) {
   const org = await getOrCreateSalesOrg()
   const vanIso = van.toISOString(), totIso = tot.toISOString()
-  const [{ data: afs }, { data: acts }, { data: corr }] = await Promise.all([
+  const [afsR, actsR, corrR] = await Promise.all([
     admin.from('sales_appointments')
       .select('id, lead_id, setter_id, verantwoordelijke_id, starts_at, status, aanwezigheid, outcome')
       .eq('sales_client_id', org.id).neq('status', 'cancelled').gte('starts_at', vanIso).lt('starts_at', totIso)
@@ -103,6 +104,8 @@ export async function laadRegistraties(admin: SupabaseClient, van: Date, tot: Da
       .gte('created_at', vanIso).lt('created_at', totIso).order('created_at', { ascending: false }).limit(300),
     admin.from('sales_stat_correcties').select('*').order('created_at', { ascending: false }).limit(50),
   ])
+  stopBijLeesfout(afsR, actsR, corrR)
+  const afs = afsR.data, acts = actsR.data, corr = corrR.data
   const leadIds = [...new Set([...(afs ?? []), ...(acts ?? [])].map((r) => (r as { lead_id: string | null }).lead_id).filter((x): x is string => !!x))]
   const leadNaam: Record<string, string> = {}
   for (let i = 0; i < leadIds.length; i += 300) {

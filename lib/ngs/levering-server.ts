@@ -6,7 +6,7 @@ import { metReeksContract, zonderWachtend } from '@/lib/facturen/wacht-op-contra
 import { normalizeInvoiceStatus } from '@/lib/invoices'
 import { gefactureerdeMaanden, laadMaandreeksen } from '@/lib/ritme/maandreeksen'
 import { opNieuwste } from '@/lib/op-nieuwste'
-import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import {
   netteBriefing, briefingOntbreekt, controleerStory, nieuweDod, netteDod, waaromNietKlaar, briefingUitRapport, vulLegeBriefing,
   waaromNietNaar, isProjectFase, leesProjectFase, isStoryStatus, projectFaseLabel, storyStatusLabel, actiepuntenUit,
@@ -79,8 +79,8 @@ async function tijdlijn(admin: Admin, dealId: string | null, tekst: string, door
 async function klantNamen(admin: Admin, ids: (string | null)[]): Promise<Record<string, string>> {
   const uniek = [...new Set(ids.filter((x): x is string => !!x))]
   if (!uniek.length) return {}
-  const { data } = await admin.from('clients').select('id, company_name').in('id', uniek)
-  return Object.fromEntries(((data ?? []) as { id: string; company_name: string }[]).map((c) => [c.id, c.company_name]))
+  const data = await lijstOfFout(admin.from('clients').select('id, company_name').in('id', uniek))
+  return Object.fromEntries((data as { id: string; company_name: string }[]).map((c) => [c.id, c.company_name]))
 }
 
 // ── Overzicht ────────────────────────────────────────────────────────────────
@@ -92,19 +92,19 @@ export async function laadLevering(admin: Admin, opties: { klant?: string } = {}
   let pq = admin.from('ngs_projecten').select('*').is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(500)
   let cq = admin.from('ngs_care').select('*').is('gearchiveerd_op', null).order('naam', { ascending: true }).limit(1000)
   if (opties.klant) { pq = pq.eq('client_id', opties.klant); cq = cq.eq('client_id', opties.klant) }
-  const [{ data: p, error }, { data: c }] = await Promise.all([pq, cq])
-  stopBijLeesfout({ error })
-  if (error) return { projecten: [], care: [], klaar: false } // vóór de migratie
-  const projecten = ((p ?? []) as Record<string, unknown>[]).map(naarProject)
-  const { data: s } = projecten.length ? await admin.from('ngs_user_stories').select('project_id, status, schatting_uren, bestede_uren').in('project_id', projecten.map((x) => x.id)).is('verwijderd_op', null) : { data: [] }
+  const [pR, cR] = await Promise.all([pq, cq])
+  stopBijLeesfout(pR, cR)
+  if (pR.error) return { projecten: [], care: [], klaar: false } // vóór de migratie
+  const projecten = ((pR.data ?? []) as Record<string, unknown>[]).map(naarProject)
+  const s = projecten.length ? await lijstOfFout(admin.from('ngs_user_stories').select('project_id, status, schatting_uren, bestede_uren').in('project_id', projecten.map((x) => x.id)).is('verwijderd_op', null)) : []
   const per = new Map<string, ProjectKort['stories']>()
-  for (const r of (s ?? []) as { project_id: string; status: string; schatting_uren: number | null; bestede_uren: number | null }[]) {
+  for (const r of s as { project_id: string; status: string; schatting_uren: number | null; bestede_uren: number | null }[]) {
     const v = per.get(r.project_id) ?? { totaal: 0, klaar: 0, voorstel: 0, geschat: 0, besteed: 0 }
     v.totaal++; if (r.status === 'klaar') v.klaar++; if (r.status === 'voorstel') v.voorstel++
     if (r.status !== 'voorstel') { v.geschat += Number(r.schatting_uren ?? 0); v.besteed += Number(r.bestede_uren ?? 0) }
     per.set(r.project_id, v)
   }
-  const care = ((c ?? []) as Record<string, unknown>[]).map(naarCare)
+  const care = ((cR.data ?? []) as Record<string, unknown>[]).map(naarCare)
   const namen = await klantNamen(admin, [...projecten.map((x) => x.client_id), ...care.map((x) => x.client_id)])
   const d = vandaag()
   return {
@@ -125,16 +125,17 @@ export async function projectDetail(admin: Admin, idIn: unknown): Promise<Projec
   nietTeLezen(leesFout)
   if (!data) throw new LeveringFout('Project niet gevonden.', 404)
   const project = naarProject(data as Record<string, unknown>)
-  const [{ data: s }, { data: d }, { data: c }, namen] = await Promise.all([
+  const [s, d, c, namen] = await Promise.all([
     admin.from('ngs_user_stories').select('*').eq('project_id', id).is('verwijderd_op', null).order('volgorde', { ascending: true }).order('nummer', { ascending: true }),
-    project.deal_id ? admin.from('ngs_deals').select('*').eq('id', project.deal_id).maybeSingle() : Promise.resolve({ data: null }),
+    project.deal_id ? admin.from('ngs_deals').select('*').eq('id', project.deal_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
     admin.from('ngs_care').select('*').eq('project_id', id).is('gearchiveerd_op', null),
     klantNamen(admin, [project.client_id]),
   ])
-  const dr = d as { id: string; bedrijf: string; fase: string; client_id?: string | null; verwijderd_op?: string | null; rapport_afgerond_op?: string | null; rapport_getekend_op?: string | null; briefing_notities?: string | null } | null
+  stopBijLeesfout(s, d, c)
+  const dr = d.data as { id: string; bedrijf: string; fase: string; client_id?: string | null; verwijderd_op?: string | null; rapport_afgerond_op?: string | null; rapport_getekend_op?: string | null; briefing_notities?: string | null } | null
   return {
-    project, stories: ((s ?? []) as Record<string, unknown>[]).map(naarStory), klant: project.client_id ? namen[project.client_id] ?? null : null,
-    deal: dr ? { id: dr.id, bedrijf: dr.bedrijf, fase: dr.fase, koppelbaar: !dr.verwijderd_op && (!dr.client_id || dr.client_id === project.client_id) } : null, care: ((c ?? []) as Record<string, unknown>[]).map(naarCare),
+    project, stories: ((s.data ?? []) as Record<string, unknown>[]).map(naarStory), klant: project.client_id ? namen[project.client_id] ?? null : null,
+    deal: dr ? { id: dr.id, bedrijf: dr.bedrijf, fase: dr.fase, koppelbaar: !dr.verwijderd_op && (!dr.client_id || dr.client_id === project.client_id) } : null, care: ((c.data ?? []) as Record<string, unknown>[]).map(naarCare),
     rapport: dr ? { afgerond_op: dr.rapport_afgerond_op ?? null, getekend_op: dr.rapport_getekend_op ?? null, briefing_notities: dr.briefing_notities ?? null } : null,
   }
 }
@@ -203,12 +204,12 @@ export async function projectStarten(admin: Admin, dealIdIn: unknown, door: stri
 
 /** De briefing uit het auditrapport van een deal: processen, de gekozen workflows en wie betrokken is. */
 export async function briefingVanDeal(admin: Admin, dealId: string): Promise<Briefing | null> {
-  const [{ data: p }, { data: w }] = await Promise.all([
-    admin.from('ngs_audit_processen').select('naam, betrokkenen, uren_per_week').eq('deal_id', dealId).is('verwijderd_op', null).order('volgorde'),
-    admin.from('ngs_workflows').select('*').eq('deal_id', dealId).is('verwijderd_op', null).order('volgorde'),
+  const [p, w] = await Promise.all([
+    lijstOfFout(admin.from('ngs_audit_processen').select('naam, betrokkenen, uren_per_week').eq('deal_id', dealId).is('verwijderd_op', null).order('volgorde')),
+    lijstOfFout(admin.from('ngs_workflows').select('*').eq('deal_id', dealId).is('verwijderd_op', null).order('volgorde')),
   ])
-  const processen = (p ?? []) as { naam: string; betrokkenen: { naam: string; uren: number }[] | null; uren_per_week: number | null }[]
-  const workflows = ((w ?? []) as { naam: string; oplossing: string | null; klant_gekozen?: boolean | null }[]).filter((x) => x.klant_gekozen !== false)
+  const processen = p as { naam: string; betrokkenen: { naam: string; uren: number }[] | null; uren_per_week: number | null }[]
+  const workflows = (w as { naam: string; oplossing: string | null; klant_gekozen?: boolean | null }[]).filter((x) => x.klant_gekozen !== false)
   if (!processen.length && !workflows.length) return null
   return briefingUitRapport(processen, workflows)
 }
@@ -216,14 +217,15 @@ export async function briefingVanDeal(admin: Admin, dealId: string): Promise<Bri
 /** Het auditrapport als tekst voor het AI-voorstel (briefing en stories): notities, processen en de gekozen workflows. Nooit prijzen. */
 export async function rapportTekstVoorAi(admin: Admin, dealId: string | null): Promise<string> {
   if (!dealId) return ''
-  const [{ data: d }, { data: p }, { data: w }] = await Promise.all([
+  const [d, p, w] = await Promise.all([
     admin.from('ngs_deals').select('audit_notities, briefing_notities').eq('id', dealId).maybeSingle(),
     admin.from('ngs_audit_processen').select('naam, betrokkenen, uren_per_week').eq('deal_id', dealId).is('verwijderd_op', null).order('volgorde'),
     admin.from('ngs_workflows').select('*').eq('deal_id', dealId).is('verwijderd_op', null).order('volgorde'),
   ])
-  const deal = (d ?? {}) as { audit_notities?: string | null; briefing_notities?: string | null }
-  const processen = (p ?? []) as { naam: string; betrokkenen: { naam: string; uren: number }[] | null; uren_per_week: number | null }[]
-  const workflows = ((w ?? []) as { naam: string; oplossing: string | null; klant_gekozen?: boolean | null }[]).filter((x) => x.klant_gekozen !== false)
+  stopBijLeesfout(d, p, w)
+  const deal = (d.data ?? {}) as { audit_notities?: string | null; briefing_notities?: string | null }
+  const processen = (p.data ?? []) as { naam: string; betrokkenen: { naam: string; uren: number }[] | null; uren_per_week: number | null }[]
+  const workflows = ((w.data ?? []) as { naam: string; oplossing: string | null; klant_gekozen?: boolean | null }[]).filter((x) => x.klant_gekozen !== false)
   return [
     deal.audit_notities ? `Notities van de auditdag:\n${deal.audit_notities}` : '',
     deal.briefing_notities ? `Briefing aan de bouwer:\n${deal.briefing_notities}` : '',
@@ -248,7 +250,7 @@ export async function briefingUitRapportOvernemen(admin: Admin, idIn: unknown, d
 /** Het project van een deal (of null), voor het dealvenster. */
 export async function projectVanDeal(admin: Admin, dealId: string): Promise<{ id: string; fase: ProjectFase } | null> {
   if (!UUID.test(dealId)) return null
-  const { data } = await admin.from('ngs_projecten').select('id, fase').eq('deal_id', dealId).is('gearchiveerd_op', null).maybeSingle()
+  const data = rijOfFout(await admin.from('ngs_projecten').select('id, fase').eq('deal_id', dealId).is('gearchiveerd_op', null).maybeSingle())
   return (data as { id: string; fase: ProjectFase } | null) ?? null
 }
 
@@ -311,8 +313,8 @@ export async function voegStoriesToe(admin: Admin, projectIdIn: unknown, lijst: 
   const p = await leesProject(admin, projectIdIn)
   if (!p.briefing_bevestigd_op) throw new LeveringFout('Bevestig eerst de briefing: zonder briefing geen user stories.')
   if (!lijst.length) return 0
-  const { data: max } = await admin.from('ngs_user_stories').select('nummer').eq('project_id', p.id).order('nummer', { ascending: false }).limit(1)
-  let nr = ((max ?? [])[0] as { nummer: number } | undefined)?.nummer ?? 0
+  const max = await lijstOfFout(admin.from('ngs_user_stories').select('nummer').eq('project_id', p.id).order('nummer', { ascending: false }).limit(1))
+  let nr = (max[0] as { nummer: number } | undefined)?.nummer ?? 0
   const rijen = lijst.map((s) => { nr++; return { project_id: p.id, nummer: nr, volgorde: nr, ...s, status, dod: nieuweDod() } })
   const { error } = await admin.from('ngs_user_stories').insert(rijen)
   if (error) throw new Error(error.message)
@@ -374,7 +376,8 @@ export async function archiveerStory(admin: Admin, projectIdIn: unknown, idIn: u
 export async function planReview(admin: Admin, idIn: unknown, b: Record<string, unknown>, userId: string): Promise<void> {
   const p = await leesProject(admin, idIn)
   if (p.review_reeks_id) throw new LeveringFout('De wekelijkse review staat al in de agenda.')
-  const { data: persoon } = await admin.from('ag_personen').select('id').eq('user_id', userId).maybeSingle()
+  const { data: persoon, error: pFout } = await admin.from('ag_personen').select('id').eq('user_id', userId).maybeSingle()
+  nietTeLezen(pFout)
   if (!persoon) throw new LeveringFout('Je hebt nog geen plaats in de agenda (open de agenda één keer).')
   const dag = Number(b.dag), uur = String(b.uur ?? '')
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(uur)) throw new LeveringFout('Kies een uur als 10:00.')
@@ -450,11 +453,11 @@ export type KlantSolutions = { deals: { id: string; bedrijf: string; fase: strin
 /** Alles van NextGenSolutions bij één klant (voor de klantfiche). Leeg = niets tonen. */
 export async function klantSolutions(admin: Admin, clientIdIn: unknown): Promise<KlantSolutions> {
   const clientId = moetId(clientIdIn, 'Klant')
-  const [{ data: deals }, levering] = await Promise.all([
-    admin.from('ngs_deals').select('id, bedrijf, fase, gewonnen_op').eq('client_id', clientId).is('verwijderd_op', null).order('created_at', { ascending: false }),
+  const [deals, levering] = await Promise.all([
+    lijstOfFout(admin.from('ngs_deals').select('id, bedrijf, fase, gewonnen_op').eq('client_id', clientId).is('verwijderd_op', null).order('created_at', { ascending: false })),
     laadLevering(admin, { klant: clientId }),
   ])
-  return { deals: (deals ?? []) as KlantSolutions['deals'], projecten: levering.projecten, care: levering.care }
+  return { deals: deals as KlantSolutions['deals'], projecten: levering.projecten, care: levering.care }
 }
 
 /** Voor het belletje: Care-controles die te laat zijn (en de meldingen van Care). */
@@ -512,17 +515,18 @@ export type KlantCare = Pick<CareItem, 'id' | 'naam' | 'omschrijving' | 'systeme
 
 export async function portaalSolutions(admin: Admin, clientIdIn: unknown): Promise<{ projecten: KlantProject[]; care: KlantCare[] }> {
   const clientId = moetId(clientIdIn, 'Klant')
-  const [{ data: pr }, { data: cr }] = await Promise.all([
-    admin.from('ngs_projecten').select('*').eq('client_id', clientId).is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(20),
-    admin.from('ngs_care').select('*').eq('client_id', clientId).is('gearchiveerd_op', null).order('created_at').limit(50),
+  const [pr, cr] = await Promise.all([
+    lijstOfFout(admin.from('ngs_projecten').select('*').eq('client_id', clientId).is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(20)),
+    lijstOfFout(admin.from('ngs_care').select('*').eq('client_id', clientId).is('gearchiveerd_op', null).order('created_at').limit(50)),
   ])
-  const projecten = ((pr ?? []) as Record<string, unknown>[]).map(naarProject)
+  const projecten = (pr as Record<string, unknown>[]).map(naarProject)
   const ids = projecten.filter((p) => klantZietStories(p.fase)).map((p) => p.id)
-  const { data: st } = ids.length
-    ? await admin.from('ngs_user_stories').select('*').in('project_id', ids).is('verwijderd_op', null).order('volgorde').order('nummer')
-    : { data: [] }
-  const stories = ((st ?? []) as Record<string, unknown>[]).map(naarStory)
+  const st = ids.length
+    ? await lijstOfFout(admin.from('ngs_user_stories').select('*').in('project_id', ids).is('verwijderd_op', null).order('volgorde').order('nummer'))
+    : []
+  const stories = (st as Record<string, unknown>[]).map(naarStory)
   const { klantWorkflows } = await import('./workflow-levering-server')
+  // Niet te lezen: een fout, anders leest de klant dat de bouw nog moet starten.
   const wf = await klantWorkflows(admin, projecten.map((p) => p.id))
   const { klantCareStand } = await import('./care-server')
   const careStand = await klantCareStand(admin, ((cr ?? []) as { id: string }[]).map((c) => c.id))
@@ -540,7 +544,7 @@ export async function portaalSolutions(admin: Admin, clientIdIn: unknown): Promi
         : null,
       workflows: wf[p.id] ?? [],
     })),
-    care: ((cr ?? []) as Record<string, unknown>[]).map(naarCare).filter((c) => c.status !== 'gestopt').map((c) => ({
+    care: (cr as Record<string, unknown>[]).map(naarCare).filter((c) => c.status !== 'gestopt').map((c) => ({
       id: c.id, naam: c.naam, omschrijving: c.omschrijving, systemen: c.systemen, status: c.status, care_contract: c.care_contract,
       laatste_controle: c.laatste_controle, volgende: volgendeControle(c, dag).op, stand: careStand[c.id] ?? null,
     })),

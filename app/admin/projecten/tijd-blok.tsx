@@ -7,6 +7,7 @@ import { ChevronDown, Clock, Loader2, Pencil, PictureInPicture2, Play, Plus, Ref
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { UrenExcel } from '@/components/admin/uren-excel'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { vraagLosmaken } from '@/components/admin/timer-pil'
 import { FACTURATIE_SOORTEN, NOTITIE_MAX, TIMER_NAKIJKEN_MIN, duurTekst, klokTekst, lopendeMinuten, type FacturatieSoort } from '@/lib/uitvoering/tijd'
 import { leesDuur } from '@/lib/duur'
@@ -90,7 +91,8 @@ export function TijdBlok({ kaartId, bedrijf = 'nextgensolutions', post, onGewijz
 
   return (
     <div className="space-y-3">
-      {t.geld && <FacturatieBlok kaartId={kaartId} t={t} geld={t.geld} doe={doe} />}
+      {t.geld ? <FacturatieBlok kaartId={kaartId} t={t} geld={t.geld} doe={doe} />
+        : t.zaakvoerder && <LaadFout klein tekst="De bedragen van dit project konden even niet geladen worden." opnieuw={laad} />}
       <div className="rounded-xl border border-gray-200 p-3 space-y-3">
         <div className="flex items-center gap-2 flex-wrap">
           <Clock className="h-4 w-4 text-gray-500" />
@@ -99,7 +101,7 @@ export function TijdBlok({ kaartId, bedrijf = 'nextgensolutions', post, onGewijz
           <span className="text-sm text-gray-500">{t.totaalMinuten ? `${duurTekst(t.totaalMinuten)} in totaal` : 'nog geen uren'}</span>
           <div className="ml-auto flex items-center gap-2 flex-wrap">
             <UrenExcel zaakvoerder={t.zaakvoerder} standaard="week" />
-            {t.magLoggen && !hier && (
+            {t.magLoggen && !hier && t.lopend !== undefined && (
               <button type="button" disabled={bezig} onClick={() => void doe({ actie: 'tijd.start', id: kaartId }, 'Timer loopt.')} className="btn-primary !py-1.5 text-sm">
                 <Play className="h-4 w-4" />Start timer
               </button>
@@ -108,6 +110,7 @@ export function TijdBlok({ kaartId, bedrijf = 'nextgensolutions', post, onGewijz
           </div>
         </div>
         {!t.magLoggen && <p className="text-xs text-gray-500">Wie bij "Wie werkt eraan" staat, kan hier zijn uren bijhouden.</p>}
+        {t.lopend === undefined && t.magLoggen && <LaadFout klein tekst="Je timer kon even niet geladen worden." opnieuw={laad} />}
         {t.lopend && !hier && t.magLoggen && <p className="text-xs text-gray-500">Je timer loopt nu op {t.lopend.titel}. Start je hier, dan stopt die eerst.</p>}
         {hier && <LopendeTimer key={hier.id} regelId={hier.id} startOp={hier.start_op} notitie={hier.notitie} project={hier.titel} bezig={bezig} post={post}
           onLos={() => vraagLosmaken({ lopend: { ...hier, bedrijf }, metGeld: t.zaakvoerder })}
@@ -522,7 +525,8 @@ function ContractKeuze({ kaartId, contract, doe }: { kaartId: string; contract: 
   const [keuze, setKeuze] = useState('')
   useEffect(() => {
     if (!kiezen || lijst) return
-    fetch(`/api/admin/projecten?contracten=${kaartId}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => setLijst(j.contracten ?? [])).catch(() => setLijst([]))
+    fetch(`/api/admin/projecten?contracten=${kaartId}`, { cache: 'no-store' }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setLijst(j.contracten ?? []) })
+      .catch(() => { setKiezen(false); toast.error('De contracten konden niet geladen worden. Probeer het opnieuw.') })
   }, [kiezen, lijst, kaartId])
   const label = (c: { titel: string; klant: string | null; getekend: boolean }) => `${c.titel}${c.klant ? ` · ${c.klant}` : ''}${c.getekend ? '' : ' (nog niet getekend)'}`
   return (

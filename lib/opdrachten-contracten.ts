@@ -151,12 +151,14 @@ export async function kaartVoorContract(admin: Admin, contractId: string, opties
 
 /** Elk contract zonder kaart krijgt er een (bij het openen van het bord en na het aanmaken van een contract). */
 export async function zorgVoorContractKaarten(admin: Admin): Promise<number> {
-  const [{ data: cs }, { data: os }] = await Promise.all([
+  const [cR, oR] = await Promise.all([
     admin.from('contracts').select('id, status, bedrijf').order('created_at', { ascending: false }).limit(1000),
     admin.from('opdrachten').select('contract_id').not('contract_id', 'is', null).limit(5000),
   ])
-  const metKaart = new Set(((os ?? []) as { contract_id: string }[]).map((o) => o.contract_id))
-  const zonder = ((cs ?? []) as { id: string; status: string | null; bedrijf?: string | null }[])
+  // Niet te lezen welke er een kaart hebben: dan is dat niet "geen enkel", de volgende ronde kijkt opnieuw.
+  stopBijLeesfout(cR, oR)
+  const metKaart = new Set(((oR.data ?? []) as { contract_id: string }[]).map((o) => o.contract_id))
+  const zonder = ((cR.data ?? []) as { id: string; status: string | null; bedrijf?: string | null }[])
     .filter((c) => !metKaart.has(c.id) && String(c.status ?? '').toLowerCase() !== 'template')
   let n = 0
   for (const c of zonder.slice(0, 25)) {

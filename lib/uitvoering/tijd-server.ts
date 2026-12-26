@@ -309,7 +309,8 @@ export async function kostenVan(admin: Admin, personeelIds?: string[]): Promise<
   let q = admin.from('personeel_tarieven').select('*').limit(5000)
   if (personeelIds) q = q.in('personeel_id', personeelIds)
   const { data, error } = await q
-  stopBijLeesfout({ error }) // zonder de kost lijkt elk project rendabel
+  // Niet te lezen is geen kost van € 0 en geen "geen tarief".
+  stopBijLeesfout({ error })
   for (const r of (data ?? []) as Record<string, unknown>[]) {
     const t = normaliseerTarief(r)
     const pid = String(r.personeel_id ?? '')
@@ -347,8 +348,8 @@ export async function klantEnContract(admin: Admin, k: Pick<TijdKaart, 'client_i
   const contractId = k.contract_id ?? pipe?.contract_id ?? null
   let clientId = k.client_id ?? pipe?.client_id ?? null
   if (!clientId && contractId) {
-    const { data } = await admin.from('contracts').select('client_id').eq('id', contractId).maybeSingle()
-    clientId = (data as { client_id?: string | null } | null)?.client_id ?? null
+    const c = rijOfFout(await admin.from('contracts').select('client_id').eq('id', contractId).maybeSingle())
+    clientId = (c as { client_id?: string | null } | null)?.client_id ?? null
   }
   return { clientId, contractId }
 }
@@ -409,8 +410,8 @@ export async function koppelFactuur(admin: Admin, kaartId: string, invoiceId: un
 /** Facturen van de klant die nog niet bij dit project staan (om te koppelen). */
 async function kandidaten(admin: Admin, clientId: string | null, al: Set<string>): Promise<ProjectFactuurRij[]> {
   if (!clientId) return []
-  const { data } = await admin.from('invoices').select(FACTUUR).eq('client_id', clientId).order('invoice_date', { ascending: false }).limit(100)
-  return ((data ?? []) as FactuurDb[]).filter((f) => telt(f) && !al.has(f.id))
+  const lijst = await lijstOfFout<FactuurDb>(admin.from('invoices').select(FACTUUR).eq('client_id', clientId).order('invoice_date', { ascending: false }).limit(100))
+  return lijst.filter((f) => telt(f) && !al.has(f.id))
     .map((f) => ({ id: f.id, titel: f.description || 'Factuur', datum: f.invoice_date, bedrag: Number(f.amount_excl) || 0, stand: factuurStand(f.status)!, nummer: f.extern_factuurnummer, bron: 'hand' as const }))
 }
 
@@ -660,11 +661,11 @@ export type TijdData = {
   soort: FacturatieSoort
   magLoggen: boolean
   zaakvoerder: boolean
-  /** Mijn lopende timer (op welk project ook). */
-  lopend: { id: string; kaart_id: string; start_op: string; titel: string; notitie: string | null } | null
+  /** Mijn lopende timer (op welk project ook). Ontbreekt = niet te lezen. */
+  lopend?: { id: string; kaart_id: string; start_op: string; titel: string; notitie: string | null } | null
   uren: UrenRegel[]
   totaalMinuten: number
-  /** Enkel voor zaakvoerders: geld, facturen en rendabiliteit. */
+  /** Enkel voor zaakvoerders: geld, facturen en rendabiliteit. Null bij een zaakvoerder = niet te lezen. */
   geld: null | {
     uurtarief: number | null
     projectwaarde: number | null
@@ -701,7 +702,8 @@ export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<T
   const k = await kaartVan(admin, kaartId)
   const [rijen, lopend] = await Promise.all([
     alleRijen<UrenDb>((a, b) => admin.from('project_uren').select(UREN).eq('kaart_id', k.id).is('verwijderd_op', null).order('datum', { ascending: false }).order('created_at', { ascending: false }).order('id').range(a, b)),
-    mijnTimer(admin, ik.userId),
+    // Enkel de timer niet te lezen: de uren blijven staan, en het scherm zegt dat de timer ontbreekt.
+    mijnTimer(admin, ik.userId).catch(() => undefined),
   ])
   const factuurIds = [...new Set(rijen.map((r) => r.factuur_id).filter((x): x is string => !!x))]
   const standen = factuurIds.length ? await factuurStanden(admin, factuurIds) : new Map<string, 'open' | 'verstuurd'>()
@@ -711,9 +713,14 @@ export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<T
     mijn: r.user_id === ik.userId, opFactuur: r.factuur_id ? standen.get(r.factuur_id) ?? null : null,
   }))
   const totaalMinuten = rijen.reduce((s, r) => s + (r.minuten ?? 0), 0)
-  const basis = { soort: k.facturatie_soort, magLoggen: magLoggen(k, ik), zaakvoerder: ik.zaakvoerder, lopend: lopend ? { id: lopend.id, kaart_id: lopend.kaart_id, start_op: lopend.start_op, titel: lopend.titel, notitie: lopend.notitie } : null, uren, totaalMinuten }
+  const basis = { soort: k.facturatie_soort, magLoggen: magLoggen(k, ik), zaakvoerder: ik.zaakvoerder, lopend: lopend && { id: lopend.id, kaart_id: lopend.kaart_id, start_op: lopend.start_op, titel: lopend.titel, notitie: lopend.notitie }, uren, totaalMinuten }
   if (!ik.zaakvoerder) return { ...basis, geld: null }
+  // De bedragen niet te lezen: ook dan blijven de uren staan.
+  return { ...basis, geld: await geldVan(admin, k, rijen).catch((e) => { console.warn('[projecten-tijd] bedragen:', e instanceof Error ? e.message : e); return null }) }
+}
 
+/** De bedragen van een project. Eén lezing die mislukt is een fout: nooit een winst zonder de facturen of de kost. */
+async function geldVan(admin: Admin, k: TijdKaart, rijen: UrenDb[]): Promise<NonNullable<TijdData['geld']>> {
   const pipe = await pipelineVan(admin, k)
   const { clientId, contractId } = await klantEnContract(admin, k, pipe)
   const [{ facturen }, kosten, extraKosten, contractR] = await Promise.all([
@@ -722,6 +729,7 @@ export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<T
     extraKostenVan(admin, k.opdracht_id),
     contractId ? admin.from('contracts').select('id, title, client_id, contract_waarde_excl, clients(company_name)').eq('id', contractId).maybeSingle() : Promise.resolve({ data: null }),
   ])
+  stopBijLeesfout(contractR)
   const c = contractR.data as { id: string; title: string | null; contract_waarde_excl?: number | null; clients?: { company_name?: string | null } | { company_name?: string | null }[] | null } | null
   const contractKlant = Array.isArray(c?.clients) ? c?.clients[0]?.company_name ?? null : c?.clients?.company_name ?? null
   const waarde = projectwaardeVan(k, c?.contract_waarde_excl ?? null, pipe?.ngs_waarde ?? pipe?.bedrag_excl ?? null)
@@ -733,13 +741,10 @@ export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<T
   const zonderKost = new Map<string, { personeel_id: string | null; naam: string }>()
   for (const u of rijen) if ((u.minuten ?? 0) > 0 && (!u.personeel_id || !(kosten.get(u.personeel_id) ?? []).length)) zonderKost.set(u.personeel_id ?? u.wie_naam, { personeel_id: u.personeel_id, naam: u.wie_naam })
   return {
-    ...basis,
-    geld: {
-      uurtarief: k.uurtarief, projectwaarde: k.projectwaarde, waarde, rendabiliteit: r, facturen,
-      kandidaten: await kandidaten(admin, clientId, new Set(facturen.map((f) => f.id))),
-      extraKosten, klant: !!clientId, zonderKost: [...zonderKost.values()],
-      contract: c ? { id: c.id, titel: c.title ?? 'Contract', klant: contractKlant, waarde: c.contract_waarde_excl === null || c.contract_waarde_excl === undefined ? null : Number(c.contract_waarde_excl), vanKaart: !!k.contract_id } : null,
-    },
+    uurtarief: k.uurtarief, projectwaarde: k.projectwaarde, waarde, rendabiliteit: r, facturen,
+    kandidaten: await kandidaten(admin, clientId, new Set(facturen.map((f) => f.id))),
+    extraKosten, klant: !!clientId, zonderKost: [...zonderKost.values()],
+    contract: c ? { id: c.id, titel: c.title ?? 'Contract', klant: contractKlant, waarde: c.contract_waarde_excl === null || c.contract_waarde_excl === undefined ? null : Number(c.contract_waarde_excl), vanKaart: !!k.contract_id } : null,
   }
 }
 
@@ -791,6 +796,7 @@ export async function mijnDag(admin: Admin, ik: Ik, mag: (bedrijf: string) => bo
     admin.from('uitvoering_kaarten').select('id, titel, klant_naam, bedrijf, wie').is('gearchiveerd_op', null).order('updated_at', { ascending: false }).limit(1000),
   ])
   if (urenR.error) throw new Error(urenR.error.message)
+  stopBijLeesfout(kaartenR)
   const kaarten = (kaartenR.data ?? []) as { id: string; titel: string; klant_naam: string | null; bedrijf: string; wie: string[] | null }[]
   const naamVan = (k: { titel: string; klant_naam: string | null }) => (k.klant_naam && k.klant_naam !== k.titel ? `${k.klant_naam} · ${k.titel}` : k.titel)
   const opId = new Map(kaarten.map((k) => [k.id, k]))
@@ -798,8 +804,7 @@ export async function mijnDag(admin: Admin, ik: Ik, mag: (bedrijf: string) => bo
   // Een project dat intussen gearchiveerd is, staat niet in de lijst: zijn naam apart ophalen.
   const ontbreekt = [...new Set(rijen.map((r) => r.kaart_id).filter((id) => !opId.has(id)))]
   if (ontbreekt.length) {
-    const { data } = await admin.from('uitvoering_kaarten').select('id, titel, klant_naam, bedrijf, wie').in('id', ontbreekt)
-    for (const k of (data ?? []) as typeof kaarten) opId.set(k.id, k)
+    for (const k of await lijstOfFout<(typeof kaarten)[number]>(admin.from('uitvoering_kaarten').select('id, titel, klant_naam, bedrijf, wie').in('id', ontbreekt))) opId.set(k.id, k)
   }
   const regels: DagRegel[] = rijen.map((r) => {
     const k = opId.get(r.kaart_id)
@@ -830,10 +835,12 @@ export async function overzicht(admin: Admin, bedrijf: string, ik: Ik): Promise<
   // Tien tegelijk: snel genoeg, zonder de databank te overspoelen.
   for (let i = 0; i < kaarten.length; i += 10) {
     const deel = await Promise.all(kaarten.slice(i, i + 10).map(async (k) => {
+      // Eén project niet te lezen: dan klopt het totaal niet, dus een fout en geen lijst zonder dat project.
       const t = await laadTijd(admin, k.id, ik)
-      return t.geld ? { id: k.id, naam: k.klant_naam || k.titel, soort: t.soort, fase: k.fase, r: t.geld.rendabiliteit } : null
+      if (!t.geld) throw new Error('De bedragen konden even niet geladen worden.')
+      return { id: k.id, naam: k.klant_naam || k.titel, soort: t.soort, fase: k.fase, r: t.geld.rendabiliteit }
     }))
-    for (const d of deel) if (d) uit.push(d)
+    uit.push(...deel)
   }
   return uit
 }
@@ -965,8 +972,7 @@ export async function urenVerslag(admin: Admin, invoiceId: string): Promise<Uren
     .eq('factuur_id', invoiceId).is('verwijderd_op', null).order('datum').order('start_op', { ascending: true, nullsFirst: true }).order('id').range(a, b))
   if (!rijen.length) return null
   const kaartId = rijen[0].kaart_id
-  const { data: kd } = await admin.from('uitvoering_kaarten').select('titel, klant_naam, bedrijf, uurtarief').eq('id', kaartId).maybeSingle()
-  const kaart = kd as { titel: string | null; klant_naam: string | null; bedrijf: string | null; uurtarief: number | null } | null
+  const kaart = rijOfFout(await admin.from('uitvoering_kaarten').select('titel, klant_naam, bedrijf, uurtarief').eq('id', kaartId).maybeSingle()) as { titel: string | null; klant_naam: string | null; bedrijf: string | null; uurtarief: number | null } | null
   const regels: VerslagRegel[] = rijen.filter((r) => (r.minuten ?? 0) > 0).map((r) => ({
     id: r.id, datum: r.datum, wie: r.wie_naam, van: r.start_op, tot: r.eind_op, minuten: r.minuten ?? 0, notitie: r.notitie, bron: r.bron,
   }))

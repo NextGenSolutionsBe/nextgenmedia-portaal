@@ -2,10 +2,12 @@ import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { nieuweKlantIndex, voegKlantToe, type KlantIndex } from '@/lib/sales/dedupe'
 import { stageKeysVoor } from '@/lib/sales/stages'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * De klantindex vullen uit de database. Het herkennen zelf staat in
- * lib/sales/dedupe.ts — puur, en dus los getest.
+ * lib/sales/dedupe.ts — puur, en dus los getest. Lukt het lezen niet, dan een
+ * fout: met een halve index komt een klant alsnog in de bellijst.
  *
  * Twee bronnen, allebei nodig:
  *  · public.clients — klanten met een portaaldossier;
@@ -20,9 +22,9 @@ export async function laadKlantIndex(salesClientId: string): Promise<KlantIndex>
   let klanten: { company_name: string | null; website?: string | null }[] = []
   {
     const breed = await admin.from('clients').select('company_name, website')
+    stopBijLeesfout(breed)
     if (breed.error) {
-      const smal = await admin.from('clients').select('company_name')
-      klanten = (smal.data ?? []) as { company_name: string | null }[]
+      klanten = await lijstOfFout(admin.from('clients').select('company_name')) as { company_name: string | null }[]
     } else {
       klanten = (breed.data ?? []) as { company_name: string | null; website: string | null }[]
     }
@@ -30,13 +32,13 @@ export async function laadKlantIndex(salesClientId: string): Promise<KlantIndex>
   for (const k of klanten) voegKlantToe(index, k.company_name, k.website ?? null)
 
   // 2) Gewonnen leads — ook klant.
-  const { data: gewonnen } = await admin
+  const gewonnen = await lijstOfFout(admin
     .from('sales_leads')
     .select('sales_companies ( name, website )')
     .eq('sales_client_id', salesClientId)
     .in('stage_key', stageKeysVoor('gewonnen'))
-    .limit(5000)
-  for (const rij of (gewonnen ?? []) as unknown as { sales_companies: { name: string | null; website: string | null } | null }[]) {
+    .limit(5000))
+  for (const rij of gewonnen as unknown as { sales_companies: { name: string | null; website: string | null } | null }[]) {
     voegKlantToe(index, rij.sales_companies?.name, rij.sales_companies?.website)
   }
 

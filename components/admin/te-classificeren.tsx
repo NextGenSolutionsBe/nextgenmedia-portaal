@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Check, ChevronRight, ExternalLink, Loader2, Tags } from 'lucide-react'
 import { KLASSIFICATIE_TABELLEN, dienstenLijst, vindDienst, vindBedrijf, type Catalogus, type KlassificatieRij } from '@/lib/bedrijven/model'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { cn } from '@/lib/utils'
 
 const dagKort = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' }) : '')
@@ -30,13 +31,15 @@ export function TeClassificeren({ aantal }: { aantal: number }) {
   const [bezig, setBezig] = useState<string | null>(null)
   const [keuzes, setKeuzes] = useState<Record<string, string>>({})
   const [over, setOver] = useState(aantal)
+  const [mislukt, setMislukt] = useState(false)
 
   const laad = useCallback(async () => {
+    setMislukt(false)
     try {
       const r = await fetch('/api/admin/bedrijven?wachtrij=1', { cache: 'no-store' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Laden mislukt')
       setData(j); setOver(j.wachtrij.length)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    } catch (e) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [])
 
   const groepen = useMemo(() => {
@@ -90,7 +93,7 @@ export function TeClassificeren({ aantal }: { aantal: number }) {
         <ChevronRight className={cn('h-4 w-4 text-gray-400 ml-auto transition-transform', open && 'rotate-90')} />
       </button>
 
-      {open && !data && <div className="mt-3 text-sm text-gray-400 flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Laden…</div>}
+      {open && !data && (mislukt ? <LaadFout klein opnieuw={laad} /> : <div className="mt-3 text-sm text-gray-400 flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Laden…</div>)}
 
       {open && data && cat && (
         <div className="mt-4 space-y-5">
