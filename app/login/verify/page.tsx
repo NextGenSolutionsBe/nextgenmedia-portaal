@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Loader2, Smartphone, KeyRound, Copy, Download, Check } from 'lucide-react'
 import { Logo } from '@/components/logo'
 import { CodeInvoer } from '@/components/ui/code-invoer'
-import { binnenDeApp } from '@/lib/doorsturen'
+import { binnenDeApp, onthoudTweedeStap, tweedeStapBleefNietHangen } from '@/lib/doorsturen'
 import { uitloggen } from '@/lib/uitloggen'
 
 /** Alleen doorsturen binnen deze app: een meegegeven ?redirect= mag nooit naar
@@ -54,7 +54,7 @@ function VerifyForm() {
   const eenKeer = useRef(false)
 
   const verder = useCallback(() => {
-    try { sessionStorage.setItem('ngm_2fa_done', '1') } catch { /* private mode */ }
+    onthoudTweedeStap(() => sessionStorage)
     // HARDE navigatie: zo beoordeelt de middleware de sessie opnieuw vanaf nul.
     window.location.replace(safeRedirect(redirect))
   }, [redirect])
@@ -70,8 +70,7 @@ function VerifyForm() {
   useEffect(() => {
     if (eenKeer.current) return
     eenKeer.current = true
-    if (sessionStorage.getItem('ngm_2fa_done') === '1') {
-      sessionStorage.removeItem('ngm_2fa_done')
+    if (tweedeStapBleefNietHangen(() => sessionStorage)) {
       setStap('fout')
       setError('De verificatie lukte, maar je sessie werd daarna niet herkend. Log opnieuw in; blijft dit gebeuren, sta dan cookies toe voor deze site.')
       return

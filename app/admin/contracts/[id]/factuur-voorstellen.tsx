@@ -208,7 +208,7 @@ export function FactuurVoorstellen({ contractId, waarde, onSluit, onBevestigd }:
                   <span className="text-gray-600">Alle voorstellen: <span className="tabular-nums">{formatEuro(alleTotaal)}</span></span>
                   <span className="text-gray-600">Contractwaarde: {waarde === null ? <span className="text-amber-700">ontbreekt</span> : <span className="tabular-nums">{formatEuro(waarde)}</span>}</span>
                   {waarde !== null && Math.abs(alleTotaal - waarde) >= 0.005 && <span className={alleTotaal > waarde ? 'text-red-700' : 'text-blue-800'}>Verschil met contractwaarde: {formatEuro(Math.round((alleTotaal - waarde) * 100) / 100)}</span>}
-                  {waarde !== null && Math.abs(alleTotaal - waarde) < 0.005 && <span className="text-[#166534] inline-flex items-center gap-1"><Check className="h-4 w-4" />Gelijk aan de contractwaarde</span>}
+                  {waarde !== null && Math.abs(alleTotaal - waarde) < 0.005 && <span className="text-green-800 inline-flex items-center gap-1"><Check className="h-4 w-4" />Gelijk aan de contractwaarde</span>}
                 </div>
                 {fouten.length > 0 && <p className="text-xs text-red-700">{fouten.length} geselecteerd voorstel heeft geen artikelnaam, geen geldig bedrag of geen datum.</p>}
               </section>

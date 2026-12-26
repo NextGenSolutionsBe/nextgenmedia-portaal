@@ -170,11 +170,12 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
     }).catch((e) => setNietGeladen(e instanceof Error ? e.message : 'Laden mislukt')).finally(() => setLaden(false))
   }, [offerteId, router])
 
+  /** De klant zoals in de lijst, met contact: een geladen concept kent enkel de naam. */
+  const metContact = (k: KlantOptie | null) => (k ? klanten?.find((x) => x.id === k.id) ?? k : null)
   const kiesKlant = (k: KlantOptie | null) => {
     setKlant(k)
-    if (!k) return
-    // Contactgegevens van de klant invullen waar nog niets staat.
-    setInhoud((i) => metKlantContact(i, k))
+    // Contactgegevens van de klant invullen; wat van de vorige klant kwam schuift mee, wat iemand typte blijft.
+    setInhoud((i) => metKlantContact(i, k, metContact(klant)))
   }
 
   // Offerte inspreken: het voorstel invullen, met de stand van ervoor om ongedaan te maken.
@@ -190,7 +191,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
       : klanten?.find((k) => k.id === kop.klantId) ?? (v.klant ? { id: v.klant.id, company_name: v.klant.naam } : null)
     const r = vulOfferteIn(basis.inhoud, v, { overschrijven, merk: kop.merk, media, presets, standaardGeldigTot: plus(GELDIG_DAGEN) })
     setVoorInspraak(basis)
-    setInhoud(nieuweKlant && nieuweKlant !== basis.klant ? metKlantContact(r.inhoud, nieuweKlant) : r.inhoud)
+    setInhoud(nieuweKlant && nieuweKlant !== basis.klant ? metKlantContact(r.inhoud, nieuweKlant, metContact(basis.klant)) : r.inhoud)
     setKlant(nieuweKlant); setMerk(kop.merk); setWie(kop.wie)
     return { gevuld: [...kop.gevuld, ...r.gevuld], behouden: [...kop.behouden, ...r.behouden], notities: r.notities }
   }

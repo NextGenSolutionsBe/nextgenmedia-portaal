@@ -71,6 +71,21 @@ test('niet te lezen welk contract getekend is: een fout, nooit "alles mag samen"
   assert.deepEqual(db.geschreven, [])
 })
 
+test('een oude factuur zonder regels krijgt er één, ook als twee mensen op hetzelfde moment samenvoegen', async () => {
+  db.uniek.invoice_lines = [['id']]
+  const los = uuid(16)
+  db.tabellen.invoices.push(factuur(los, GETEKEND))
+  db.tabellen.invoice_lines = [GEWOON, UREN].map((invoice_id) => ({ id: `r-${invoice_id}`, invoice_id, volgnr: 1, omschrijving: 'Werk', aantal: 1, prijs_excl: 100, btw_pct: 21 }))
+  await Promise.allSettled([bundel(admin, { hoofd: los, andere: [GEWOON], titel: null, door: null }), bundel(admin, { hoofd: los, andere: [UREN], titel: null, door: null })])
+  assert.deepEqual(db.tabellen.invoice_lines.filter((r) => r.invoice_id === los).map((r) => Number(r.prijs_excl)), [Number(factuur(los, null).amount_excl)])
+  // Een andere fout bij het bewaren blijft een fout: er wordt dan niets samengevoegd.
+  db.tabellen.invoice_lines = db.tabellen.invoice_lines.filter((r) => r.invoice_id !== los)
+  db.weiger = (tabel) => (tabel === 'invoice_lines' ? { code: '57014', message: 'canceling statement due to statement timeout' } : null)
+  const voor = (db.tabellen.factuur_bundel ?? []).length
+  await assert.rejects(bundel(admin, { hoofd: los, andere: [GEWOON], titel: null, door: null }))
+  assert.equal((db.tabellen.factuur_bundel ?? []).length, voor)
+})
+
 test('mail-opvolging: de instelling niet te lezen geeft een gewone fout, geen vergeten belofte', async () => {
   const { laadOpvolgingen } = require('../lib/mail-opvolging/server') as typeof import('../lib/mail-opvolging/server')
   const los: unknown[] = []

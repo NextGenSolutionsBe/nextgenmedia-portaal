@@ -199,6 +199,8 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
     if (i === 1 && !basis.datum) return 'Vul de geplande facturatiedatum in.'
     if (i === 1 && basis.prestatie_van && basis.prestatie_tot && basis.prestatie_tot < basis.prestatie_van) return 'De prestatieperiode eindigt vóór ze begint.'
     if (i === 2 && regels.length === 0) return 'Voeg minstens één artikel toe.'
+    // Een bedrag zonder waarvoor werd stil weggelaten bij het opslaan.
+    if (i === 2 && kosten.some((k) => (k.bedrag ?? 0) > 0 && !k.omschrijving.trim())) return 'Waarvoor is de interne kost? Vul het in, of haal die regel weg.'
     if (i === 2 && !bewerken) {
       const echte = kosten.filter((k) => k.omschrijving.trim())
       if (echte.some((k) => !((k.bedrag ?? 0) > 0))) return 'Vul het bedrag in van elke interne kost.'
@@ -309,7 +311,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
 
   return (
     <div className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center sm:p-6 bg-black/40" role="dialog" aria-modal="true">
-      <div className="bg-[#f7f7f5] sm:rounded-2xl shadow-xl w-full max-w-4xl h-dvh sm:h-auto sm:max-h-[94dvh] flex flex-col overflow-hidden">
+      <div className="bg-[#f7f7f5] dark:bg-gray-50 sm:rounded-2xl shadow-xl w-full max-w-4xl h-dvh sm:h-auto sm:max-h-[94dvh] flex flex-col overflow-hidden">
         {/* Kop + stappen */}
         <div className="bg-white border-b border-gray-200 px-4 sm:px-6 pt-4 pb-3">
           <div className="flex items-center justify-between gap-3">

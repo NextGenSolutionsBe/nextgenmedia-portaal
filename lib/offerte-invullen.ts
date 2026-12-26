@@ -12,6 +12,7 @@ import { ALGEMEEN, PRIJS, ficheVan, type ExtraLijn, type OfferteInhoud, type Vel
 import { pakketInOfferte, pakketUitFiche } from './offerte-pakket'
 import { brandingInOfferte, brandingUitInhoud, heeftAds, heeftPreset, losItemInOfferte, presetInOfferte } from './offerte-presets'
 import type { OfferteVoorstel } from './offerte-inspreken'
+import { vulOndertekenaar, type MetContact } from './clients/snel'
 import type { MailMerk } from './merk-mail'
 import type { MediaInstellingen } from './werking/instellingen'
 import type { PresetInstellingen } from './werking/presets'
@@ -196,12 +197,9 @@ export function vulOfferteIn(oud: OfferteInhoud, v: OfferteVoorstel, o: InvulOpt
   return { inhoud: i, gevuld: [...new Set(gevuld)], behouden: [...new Set(behouden)], notities: [...new Set(notities)] }
 }
 
-/** Contactgegevens van de gekozen klant invullen waar nog niets staat (zoals bij het kiezen van een klant). */
-export function metKlantContact(i: OfferteInhoud, k: { contact_name?: string | null; email?: string | null }): OfferteInhoud {
-  return { ...i, algemeen: {
-    ...i.algemeen,
-    contactpersoon: (i.algemeen.contactpersoon as string) || k.contact_name || '',
-    email: (i.algemeen.email as string) || k.email || '',
-    feedback_contact: (i.algemeen.feedback_contact as string) || k.contact_name || '',
-  } }
+/** Contactgegevens van de gekozen klant invullen. Wat van de `vorige` klant kwam, schuift mee; wat iemand zelf typte, blijft. */
+export function metKlantContact(i: OfferteInhoud, k: MetContact | null, vorige?: MetContact | null): OfferteInhoud {
+  const volg = (naam: unknown) => vulOndertekenaar({ naam: (naam as string) || null, email: (i.algemeen.email as string) || null }, vorige, k)
+  const { naam: contactpersoon, email } = volg(i.algemeen.contactpersoon)
+  return { ...i, algemeen: { ...i.algemeen, contactpersoon, email, feedback_contact: volg(i.algemeen.feedback_contact).naam } }
 }

@@ -7,6 +7,9 @@ import { encryptSecret } from '@/lib/crypto'
 import { bewaarDienstContracten, dienstContract } from '@/lib/klanten/dienst-contracten'
 import { haalLoginWeg } from '@/lib/login-weg'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { alleRijen } from '@/lib/alle-rijen'
+import { magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
+import { magTochNieuw, zoekDubbel, type BestaandeKlant } from '@/lib/clients/snel'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -66,6 +69,17 @@ export async function POST(req: NextRequest) {
     // BTW valideren (optioneel).
     const btw = validateBtw(data.btw_nummer)
     if (!btw.ok) return NextResponse.json({ error: btw.error }, { status: 400 })
+
+    // Dezelfde onderneming nooit twee keer (zoals bij de snelle klant): anders raken contracten, facturen en kaarten verdeeld over twee fiches.
+    if (btw.value) {
+      const lijst = await alleRijen<BestaandeKlant>((a, b) => admin.from('clients').select('id, company_name, email, btw_nummer, archived_at').order('id').range(a, b))
+      const dubbel = zoekDubbel({ company_name: '', email: null, btw_nummer: btw.value }, lijst)
+      if (dubbel && !magTochNieuw(dubbel)) {
+        // Wie aan één bedrijf vastzit, krijgt van een klant van het andere bedrijf geen naam of id.
+        if (!(await magKlantKoppelen(user.id, dubbel.id))) return NextResponse.json({ error: 'Er bestaat al een klant met dit btw-nummer. Vraag een zaakvoerder om die klant aan jouw bedrijf te koppelen.' }, { status: 409 })
+        return NextResponse.json({ error: `Er bestaat al een klant met hetzelfde btw-nummer: ${dubbel.company_name}.`, bestaand: { id: dubbel.id, naam: dubbel.company_name } }, { status: 409 })
+      }
+    }
 
     // Helper: get per-service config with fallback
     const defaultMonth = dagBrussel(new Date()).slice(0, 7)

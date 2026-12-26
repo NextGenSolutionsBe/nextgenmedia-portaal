@@ -3,6 +3,7 @@
 // (factuur_bundel, factuur_ontbundel). Er wordt nooit een factuur verwijderd:
 // de andere facturen gaan op geannuleerd met een verwijzing naar de hoofdfactuur.
 
+import { createHash } from 'node:crypto'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { rijenBijIds } from '@/lib/alle-rijen'
 import { stopBijLeesfout } from '@/lib/leesfout'
@@ -107,6 +108,12 @@ async function contractTitels(admin: Admin, ids: (string | null)[]): Promise<Map
   return new Map(((data ?? []) as { id: string; title: string | null }[]).map((c) => [c.id, (c.title ?? '').trim() || 'Contract']))
 }
 
+/** Die regel heeft een vaste id: voegen twee mensen op hetzelfde moment samen, dan staat ze er toch maar één keer op. */
+const vasteRegelId = (invoiceId: string) => {
+  const h = createHash('sha256').update(`regel:${invoiceId}`).digest('hex')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
+}
+
 /** Een factuur van vóór de regels krijgt één regel met haar bedrag (verandert niets aan het bedrag). */
 async function zorgVoorRegel(admin: Admin, f: Rij) {
   const bedrag = Number(f.amount_excl) || 0
@@ -116,10 +123,10 @@ async function zorgVoorRegel(admin: Admin, f: Rij) {
   if ((count ?? 0) > 0) return
   const r = regelUitBedrag(titelVan(f), bedrag, btwOfStandaard(f.vat_pct))
   const { error } = await admin.from('invoice_lines').insert({
-    invoice_id: f.id, volgnr: 1, omschrijving: r.omschrijving, artikel: r.artikel, aantal: r.aantal, eenheid: r.eenheid, prijs_excl: r.prijs_excl,
+    id: vasteRegelId(f.id), invoice_id: f.id, volgnr: 1, omschrijving: r.omschrijving, artikel: r.artikel, aantal: r.aantal, eenheid: r.eenheid, prijs_excl: r.prijs_excl,
     btw_pct: r.btw_pct, korting_pct: 0, korting_eur: 0, is_extra: false, classificatie: 'dienst',
   })
-  if (error) throw new Error(error.message)
+  if (error && error.code !== '23505') throw new Error(error.message)
 }
 
 /**

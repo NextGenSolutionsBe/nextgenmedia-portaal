@@ -3,6 +3,7 @@ import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { maandIsGefactureerd, normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice } from '@/lib/invoices'
 import { maandInhoud } from '@/lib/facturatie/reeks'
 import { isActiefItem, itemsUitReeks, type RuweMaand, type RuweReeks } from '@/lib/contracten/aflettering'
+import { laatsteMaand } from '@/lib/contracten/looptijd'
 import { dagBrussel } from '@/lib/personeel/tijd'
 import { isAfgesloten, normaliseerVerzendstatus } from './status'
 import {
@@ -187,11 +188,11 @@ async function reeksenVanContracten(admin: Admin, contractIds: string[]): Promis
   const [maanden, kosten, contracten] = await Promise.all([
     rijenBijIds<RuweMaand>(ids, (blok, a, b) => admin.from('recurring_invoice_months').select('*').in('recurring_id', blok).order('id').range(a, b)),
     kostenVan(admin, 'recurring_id', ids),
-    rijenBijIds<{ id: string; end_date: string | null }>(contractIds, (blok, a, b) => admin.from('contracts').select('id, end_date').in('id', blok).order('id').range(a, b)),
+    rijenBijIds<{ id: string; start_date: string | null; end_date: string | null }>(contractIds, (blok, a, b) => admin.from('contracts').select('id, start_date, end_date').in('id', blok).order('id').range(a, b)),
   ])
   const facturen = await rijenBijIds<{ id: string }>(maanden.map((m) => m.invoice_id), (blok, a, b) => admin.from('invoices').select('id').in('id', blok).order('id').range(a, b))
   const bestaat = new Set(facturen.map((f) => f.id))
-  const eind = new Map(contracten.map((c) => [c.id, c.end_date ? String(c.end_date).slice(0, 7) : null]))
+  const eind = new Map(contracten.map((c) => [c.id, laatsteMaand(c)]))
   const nuMaand = dagBrussel(new Date()).slice(0, 7)
   const reeksContract = new Map(reeksen.map((r) => [r.id, r.contract_id!]))
   return {

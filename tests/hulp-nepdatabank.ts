@@ -54,6 +54,7 @@ export function nepDatabank(tabellen: Record<string, Rij[]>) {
               return { data: null, error: { code: '23505', message: 'duplicate key value' } }
             }
             if (tabel === 'recurring_invoice_months' && rijen().some((r) => r.recurring_id === d.recurring_id && r.month === d.month)) return { data: null, error: { code: '23505', message: 'duplicate key value' } }
+            if (soort === 'insert' && d.id && rijen().some((r) => r.id === d.id)) return { data: null, error: { code: '23505', message: 'duplicate key value' } }
             const nieuw = { id: randomUUID(), ...d, ...(tabel === 'invoices' ? { updated_at: tijd() } : {}) }
             rijen().push(nieuw); uit.push(nieuw)
           }

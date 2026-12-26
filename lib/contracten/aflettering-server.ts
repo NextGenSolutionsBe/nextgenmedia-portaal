@@ -6,6 +6,7 @@ import {
   type AflItem, type Aflettering, type ContractWinst, type RuweFactuur, type RuweKost, type RuweMaand, type RuweReeks, type RuweRegel, type Wijziging,
 } from './aflettering'
 import { rijenBijIds } from '@/lib/alle-rijen'
+import { laatsteMaand } from './looptijd'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -35,12 +36,12 @@ const bestaatNog = <T,>(terugval: () => T | Promise<T>) => async (e: Error): Pro
 
 /** Aflettering voor de gegeven contracten (of alle contracten als ids leeg is). */
 export async function laadAflettering(admin: Admin, contractIds?: string[]): Promise<Map<string, ContractAflettering>> {
-  let q = admin.from('contracts').select('id, end_date, contract_waarde_excl, contract_waarde_gewijzigd_op, contract_waarde_gewijzigd_door')
+  let q = admin.from('contracts').select('id, start_date, end_date, contract_waarde_excl, contract_waarde_gewijzigd_op, contract_waarde_gewijzigd_door')
   if (contractIds?.length) q = q.in('id', contractIds)
   let { data: contracten, error } = await q
   if (error && /contract_waarde/.test(error.message)) {
     // Vóór de migratie: zonder contractwaarde verder.
-    let q2 = admin.from('contracts').select('id, end_date'); if (contractIds?.length) q2 = q2.in('id', contractIds)
+    let q2 = admin.from('contracts').select('id, start_date, end_date'); if (contractIds?.length) q2 = q2.in('id', contractIds)
     ;({ data: contracten, error } = await q2)
   }
   if (error) throw new Error(error.message)
@@ -86,7 +87,7 @@ export async function laadAflettering(admin: Admin, contractIds?: string[]): Pro
   for (const m of maanden) if (m.invoice_id) { const r = reeksen.find((x) => x.id === m.recurring_id); if (r) maandFactuurContract.set(m.invoice_id, r.contract_id) }
 
   const nuMaand = brusselsMaand()
-  for (const c of (contracten ?? []) as { id: string; end_date: string | null; contract_waarde_excl?: number | string | null; contract_waarde_gewijzigd_op?: string | null; contract_waarde_gewijzigd_door?: string | null }[]) {
+  for (const c of (contracten ?? []) as { id: string; start_date?: string | null; end_date: string | null; contract_waarde_excl?: number | string | null; contract_waarde_gewijzigd_op?: string | null; contract_waarde_gewijzigd_door?: string | null }[]) {
     const items: AflItem[] = []
     for (const f of facturen) {
       const eff = f.contract_id ?? maandFactuurContract.get(f.id) ?? null
@@ -95,7 +96,7 @@ export async function laadAflettering(admin: Admin, contractIds?: string[]): Pro
     }
     let doorlopend = false
     for (const r of reeksen.filter((x) => x.contract_id === c.id)) {
-      const res = itemsUitReeks(r, maanden, regels, c.end_date ? String(c.end_date).slice(0, 7) : null, nuMaand, factuurIds)
+      const res = itemsUitReeks(r, maanden, regels, laatsteMaand(c), nuMaand, factuurIds)
       items.push(...res.items); doorlopend = doorlopend || res.doorlopend
     }
     items.sort((a, b) => (a.datum ?? '9999').localeCompare(b.datum ?? '9999'))

@@ -6,8 +6,9 @@
 import assert from 'node:assert/strict'
 import {
   looptijdVan, nogTeOndertekenen, opvolgRedenen, opvolgingNodig, inCategorie, telCategorieen,
-  verdeling, verdelingTekst, valideerWijziging, type LooptijdContract,
+  verdeling, verdelingTekst, valideerWijziging, laatsteMaand, type LooptijdContract,
 } from '../lib/contracten/looptijd'
+import { itemsUitReeks } from '../lib/contracten/aflettering'
 
 let n = 0
 const test = (naam: string, fn: () => void) => { fn(); n++; console.log(`  ✓ ${naam}`) }
@@ -99,6 +100,19 @@ test('8. Statuswijziging: validatie, en stopdatum/reden enkel bij stopgezet', ()
   assert.equal(valideerWijziging({ looptijd_status: 'stopgezet', stop_datum: '30/09/2026' }).ok, false)
   const leeg = valideerWijziging({ looptijd_status: 'stopgezet' })
   assert.ok(leeg.ok && leeg.stopDatum === null && leeg.stopReden === null)
+})
+
+test('9. De laatste maand van de looptijd: de einddatum is de eerste dag erna', () => {
+  const laatste = (start_date: string | null, end_date: string | null) => laatsteMaand({ start_date, end_date })
+  assert.equal(laatste('2026-10-01', '2027-10-01'), '2027-09')
+  assert.equal(laatste('2026-10-01', '2027-01-01'), '2026-12')
+  assert.equal(laatste('2026-10-15', '2027-10-15'), '2027-09', '12 maanden vanaf de 15de')
+  assert.equal(laatste('2026-10-01', '2027-09-30'), '2027-09', 'de laatste dag zelf ingevuld')
+  assert.equal(laatste(null, '2027-01-01'), '2026-12')
+  assert.equal(laatste('2026-10-01', null), null)
+  // Een maandreeks zonder eindmaand telt zo precies de maanden van het contract: 12, geen 13.
+  const reeks = { id: 'r', contract_id: 'c', description: 'Hosting', start_month: '2026-10-01', end_month: null, amount_excl: 145, invoice_day: 'prev_last', deleted_at: null }
+  assert.equal(itemsUitReeks(reeks as never, [], [], laatste('2026-10-01', '2027-10-01'), '2026-12').items.length, 12)
 })
 
 console.log(`\n${n} tests geslaagd\n`)

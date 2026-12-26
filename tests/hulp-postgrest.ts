@@ -85,6 +85,10 @@ async function databank(url: URL, init: RequestInit): Promise<Response> {
   const past = (r: Rij) => eisen.every((e) => e(r))
   let geraakt: Rij[] = []
 
+  if (methode === 'HEAD') {
+    const f = db.leesfout?.(tabel)
+    return f ? fout(f, 500) : new Response(null, { status: 200, headers: { 'content-range': `*/${rijen(tabel).filter(past).length}` } })
+  }
   if (methode === 'GET') {
     const f = db.leesfout?.(tabel)
     if (f) return fout(f, 500)

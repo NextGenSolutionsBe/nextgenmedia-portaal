@@ -7,6 +7,7 @@
 
 import { dag, uur, zoneNaarIso, datumLang, isEmail, STANDAARD_TIJDZONE } from '@/lib/meetings/model'
 import type { BelBedrijf } from './model'
+import { isFeestdag } from '@/lib/feestdagen'
 
 export type BelMailSoort = 'terugbellen' | 'afspraak' | 'voorstellen'
 export const BEL_MAIL_SOORTEN: BelMailSoort[] = ['terugbellen', 'afspraak', 'voorstellen']
@@ -198,7 +199,7 @@ export function aanvraagKandidaten(nu: Date, horizon = AANVRAAG_HORIZON_DAGEN): 
   const uit: string[] = []
   for (let i = 1; i <= horizon; i++) {
     const d = plusDag(vandaag, i)
-    if (weekdag(d) > 5) continue
+    if (weekdag(d) > 5 || isFeestdag(d)) continue
     for (const u of aanvraagStartUren()) {
       const iso = zoneNaarIso(d, u, STANDAARD_TIJDZONE)
       if (uur(iso, STANDAARD_TIJDZONE) !== u) continue

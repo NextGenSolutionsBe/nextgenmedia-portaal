@@ -10,6 +10,7 @@ import { GroepPresets } from './werking-presets'
 import { GroepUitvoering } from './groep-uitvoering'
 import { GroepMedewerkers } from './groep-medewerkers'
 import { KlantcontactGroep } from './werking-verkoop-v3'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
 
 /**
  * Werking (28 nov 2026): de afspraken van de nieuwe werking als instellingen.
@@ -187,7 +188,7 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
       <Groep titel="Doelen">
         <p className="text-[12px] text-gray-500 -mt-1 mb-2">De doelcalculator in Cijfers van Solutions rekent met de echte cijfers van de laatste 13 weken. Een schatting telt enkel als er nog te weinig cijfers zijn.</p>
         <Rij>
-          <Veld label="Belletjes Solutions tellen vanaf" hint="Het doel per week (Scorecard) telt pas vanaf deze maandag."><input type="date" className={INP} value={v.doelen.belletjes_start} disabled={uit} onChange={(e) => zet('doelen', { belletjes_start: e.target.value || v.doelen.belletjes_start })} /></Veld>
+          <Veld label="Belletjes Solutions tellen vanaf" hint="Het doel per week (Scorecard) telt pas vanaf deze maandag."><DatumInvoer className={INP} waarde={v.doelen.belletjes_start} disabled={uit} onKies={(belletjes_start) => zet('doelen', { belletjes_start })} /></Veld>
           <Getal label="Echte cijfers vanaf" eenheid="gevallen" value={v.doelen.min_gegevens} min={1} max={100} onChange={(w) => zet('doelen', { min_gegevens: w })} hint="Minder gevallen in een stap = het doel of de aanname telt." />
           <Getal label="Doel belletje → afspraak" eenheid="%" value={v.doelen.trechter_doel.belletje_afspraak} min={0.1} max={100} stap={0.1} onChange={(w) => zet('doelen', { trechter_doel: { ...v.doelen.trechter_doel, belletje_afspraak: w } })} />
           <Getal label="Doel afspraak → voorstel" eenheid="%" value={v.doelen.trechter_doel.afspraak_voorstel} min={1} max={100} onChange={(w) => zet('doelen', { trechter_doel: { ...v.doelen.trechter_doel, afspraak_voorstel: w } })} />
@@ -224,7 +225,7 @@ export function SectieWerking({ ctx }: { ctx: Ctx }) {
             const zetJ = (w: Partial<typeof t>) => setV((x) => ({ ...x, juridisch: { ...x.juridisch, [j.key]: { ...x.juridisch[j.key], ...w } } }))
             return (
               <div key={j.key} className="space-y-2">
-                <div className="text-sm font-medium">{j.label}{t.tekst.trim() && t.versie.trim() ? <span className="ml-2 text-xs font-normal text-[#166534]">in gebruik (versie {t.versie})</span> : <span className="ml-2 text-xs font-normal text-gray-500">nog niet in gebruik</span>}</div>
+                <div className="text-sm font-medium">{j.label}{t.tekst.trim() && t.versie.trim() ? <span className="ml-2 text-xs font-normal text-green-800">in gebruik (versie {t.versie})</span> : <span className="ml-2 text-xs font-normal text-gray-500">nog niet in gebruik</span>}</div>
                 <p className="text-[12px] text-gray-500 -mt-1">{j.waar}</p>
                 <textarea className={INP} rows={4} disabled={uit} value={t.tekst} onChange={(e) => zetJ({ tekst: e.target.value })} placeholder="Nog niet ingevuld" />
                 <Veld label="Versie" hint="Bv. 2027-01 of de datum van de jurist."><input className={INP} value={t.versie} maxLength={40} disabled={uit} onChange={(e) => zetJ({ versie: e.target.value })} /></Veld>

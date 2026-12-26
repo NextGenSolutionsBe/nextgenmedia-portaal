@@ -68,7 +68,7 @@ function Tegel({ titel, waarde, sub, toon, actie }: { titel: string; waarde: str
   return (
     <div className={`rounded-xl border p-3 min-w-0 ${toon === 'sterk' ? 'border-black bg-black text-white' : 'border-gray-200 bg-white'}`}>
       <div className={`text-[11px] font-medium flex items-center justify-between gap-1 ${toon === 'sterk' ? 'text-gray-300' : 'text-gray-500'}`}><span className="truncate">{titel}</span>{actie}</div>
-      <div className={`text-lg sm:text-xl font-semibold tabular-nums mt-0.5 truncate ${toon === 'rood' ? 'text-red-700' : toon === 'groen' ? 'text-[#166534]' : toon === 'grijs' ? 'text-gray-400' : ''}`}>{waarde}</div>
+      <div className={`text-lg sm:text-xl font-semibold tabular-nums mt-0.5 truncate ${toon === 'rood' ? 'text-red-700' : toon === 'groen' ? 'text-green-800' : toon === 'grijs' ? 'text-gray-400' : ''}`}>{waarde}</div>
       {sub && <div className={`text-[11px] mt-0.5 ${toon === 'sterk' ? 'text-gray-300' : 'text-gray-500'}`}>{sub}</div>}
     </div>
   )

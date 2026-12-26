@@ -40,7 +40,7 @@ export function DoelenBlok({ d }: { d: SolutionsDoelen }) {
             return (
               <li key={s.key} className="flex items-center gap-2 py-1.5">
                 <span className="flex-1">{s.label}</span>
-                <span className={`tabular-nums font-semibold ${onder ? 'text-red-700' : s.doel !== null && s.pct !== null ? 'text-[#166534]' : ''}`}>{s.pct === null ? '—' : `${getal(s.pct)}%`}</span>
+                <span className={`tabular-nums font-semibold ${onder ? 'text-red-700' : s.doel !== null && s.pct !== null ? 'text-green-800' : ''}`}>{s.pct === null ? '—' : `${getal(s.pct)}%`}</span>
                 <span className="w-20 text-right text-xs text-gray-500">{s.doel !== null ? `doel ${getal(s.doel)}%` : ''}</span>
               </li>
             )
@@ -107,7 +107,7 @@ function ScenarioKaart({ c }: { c: Calculator }) {
       </div>
       {c.nodig ? (
         <>
-          <div className={`rounded-md px-2.5 py-2 text-xs ${c.volstaat === false ? 'bg-red-50 border border-red-200 text-red-800' : c.volstaat ? 'bg-green-50 border border-green-200 text-[#166534]' : 'border border-gray-200'}`}>
+          <div className={`rounded-md px-2.5 py-2 text-xs ${c.volstaat === false ? 'bg-red-50 border border-red-200 text-red-800' : c.volstaat ? 'bg-green-50 border border-green-200 text-green-800' : 'border border-gray-200'}`}>
             {c.doelBelletjes
               ? <><strong>{getal(c.doelBelletjes)} belletjes per week {c.volstaat ? 'volstaan' : 'volstaan niet'}</strong>. Nodig: {c.nodig.belletjes}.</>
               : <>Nodig: {c.nodig.belletjes} belletjes per week.</>}

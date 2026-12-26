@@ -13,6 +13,7 @@ import { leesUur, BEL_BEDRIJVEN, type BelBedrijf } from '@/lib/bellijsten/model'
 import type { Opties, Meeting } from '@/app/admin/meetings/meetings-client'
 import { api, post, ApiFout, focusRing, type Lead, type AgendaLijsten } from './gedeeld'
 import { cn } from '@/lib/utils'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
 
 const PlanVenster = dynamic(() => import('@/app/admin/meetings/meetings-client').then((m) => m.PlanVenster), { ssr: false, loading: () => null })
 const DetailVenster = dynamic(() => import('@/app/admin/meetings/meetings-client').then((m) => m.DetailVenster), { ssr: false, loading: () => null })
@@ -99,7 +100,7 @@ export function TerugbellenForm({ lead, vandaag, onKlaar, onAnnuleer, compact = 
             <button key={k.dag + k.label} type="button" onClick={() => setDatum(k.dag)}
               className={cn('rounded-full border', gsm ? 'px-4 py-2.5 text-sm' : 'px-3 py-1.5 text-xs', datum === k.dag ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 hover:bg-gray-50', focusRing)}>{k.label}</button>
           ))}
-          <input type="date" className={cn(INP, 'w-auto', gsm ? 'py-2 text-sm' : 'py-1 text-xs')} value={datum} min={vandaag} onChange={(e) => e.target.value && setDatum(e.target.value)} aria-label="Zelf een dag kiezen" />
+          <DatumInvoer className={cn(INP, 'w-auto', gsm ? 'py-2 text-sm' : 'py-1 text-xs')} waarde={datum} min={vandaag} onKies={setDatum} aria-label="Zelf een dag kiezen" />
           <input inputMode="numeric" className={cn(INP, 'w-24', gsm ? 'py-2 text-sm' : 'py-1 text-xs', !uurOk && 'border-red-300')} value={uur} onChange={(e) => setUur(e.target.value)} placeholder="Uur (mag)" aria-label="Uur" />
         </div>
       </div>

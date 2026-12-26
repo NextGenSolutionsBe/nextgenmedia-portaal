@@ -63,6 +63,6 @@ export async function wachtOpKlanten(admin: Admin): Promise<WachtRij[]> {
     if ((c.updated_at ?? vandaag) < v.sinds) v.sinds = c.updated_at ?? vandaag
     perKlant.set(c.client_id, v)
   }
-  for (const [id, v] of perKlant) uit.push({ client_id: id, klant: n(id), soort: 'content', titel: `${v.aantal} ${v.aantal === 1 ? 'post' : 'posts'} ter goedkeuring`, sinds: v.sinds, href: `/admin/services/social-media?klant=${id}`, aantal: v.aantal })
+  for (const [id, v] of perKlant) uit.push({ client_id: id, klant: n(id), soort: 'content', titel: `${v.aantal} ${v.aantal === 1 ? 'post' : 'posts'} ter goedkeuring`, sinds: v.sinds, href: `/admin/services/social-media?client=${id}`, aantal: v.aantal })
   return uit
 }

@@ -163,7 +163,7 @@ export default async function ContractDetailPage({ params }: { params: { id: str
             </Link>
           )}
         </div>
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
+        <div className="flex items-center gap-2 flex-wrap">
           <ContractGegevens contractId={c.id} isSigned={!!isSigned} klanten={klantenLijst}
             begin={{ title: c.title, client_id: c.client_id ?? null, service_slug: c.service_slug ?? null, signer_name: c.signer_name ?? null, signer_email: c.signer_email ?? null, duration_type: c.duration_type ?? null }} />
           {!isSigned && !nietDoorgegaan && !enkelOns && (

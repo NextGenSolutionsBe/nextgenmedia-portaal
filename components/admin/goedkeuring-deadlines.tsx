@@ -156,7 +156,7 @@ export function GoedkeuringDeadlines({ clientId, onKiesKlant, vernieuw = 0, clie
                       {r.notitie && <span className="italic">“{r.notitie}”</span>}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     {open && (
                       <button type="button" disabled={keurt === r.id} onClick={() => allesGoedkeuren(r)} className={`${n < 0 ? 'btn-primary' : 'btn-secondary'} text-xs`} title="Wat nog bij de klant staat goedkeuren en de deadline afronden">
                         {keurt === r.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCheck className="h-3.5 w-3.5" />}Alles goedkeuren{r.tellingen.bij_klant ? ` (${r.tellingen.bij_klant})` : ''}

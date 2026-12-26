@@ -8,6 +8,7 @@ import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 import type { BtwGegevens } from '@/lib/btw-register'
 import { itemVerschil } from '@/lib/content/item-verschil'
 import { GEEN_BEDRAG, getalAlsInvoer, isGeenBedrag, leesGetal } from '@/lib/getal'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
 
 const ALL_SERVICES = [
   { slug: 'social-media', label: 'Social Media Management' },
@@ -351,8 +352,8 @@ export function ClientEditForm({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className={lbl}>Startmaand</label>
-                      <input type="month" className={inp} value={cfg.start_month}
-                        onChange={e => updateServiceCfg(slug, { start_month: e.target.value || thisMonth })} />
+                      <DatumInvoer type="month" className={inp} waarde={cfg.start_month}
+                        onKies={m => updateServiceCfg(slug, { start_month: m })} />
                     </div>
                     {toontDuur(slug) && (
                       <div>

@@ -6,6 +6,7 @@ import { type UitvoeringInstellingen, type ShootSamen } from '@/lib/werking/uitv
 import { Groep, Veld, Getal, INP } from './ui'
 import { maandVerder } from '@/lib/maand-verder'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
+import { DatumInvoer } from '@/components/ui/datum-invoer'
 
 /**
  * Instellingen → Werking, versie 3 fase 6b: wie shoot (en tot wanneer samen
@@ -49,7 +50,7 @@ export function GroepUitvoering({ v, setV, uit, namen }: { v: WerkingInstellinge
                   {keuzes(MEDIA, `De verantwoordelijke van Media (${media})`)}
                 </select>
               </Veld>
-              <Veld label="Tot en met"><input type="date" className={INP} disabled={uit} value={r.tot} onChange={(e) => e.target.value && zetRegel(i, { tot: e.target.value })} /></Veld>
+              <Veld label="Tot en met"><DatumInvoer className={INP} disabled={uit} waarde={r.tot} onKies={(tot) => zetRegel(i, { tot })} /></Veld>
               <button type="button" disabled={uit} onClick={() => zet({ shoot_samen: u.shoot_samen.filter((_, j) => j !== i) })} className="btn-secondary text-xs mb-0.5">Weg</button>
             </div>
           ))}

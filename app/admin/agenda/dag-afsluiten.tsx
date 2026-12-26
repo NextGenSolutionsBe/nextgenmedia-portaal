@@ -292,7 +292,7 @@ function SnelToevoegen({ boom, standaardDag, standaardLijst = null, titel, plaat
             {k === vandaag() ? 'Vandaag' : k === plusDagen(vandaag(), 1) ? 'Morgen' : kortDag(k)}
           </button>
         ))}
-        <input type="date" min={vandaag()} value={dagK} onChange={(e) => { if (e.target.value) setDagK(e.target.value) }} aria-label="Andere dag" className="input-base !py-1 !px-2 text-xs !w-[9.5rem]" />
+        <DatumInvoer min={vandaag()} waarde={dagK} onKies={setDagK} aria-label="Andere dag" className="input-base !py-1 !px-2 text-xs !w-[9.5rem]" />
         <div className="relative">
           <button type="button" onClick={() => setMapOpen(!mapOpen)} className={`inline-flex items-center gap-1.5 rounded-full border border-gray-200 px-2.5 py-1 text-xs text-gray-700 hover:border-gray-400 max-w-[16rem] ${focusRing}`}>
             {lijst ? <MapLabel boom={boom} lijstId={lijst} leeg="" /> : <><ListTree className="h-3.5 w-3.5" />Map kiezen</>}
