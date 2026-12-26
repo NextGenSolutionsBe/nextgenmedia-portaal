@@ -192,11 +192,18 @@ async function urenRij(admin: Admin, id: string): Promise<UrenDb> {
   return data as UrenDb
 }
 
-/** Staan deze uren op een factuur die al verstuurd is? Dan liggen ze vast. */
-async function opVerstuurdeFactuur(admin: Admin, factuurId: string | null): Promise<boolean> {
-  if (!factuurId) return false
+/**
+ * Uren op een verstuurde factuur liggen vast. Ook op een maanditem dat samen met andere facturen op één factuur staat:
+ * die heeft een kopie van de regels, en zou anders het oude aantal uren blijven rekenen.
+ */
+async function eisLos(admin: Admin, factuurId: string | null): Promise<void> {
+  if (!factuurId) return
   const stand = (await factuurStanden(admin, [factuurId])).get(factuurId)
-  return stand === 'verstuurd'
+  if (stand === 'verstuurd') throw new UitvoeringFout('Deze uren staan op een verstuurde factuur en liggen vast.', 409)
+  if (!stand) return
+  const { data, error } = await admin.from('invoices').select('gebundeld_in').eq('id', factuurId).maybeSingle()
+  nietTeLezen(error)
+  if ((data as { gebundeld_in: string | null } | null)?.gebundeld_in) throw new UitvoeringFout('Deze uren staan samen met andere facturen op één factuur. Zet die in Facturen eerst terug apart, dan kan je ze aanpassen.', 409)
 }
 
 /**
@@ -224,7 +231,7 @@ export async function factuurStanden(admin: Admin, ids: string[]): Promise<Map<s
   return uit
 }
 
-/** Eigen uren aanpassen (zaakvoerders: alle). Niet als ze op een verstuurde factuur staan. */
+/** Eigen uren aanpassen (zaakvoerders: alle). Niet als ze op een verstuurde of samengevoegde factuur staan. */
 export async function wijzigUren(admin: Admin, id: string, b: Record<string, unknown>, ik: Ik): Promise<void> {
   const r = await urenRij(admin, id)
   if (r.user_id !== ik.userId && !ik.zaakvoerder) throw new UitvoeringFout('Je past enkel je eigen uren aan.', 403)
@@ -233,7 +240,7 @@ export async function wijzigUren(admin: Admin, id: string, b: Record<string, unk
   const tijdAnders = 'datum' in b || 'duur' in b || 'factureerbaar' in b
   if (tijdAnders) {
     if (!r.eind_op && r.bron === 'timer' && r.minuten === null) throw new UitvoeringFout('Deze timer loopt nog. Stop hem eerst.', 409)
-    if (await opVerstuurdeFactuur(admin, r.factuur_id)) throw new UitvoeringFout('Deze uren staan op een verstuurde factuur en liggen vast.', 409)
+    await eisLos(admin, r.factuur_id)
     const c = controleerHandUren({ datum: b.datum ?? r.datum, duur: b.duur ?? `${r.minuten ?? 0}min`, factureerbaar: 'factureerbaar' in b ? b.factureerbaar : r.factureerbaar }, vandaag())
     if (!c.ok) throw new UitvoeringFout(c.fout)
     Object.assign(patch, { datum: c.datum, minuten: c.minuten, factureerbaar: c.factureerbaar })
@@ -248,7 +255,7 @@ export async function wijzigUren(admin: Admin, id: string, b: Record<string, unk
 export async function haalUrenWeg(admin: Admin, id: string, ik: Ik): Promise<void> {
   const r = await urenRij(admin, id)
   if (r.user_id !== ik.userId && !ik.zaakvoerder) throw new UitvoeringFout('Je haalt enkel je eigen uren weg.', 403)
-  if (await opVerstuurdeFactuur(admin, r.factuur_id)) throw new UitvoeringFout('Deze uren staan op een verstuurde factuur en liggen vast.', 409)
+  await eisLos(admin, r.factuur_id)
   const { error } = await admin.from('project_uren').update({ verwijderd_op: nu(), updated_at: nu() }).eq('id', id)
   if (error) throw new Error(error.message)
   await naUrenWijziging(admin, r.kaart_id, ik.naam)

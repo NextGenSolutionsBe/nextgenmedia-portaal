@@ -172,9 +172,15 @@ test('uren liggen vast zodra ze op een verstuurde factuur staan, ook als hun fac
   assert.equal((await laadTijd(dicht as never, KAART, ik)).uren[0].opFactuur, 'verstuurd')
   await wijzigUren(dicht as never, U, { notitie: 'Knop hersteld' }, ik)
   assert.equal(dicht.tabellen.project_uren[0].notitie, 'Knop hersteld', 'een notitie mag altijd')
-  const open = met({})
-  await wijzigUren(open as never, U, { duur: '3u' }, ik)
-  assert.equal(open.tabellen.project_uren[0].minuten, 180)
+  // Nog niet verstuurd, maar die andere factuur heeft een kopie van de regels: ze zou het oude aantal uren blijven rekenen.
+  const samen = met({})
+  await assert.rejects(wijzigUren(samen as never, U, { duur: '3u' }, ik), /terug apart/)
+  await assert.rejects(haalUrenWeg(samen as never, U, ik), /terug apart/)
+  assert.equal(samen.tabellen.project_uren[0].minuten, 60)
+  // Terug apart gezet: dan kan het gewoon.
+  Object.assign(factuur(samen, OPEN), { status: 'te_versturen', gebundeld_in: null })
+  await wijzigUren(samen as never, U, { duur: '3u' }, ik)
+  assert.equal(samen.tabellen.project_uren[0].minuten, 180)
 })
 
 test('nieuwe regels bewaren mislukt: de vorige blijven staan en de volgende ronde zet het recht', async () => {

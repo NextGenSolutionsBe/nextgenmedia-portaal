@@ -1,6 +1,9 @@
 import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { controleerReeks } from '@/lib/agenda/reeksen'
+import { alleRijen } from '@/lib/alle-rijen'
+import { metReeksContract, zonderWachtend } from '@/lib/facturen/wacht-op-contract'
+import { normalizeInvoiceStatus } from '@/lib/invoices'
 import { gefactureerdeMaanden, laadMaandreeksen } from '@/lib/ritme/maandreeksen'
 import { opNieuwste } from '@/lib/op-nieuwste'
 import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
@@ -470,14 +473,17 @@ export async function leveringMeldingen(admin: Admin): Promise<{ id: string; tit
  * (niet geannuleerd) en de vertrokken maanden van een maandreeks zonder eigen factuur (bv. Care).
  */
 export async function gefactureerdSolutions(admin: Admin): Promise<{ maand: string; bedrag: number; verstuurd: boolean }[]> {
-  const [{ data, error }, { reeksen, maanden }] = await Promise.all([
-    admin.from('invoices').select('invoice_date, invoice_month, amount_excl, status, cancelled_at').eq('bedrijf', 'nextgensolutions').is('cancelled_at', null).limit(5000),
+  type F = { id: string; invoice_date: string | null; invoice_month: string | null; amount_excl: number | null; status: string; contract_id: string | null; voorstel_sleutel: string | null }
+  const [facturen, { reeksen, maanden }] = await Promise.all([
+    alleRijen<F>((a, b) => admin.from('invoices').select('id, invoice_date, invoice_month, amount_excl, status, contract_id, voorstel_sleutel').eq('bedrijf', 'nextgensolutions').order('id').range(a, b)),
     laadMaandreeksen(admin),
   ])
-  stopBijLeesfout({ error })
+  const is = (r: F, s: string) => normalizeInvoiceStatus(r.status) === s
+  // Klaar om te versturen: niet wat nog op een handtekening wacht, zoals in Facturen.
+  const open = await zonderWachtend(admin, metReeksContract(facturen.filter((r) => is(r, 'te_versturen')), reeksen, maanden))
   return [
-    ...((data ?? []) as { invoice_date: string | null; invoice_month: string | null; amount_excl: number | null; status: string }[])
-      .map((r) => ({ maand: String(r.invoice_date ?? r.invoice_month ?? '').slice(0, 7), bedrag: Number(r.amount_excl ?? 0), verstuurd: r.status === 'verstuurd' || r.status === 'betaald' })),
+    ...[...facturen.filter((r) => is(r, 'verstuurd')), ...open]
+      .map((r) => ({ maand: String(r.invoice_date ?? r.invoice_month ?? '').slice(0, 7), bedrag: Number(r.amount_excl ?? 0), verstuurd: is(r, 'verstuurd') })),
     ...gefactureerdeMaanden(reeksen, maanden).filter((m) => m.bedrijf === 'nextgensolutions').map((m) => ({ maand: m.invoice_date.slice(0, 7), bedrag: m.amount_excl, verstuurd: true })),
   ].filter((r) => /^\d{4}-\d{2}$/.test(r.maand))
 }

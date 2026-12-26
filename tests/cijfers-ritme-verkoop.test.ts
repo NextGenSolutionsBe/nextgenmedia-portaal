@@ -136,7 +136,8 @@ test('werkvoorraad en klantwaarde: een contract dat niet getekend is of niet doo
   const [media] = await server.werkvoorraadPerBedrijf(nepDatabank(t))
   assert.equal(media.teFactureren, 100 + 20 + 7 + 1 + 50)
   const w = await fase7.klantWaardeVan(nepDatabank(t), 'k')
-  assert.deepEqual([w.gefactureerd, w.teFactureren], [1000 + 40, 100 + 20 + 7 + 1])
+  // Met de open maand van de reeks (50), zoals in Facturen en de Werkvoorraad.
+  assert.deepEqual([w.gefactureerd, w.teFactureren], [1000 + 40, 100 + 20 + 7 + 1 + 50])
   // Niet te lezen: een fout en geen verkeerd bedrag.
   const stuk = (tabel: string) => nepDatabank(t, { fout: (x) => x === tabel && 'timeout' })
   for (const tabel of ['contracts', 'invoices', 'recurring_invoices', 'recurring_invoice_months', 'cost_entries', 'purchases', 'app_settings']) await assert.rejects(fase7.klantWaardeVan(stuk(tabel), 'k'), /timeout/, tabel)
