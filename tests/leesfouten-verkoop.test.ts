@@ -201,7 +201,7 @@ const RIJEN: [naam: string, tabellen: string[], doe: () => Promise<unknown>][] =
   // Bellijsten en leads uit Meta
   ['mails uit de bellijst', ['bel_afspraak_links', 'email_messages'], () => lib('bellijsten/mail-server').mailsVan(db, BELLEAD)],
   ['een lead openen of een uitkomst invullen', ['abm_lijsten'], () => lib('bellijsten/server').laadLead(db, BELLEAD, null)],
-  ['mail uit de bellijst voorbereiden', ['bel_afspraak_links|onderwerp', 'bel_afspraak_links=id', 'sales_calendar_connections'], () => lib('bellijsten/mail-server').belMailContext(db, lead, baas, null)],
+  ['mail uit de bellijst voorbereiden', ['bel_afspraak_links|onderwerp', 'bel_afspraak_links=id'], () => lib('bellijsten/mail-server').belMailContext(db, lead, baas, null)],
   ['mail uit de bellijst versturen', ['bel_afspraak_links|lead_id'], () => lib('bellijsten/mail-server').verstuurBelMail(db, lead, baas, { aan: adres('jan'), onderwerp: 'Dag', tekst: 'Hallo', merk: 'nextgenmedia', verzend_sleutel: U(97) }, null)],
   ['aangevraagde afspraken', ['bel_afspraak_aanvragen'], () => lib('bellijsten/afspraak-server').openAanvragen(db, null)],
   ['ander moment vragen na een bevestigde afspraak', ['klant_meetings=status'], async () => {
