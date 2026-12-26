@@ -17,6 +17,7 @@ import {
 import { pastBijFilter, BEDRIJF_FILTERS, type BedrijfFilter } from '@/lib/bedrijven/model'
 import { PlanVenster, DetailVenster, AnnuleerVenster, api as meetingApi, type Opties, type Meeting, type AgendaVelden } from '@/app/admin/meetings/meetings-client'
 import { Modal } from '@/app/admin/materiaal/dialogen'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { api, actie, kleurContext, padVan, Popover, PersonenLijst, WieKiezer, focusRing, type BoomData } from './gedeeld'
 import { Kalender, type Verplaatsing, type NieuwMoment } from './kalender'
 import { useVeeg } from './veeg'
@@ -228,8 +229,13 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
   }, [keuze, openItem, datum])
 
   // ── Laden ──────────────────────────────────────────────────────────────────
+  const boomStaat = useRef(false)
   const laadBoom = useCallback(async () => {
-    try { setBoom(await api<BoomData>('/api/admin/agenda?boom=1')); setFout(null) } catch (e) { setFout(e instanceof Error ? e.message : 'Laden mislukt') }
+    try { setBoom(await api<BoomData>('/api/admin/agenda?boom=1')); boomStaat.current = true; setFout(null) } catch (e) {
+      const m = e instanceof Error ? e.message : 'Laden mislukt'
+      // Verversen na een actie: de agenda en wat je open hebt, blijven staan.
+      if (boomStaat.current) toast.error(m); else setFout(m)
+    }
   }, [])
   useEffect(() => { laadBoom() }, [laadBoom])
   // Bij het openen altijd eerst je eigen agenda (taken en meetings); collega's door op hun naam te klikken.
@@ -427,7 +433,12 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     if (i.bron === 'reeks') { setReeksItem(i); return }
     if (i.bron === 'meeting') { laadOpties(); setMv({ soort: 'detail', id: i.id }) } else { setVoorlopig(i); setOpenItem(i.id) }
   }
-  const laadOpties = useCallback(() => { if (!opties) meetingApi<Opties>('/api/admin/meetings?opties=1').then(setOpties).catch(() => toast.error('De Meeting Inplanner kon niet laden.')) }, [opties])
+  const [optiesMis, setOptiesMis] = useState(false)
+  const laadOpties = useCallback(() => {
+    if (opties) return
+    setOptiesMis(false)
+    meetingApi<Opties>('/api/admin/meetings?opties=1').then(setOpties).catch(() => { setOptiesMis(true); toast.error('De Meeting Inplanner kon niet laden.') })
+  }, [opties])
 
   const nieuwDoc = async (waar: { space_id?: string; map_id?: string; lijst_id?: string }) => {
     try { const r = await actie({ actie: 'doc.nieuw', titel: 'Nieuw document', ...waar }); await laadBoom(); if (r.id) setKeuze({ soort: 'doc', id: r.id }) } catch (e) { toast.error(e instanceof Error ? e.message : 'Aanmaken mislukt') }
@@ -795,7 +806,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
         <ShootVenster boom={boom} item={items?.find((x) => x.bron === 'shoot' && x.id === shootOpen.id) ?? shootOpen}
           onSluit={() => setShootOpen(null)} onKlaar={wisselKlaar} onVeranderd={laadItems} />
       )}
-      {mv && !opties && <Modal titel="Meeting Inplanner" onSluit={() => setMv(null)}><div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div></Modal>}
+      {mv && !opties && <Modal titel="Meeting Inplanner" onSluit={() => setMv(null)}>{optiesMis ? <LaadFout klein opnieuw={laadOpties} /> : <div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}</Modal>}
       {mv?.soort === 'plan' && opties && (
         <PlanVenster opties={opties} bestaand={null} soort={mv.wat} controleerVrij agendaVelden={mv.bel && agendaVelden ? { ...agendaVelden, pipelineVeld: undefined, maakKaart: undefined } : agendaVelden}
           voorinvul={{ dag: mv.m.dag, uur: hhmm(mv.m.vanMin ?? 600), duur: Math.max(15, (mv.m.totMin ?? (mv.m.vanMin ?? 600) + 60) - (mv.m.vanMin ?? 600)),
@@ -871,7 +882,7 @@ function Zoeken({ boom, open, onOpen, onSluit, onKies }: { boom: BoomData; open:
   useEffect(() => {
     const geldt = vraag()
     if (q.trim().length < 2) { setRes(null); return }
-    const t = setTimeout(() => { api<{ items: Item[] }>(`/api/admin/agenda?zoek=${encodeURIComponent(q.trim())}`).then((j) => { if (geldt()) setRes(j.items) }).catch(() => { if (geldt()) setRes([]) }) }, 250)
+    const t = setTimeout(() => { api<{ items: Item[] }>(`/api/admin/agenda?zoek=${encodeURIComponent(q.trim())}`).then((j) => { if (geldt()) setRes(j.items) }).catch((e) => { if (geldt()) { setRes(null); toast.error(e instanceof Error ? e.message : 'Zoeken mislukt') } }) }, 250)
     return () => clearTimeout(t)
   }, [q, vraag])
   return (

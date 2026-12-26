@@ -30,7 +30,7 @@ export function MijnTakenBlok({ begin }: { begin: MijnTaak[] | null }) {
   const [bezig, setBezig] = useState<string | null>(null)
   const [nodigVoor, setNodigVoor] = useState<string | null>(null)
   const [nodig, setNodig] = useState('')
-  const her = useCallback(() => { api<{ taken: MijnTaak[] }>('/api/admin/agenda?mijn=1').then((j) => { setLijst(j.taken); setMislukt(false) }).catch(() => null) }, [])
+  const her = useCallback(() => api<{ taken: MijnTaak[] }>('/api/admin/agenda?mijn=1').then((j) => { setLijst(j.taken); setMislukt(false) }).catch(() => null), [])
   useEffect(() => {
     window.addEventListener('agenda:gewijzigd', her)
     return () => window.removeEventListener('agenda:gewijzigd', her)

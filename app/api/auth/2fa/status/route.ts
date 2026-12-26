@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { eigenAccount } from '@/lib/twofa/route'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,10 +16,12 @@ export async function GET() {
     const g = await eigenAccount()
     if (!g.ok) return g.res
     const db = createAdminSupabaseClient()
-    const [{ data: totp }, { count }] = await Promise.all([
+    const [{ data: totp, error: totpFout }, { count, error: codesFout }] = await Promise.all([
       db.from('user_totp').select('actief, geactiveerd_op').eq('user_id', g.sessie.user.id).maybeSingle(),
       db.from('user_herstelcodes').select('id', { count: 'exact', head: true }).eq('user_id', g.sessie.user.id).is('gebruikt_op', null),
     ])
+    // Niet te lezen is nooit "staat uit" of "geen herstelcodes meer".
+    stopBijLeesfout({ error: totpFout }, { error: codesFout })
     const t = totp as { actief?: boolean; geactiveerd_op?: string | null } | null
     return NextResponse.json({
       actief: !!t?.actief,

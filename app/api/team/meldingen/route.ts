@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { eisTeamLid } from '@/lib/personeel/server'
+import { lijstOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -8,8 +9,8 @@ export const dynamic = 'force-dynamic'
 export async function GET() {
   try {
     const g = await eisTeamLid(); if (!g.ok) return g.response
-    const { data } = await g.admin.from('personeel_meldingen').select('id, event, titel, tekst, link, gelezen_op, created_at').eq('personeel_id', g.lid.id).order('created_at', { ascending: false }).limit(100)
-    return NextResponse.json({ meldingen: data ?? [] })
+    const meldingen = await lijstOfFout(g.admin.from('personeel_meldingen').select('id, event, titel, tekst, link, gelezen_op, created_at').eq('personeel_id', g.lid.id).order('created_at', { ascending: false }).limit(100))
+    return NextResponse.json({ meldingen })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

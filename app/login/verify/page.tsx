@@ -45,7 +45,7 @@ function VerifyForm() {
   const [herstelcode, setHerstelcode] = useState('')
   const [bezig, setBezig] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [nogOver, setNogOver] = useState<number | null>(null)
+  const [nogOver, setNogOver] = useState<number | 'onbekend' | null>(null)
   const [qr, setQr] = useState<{ qrSvg: string; geheim: string } | null>(null)
   const [codes, setCodes] = useState<string[] | null>(null)
   const [waarschuwing, setWaarschuwing] = useState<string | null>(null)
@@ -96,8 +96,8 @@ function VerifyForm() {
     if (bezig) return
     setBezig(true); setError(null)
     try {
-      const j = await post<{ methode: string; herstelcodesOver?: number }>('/api/auth/2fa/verify', herstel ? { herstelcode } : { code })
-      if (j.methode === 'herstelcode') { setNogOver(j.herstelcodesOver ?? 0); setBezig(false); return }
+      const j = await post<{ methode: string; herstelcodesOver?: number | null }>('/api/auth/2fa/verify', herstel ? { herstelcode } : { code })
+      if (j.methode === 'herstelcode') { setNogOver(j.herstelcodesOver ?? 'onbekend'); setBezig(false); return }
       verder()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'De code is ongeldig of verlopen.')
@@ -138,7 +138,7 @@ function VerifyForm() {
       <div className="space-y-4">
         <div className="flex items-start gap-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
           <KeyRound className="h-4 w-4 mt-0.5 shrink-0" />
-          <span>Je bent ingelogd met een herstelcode. Die code werkt niet meer; je hebt er nog <b>{nogOver}</b> over. Maak nieuwe herstelcodes of stel je app opnieuw in via <b>Beveiliging</b> in je account.</span>
+          <span>Je bent ingelogd met een herstelcode. Die code werkt niet meer{nogOver !== 'onbekend' && <>; je hebt er nog <b>{nogOver}</b> over</>}. Maak nieuwe herstelcodes of stel je app opnieuw in via <b>Beveiliging</b> in je account.</span>
         </div>
         <button type="button" onClick={verder} className="w-full py-2.5 bg-gray-900 text-white font-medium rounded-md hover:bg-gray-800 text-sm">Verder</button>
       </div>

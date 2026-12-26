@@ -12,6 +12,7 @@ import { VISIBLE_ADMIN_MODULES, ADMIN_MODULES } from '@/lib/staff'
 import { STAFF_ROLLEN, ROL_LABEL, type Rol } from '@/lib/instellingen/model'
 import { volledigeNaam, type Medewerker } from '@/lib/instellingen/medewerkers'
 import { BEDRIJVEN, STAPPEN, foutInStap, sjabloonToepassen, voortgang, bedrijvenLabel, type RolSjabloon, type OnboardingStap, type Bedrijf, type StaffRol } from '@/lib/team/rollen'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { Kop, Badge, Dialoog, INP, Laden, Veld, datumTijd } from './ui'
 import { dagBrussel } from '@/lib/personeel/tijd'
 
@@ -192,12 +193,14 @@ const Regel = ({ k, v }: { k: string; v: string }) => <div className="flex gap-3
 export function OnboardingVenster({ m, onSluit, onVeranderd }: { m: Medewerker; onSluit: () => void; onVeranderd: () => void }) {
   const { sjablonen } = useSjablonen()
   const [stappen, setStappen] = useState<OnboardingStap[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [nieuw, setNieuw] = useState('')
   const [bezig, setBezig] = useState<string | null>(null)
-  useEffect(() => { fetch(`${API}/${m.id}/onboarding`, { cache: 'no-store' }).then((r) => json<{ stappen: OnboardingStap[] }>(r)).then((j) => setStappen(j.stappen)).catch(() => setStappen([])) }, [m.id])
+  const laad = useCallback(() => { setStappen(null); setMislukt(false); return fetch(`${API}/${m.id}/onboarding`, { cache: 'no-store' }).then((r) => json<{ stappen: OnboardingStap[] }>(r)).then((j) => setStappen(j.stappen)).catch(() => setMislukt(true)) }, [m.id])
+  useEffect(() => { void laad() }, [laad])
   const doe = async (body: Record<string, unknown>, sleutel: string) => {
     setBezig(sleutel)
-    try { const j = await json<{ stappen: OnboardingStap[] }>(await fetch(`${API}/${m.id}/onboarding`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })); setStappen(j.stappen); onVeranderd(); return true }
+    try { const j = await json<{ stappen: OnboardingStap[] | null }>(await fetch(`${API}/${m.id}/onboarding`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })); if (j.stappen) setStappen(j.stappen); else void laad(); onVeranderd(); return true }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
   }
   /** Het veld is meteen vrij voor de volgende stap. Weigert de server, dan staat er weer wat er getypt was. */
@@ -208,7 +211,7 @@ export function OnboardingVenster({ m, onSluit, onVeranderd }: { m: Medewerker; 
   const v = voortgang(stappen ?? [])
   return (
     <Dialoog titel={`Onboarding · ${volledigeNaam(m)}`} onSluit={onSluit}>
-      {!stappen ? <Laden /> : (
+      {!stappen ? (mislukt ? <LaadFout opnieuw={laad} klein /> : <Laden />) : (
         <div className="space-y-3">
           <div>
             <div className="flex justify-between text-xs text-gray-500 mb-1"><span>{v.gedaan} van {v.totaal} stappen</span><span>{v.pct}%</span></div>

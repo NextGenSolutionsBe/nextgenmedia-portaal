@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient } from '@/lib/supabase/server'
 import { randomUUID } from 'crypto'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -17,7 +18,8 @@ export async function POST(req: NextRequest) {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return NextResponse.json({ error: 'Niet ingelogd' }, { status: 401 })
 
-    const { data: partner } = await supabase.from('freelancers').select('id, active').eq('user_id', user.id).maybeSingle()
+    const { data: partner, error: partnerFout } = await supabase.from('freelancers').select('id, active').eq('user_id', user.id).maybeSingle()
+    nietTeLezen(partnerFout)
     if (!partner) return NextResponse.json({ error: 'Geen partnerprofiel' }, { status: 403 })
     if (partner.active === false) return NextResponse.json({ error: 'Je partneraccount is niet meer actief.' }, { status: 403 })
 

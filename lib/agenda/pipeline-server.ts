@@ -100,14 +100,14 @@ export type KoppelUitkomst = { kaart: PipelineKaart; herhaald: boolean; verhuisd
 
 /** De agendataak wordt een taak van de kaart. Twee keer = één koppeling. */
 export async function koppelItemAanKaart(admin: Admin, p: { itemId: string; opdrachtId: string; door: Auteur }): Promise<KoppelUitkomst> {
-  const [{ data: itemRij, error: itemFout }, kaarten, { data: wieRijen }, { data: bestaande, error: alFout }] = await Promise.all([
+  const [{ data: itemRij, error: itemFout }, kaarten, { data: wieRijen, error: wieFout }, { data: bestaande, error: alFout }] = await Promise.all([
     admin.from('ag_items').select('id, titel, soort, status, afgerond_op, deadline_op, start_op, client_id, verwijderd_op').eq('id', p.itemId).maybeSingle(),
     leesKaarten(admin, (q) => q.eq('id', p.opdrachtId), 1),
     admin.from('ag_toegewezen').select('persoon_id, ag_personen ( id, naam )').eq('item_id', p.itemId),
     admin.from('opdracht_taken').select('id, opdracht_id').eq('ag_item_id', p.itemId).order('created_at', { ascending: false }).limit(1),
   ])
-  // Niet gelezen of ze al aan een kaart hangt: dan niets doen, anders hangt ze straks aan twee kaarten.
-  stopBijLeesfout({ error: itemFout }, { error: alFout })
+  // Niet gelezen of ze al aan een kaart hangt: dan niets doen, anders hangt ze straks aan twee kaarten (of staat ze er bij niemand).
+  stopBijLeesfout({ error: itemFout }, { error: alFout }, { error: wieFout })
   const item = itemRij as { id: string; titel: string; soort: string | null; status: string; afgerond_op: string | null; deadline_op: string | null; start_op: string | null; client_id: string | null; verwijderd_op: string | null } | null
   if (!item || item.verwijderd_op) throw new Error('Deze taak bestaat niet meer.')
   const kaart = kaarten[0]

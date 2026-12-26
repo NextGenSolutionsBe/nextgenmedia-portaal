@@ -7,7 +7,7 @@ import { kijkerVan, laadZicht, itemZichtbaar, ITEM_VELDEN, type Kijker, type Ruw
 import { controleerReeks, leesReeksItemId, keren } from '@/lib/agenda/reeksen'
 import { controleerBeschikbaarheid } from '@/lib/agenda/team'
 import { eigenReeks, naarReeks, reeksZichtbaar, keerAlsItem, laadBeschikbaarheid, nieuweIcalLink, trekIcalIn, icalLinksVan } from '@/lib/agenda/team-server'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,12 +53,12 @@ export async function GET(req: NextRequest) {
       // Items die in de app aangepast werden terwijl ClickUp ondertussen iets anders zei (de import liet de app-versie staan).
       const z = await laadZicht(admin, k)
       const { data, error } = await admin.from('ag_items').select(`${ITEM_VELDEN}, clickup_verschil_op, clickup_verschil`).not('clickup_verschil_op', 'is', null).is('verwijderd_op', null).order('clickup_verschil_op', { ascending: false }).limit(200)
-      if (error) return NextResponse.json({ verschillen: [] })
+      stopBijLeesfout({ error })
       const rijen = (data ?? []) as unknown as (RuwItem & { clickup_verschil_op: string; clickup_verschil: Record<string, unknown> | null })[]
       const ids = rijen.map((r) => r.id)
-      const { data: tw } = ids.length ? await admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', ids) : { data: [] }
+      const tw = ids.length ? await lijstOfFout(admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', ids)) : []
       const wie = new Map<string, string[]>()
-      for (const t of (tw ?? []) as { item_id: string; persoon_id: string }[]) wie.set(t.item_id, [...(wie.get(t.item_id) ?? []), t.persoon_id])
+      for (const t of tw as { item_id: string; persoon_id: string }[]) wie.set(t.item_id, [...(wie.get(t.item_id) ?? []), t.persoon_id])
       const zichtbaar = rijen.filter((r) => itemZichtbaar(r, wie.get(r.id) ?? [], z))
       return NextResponse.json({ verschillen: zichtbaar.map((r) => ({ id: r.id, titel: r.titel, clickup_url: r.clickup_url, op: r.clickup_verschil_op, clickup: r.clickup_verschil })) })
     }
@@ -180,9 +180,9 @@ export async function POST(req: NextRequest) {
       // Overnemen = titel, status en datums uit ClickUp in de app zetten.
       if (typeof b.id !== 'string' || !UUID.test(b.id)) return fout('Onbekend item')
       const z = await laadZicht(admin, k)
-      const { data } = await admin.from('ag_items').select(`${ITEM_VELDEN}, clickup_verschil`).eq('id', b.id).maybeSingle()
-      const { data: tw } = await admin.from('ag_toegewezen').select('persoon_id').eq('item_id', b.id)
-      if (!data || !itemZichtbaar(data as unknown as RuwItem, ((tw ?? []) as { persoon_id: string }[]).map((x) => x.persoon_id), z)) return fout('Je kan dit item niet zien.')
+      const data = rijOfFout(await admin.from('ag_items').select(`${ITEM_VELDEN}, clickup_verschil`).eq('id', b.id).maybeSingle())
+      const tw = await lijstOfFout(admin.from('ag_toegewezen').select('persoon_id').eq('item_id', b.id))
+      if (!data || !itemZichtbaar(data as unknown as RuwItem, (tw as { persoon_id: string }[]).map((x) => x.persoon_id), z)) return fout('Je kan dit item niet zien.')
       const v = (data as { clickup_verschil?: { bijgewerkt?: string; titel?: string; status?: string; start_op?: string | null; eind_op?: string | null; deadline_op?: string | null } | null }).clickup_verschil
       const patch: Record<string, unknown> = { clickup_verschil_op: null }
       if (actie === 'verschil.overnemen') {

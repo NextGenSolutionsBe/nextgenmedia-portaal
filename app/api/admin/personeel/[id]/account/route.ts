@@ -6,7 +6,7 @@ import { eisPersoneel, audit } from '@/lib/personeel/server'
 import { isUuid, tekst } from '@/lib/personeel/invoer'
 import { internAccount } from '@/lib/personeel/koppeling'
 import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
-import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { blokkeerLogin, laatLoginToe } from '@/lib/team/login-server'
 import { haalLoginWeg } from '@/lib/login-weg'
 
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (p.auth_user_id) return NextResponse.json({ error: 'Er is al een login gekoppeld.' }, { status: 409 })
       const { kandidaat } = await internAccount(admin, { auth_user_id: null, email: (tekst(b.email, 200) ?? p.email ?? '').toLowerCase() || null })
       if (!kandidaat?.auth_user_id) return NextResponse.json({ error: 'Geen bestaande werknemerslogin gevonden met dit e-mailadres.' }, { status: 404 })
-      const { data: bezet } = await admin.from('personeel').select('id').eq('auth_user_id', kandidaat.auth_user_id).maybeSingle()
+      const bezet = rijOfFout(await admin.from('personeel').select('id').eq('auth_user_id', kandidaat.auth_user_id).maybeSingle())
       if (bezet) return NextResponse.json({ error: 'Deze login hoort al bij een ander personeelsdossier.' }, { status: 409 })
       const { error: koppelFout } = await admin.from('personeel').update({ auth_user_id: kandidaat.auth_user_id, email: kandidaat.email, account_status: 'actief', updated_at: new Date().toISOString() }).eq('id', id)
       if (koppelFout) throw new Error(koppelFout.message)

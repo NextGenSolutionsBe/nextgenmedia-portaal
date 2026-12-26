@@ -10,6 +10,7 @@ import { vastBedrijf } from '@/lib/team/rollen'
 import { getStaffRow } from '@/lib/supabase/server'
 import { magActie, rolVanStaff } from '@/lib/instellingen/model'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
+import { lijstOfFout, nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { bestandZichtbaar } from '@/lib/agenda/bijlagen'
 import { stopBijLeesfout } from '@/lib/leesfout'
 import { mappenOnder } from '@/lib/agenda/container-recht'
@@ -148,6 +149,7 @@ async function beperkTotBedrijf(admin: Admin, z: Zicht, vast: string) {
     klantenVanBedrijf(ander as 'nextgenmedia'),
     admin.from('sales_pipelines').select('ag_lijst_id').eq('key', vast).maybeSingle(),
   ])
+  nietTeLezen(pipe.error)
   // Enkel klanten die alleen bij dit bedrijf klant zijn: een klantmap van een klant van beide bedrijven bevat ook werk van het andere.
   const klantBedrijf: Record<string, string> = {}
   for (const id of mijn) if (!andere.has(id)) klantBedrijf[id] = vast
@@ -289,7 +291,9 @@ export async function meetingsInBereik(admin: Admin, van: string, tot: string, p
   const lees = (velden: string) => admin.from('klant_meetings').select(velden).lt('starts_at', tot).gt('ends_at', van).neq('status', 'geannuleerd').limit(1000)
   // De lijst in de agenda (3 dec 2026); vóór de migratie bestaat die kolom nog niet: dan zonder.
   let { data, error } = await lees(`${basis}, ag_lijst_id`)
-  if (error && /ag_lijst_id|column/i.test(error.message ?? '')) ({ data } = await lees(basis))
+  if (error && /ag_lijst_id|column/i.test(error.message ?? '')) ({ data, error } = await lees(basis))
+  // Niet gelezen is geen week zonder meetings.
+  stopBijLeesfout({ error })
   const clickupIds = new Set<string>()
   const items: Item[] = []
   type Rij = { id: string; titel: string | null; beschrijving: string | null; starts_at: string; ends_at: string; status: string; client_id: string | null; klant_naam: string | null; meet_url: string | null; locatie: string | null; vorm: string | null; organisator_email: string | null; created_by_email?: string | null; clickup_task_id: string | null; bron: string | null; updated_at: string; deelnemers: unknown; afgevinkt_op?: string | null; afgevinkt_door?: string | null; bedrijf?: string | null; ag_lijst_id?: string | null }
@@ -356,11 +360,11 @@ export type BoomAntwoord = {
 /** De boom zoals de kijker hem mag zien (met de docs, zonder inhoud). */
 export async function boomVoor(admin: Admin, z: Zicht): Promise<BoomAntwoord> {
   // Docs die bij een taak horen staan in die taak, niet in de boom. Bestanden tegelijk (vóór de migratie: geen).
-  const [{ data: docs }, best] = await Promise.all([
+  const [docs, best] = await Promise.all([
     admin.from('ag_docs').select('id, titel, space_id, map_id, lijst_id, prive, eigenaar_id, kijkers, clickup_parent_id, updated_at').is('verwijderd_op', null).is('item_id', null).order('titel').limit(5000),
     admin.from('ag_bestanden').select(BESTAND_VELDEN).is('verwijderd_op', null).order('naam').limit(5000),
   ])
-  stopBijLeesfout(best)
+  stopBijLeesfout(docs, best)
   const leden: Record<string, string[]> = {}
   for (const [k, v] of z.leden) {
     const [soort, id] = k.split(':')
@@ -370,7 +374,7 @@ export async function boomVoor(admin: Admin, z: Zicht): Promise<BoomAntwoord> {
     spaces: z.spaces.filter((s) => z.zichtbaar.spaces.has(s.id)),
     mappen: z.mappen.filter((m) => z.zichtbaar.mappen.has(m.id)),
     lijsten: z.lijsten.filter((l) => z.zichtbaar.lijsten.has(l.id)),
-    docs: ((docs ?? []) as (DocKort & { eigenaar_id: string | null; clickup_parent_id: string | null; kijkers: string[] | null })[])
+    docs: ((docs.data ?? []) as (DocKort & { eigenaar_id: string | null; clickup_parent_id: string | null; kijkers: string[] | null })[])
       .filter((d) => docZichtbaar(d, z))
       .map(({ eigenaar_id: _e, clickup_parent_id: _c, kijkers: _k, ...d }) => { void _e; void _c; void _k; return d }),
     bestanden: ((best.data ?? []) as unknown as BestandKort[]).filter((f) => bestandZichtbaar(f, z)),
@@ -379,13 +383,11 @@ export async function boomVoor(admin: Admin, z: Zicht): Promise<BoomAntwoord> {
 }
 
 export async function laadPersonen(admin: Admin): Promise<Persoon[]> {
-  const { data } = await admin.from('ag_personen').select('id, user_id, naam, email, kleur, actief').order('naam')
-  return ((data ?? []) as Persoon[])
+  return await lijstOfFout(admin.from('ag_personen').select('id, user_id, naam, email, kleur, actief').order('naam')) as Persoon[]
 }
 
 export async function laadLabels(admin: Admin): Promise<Label[]> {
-  const { data } = await admin.from('ag_labels').select('id, naam, kleur, volgorde').order('volgorde').order('naam')
-  return (data ?? []) as Label[]
+  return await lijstOfFout(admin.from('ag_labels').select('id, naam, kleur, volgorde').order('volgorde').order('naam')) as Label[]
 }
 
 /** Alle rijen van een vraag, per 1000 (de databank geeft er nooit meer per keer). */

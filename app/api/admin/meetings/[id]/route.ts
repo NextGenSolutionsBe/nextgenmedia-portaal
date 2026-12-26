@@ -22,7 +22,7 @@ import type { PipelineKaart } from '@/lib/agenda/pipeline'
 import { magIk } from '@/lib/instellingen/laden'
 import { magKaartZien, magKlantKoppelen, magMeetingZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { leadVoorMeeting, type MeetingLead } from '@/lib/bellijsten/server'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -35,10 +35,10 @@ export const maxDuration = 60
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+type Antw<T> = { data: T | null; error: { message: string } | null }
 
 async function herinneringen(admin: ReturnType<typeof createAdminSupabaseClient>, id: string): Promise<HerinneringRij[]> {
-  const { data } = await admin.from('klant_meeting_herinneringen').select('*').eq('meeting_id', id).order('created_at', { ascending: true })
-  return (data ?? []) as HerinneringRij[]
+  return lijstOfFout<HerinneringRij>(admin.from('klant_meeting_herinneringen').select('*').eq('meeting_id', id).order('created_at', { ascending: true }))
 }
 
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
@@ -72,19 +72,21 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
       if (!(await magIk('sales', 'bekijken'))) return null
       return leadVoorMeeting(admin, m.id, await vastVoor(user.id))
     }
-    const [{ data: klant }, { data: project }, { data: mails }, agLijst, kaart, belLead] = await Promise.all([
-      m.client_id ? admin.from('clients').select('id, company_name').eq('id', m.client_id).maybeSingle() : Promise.resolve({ data: null }),
-      m.project_id ? admin.from('opdrachten').select('id, titel').eq('id', m.project_id).maybeSingle() : Promise.resolve({ data: null }),
+    const [{ data: klant, error: klantFout }, { data: project, error: projectFout }, { data: mails, error: mailsFout }, agLijst, kaart, belLead] = await Promise.all([
+      m.client_id ? admin.from('clients').select('id, company_name').eq('id', m.client_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+      m.project_id ? admin.from('opdrachten').select('id, titel').eq('id', m.project_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
       // Mails aan de deelnemers (vanuit info@), zoals ze in het E-mail Center staan.
       admin.from('email_messages').select('id, created_at, to_email, subject, status, error, from_email, sent_by_email')
         .eq('related_id', m.id).eq('kind', 'meeting_mail').order('created_at', { ascending: false }).limit(20),
-      // De lijst in de agenda als pad ("Metaalwerken Bartels › Taken"), voor in het detail.
-      lijstPad(admin, m.ag_lijst_id ?? null).catch(() => null),
+      // De lijst in de agenda als pad ("Metaalwerken Bartels › Taken"), voor in het detail. Niet te lezen: gewoon "Lijst".
+      lijstPad(admin, m.ag_lijst_id ?? null).catch(() => ({ id: String(m.ag_lijst_id), pad: [] })),
       // De kaart in de Pipeline (naam en fase), als de meeting eraan hangt. Niet gelezen = het veld blijft weg:
       // anders biedt het venster een nieuwe kaart aan voor een meeting die er al een heeft.
       kaartVanId(admin, m.project_id ?? null).catch(() => undefined),
       leadVanBellijst().catch(() => null),
-    ]) as [{ data: { id: string; company_name: string | null } | null }, { data: { id: string; titel: string } | null }, { data: unknown[] | null }, { id: string; pad: string[] } | null, PipelineKaart | null | undefined, MeetingLead | null]
+    ]) as [Antw<{ id: string; company_name: string | null }>, Antw<{ id: string; titel: string }>, Antw<unknown[]>, { id: string; pad: string[] } | null, PipelineKaart | null | undefined, MeetingLead | null]
+    // Niet te lezen is nooit "Geen klant" of "Nog geen mail": anders krijgt de klant er misschien nog een.
+    stopBijLeesfout({ error: klantFout }, { error: projectFout }, { error: mailsFout })
 
     return NextResponse.json({
       meeting: { ...m, herinnering: laatste }, herinneringen: lijst, mail: { onderwerp: mail.onderwerp, tekst: mail.tekst },
@@ -114,7 +116,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       summary: `${m!.klant_naam}: ${m!.titel}`, ip, userAgent, metadata,
     })
     const antwoord = async (extra: Record<string, unknown> = {}) => {
-      const lijst = await herinneringen(admin, m!.id)
+      // De actie is dan al gebeurd: hier geen fout meer, het venster leest de meeting toch opnieuw.
+      const lijst = await herinneringen(admin, m!.id).catch((): HerinneringRij[] => [])
       return NextResponse.json({ meeting: { ...m, herinnering: lijst[lijst.length - 1] ?? null }, herinneringen: lijst, ...extra })
     }
     /** Na een gelukte agenda-stap: wat toen bleef wachten (ClickUp, herinnering) alsnog doen. */

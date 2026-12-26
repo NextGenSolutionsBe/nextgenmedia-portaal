@@ -27,9 +27,9 @@ function fout(e: unknown, plek: string) {
 }
 
 export async function GET(req: NextRequest) {
-  const c = await ik()
-  if (!c) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
+    const c = await ik()
+    if (!c) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const item = req.nextUrl.searchParams.get('item')
     if (item) {
       if (!/^[0-9a-f-]{36}$/i.test(item)) return NextResponse.json({ verschuivingen: [] })
@@ -40,9 +40,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const c = await ik()
-  if (!c) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   try {
+    const c = await ik()
+    if (!c) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
     if (b.actie === 'nakijken.aanvragen') return NextResponse.json({ ok: true, ...(await vraagControle(c.admin, c.ik, await controleUitRef(c.admin, b.soort, b.ref))) })
     if (b.actie === 'nakijken.intrekken') { await trekControleIn(c.admin, c.ik, b.id); return NextResponse.json({ ok: true }) }

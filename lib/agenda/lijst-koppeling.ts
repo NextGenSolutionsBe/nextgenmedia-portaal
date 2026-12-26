@@ -18,7 +18,7 @@ export async function agLijstUit(admin: Admin, v: unknown): Promise<{ ok: true; 
 /** Het pad van een lijst zoals in de boom (bovenste map eerst): "Metaalwerken Bartels › Taken". */
 export async function lijstPad(admin: Admin, id: string | null): Promise<{ id: string; pad: string[] } | null> {
   if (!id || !isUuid(id)) return null
-  const { data: l } = await admin.from('ag_lijsten').select('id, naam, map_id, space_id').eq('id', id).is('verwijderd_op', null).maybeSingle()
+  const l = rijOfFout(await admin.from('ag_lijsten').select('id, naam, map_id, space_id').eq('id', id).is('verwijderd_op', null).maybeSingle())
   if (!l) return null
   const pad: string[] = []
   let mapId = (l as { map_id: string | null }).map_id

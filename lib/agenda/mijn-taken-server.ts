@@ -1,6 +1,7 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
+import { lijstOfFout } from '@/lib/leesfout'
 import type { Notif } from '@/lib/notifications'
 import { GROEPEN, groepVan, type MijnTaak } from './mijn-taken'
 
@@ -28,11 +29,11 @@ export async function mijnTaken(admin: Admin, userId: string, nu: Date = new Dat
   // Eén vraag met een join op de taak: eerst alle toegewezen ids lezen geeft er hoogstens
   // 1000 (ook de afgevinkte), en dan vallen open taken weg. Ze begint bij de toewijzing:
   // vanaf ag_items leest de databank eerst alle taken van iedereen.
-  const { data } = await admin.from('ag_toegewezen')
+  const data = await lijstOfFout(admin.from('ag_toegewezen')
     .select('ag_items!inner(id, titel, deadline_op, start_op, eind_op, urgent, lijst_id, bron_ref, velden, gemaakt_door)')
     .eq('persoon_id', persoon.id).is('ag_items.verwijderd_op', null).eq('ag_items.status', 'open').eq('ag_items.soort', 'taak')
-    .order('item_id').limit(1000)
-  const rijen = ((data ?? []) as unknown as { ag_items: Rij }[]).map((r) => r.ag_items)
+    .order('item_id').limit(1000))
+  const rijen = (data as unknown as { ag_items: Rij }[]).map((r) => r.ag_items)
   if (!rijen.length) return []
 
   const lijstIds = [...new Set(rijen.map((r) => r.lijst_id).filter(Boolean))] as string[]

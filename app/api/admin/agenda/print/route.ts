@@ -4,6 +4,8 @@ import { magIk } from '@/lib/instellingen/laden'
 import { vandaag, plusDagen, zoneNaarIso, plaatsVan, isUuid, type Item } from '@/lib/agenda/model'
 import { kijkerVan, laadZicht, metToegewezen, meetingsInBereik, meetingsVoorKijker, itemsInBereik, alleRijen, ITEM_VELDEN, type RuwItem } from '@/lib/agenda/server'
 import { maakTakenlijstPdf, type PdfRegel } from '@/lib/agenda/pdf'
+import { stopBijLeesfout } from '@/lib/leesfout'
+import { safeMessage } from '@/lib/api-error'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -14,6 +16,14 @@ export const maxDuration = 30
  * Zelfde zichtbaarheid als de agenda.
  */
 export async function GET(req: NextRequest) {
+  try {
+    return await takenlijst(req)
+  } catch (e) {
+    return NextResponse.json({ error: safeMessage(e, 'agenda.print') }, { status: 500 })
+  }
+}
+
+async function takenlijst(req: NextRequest) {
   const persoon = await magIk('agenda', 'bekijken')
   if (!persoon) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
   const admin = createAdminSupabaseClient()
@@ -40,6 +50,8 @@ export async function GET(req: NextRequest) {
     admin.from('ag_personen').select('id, naam, email'),
     admin.from('ag_labels').select('id, naam'),
   ])
+  // Zonder de personen staat er niemand op een meeting en lijkt een lijst voor één persoon er een voor iedereen.
+  stopBijLeesfout(pers, lab)
   const personen = new Map(((pers.data ?? []) as { id: string; naam: string; email: string | null }[]).map((p) => [p.id, p]))
   const labels = new Map(((lab.data ?? []) as { id: string; naam: string }[]).map((l) => [l.id, l.naam]))
   const mt = magMeetings

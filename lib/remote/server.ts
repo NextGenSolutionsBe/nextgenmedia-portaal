@@ -11,7 +11,7 @@ import {
 } from './model'
 import { SIGNAAL, TIJD, kanaalVoor, type EindeReden, type Scherm } from './protocol'
 import { ZEGEL_VANAF, metZegel } from './zegel'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Remote control op de server: koppelen, sessies, TURN, ontkoppelen, toegang,
@@ -58,6 +58,7 @@ export async function teamLeden(admin: Db): Promise<{ id: string; naam: string }
     admin.from('user_roles').select('user_id').eq('role', 'admin'),
     admin.from('staff_members').select('auth_user_id, name, active, permissions'),
   ])
+  stopBijLeesfout(rollen, staff)
   const ids = new Set<string>(((rollen.data ?? []) as { user_id: string }[]).map((r) => r.user_id))
   const staffNaam = new Map<string, string>()
   for (const s of (staff.data ?? []) as { auth_user_id: string | null; name: string | null; active: boolean | null; permissions: string[] | null }[]) {
@@ -165,8 +166,7 @@ function schermenUit(v: unknown): Scherm[] {
 }
 
 export async function laadOverzicht(admin: Db, ik: Ik, opts: { apparaat?: string } = {}): Promise<RemoteOverzicht> {
-  const toegangQ = await admin.from('remote_toegang').select('apparaat_id').eq('gebruiker_id', ik.id)
-  const gedeeld = ((toegangQ.data ?? []) as { apparaat_id: string }[]).map((t) => t.apparaat_id)
+  const gedeeld = (await lijstOfFout<{ apparaat_id: string }>(admin.from('remote_toegang').select('apparaat_id').eq('gebruiker_id', ik.id))).map((t) => t.apparaat_id)
 
   let q = admin.from('remote_apparaten').select(APPARAAT_VELDEN).is('ingetrokken_op', null).order('gekoppeld_op', { ascending: true })
   if (opts.apparaat) q = q.eq('id', opts.apparaat)
@@ -174,16 +174,16 @@ export async function laadOverzicht(admin: Db, ik: Ik, opts: { apparaat?: string
     // Wie geen admin is, ziet enkel eigen laptops en wat met hem gedeeld werd.
     q = gedeeld.length ? q.or(`eigenaar_id.eq.${ik.id},id.in.(${gedeeld.join(',')})`) : q.eq('eigenaar_id', ik.id)
   }
-  const [{ data: rijen }, release, team] = await Promise.all([q, leesRelease(admin), teamLeden(admin)])
-  const apparaten = (rijen ?? []) as ApparaatRij[]
+  const [apparaten, release, team] = await Promise.all([lijstOfFout<ApparaatRij>(q), leesRelease(admin), teamLeden(admin)])
   const ids = apparaten.map((a) => a.id)
 
   if (ids.length) await ruimSessiesOp(admin, ids)
   const [sessiesQ, toegangAlleQ] = await Promise.all([
     ids.length ? admin.from('remote_sessies').select('id, apparaat_id, gebruiker_id, gebruiker_naam, status, gestart_op, verbonden_op')
-      .in('apparaat_id', ids).in('status', ['aangevraagd', 'verbonden']) : Promise.resolve({ data: [] }),
-    ids.length ? admin.from('remote_toegang').select('apparaat_id, gebruiker_id').in('apparaat_id', ids) : Promise.resolve({ data: [] }),
+      .in('apparaat_id', ids).in('status', ['aangevraagd', 'verbonden']) : { data: [], error: null },
+    ids.length ? admin.from('remote_toegang').select('apparaat_id, gebruiker_id').in('apparaat_id', ids) : { data: [], error: null },
   ])
+  stopBijLeesfout(sessiesQ, toegangAlleQ)
   const sessies = new Map(((sessiesQ.data ?? []) as SessieRij[]).map((s) => [s.apparaat_id, s]))
   const toegangAlle = (toegangAlleQ.data ?? []) as { apparaat_id: string; gebruiker_id: string }[]
   const namen = await namenVan(admin, [...apparaten.map((a) => a.eigenaar_id), ...toegangAlle.map((t) => t.gebruiker_id)])
@@ -231,8 +231,7 @@ export async function sessieGeschiedenis(admin: Db, ik: Ik, apparaatId: string) 
   let q = admin.from('remote_sessies').select('id, gebruiker_id, gebruiker_naam, status, gestart_op, verbonden_op, beeindigd_op, einde_reden, verbindingstype')
     .eq('apparaat_id', apparaatId).order('gestart_op', { ascending: false }).limit(40)
   if (!eigen) q = q.eq('gebruiker_id', ik.id)
-  const { data } = await q
-  return (data ?? []) as SessieRij[]
+  return lijstOfFout(q)
 }
 
 // ── Koppelcodes ──────────────────────────────────────────────────────────────
@@ -262,14 +261,12 @@ export async function maakKoppelcode(admin: Db, ik: Ik): Promise<{ code: string;
 /** Is de code (eerste 24 tekens van de hash) al gebruikt? Enkel voor de eigenaar. */
 export async function koppelcodeStand(admin: Db, ik: Ik, id: string) {
   if (!/^[0-9a-f]{24}$/.test(id)) throw new RemoteFout('Onbekende code', 400)
-  const { data } = await admin.from('remote_koppelcodes').select('code_hash, verloopt_op, gebruikt_op, apparaat_id')
-    .eq('eigenaar_id', ik.id).like('code_hash', `${id}%`).limit(1).maybeSingle()
-  const r = data as { verloopt_op: string; gebruikt_op: string | null; apparaat_id: string | null } | null
+  const r = rijOfFout(await admin.from('remote_koppelcodes').select('code_hash, verloopt_op, gebruikt_op, apparaat_id')
+    .eq('eigenaar_id', ik.id).like('code_hash', `${id}%`).limit(1).maybeSingle()) as { verloopt_op: string; gebruikt_op: string | null; apparaat_id: string | null } | null
   if (!r) throw new RemoteFout('Onbekende code', 404)
   let apparaat: { id: string; naam: string; online: boolean } | null = null
   if (r.apparaat_id) {
-    const { data: a } = await admin.from('remote_apparaten').select('id, naam, laatst_gezien').eq('id', r.apparaat_id).maybeSingle()
-    const x = a as { id: string; naam: string; laatst_gezien: string | null } | null
+    const x = rijOfFout(await admin.from('remote_apparaten').select('id, naam, laatst_gezien').eq('id', r.apparaat_id).maybeSingle()) as { id: string; naam: string; laatst_gezien: string | null } | null
     if (x) apparaat = { id: x.id, naam: x.naam, online: !!x.laatst_gezien && Date.now() - Date.parse(x.laatst_gezien) < TIJD.offlineNaMs }
   }
   return { gebruikt: !!r.gebruikt_op, verlopen: !r.gebruikt_op && Date.parse(r.verloopt_op) < Date.now(), apparaat }
@@ -307,20 +304,19 @@ export async function koppel(admin: Db, invoer: KoppelInvoer, ip: string | null)
   const schermen = schermenUit(invoer.schermen)
 
   const hash = sha256(code)
-  const { data: codeRij } = await admin.from('remote_koppelcodes').select('code_hash, eigenaar_id, verloopt_op, gebruikt_op, pogingen')
-    .eq('code_hash', hash).maybeSingle()
-  const c = codeRij as { eigenaar_id: string; verloopt_op: string; gebruikt_op: string | null; pogingen: number } | null
+  const c = rijOfFout(await admin.from('remote_koppelcodes').select('code_hash, eigenaar_id, verloopt_op, gebruikt_op, pogingen')
+    .eq('code_hash', hash).maybeSingle()) as { eigenaar_id: string; verloopt_op: string; gebruikt_op: string | null; pogingen: number } | null
   if (!c || c.gebruikt_op || Date.parse(c.verloopt_op) < Date.now() || c.pogingen >= 5) {
     throw new RemoteFout('Die code is niet (meer) geldig. Maak een nieuwe in de app.', 400, 'code_fout')
   }
   // De eigenaar moet nog bij het team horen.
-  const { data: team } = await admin.rpc('remote_is_team', { p_uid: c.eigenaar_id })
+  const { data: team, error: teamFout } = await admin.rpc('remote_is_team', { p_uid: c.eigenaar_id })
+  nietTeLezen(teamFout)
   if (team !== true) throw new RemoteFout('Dit account kan geen laptops koppelen.', 403, 'geen_team')
 
   // Eén computer, één account.
-  const { data: bestaand } = await admin.from('remote_apparaten').select('id, eigenaar_id, apparaat_user_id')
-    .eq('machine_hash', machine).is('ingetrokken_op', null).maybeSingle()
-  const b = bestaand as { id: string; eigenaar_id: string; apparaat_user_id: string | null } | null
+  const b = rijOfFout(await admin.from('remote_apparaten').select('id, eigenaar_id, apparaat_user_id')
+    .eq('machine_hash', machine).is('ingetrokken_op', null).maybeSingle()) as { id: string; eigenaar_id: string; apparaat_user_id: string | null } | null
   if (b && b.eigenaar_id !== c.eigenaar_id) {
     await admin.from('remote_koppelcodes').update({ pogingen: c.pogingen + 1 }).eq('code_hash', hash)
     const namen = await namenVan(admin, [b.eigenaar_id])
@@ -497,7 +493,7 @@ export async function startSessie(admin: Db, ik: Ik, apparaatId: string, ip: str
   if (!a) throw new RemoteFout('Laptop niet gevonden', 404, 'geen_toegang')
   const eigen = a.eigenaar_id === ik.id
   if (!eigen) {
-    const { data: t } = await admin.from('remote_toegang').select('apparaat_id').eq('apparaat_id', a.id).eq('gebruiker_id', ik.id).maybeSingle()
+    const t = rijOfFout(await admin.from('remote_toegang').select('apparaat_id').eq('apparaat_id', a.id).eq('gebruiker_id', ik.id).maybeSingle())
     if (!t) throw new RemoteFout('Je hebt geen toegang tot deze laptop.', 403, 'geen_toegang')
   }
   const release = await leesRelease(admin, true)
@@ -512,9 +508,8 @@ export async function startSessie(admin: Db, ik: Ik, apparaatId: string, ip: str
 
   await ruimSessiesOp(admin, [a.id])
   // Alle kolommen: de sleutel bestaat pas na de migratie, en gaat nooit naar buiten.
-  const { data: lopend } = await admin.from('remote_sessies').select('*')
-    .eq('apparaat_id', a.id).in('status', ['aangevraagd', 'verbonden']).maybeSingle()
-  const l = lopend as { id: string; gebruiker_id: string; gebruiker_naam: string | null; sleutel?: string | null } | null
+  const l = rijOfFout(await admin.from('remote_sessies').select('*')
+    .eq('apparaat_id', a.id).in('status', ['aangevraagd', 'verbonden']).maybeSingle()) as { id: string; gebruiker_id: string; gebruiker_naam: string | null; sleutel?: string | null } | null
   if (l) {
     if (!eigen) throw new RemoteFout(`${l.gebruiker_naam ?? 'Iemand'} gebruikt deze laptop nu.`, 409, 'bezet')
     await admin.from('remote_sessies').update({ status: 'beeindigd', beeindigd_op: new Date().toISOString(), einde_reden: 'overgenomen' satisfies EindeReden })
@@ -551,7 +546,7 @@ export async function stopSessie(admin: Db, ik: Ik, sessieId: string, reden: unk
   if (!s) throw new RemoteFout('Sessie niet gevonden', 404)
   let eigenaar = false
   if (s.gebruiker_id !== ik.id) {
-    const { data: a } = await admin.from('remote_apparaten').select('eigenaar_id').eq('id', s.apparaat_id).maybeSingle()
+    const a = rijOfFout(await admin.from('remote_apparaten').select('eigenaar_id').eq('id', s.apparaat_id).maybeSingle())
     eigenaar = (a as { eigenaar_id: string } | null)?.eigenaar_id === ik.id
     if (!eigenaar) throw new RemoteFout('Geen toegang', 403)
   }
@@ -682,7 +677,7 @@ export async function zetToegang(admin: Db, ik: Ik, id: string, gebruikerId: unk
 
 export async function downloadLink(admin: Db, ik: Ik, platform: unknown, ip: string | null) {
   if (!isPlatform(platform)) throw new RemoteFout('Kies Mac of Windows', 400)
-  const release = await leesRelease(admin)
+  const release = await leesRelease(admin, true)
   const r = release[platform]
   if (!r?.installer) throw new RemoteFout('Er is nog geen installer voor ' + (platform === 'mac' ? 'Mac' : 'Windows') + '.', 404, 'geen_release')
   const { data, error } = await admin.storage.from(BUCKET).createSignedUrl(`${r.versie}/${r.installer}`, 300, { download: r.installer })
@@ -696,7 +691,7 @@ const BESTANDSNAAM = /^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$/
 /** Een bestand uit de feed van electron-updater: yml als tekst, de rest als korte link. */
 export async function updateBestand(admin: Db, naam: string): Promise<{ yml: string } | { url: string }> {
   if (!BESTANDSNAAM.test(naam)) throw new RemoteFout('Niet gevonden', 404)
-  const release = await leesRelease(admin)
+  const release = await leesRelease(admin, true)
   const kandidaten = [release.mac, release.windows].filter(Boolean) as NonNullable<ReleaseInfo['mac']>[]
   const r = naam === 'latest-mac.yml' ? release.mac : naam === 'latest.yml' ? release.windows : kandidaten.find((k) => k.bestanden.includes(naam))
   if (!r || !r.bestanden.includes(naam)) throw new RemoteFout('Niet gevonden', 404)
