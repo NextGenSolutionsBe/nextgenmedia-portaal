@@ -132,8 +132,9 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
   const isBel = context.type === 'bellijst'
   // Factuur: het blok met bedrag en vervaldatum en het betaalblok (QR, IBAN, voorwaarden), opgemaakt door de server.
   const [factuurBlok, setFactuurBlok] = useState<{ blok: string; naKnop: string } | null>(null)
-  // Zonder agenda voor afspraken valt de knop Afspraak aanvragen weg (de server doet hetzelfde).
-  const belAgenda = !!bel?.agenda[merk]
+  // Zonder agenda voor afspraken (null) valt de knop Afspraak aanvragen weg, zoals op de server. Was de agenda even niet te
+  // lezen, dan weten we het niet: de server leest ze opnieuw bij het versturen, dus het voorbeeld toont de knop.
+  const belAgenda = !!bel && bel.agenda[merk] !== null
   // Contactadres, website en voettekst uit Instellingen → Bedrijven, zodat het voorbeeld de voet toont zoals ze vertrekt.
   const [, setGegevens] = useState(0)
   useEffect(() => {

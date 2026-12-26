@@ -42,6 +42,7 @@ import { formulierKlant } from '@/lib/klanten/formulier'
 import { contractenVanKlant } from '@/lib/algemene-contracten/server'
 import { STATUS_INFO, statusLabel, statusVan } from '@/lib/algemene-contracten/model'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 async function getClient(id: string) {
   const admin = createAdminSupabaseClient()
@@ -83,7 +84,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
     requireAdmin().then((u) => !!u).catch(() => false),
     magOmzetZien(),
     magIk('contracts', 'toevoegen'),
-    magIk('opdrachten', 'bekijken'),
+    magIk('opdrachten', 'toevoegen'),
   ])
 
   if (!client) notFound()
@@ -172,10 +173,10 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
         </div>
         <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
           {volledig && hasSocial && (
-            <Link href={`/admin/services/social-media?client=${id}`} className="btn-secondary">
+            <PaginaLink knop href={`/admin/services/social-media?client=${id}`} className="btn-secondary">
               <Calendar className="h-4 w-4" />
               Kalender
-            </Link>
+            </PaginaLink>
           )}
           {/* Enkel de knoppen die je ook mag gebruiken: de rest gaf "Geen toegang" of bracht je naar het Command Center. */}
           {volledig && (<>
@@ -192,7 +193,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
       </div>
 
       {/* Centrale hub: klikbaar overzicht van alles wat aan deze klant hangt */}
-      {volledig && <ClientHub clientId={id} btw={client.btw_nummer ?? null} />}
+      {volledig && <ClientHub clientId={id} btw={client.btw_nummer ?? null} metGebruikers={zaakvoerder} />}
 
       <div className="grid lg:grid-cols-3 gap-6">
         {/* Left: Info */}
@@ -394,10 +395,10 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
               <div className="card-base">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="font-semibold text-gray-900">Social Media</h2>
-                  <Link href={`/admin/services/social-media?client=${id}`} className="btn-secondary text-xs">
+                  <PaginaLink knop href={`/admin/services/social-media?client=${id}`} className="btn-secondary text-xs">
                     <Calendar className="h-3.5 w-3.5" />
                     Kalender openen
-                  </Link>
+                  </PaginaLink>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="text-center p-3 bg-gray-50 rounded-lg">

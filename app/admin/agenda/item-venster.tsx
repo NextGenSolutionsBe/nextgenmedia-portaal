@@ -28,6 +28,7 @@ import { kanOmzetten, type OmzetNaar } from '@/lib/agenda/omzetten'
 import { bewaarRij } from '@/lib/bewaar-rij'
 import { DatumInvoer } from '@/components/ui/datum-invoer'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 // De editor (TipTap) pas laden als een taak opengaat.
 const RijkeEditor = dynamic(() => import('./rijke-editor').then((m) => m.RijkeEditor), {
@@ -413,7 +414,7 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, herleesTek
             <div className="text-sm font-semibold">Boekhouding & Fiscaal</div>
             <div className="text-xs text-gray-600">Status, bedragen, checklist en documenten vind je bij de fiscale taak.</div>
           </div>
-          <a href={`/admin/fiscaal?taak=${fiscaleTaak(i.velden)}`} className={`btn-primary ${focusRing}`}>Openen</a>
+          <PaginaLink knop href={`/admin/fiscaal?taak=${fiscaleTaak(i.velden)}`} className={`btn-primary ${focusRing}`}>Openen</PaginaLink>
         </div>
       )}
       {/* Welke mail ging er naar die lead en naar wie (17 dec 2026). */}

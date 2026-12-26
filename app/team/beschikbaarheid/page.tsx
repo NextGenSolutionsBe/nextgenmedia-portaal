@@ -27,7 +27,9 @@ export default function BeschikbaarheidPagina() {
   const vandaag = vandaagBE()
   const [maandag, setMaandag] = useState(maandagVan(vandaag))
   const [vrij, setVrij] = useState<Beschikbaar[] | null>(null)
-  const [mislukt, setMislukt] = useState(false)
+  // Welke week geladen is, en welke niet te laden was: een lege week staat er enkel als ze leeg is.
+  const [geladen, setGeladen] = useState('')
+  const [mislukt, setMislukt] = useState('')
   const [blokken, setBlokken] = useState<Blok[]>([])
   const [bezig, setBezig] = useState(false)
   const [open, setOpen] = useState<Beschikbaar | null>(null)
@@ -39,10 +41,10 @@ export default function BeschikbaarheidPagina() {
     try {
       const j = await api<{ beschikbaarheid: Beschikbaar[]; planning: Blok[] }>(`/api/team/planning?van=${maandag}&tot=${plusDagen(maandag, 6)}`)
       if (!geldt()) return
-      setMislukt(false)
+      setMislukt(''); setGeladen(maandag)
       setVrij(j.beschikbaarheid.filter((b) => ['ingediend', 'goedgekeurd', 'gedeeltelijk'].includes(b.status)))
       setBlokken(j.planning.filter((p) => p.status !== 'geannuleerd' && p.bevestiging !== 'geweigerd'))
-    } catch (e) { if (geldt()) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } }
+    } catch (e) { if (geldt()) { setMislukt(maandag); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } }
   }, [maandag, vraag])
   const laad = useNieuwste(laadKeuze)
   useEffect(() => { laadKeuze() }, [laadKeuze])
@@ -78,7 +80,7 @@ export default function BeschikbaarheidPagina() {
         {bezig && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}
       </div>
 
-      {vrij === null ? <Laden mislukt={mislukt} opnieuw={() => { setMislukt(false); return laad() }} /> : (
+      {geladen !== maandag ? <Laden mislukt={mislukt === maandag} opnieuw={() => { setMislukt(''); return laad() }} /> : (
         <WeekKalender maandag={maandag} items={items} vandaag={vandaag}
           onSelectie={(s: WkSelectie) => voegToe(s.datum, s.start, s.eind)} />
       )}

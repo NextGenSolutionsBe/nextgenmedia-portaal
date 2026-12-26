@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Dialoog, Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { NIET_TOEGEWEZEN, MAX_TYPE_LENGTE, gelijkType, normaliseerType } from '@/lib/contracten/types'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type TypeRij = { id: string | null; naam: string; actief: boolean; aantal: number }
 
@@ -26,6 +27,7 @@ export function ContracttypesBeheer({ onSluit, onHernoemd, onGewijzigd }: {
   const [nieuw, setNieuw] = useState('')
   const [bezig, setBezig] = useState<string | null>(null)
   const [weg, setWeg] = useState<TypeRij | null>(null)
+  const [mislukt, setMislukt] = useState(false)
 
   const laad = useCallback(async () => {
     try {
@@ -33,11 +35,8 @@ export function ContracttypesBeheer({ onSluit, onHernoemd, onGewijzigd }: {
       const j = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(j.error || 'Contracttypes laden mislukt')
       setRijen((j.types ?? []) as TypeRij[])
-      setTabelAanwezig(j.tabelAanwezig !== false)
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Contracttypes laden mislukt')
-      setRijen([])
-    }
+      setTabelAanwezig(j.tabelAanwezig !== false); setMislukt(false)
+    } catch { setMislukt(true) }
   }, [])
   useEffect(() => { void laad() }, [laad])
 
@@ -120,8 +119,9 @@ export function ContracttypesBeheer({ onSluit, onHernoemd, onGewijzigd }: {
             </button>
           </div>
 
+          {mislukt && <LaadFout klein tekst="De contracttypes konden niet geladen worden." opnieuw={laad} />}
           {rijen === null ? (
-            <div className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+            !mislukt && <div className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
           ) : rijen.length === 0 ? (
             <p className="text-sm text-gray-400 text-center py-6">Geen contracttypes gevonden.</p>
           ) : (

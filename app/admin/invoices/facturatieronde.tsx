@@ -154,10 +154,10 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
             <div className={`rounded-2xl border p-4 sm:p-6 space-y-4 transition-colors ${isKlaar ? 'bg-[#166534] border-[#166534]' : 'bg-white border-gray-200'}`}>
               <div className="flex items-start justify-between gap-3 flex-wrap">
                 <div className={isKlaar ? 'text-white' : ''}>
-                  <div className={`text-xs ${isKlaar ? 'text-green-100' : 'text-gray-500'}`}>Item {index + 1} van {lijst.length} · gepland {datumNl(huidig.datum)}</div>
-                  <h3 className="text-lg font-semibold">{huidig.klant}</h3>
-                  {data?.contract_id && <a href={`/admin/contracts/${data.contract_id}`} target="_blank" rel="noreferrer" className={`mt-1 inline-flex items-center gap-1 text-xs underline ${isKlaar ? 'text-green-50' : 'text-gray-700 hover:text-black'}`}><ExternalLink className="h-3.5 w-3.5" />Contract bekijken</a>}
-                  <div className={`text-sm ${isKlaar ? 'text-green-50' : 'text-gray-600'}`}>{huidig.project ?? huidig.dienst ?? huidig.type} · {euro2(huidig.bedrag_excl)} excl. btw</div>
+                  <div className={`text-xs ${isKlaar ? 'text-[#dcfce7]' : 'text-gray-500'}`}>Item {index + 1} van {lijst.length} · gepland {datumNl(huidig.datum)}</div>
+                  <h3 className={`text-lg font-semibold ${isKlaar ? 'text-[#fff]' : ''}`}>{huidig.klant}</h3>
+                  {data?.contract_id && <a href={`/admin/contracts/${data.contract_id}`} target="_blank" rel="noreferrer" className={`mt-1 inline-flex items-center gap-1 text-xs underline ${isKlaar ? 'text-[#f0fdf4]' : 'text-gray-700 hover:text-black'}`}><ExternalLink className="h-3.5 w-3.5" />Contract bekijken</a>}
+                  <div className={`text-sm ${isKlaar ? 'text-[#f0fdf4]' : 'text-gray-600'}`}>{huidig.project ?? huidig.dienst ?? huidig.type} · {euro2(huidig.bedrag_excl)} excl. btw</div>
                 </div>
                 {isKlaar
                   ? <div className="flex items-center gap-2"><span className="inline-flex items-center gap-1.5 rounded-full bg-white text-green-800 px-3 py-1 text-sm font-semibold"><CheckCircle2 className="h-4 w-4" />Gefactureerd</span><button type="button" disabled={bezig} onClick={() => ongedaan(huidig)} className="btn-secondary text-xs"><RotateCcw className="h-3.5 w-3.5" />Ongedaan maken</button></div>

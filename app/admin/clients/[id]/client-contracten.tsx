@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { Archive, Building2, FileText, Folder, Library, Upload } from 'lucide-react'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /** Een klantovereenkomst zoals de klantfiche ze toont (de server zet status en tekst klaar). */
 export type KlantContractRij = {
@@ -45,7 +46,7 @@ export function ClientContracten({ clientId, klant, bibliotheek, toonBibliotheek
   ].sort((a, b) => b.op.localeCompare(a.op))
 
   const klantRij = (k: KlantContractRij, sleutel: string, chip = false) => (
-    <Link key={sleutel} href={`/admin/contracts/${k.id}`} className="flex items-center justify-between gap-3 py-2 px-3 rounded-lg hover:bg-gray-50 transition-colors">
+    <PaginaLink key={sleutel} href={`/admin/contracts/${k.id}`} className="flex items-center justify-between gap-3 py-2 px-3 rounded-lg transition-colors" klik="hover:bg-gray-50">
       <div className="min-w-0 flex-1">
         <div className="text-sm font-medium truncate">{k.titel}</div>
         <div className="text-xs text-gray-400 flex items-center gap-2 flex-wrap">
@@ -55,7 +56,7 @@ export function ClientContracten({ clientId, klant, bibliotheek, toonBibliotheek
         </div>
       </div>
       <span className={`status-badge ${k.status.cls}`}>{k.status.label}</span>
-    </Link>
+    </PaginaLink>
   )
   const bibRij = (b: BibliotheekRij, sleutel: string, chip = false) => (
     <Link key={sleutel} href={`/admin/algemene-contracten/${b.id}`} className={`flex items-center justify-between gap-3 py-2 px-3 rounded-lg hover:bg-gray-50 transition-colors ${b.gearchiveerd ? 'opacity-60' : ''}`}>

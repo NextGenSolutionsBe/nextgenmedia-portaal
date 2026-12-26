@@ -22,7 +22,8 @@ M._load = function (req: string, ouder: any, ...rest: unknown[]) {
   // Van de fiche zelf telt hier enkel de kaart Omzet; de andere blokken staan leeg, het overzicht test apart.
   const opFiche = String(ouder?.filename).endsWith('/clients/[id]/page.tsx')
   if (opFiche && req === './client-hub') return { ...vorige.call(this, req, ouder, ...rest), ClientHub: () => null }
-  if (req.startsWith('@/components/') || (opFiche && req.startsWith('./'))) return new Proxy({}, { get: (_t, k) => (k === '__esModule' ? true : () => null) })
+  // De tegels van het overzicht zijn links die kijken wat je mag openen: die lopen echt mee.
+  if ((req.startsWith('@/components/') && req !== '@/components/admin/mijn-modules') || (opFiche && req.startsWith('./'))) return new Proxy({}, { get: (_t, k) => (k === '__esModule' ? true : () => null) })
   return vorige.call(this, req, ouder, ...rest)
 }
 const { ClientHub } = require('../app/admin/clients/[id]/client-hub') as typeof import('../app/admin/clients/[id]/client-hub')
@@ -50,6 +51,21 @@ test('enkel het recht Klanten: geen omzet, geen te versturen, en de facturen wor
   assert.match(t, /gebruikers/)
   assert.ok(!gelezen.includes('invoices'))
   assert.doesNotMatch(await fiche(), /777|Omzet/)
+})
+
+test('een tegel naar een pagina die je niet hebt, is geen link; het blok met gebruikers staat enkel bij een zaakvoerder', async () => {
+  const { MijnModules } = require('../components/admin/mijn-modules') as typeof import('../components/admin/mijn-modules')
+  const links = async (mag: string[] | null, metGebruikers: boolean) => {
+    const html = renderToStaticMarkup(React.createElement(MijnModules, { modules: mag, children: await ClientHub({ clientId: 'k', metGebruikers }) }))
+    return { html, naar: [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]) }
+  }
+  const medewerker = await links(['clients', 'aanvragen'], false)
+  assert.deepEqual(medewerker.naar, ['/admin/clients/k#taken', '/admin/aanvragen?klant=k'])
+  // De cijfers zelf blijven staan.
+  assert.match(tekst(React.createElement('div', { dangerouslySetInnerHTML: { __html: medewerker.html } })), /1 contracten · 1 getekend/)
+  assert.doesNotMatch(medewerker.html, /gebruikers/)
+  const baas = await links(null, true)
+  for (const pad of ['/admin/contracts', '/admin/clients/k#gebruikers', '/admin/services/website', '/admin/aanvragen?klant=k']) assert.ok(baas.naar.includes(pad), pad)
 })
 
 test('Facturen of Financiën bekijken, of zaakvoerder: alles zoals het was', async () => {

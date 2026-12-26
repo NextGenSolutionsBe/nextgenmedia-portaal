@@ -20,6 +20,7 @@ import { FactuurVoorstellen } from './factuur-voorstellen'
 import { SlimInvullen } from '@/app/admin/invoices/slim-invullen'
 import { dagBrussel } from '@/lib/personeel/tijd'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { useMagModule } from '@/components/admin/mijn-modules'
 
 /** Andere blokken op het contract (bv. "nog geen facturen") openen hiermee hetzelfde venster. */
 export const FACTUREN_GENEREREN = 'ngm-facturen-genereren'
@@ -81,6 +82,7 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
   expectedCount?: number | null; invoiceFrequency?: string | null; expectedAmountExcl?: number | null
 }) {
   const router = useRouter()
+  const mag = useMagModule()
   const [data, setData] = useState<Data | null>(null)
   const [laden, setLaden] = useState(true)
   const [fout, setFout] = useState<string | null>(null)
@@ -380,7 +382,7 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
                           <td className="px-2 py-2 text-right whitespace-nowrap">
                             {i.invoice_id
                               ? <button type="button" className={`${knop} bg-white border-gray-200`} onClick={() => setFactuurId(i.invoice_id)}><Pencil className="h-3 w-3" />Bekijken</button>
-                              : <a href={`/admin/invoices${i.datum || i.maand ? `?maand=${(i.datum ?? i.maand)!.slice(0, 7)}` : ''}`} className={`${knop} bg-white border-gray-200`}><ExternalLink className="h-3 w-3" />Bekijken</a>}
+                              : mag('invoices') && <a href={`/admin/invoices${i.datum || i.maand ? `?maand=${(i.datum ?? i.maand)!.slice(0, 7)}` : ''}`} className={`${knop} bg-white border-gray-200`}><ExternalLink className="h-3 w-3" />Bekijken</a>}
                             <button type="button" className={`${knop} bg-white border-gray-200 ml-1`} onClick={() => setKostenVan(i)} title="Kosten en winst van deze factuur"><Wallet className="h-3 w-3" />Kosten</button>
                             {i.invoice_id && <button type="button" className={`${knop} bg-white border-gray-200 ml-1`} aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : i.sleutel)} title="Binnen contractwaarde / extra kosten"><ChevronDown className={`h-3 w-3 transition-transform ${isOpen ? '' : '-rotate-90'}`} />Verdeling</button>}
                             {i.invoice_id && <button type="button" disabled={!!bezig} className={`${knop} bg-white border-gray-200 text-gray-500 ml-1`} title="Losmaken van dit contract (de factuur blijft bestaan)" aria-label="Losmaken van dit contract" onClick={() => { if (confirm('Deze factuur losmaken van het contract? De factuur blijft bestaan als losse factuur.')) actie({ action: 'ontkoppel', invoice_id: i.invoice_id }, i.sleutel, 'Factuur losgemaakt.') }}><Unlink className="h-3 w-3" /></button>}

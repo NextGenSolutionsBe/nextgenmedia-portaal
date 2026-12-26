@@ -1,13 +1,13 @@
 'use client'
 
 import { useEffect, useRef, useState, useCallback } from 'react'
-import Link from 'next/link'
 import { Camera, Plus, Pencil, Trash2, Loader2, Check, X, Calendar, Clock, MapPin, MessageSquare, Lightbulb, Paperclip, Aperture } from 'lucide-react'
 import { formatDate } from '@/lib/utils'
 import { ShootDocumentKnop } from '@/components/shoot-document-knop'
 import { toast } from 'sonner'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 type Feedback = { id: string; author_role: string; message: string; resolved: boolean; created_at: string }
 type Idea = { id: string; title: string | null; description: string | null; attachment_url: string | null; status: string; admin_note: string | null; created_at: string }
@@ -190,7 +190,7 @@ function ShootCard({ shoot, base, clientId, onEdit, onDeleted }: {
         </div>
         <div className="flex items-center gap-1 shrink-0">
           <ShootDocumentKnop href={`/api/admin/clients/${clientId}/shoot-document?shoot=${shoot.id}`} label="Shootdocument" className="text-xs !py-1.5 !px-2.5 mr-1" />
-          <Link href={`/admin/shoots/${shoot.id}`} prefetch={false} className="btn-secondary text-xs !py-1.5 !px-2.5 mr-1" title="Openen in de shoot planner"><Aperture className="h-3.5 w-3.5" />Shootplan</Link>
+          <PaginaLink knop href={`/admin/shoots/${shoot.id}`} prefetch={false} className="btn-secondary text-xs !py-1.5 !px-2.5 mr-1" title="Openen in de shoot planner"><Aperture className="h-3.5 w-3.5" />Shootplan</PaginaLink>
           {!metPlan(shoot) && <button onClick={onEdit} className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-gray-100 text-gray-400" title="Bewerken"><Pencil className="h-3.5 w-3.5" /></button>}
           <button onClick={() => setVraagVerwijder(true)} disabled={busy} className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-red-50 text-red-400" title="Verwijderen">
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}

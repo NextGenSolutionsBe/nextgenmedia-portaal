@@ -9,6 +9,7 @@ import { datumKort, maandNaam, maandRaster, plusDagen, shootNaam, STATUS_INFO, t
 import { shootRapport, urenTekst, afspraakLabel, LEGE_TIJD } from '@/lib/shoots/tijd'
 import { maandagVan, weekDagen, weekLabel } from '@/lib/shoots/week'
 import { WeekKalender } from './week-kalender'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 const DAGEN = ['ma', 'di', 'wo', 'do', 'vr', 'za', 'zo']
 const WEERGAVE_SLEUTEL = 'ngm-shoots-weergave'
@@ -100,7 +101,7 @@ export function ShootPlanner({ magToevoegen }: { magToevoegen: boolean }) {
           </div>
           {magToevoegen && <button type="button" onClick={() => nieuw()} className="btn-primary text-sm"><Plus className="h-4 w-4" />Nieuwe shoot</button>}
         </div>
-        {fout && <div className="px-4 py-3 text-sm text-red-700 bg-red-50">{fout}</div>}
+        {fout && <div className="px-4 py-1 border-b border-gray-100"><LaadFout klein opnieuw={laad} tekst={fout} /></div>}
         {weergave === 'week' && <WeekKalender dagen={dagen} shoots={shoots ?? []} vandaag={vandaag} magToevoegen={magToevoegen} />}
         {weergave === 'maand' && <>
         <div className="hidden sm:block">
@@ -160,7 +161,7 @@ export function ShootPlanner({ magToevoegen }: { magToevoegen: boolean }) {
 
       <section className="space-y-2">
         <h2 className="font-semibold text-gray-900">Komende shoots</h2>
-        {komend === null ? <div className="text-sm text-gray-400">Laden…</div>
+        {komend === null ? (fout ? null : <div className="text-sm text-gray-400">Laden…</div>)
           : komend.length === 0 ? (
             <div className="card-base text-sm text-gray-500">Nog geen shoots ingepland.{magToevoegen && <> <button type="button" onClick={() => nieuw()} className="underline">Plan er een</button>.</>}</div>
           ) : (

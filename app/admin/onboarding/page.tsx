@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { vastBlok } from '@/lib/bedrijven/pagina-blok'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 import {
   Share2, Palette, LayoutDashboard, Eye, FileText, RefreshCw, Camera, Info,
   History, BarChart3, Megaphone, FolderUp, Target,
@@ -267,15 +268,15 @@ export default async function OnboardingInfoPage({
           <h2 className="font-semibold mb-1">Rechtstreeks naartoe</h2>
           <div className="text-xs text-gray-400 mb-3">Wat je tijdens dit gesprek nodig hebt</div>
           <div className="flex flex-wrap gap-2">
-            <Link href="/admin/metricool" className="text-sm font-semibold px-3 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 inline-flex items-center gap-2">
+            <PaginaLink knop href="/admin/metricool" className="text-sm font-semibold px-3 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 inline-flex items-center gap-2">
               <BarChart3 className="h-4 w-4 text-gray-400" />Metricool-kalender
-            </Link>
-            <Link href="/admin/uploads" className="text-sm font-semibold px-3 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 inline-flex items-center gap-2">
+            </PaginaLink>
+            <PaginaLink knop href="/admin/uploads" className="text-sm font-semibold px-3 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 inline-flex items-center gap-2">
               <FolderUp className="h-4 w-4 text-gray-400" />Klantuploads
-            </Link>
-            <Link href="/admin/services/social-media" className="text-sm font-semibold px-3 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 inline-flex items-center gap-2">
+            </PaginaLink>
+            <PaginaLink knop href="/admin/services/social-media" className="text-sm font-semibold px-3 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 inline-flex items-center gap-2">
               <FileText className="h-4 w-4 text-gray-400" />Contentkalender
-            </Link>
+            </PaginaLink>
           </div>
         </div>
       )}

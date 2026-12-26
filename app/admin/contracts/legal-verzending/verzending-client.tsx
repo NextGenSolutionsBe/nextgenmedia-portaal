@@ -5,6 +5,7 @@ import { KaartTabel } from '@/components/ui/kaart-tabel'
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { ArrowLeft, Loader2, Mail, RefreshCw, ShieldCheck, ShieldAlert, CheckCircle2, AlertTriangle, Send } from 'lucide-react'
 import { statusInfo } from '@/lib/contract-status'
 import { datumNl, LEGAL_VERZENDING_STANDAARD, type Samenvatting, type VerzendRij } from '@/lib/contracten/legal-verzending'
@@ -120,7 +121,7 @@ export function VerzendingClient() {
             className="btn-primary text-sm"
           >
             {bezig === 'versturen' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            {s && s.nogTeDoen > 0 ? `${s.nogTeDoen} contract${s.nogTeDoen === 1 ? '' : 'en'} versturen` : 'Alles is verstuurd'}
+            {!s ? 'Contracten versturen' : s.nogTeDoen > 0 ? `${s.nogTeDoen} contract${s.nogTeDoen === 1 ? '' : 'en'} versturen` : 'Alles is verstuurd'}
           </button>
           {voortgang && <span className="text-xs text-gray-500">{voortgang.klaar} van {voortgang.totaal} verstuurd…</span>}
         </div>
@@ -166,6 +167,7 @@ export function VerzendingClient() {
           </tr></thead>
           <tbody className="divide-y divide-gray-50">
             {laden && <tr><td colSpan={8} className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></td></tr>}
+            {!laden && !data && <tr><td colSpan={8} className="p-4"><LaadFout klein opnieuw={() => laad(ontvanger)} /></td></tr>}
             {!laden && (data?.items ?? []).map((c) => {
               const v = c.verzending
               return (

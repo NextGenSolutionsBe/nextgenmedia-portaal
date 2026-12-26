@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Save, Mail, Send, Paperclip, FileSpreadsheet, ChevronRight } from 'lucide-react'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Pipeline = {
   id: string; key: string; name: string
@@ -130,8 +131,10 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
           <button onClick={onClose} className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-gray-100"><X className="h-4 w-4" /></button>
         </div>
 
-        {loading || !p ? (
+        {loading ? (
           <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+        ) : !p ? (
+          <div className="p-5"><LaadFout klein tekst="De instellingen konden niet geladen worden." opnieuw={load} /></div>
         ) : (
           <div className="p-5 space-y-4 overflow-y-auto">
             {onMetaLeads && (
@@ -260,7 +263,7 @@ export function ReminderSettings({ onClose, onMetaLeads }: { onClose: () => void
         )}
 
         <div className="p-4 border-t border-gray-100 flex gap-2">
-          <button onClick={save} disabled={saving || loading} className="btn-primary flex-1">
+          <button onClick={save} disabled={saving || loading || !p} className="btn-primary flex-1">
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Opslaan
           </button>
           <button onClick={onClose} className="btn-secondary">Annuleer</button>

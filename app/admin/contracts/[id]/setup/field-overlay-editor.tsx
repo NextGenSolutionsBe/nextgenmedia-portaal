@@ -222,7 +222,8 @@ export function FieldOverlayEditor({
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
               onPointerLeave={onPointerUp}
-              onClick={() => setSelected(null)}
+              // Enkel een klik naast de velden wist de keuze: een klik op een veld komt hier ook langs.
+              onClick={(e) => { if (e.target === e.currentTarget) setSelected(null) }}
             >
               {pageFields.map(({ f, i }) => {
                 const lowConf = typeof f.confidence === 'number' && f.confidence < 0.6

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Plus, Trash2, Save, Settings2, CalendarOff, BellRing } from 'lucide-react'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { dagBrussel } from '@/lib/personeel/tijd'
 
@@ -119,6 +120,8 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
 
         {loading ? (
           <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+        ) : !geladen ? (
+          <div className="p-5"><LaadFout klein tekst="De beschikbaarheid kon niet geladen worden." opnieuw={load} /></div>
         ) : (
           <div className="p-5 space-y-5 overflow-y-auto">
             {/* Voor wie gelden deze uren? */}

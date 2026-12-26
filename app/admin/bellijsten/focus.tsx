@@ -1,7 +1,6 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { AlertTriangle, Archive, ArchiveRestore, CalendarCheck, CalendarClock, ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, MailCheck, MapPin, PhoneOff, RotateCcw, Send, ThumbsDown, X } from 'lucide-react'
 import { NaarBody } from '@/components/admin/naar-body'
@@ -15,6 +14,7 @@ import { VerstuurdeMails } from './verstuurde-mails'
 import { cn } from '@/lib/utils'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 type Notitie = { id: string; soort: string; uitkomst: string | null; tekst: string | null; door: string | null; created_at: string }
 type Modus = null | 'geen' | 'terug' | 'afspraak' | 'dubbel' | 'mailKies' | 'mail' | 'naMail'
@@ -268,7 +268,7 @@ export function FocusMode({ lijst, leads, ids, start, vandaag, agendaLijsten, va
               {status === 'afspraak' && (
                 <div className="card-base flex flex-wrap items-center gap-3">
                   <div className="flex-1 text-sm">Afspraak vastgelegd{lead.afspraak_door ? ` door ${lead.afspraak_door}` : ''}.</div>
-                  {lead.opdracht_id && <Link href={`/admin/opdrachten?opdracht=${lead.opdracht_id}`} className="btn-secondary">In de Pipeline</Link>}
+                  {lead.opdracht_id && <PaginaLink knop href={`/admin/opdrachten?opdracht=${lead.opdracht_id}`} className="btn-secondary">In de Pipeline</PaginaLink>}
                 </div>
               )}
 

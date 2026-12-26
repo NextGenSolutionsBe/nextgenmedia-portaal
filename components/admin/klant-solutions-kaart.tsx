@@ -1,11 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
 import { toast } from 'sonner'
 import { Check, Loader2 } from 'lucide-react'
 import type { NgsDienst } from '@/lib/klanten/solutions'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 type Antwoord = {
   diensten: NgsDienst[]
@@ -76,7 +76,7 @@ export function KlantSolutionsKaart({ clientId }: { clientId: string }) {
         <div className="rounded-lg bg-blue-50/60 border border-blue-100 px-3 py-2 text-xs text-blue-950 space-y-1">
           <p>De klant ziet in de klantapp, bij Software en automatisatie, elke dag waaraan we werkten, hoe lang, en wat hij deze maand verschuldigd is.</p>
           {a.urenProjecten.length
-            ? <p>Projecten per uur: {a.urenProjecten.map((p, n) => <span key={p.id}>{n ? ', ' : ''}<Link href={`/admin/projecten/solutions?kaart=${p.id}`} className="font-semibold underline">{p.titel}</Link></span>)}</p>
+            ? <p>Projecten per uur: {a.urenProjecten.map((p, n) => <span key={p.id}>{n ? ', ' : ''}<PaginaLink href={`/admin/projecten/solutions?kaart=${p.id}`} className="font-semibold" klik="underline">{p.titel}</PaginaLink></span>)}</p>
             : <p className="font-semibold">Nog geen project per uur bij deze klant. Zet op Projecten van NextGenSolutions een project op Per uur met deze klant.</p>}
         </div>
       )}

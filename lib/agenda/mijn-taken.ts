@@ -35,17 +35,23 @@ const plus = (dag: string, n: number) => { const d = new Date(`${dag}T12:00:00Z`
 
 type Tijden = { deadline_op: string | null; start_op: string | null; eind_op: string | null; heel_dag: boolean | null }
 
+/** Tot wanneer je eraan werkt. Een taak tot middernacht (22:00–00:00) hoort nog bij de dag ervoor, zoals in de kalender. */
+const eindVan = (t: Omit<Tijden, 'deadline_op'>): string | null =>
+  t.eind_op && !t.heel_dag && t.start_op && Date.parse(t.eind_op) > Date.parse(t.start_op) ? new Date(Date.parse(t.eind_op) - 1).toISOString() : t.eind_op
+
 /** Wat er op het scherm staat als "wanneer": de deadline, anders het begin op die dag, en bij meerdere dagen de laatste. */
 export function wanneerVan(t: Tijden): Pick<MijnTaak, 'wanneer' | 'soortDatum' | 'metUur'> {
   if (t.deadline_op) return { wanneer: t.deadline_op, soortDatum: 'deadline', metUur: true }
-  const eenDag = t.start_op && t.eind_op && dagVan(t.start_op) === dagVan(t.eind_op)
-  const wanneer = (eenDag ? t.start_op : t.eind_op ?? t.start_op) ?? null
+  const eind = eindVan(t)
+  const eenDag = t.start_op && eind && dagVan(t.start_op) === dagVan(eind)
+  const tot = eind && t.eind_op && dagVan(eind) === dagVan(t.eind_op) ? t.eind_op : eind
+  const wanneer = (eenDag ? t.start_op : tot ?? t.start_op) ?? null
   return { wanneer, soortDatum: wanneer ? 'gepland' : null, metUur: !!wanneer && !t.heel_dag }
 }
 
 /** In welke groep valt een taak? `vandaag` = yyyy-mm-dd in Belgische tijd. Een deadline die al voorbij is (ook vandaag) = te laat. */
-export function groepVan(t: { deadline_op: string | null; start_op: string | null; eind_op: string | null }, vandaag: string, nu: Date = new Date()): Groep {
-  const wanneer = t.deadline_op ?? t.eind_op ?? t.start_op
+export function groepVan(t: Tijden, vandaag: string, nu: Date = new Date()): Groep {
+  const wanneer = t.deadline_op ?? eindVan(t) ?? t.start_op
   if (!wanneer) return 'geen'
   const d = dagVan(wanneer)
   if (d < vandaag) return 'telaat'
