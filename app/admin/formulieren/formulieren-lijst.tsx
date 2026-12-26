@@ -15,6 +15,7 @@ import { AiVoorstelPaneel } from '@/components/formulieren/ai-voorstel'
 import { zoekVeld } from '@/lib/zoekveld'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { haalKlanten } from '@/lib/klanten-lijst'
 
 type Rij = {
   id: string; titel: string; dienst: string; doel: string | null; status: FormulierStatus
@@ -53,10 +54,7 @@ export function FormulierenLijst({ klantId }: { klantId: string | null }) {
 
   useEffect(() => {
     if (!klantId) return
-    fetch('/api/admin/clients-list').then((r) => r.json()).then((j) => {
-      const k = (j.clients ?? []).find((c: { id: string }) => c.id === klantId)
-      setKlantNaam(k?.company_name ?? null)
-    }).catch(() => {})
+    void haalKlanten().then((klanten) => setKlantNaam(klanten.find((c) => c.id === klantId)?.company_name ?? null))
   }, [klantId])
 
   const zichtbaar = useMemo(() => {

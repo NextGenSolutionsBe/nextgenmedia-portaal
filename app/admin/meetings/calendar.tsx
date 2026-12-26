@@ -818,7 +818,7 @@ export function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, it
           <p className="text-xs">Intern mag je op elk tijdstip plannen. Bevestig om toch te verplaatsen.</p>
         </div>
       )}
-      {fout && !serverConflict?.length && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">{fout} Er is niets gewijzigd.</p>}
+      {fout && !serverConflict?.length && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">{fout}</p>}
     </Modal>
   )
 }

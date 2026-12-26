@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Check, Clock, Flag, HelpCircle, ListChecks, Loader2, ArrowUpRight } from 'lucide-react'
 import { GROEPEN, type MijnTaak } from '@/lib/agenda/mijn-taken'
 import { actie, api, focusRing } from './gedeeld'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 /**
  * Mijn taken (2 dec 2026): het dashboard van een medewerker. Alle open taken waar
@@ -22,16 +23,18 @@ const wanneerTekst = (t: MijnTaak) => {
   return `${t.soortDatum === 'deadline' ? 'Deadline ' : ''}${dag}${uur !== '00:00' ? ` ${uur}` : ''}`
 }
 
-export function MijnTakenBlok({ begin }: { begin: MijnTaak[] }) {
-  const [lijst, setLijst] = useState(begin)
+/** `begin` null = niet te lezen: dan staat dat er, nooit "geen open taken". */
+export function MijnTakenBlok({ begin }: { begin: MijnTaak[] | null }) {
+  const [lijst, setLijst] = useState(begin ?? [])
+  const [mislukt, setMislukt] = useState(!begin)
   const [bezig, setBezig] = useState<string | null>(null)
   const [nodigVoor, setNodigVoor] = useState<string | null>(null)
   const [nodig, setNodig] = useState('')
+  const her = useCallback(() => { api<{ taken: MijnTaak[] }>('/api/admin/agenda?mijn=1').then((j) => { setLijst(j.taken); setMislukt(false) }).catch(() => null) }, [])
   useEffect(() => {
-    const her = () => { api<{ taken: MijnTaak[] }>('/api/admin/agenda?mijn=1').then((j) => setLijst(j.taken)).catch(() => null) }
     window.addEventListener('agenda:gewijzigd', her)
     return () => window.removeEventListener('agenda:gewijzigd', her)
-  }, [])
+  }, [her])
 
   const klaar = async (t: MijnTaak) => {
     setBezig(t.id)
@@ -60,10 +63,10 @@ export function MijnTakenBlok({ begin }: { begin: MijnTaak[] }) {
       <div className="flex items-center gap-2 mb-2">
         <ListChecks className="h-4 w-4" />
         <h2 className="font-semibold text-gray-900">Mijn taken</h2>
-        <span className="text-xs text-gray-500">{lijst.length} open{teLaat ? <span className="text-red-600 font-semibold"> · {teLaat} te laat</span> : null}</span>
+        {!mislukt && <span className="text-xs text-gray-500">{lijst.length} open{teLaat ? <span className="text-red-600 font-semibold"> · {teLaat} te laat</span> : null}</span>}
         <Link href="/admin/agenda" className="ml-auto text-xs text-gray-500 hover:underline">Agenda</Link>
       </div>
-      {!lijst.length ? <p className="text-sm text-gray-500 py-2">Geen open taken. Nieuwe taken verschijnen hier en in je agenda.</p> : (
+      {mislukt ? <LaadFout opnieuw={her} klein /> : !lijst.length ? <p className="text-sm text-gray-500 py-2">Geen open taken. Nieuwe taken verschijnen hier en in je agenda.</p> : (
         <div className="space-y-3">
           {GROEPEN.map((g) => {
             const rijen = lijst.filter((t) => t.groep === g.key)

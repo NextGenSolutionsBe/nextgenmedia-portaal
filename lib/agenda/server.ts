@@ -11,6 +11,7 @@ import { getStaffRow } from '@/lib/supabase/server'
 import { magActie, rolVanStaff } from '@/lib/instellingen/model'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { bestandZichtbaar } from '@/lib/agenda/bijlagen'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { mappenOnder } from '@/lib/agenda/container-recht'
 
 type Admin = SupabaseClient
@@ -359,6 +360,7 @@ export async function boomVoor(admin: Admin, z: Zicht): Promise<BoomAntwoord> {
     admin.from('ag_docs').select('id, titel, space_id, map_id, lijst_id, prive, eigenaar_id, kijkers, clickup_parent_id, updated_at').is('verwijderd_op', null).is('item_id', null).order('titel').limit(5000),
     admin.from('ag_bestanden').select(BESTAND_VELDEN).is('verwijderd_op', null).order('naam').limit(5000),
   ])
+  stopBijLeesfout(best)
   const leden: Record<string, string[]> = {}
   for (const [k, v] of z.leden) {
     const [soort, id] = k.split(':')
@@ -371,7 +373,7 @@ export async function boomVoor(admin: Admin, z: Zicht): Promise<BoomAntwoord> {
     docs: ((docs ?? []) as (DocKort & { eigenaar_id: string | null; clickup_parent_id: string | null; kijkers: string[] | null })[])
       .filter((d) => docZichtbaar(d, z))
       .map(({ eigenaar_id: _e, clickup_parent_id: _c, kijkers: _k, ...d }) => { void _e; void _c; void _k; return d }),
-    bestanden: best.error ? [] : ((best.data ?? []) as unknown as BestandKort[]).filter((f) => bestandZichtbaar(f, z)),
+    bestanden: ((best.data ?? []) as unknown as BestandKort[]).filter((f) => bestandZichtbaar(f, z)),
     leden,
   }
 }

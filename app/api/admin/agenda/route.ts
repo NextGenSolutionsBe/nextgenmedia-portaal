@@ -187,7 +187,7 @@ async function bereik(admin: Admin, k: Kijker, van: string | null, tot: string |
     magMeetings().then(async (ja) => (ja ? meetingsInBereik(admin, van, tot, await emailNaarPersoon(admin)) : { items: [] as Item[], clickupIds: new Set<string>(), perClickup: new Map<string, string>() })),
     // Shoots uit de Shoot planner (enkel met recht op de Shoot planner).
     magIk('shoots', 'bekijken').then(async (ja) => { if (!ja) return [] as Item[]; const p = await personenKaart(admin); return shootsInBereik(admin, van, tot, p.email, p.gebruiker) }).catch(() => [] as Item[]),
-    team ? laadBeschikbaarheid(admin) : Promise.resolve(null),
+    team ? laadBeschikbaarheid(admin, { streng: true }) : Promise.resolve(null),
   ])
   // Een meeting uit de Meeting Inplanner staat ook in ClickUp: één keer tonen, die van de Meeting Inplanner
   // (af als het dubbel in ClickUp af is).
@@ -196,9 +196,9 @@ async function bereik(admin: Admin, k: Kijker, van: string | null, tot: string |
   const [items, reeksen, afwezig] = await Promise.all([
     metToegewezen(admin, ruw.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z, { subtaken: true, bijlagen: true, bezet }),
     // Vaste blokken en herhalende afspraken of taken (enkel de keren in deze periode).
-    reeksenInBereik(admin, z, van, tot, bezet).catch(() => [] as Item[]),
+    reeksenInBereik(admin, z, van, tot, bezet),
     // Goedgekeurd verlof als Bezet, ziekte als Afwezig (versie 3, fase 4), zonder wat of waarom.
-    team ? afwezigheidInBereik(admin, van, tot).catch(() => []) : Promise.resolve([]),
+    team ? afwezigheidInBereik(admin, van, tot, { streng: true }) : Promise.resolve([]),
   ])
   if (bezet) bezet.push(...afwezig)
   const alleMeetings = metMeetingStatus(mt.items, ruw.filter((r) => r.clickup_id && mt.clickupIds.has(r.clickup_id)), mt.perClickup)

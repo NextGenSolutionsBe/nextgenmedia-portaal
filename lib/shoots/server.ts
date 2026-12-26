@@ -100,12 +100,12 @@ export async function laadShoots(admin: Admin, o: { van: string; tot?: string | 
   }).sort((a: ShootKort, b: ShootKort) => `${a.datum}${a.start ?? '99'}`.localeCompare(`${b.datum}${b.start ?? '99'}`))
 }
 
-/** Naar wie elk van deze shoots al verstuurd werd (e-mailadressen uit shoot_links). Lukt het niet: leeg. */
+/** Naar wie elk van deze shoots al verstuurd werd (e-mailadressen uit shoot_links). Niet te lezen is een fout: anders lijkt het plan nog niet verstuurd. */
 async function verstuurdPerShoot(admin: Admin, ids: string[]): Promise<Map<string, string[]>> {
   const uit = new Map<string, string[]>()
   if (!ids.length) return uit
   const { data, error } = await admin.from('shoot_links').select('shoot_id, email').in('shoot_id', ids).limit(2000)
-  if (error) return uit
+  stopBijLeesfout({ error })
   for (const l of (data ?? []) as { shoot_id: string; email: string | null }[]) {
     if (!l.email) continue
     const lijst = uit.get(l.shoot_id)
@@ -124,7 +124,8 @@ export async function shootsNietVerstuurd(admin: Admin, vandaag: string): Promis
 }[]> {
   const { data, error } = await admin.from('shoot_briefings').select('id, titel, client_id, shoot_date, status, betrokkenen, created_at')
     .gte('shoot_date', vandaag).or('status.eq.gepland,status.is.null').order('shoot_date', { ascending: true }).limit(100)
-  if (error || !data?.length) return []
+  stopBijLeesfout({ error })
+  if (!data?.length) return []
   const rijen = data as { id: string; titel: string | null; client_id: string; shoot_date: string; status: string | null; betrokkenen: unknown; created_at: string }[]
   const [links, namen] = await Promise.all([verstuurdPerShoot(admin, rijen.map((r) => r.id)), klantNamen(admin, rijen.map((r) => r.client_id))])
   const uit: Awaited<ReturnType<typeof shootsNietVerstuurd>> = []
@@ -149,7 +150,8 @@ export async function laadShoot(admin: Admin, id: string): Promise<Shoot & { kla
 /** Welke scripts van een shoot opgenomen zijn. Vóór de migratie (geen tabel): niets. */
 export async function laadOpnames(admin: Admin, shootId: string): Promise<Opnames> {
   const { data, error } = await admin.from('shoot_script_opnames').select('script_id, opgenomen_op, opgenomen_door').eq('shoot_id', shootId)
-  return error ? {} : opnamesUit(data)
+  stopBijLeesfout({ error })
+  return opnamesUit(data ?? [])
 }
 
 /**

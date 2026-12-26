@@ -39,9 +39,9 @@ export async function GET(req: NextRequest) {
       loadCore(year),
       // Vesting: dezelfde data en berekening als het scherm (inkomsten en kosten via registraties).
       laadVestingData(admin),
-      statsFor(monthPeriod(nu)).catch(() => []),
-      payoutsFor(nu).catch(() => []),
-      laadStatistieken({ periode: { van: new Date(year, 0, 1), tot: new Date(year, 11, 31, 23, 59, 59) } }).catch(() => null),
+      statsFor(monthPeriod(nu)),
+      payoutsFor(nu),
+      laadStatistieken({ periode: { van: new Date(year, 0, 1), tot: new Date(year, 11, 31, 23, 59, 59) } }),
     ])
 
     let kostenlaag = null

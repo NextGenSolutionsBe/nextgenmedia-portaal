@@ -16,10 +16,9 @@ type Admin = { from: (t: string) => any }
 async function factuurKosten(admin: Admin, van: string, tot: string): Promise<Aankoopfactuur[]> {
   const jaren: number[] = []
   for (let y = Number(van.slice(0, 4)); y <= Number(tot.slice(0, 4)) && jaren.length < 6; y++) jaren.push(y)
-  const perJaar = await Promise.all(jaren.map((y) => directeKostenPerJaar(admin as never, y).catch(() => null)))
+  const perJaar = await Promise.all(jaren.map((y) => directeKostenPerJaar(admin as never, y)))
   const uit: Aankoopfactuur[] = []
   for (const dk of perJaar) {
-    if (!dk) continue
     for (const f of dk.facturen) {
       if (f.berekend.geannuleerd) continue
       const maand = f.kop.invoice_month ?? ''

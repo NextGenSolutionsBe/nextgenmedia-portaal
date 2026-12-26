@@ -100,7 +100,7 @@ export async function rapportVoorMeeting(admin: Admin, meetingId: string, userId
 export async function sparsessiesVanKlant(admin: Admin, clientId: string) {
   const id = moetId(clientId, 'Klant')
   const { data: ms, error } = await admin.from('klant_meetings').select(MEETING_KOL).eq('client_id', id).eq('meeting_soort', 'sparren').neq('status', 'geannuleerd').order('starts_at', { ascending: false }).limit(24)
-  if (error) return { sessies: [] }
+  stopBijLeesfout({ error })
   const meetings = (ms ?? []) as SparMeeting[]
   const { data: rs } = meetings.length ? await admin.from('sparrapporten').select('id, meeting_id, status, verstuurd_op, titel').in('meeting_id', meetings.map((m) => m.id)) : { data: [] }
   const per = new Map(((rs ?? []) as { id: string; meeting_id: string; status: RapportStatus; verstuurd_op: string | null; titel: string }[]).map((r) => [r.meeting_id, r]))
@@ -281,7 +281,7 @@ export async function sparOpvolging(admin: Admin): Promise<{ meeting: SparMeetin
   const vandaag = vandaagBrussel()
   const sinds = new Date(Date.now() - 120 * 86400000).toISOString()
   const { data: ms, error } = await admin.from('klant_meetings').select(MEETING_KOL).eq('meeting_soort', 'sparren').neq('status', 'geannuleerd').lte('ends_at', nu()).gte('ends_at', sinds).order('ends_at').limit(300)
-  if (error) return []
+  stopBijLeesfout({ error })
   const meetings = (ms ?? []) as SparMeeting[]
   if (!meetings.length) return []
   const { data: rs } = await admin.from('sparrapporten').select('id, meeting_id, status').in('meeting_id', meetings.map((m) => m.id))
@@ -296,7 +296,7 @@ export async function sparOpvolging(admin: Admin): Promise<{ meeting: SparMeetin
 /** Klantapp: enkel wat verstuurd is, altijd op de geresolveerde klant. */
 export async function portaalRapporten(admin: Admin, clientId: string): Promise<KlantRapport[]> {
   const { data, error } = await admin.from('sparrapporten').select('*').eq('client_id', moetId(clientId, 'Klant')).eq('status', 'verstuurd').order('verstuurd_op', { ascending: false }).limit(100)
-  if (error) return []
+  stopBijLeesfout({ error })
   const rapporten = ((data ?? []) as Record<string, unknown>[]).map(naarRapport)
   const ids = rapporten.map((r) => r.meeting_id).filter((x): x is string => !!x)
   const { data: ms } = ids.length ? await admin.from('klant_meetings').select('id, starts_at').in('id', ids) : { data: [] }

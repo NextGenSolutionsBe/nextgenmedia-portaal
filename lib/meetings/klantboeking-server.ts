@@ -7,7 +7,7 @@ import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { haalBezetStrikt } from '@/lib/sales/google-calendar'
 import { persoonVanKoppeling, agendaBezetVoor, wegVoor } from '@/lib/agenda/bezet-server'
 import { zelfdePersoon } from '@/lib/meetings/kalender'
-import { rijOfFout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg, loadCalendar } from '@/lib/sales/service'
 import {
   kandidaatSlots, vrijeSlots, clickupBezet, valideerBoeking, redenNietBoekbaar, bevestigingsMail, kbTitel, teamVoorKlant, linkInNaam, voorGenodigde,
@@ -125,6 +125,7 @@ async function leesTeamlid(admin: Admin, id: unknown): Promise<Teamlid | null> {
 export async function klantBedrijvenVan(admin: Admin, clientId: string): Promise<string[]> {
   const rijen = await Promise.all((['opdrachten', 'contracts', 'offertes'] as const).map((t) =>
     admin.from(t).select('bedrijf').eq('client_id', clientId).in('bedrijf', ['nextgenmedia', 'nextgensolutions']).limit(200)))
+  stopBijLeesfout(...rijen)
   return [...new Set(rijen.flatMap((r) => ((r.data ?? []) as { bedrijf: string }[]).map((x) => x.bedrijf)))]
 }
 
@@ -135,10 +136,10 @@ export async function klantBedrijvenVan(admin: Admin, clientId: string): Promise
 export async function controleerTeamlidKeuze(admin: Admin, clientId: string, id: unknown): Promise<void> {
   if (!id) return
   const { data, error } = await admin.from('personeel').select('id, klantapp_bedrijven').eq('actief', true).eq('meeting_zichtbaar', true)
-  if (error) return
+  if (error) throw new BoekingFout('Boeken lukt nu niet. Probeer het later opnieuw.', 503, error.message)
   const team = ((data ?? []) as { id: string; klantapp_bedrijven: string[] | null }[]).map((t) => ({ id: t.id, bedrijven: t.klantapp_bedrijven ?? [] }))
   if (!team.some((t) => t.bedrijven.length)) return
-  const mag = teamVoorKlant(team, await klantBedrijvenVan(admin, clientId).catch(() => []))
+  const mag = teamVoorKlant(team, await klantBedrijvenVan(admin, clientId))
   if (!mag.some((t) => t.id === String(id))) throw new BoekingFout('Dit teamlid kan je nu niet kiezen. Kies iemand anders.', 409)
 }
 
@@ -153,7 +154,7 @@ export async function meetingTeam(admin: Admin, clientId?: string | null): Promi
   let lijst = ((data ?? []) as { id: string; voornaam: string; achternaam: string | null; functie: string | null; expert_rollen: string[] | null; profielfoto_pad: string | null; klantapp_volgorde: number | null; klantapp_bedrijven?: string[] | null }[])
     .map((t) => ({ ...t, bedrijven: t.klantapp_bedrijven ?? [] }))
     .sort((a, b) => (a.klantapp_volgorde ?? 99) - (b.klantapp_volgorde ?? 99) || a.voornaam.localeCompare(b.voornaam, 'nl'))
-  if (clientId) lijst = teamVoorKlant(lijst, await klantBedrijvenVan(admin, clientId).catch(() => []))
+  if (clientId) lijst = teamVoorKlant(lijst, await klantBedrijvenVan(admin, clientId))
   const paden = lijst.map((t) => t.profielfoto_pad).filter((x): x is string => !!x)
   const urls = new Map<string, string>()
   if (paden.length && admin.storage) {
@@ -427,6 +428,15 @@ async function herhaalBoeking(admin: Admin, m: MeetingRij, invoer: BoekingInvoer
   return klaar(await stuurBevestiging(admin, m, { soort: 'link', token }), beheerUrl(token))
 }
 
+/** Een reservering die niet doorgaat weer weghalen. Eén keer opnieuw: blijft ze staan, dan houdt ze dat tijdstip bezet. */
+async function haalReserveringWeg(admin: Admin, id: string): Promise<void> {
+  for (let i = 0; i < 2; i++) {
+    const { error } = await admin.from('klant_meetings').delete().eq('id', id)
+    if (!error) return
+    console.error('[klantboeking] reservering weghalen mislukt', id, error.message)
+  }
+}
+
 export async function boekKlantmeeting(admin: Admin, invoer: BoekingInvoer & { aanvraag_sleutel?: unknown }, nu: Date = new Date(), klantapp?: Klantapp): Promise<BoekResultaat> {
   const sleutel = String(invoer.aanvraag_sleutel ?? '')
   if (!UUID.test(sleutel)) throw new BoekingFout('Ververs de pagina en probeer opnieuw.')
@@ -494,7 +504,7 @@ export async function boekKlantmeeting(admin: Admin, invoer: BoekingInvoer & { a
   let m = rij as MeetingRij
 
   if (await botstNaReservering(admin, m, agenda)) {
-    await admin.from('klant_meetings').delete().eq('id', m.id)
+    await haalReserveringWeg(admin, m.id)
     throw new BoekingFout('Dit tijdstip is net niet meer beschikbaar. Kies een ander moment.', 409)
   }
 
@@ -503,7 +513,7 @@ export async function boekKlantmeeting(admin: Admin, invoer: BoekingInvoer & { a
     const staat = await bestaatGoogleAfspraak(admin, m)
     if (staat === 'ja') m = await stapGoogle(admin, m)
     if (m.google_status !== 'ok') {
-      if (staat === 'nee') await admin.from('klant_meetings').delete().eq('id', m.id)
+      if (staat === 'nee') await haalReserveringWeg(admin, m.id)
       throw new BoekingFout(NIET_BEVESTIGD, 503, m.google_fout ?? undefined)
     }
   }

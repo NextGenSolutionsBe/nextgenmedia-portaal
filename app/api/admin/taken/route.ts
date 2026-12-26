@@ -71,7 +71,7 @@ export async function GET(req: NextRequest) {
     ])
     // Vast aan één bedrijf (2 dec 2026): enkel de taken van dat bedrijf, of die van hem zijn.
     // Taken bij een kaart enkel voor wie de Pipeline mag zien, of als ze van hem zijn.
-    const mijnPersoon = vast || !magKaarten ? (await persoonVanGebruiker(admin, user.id).catch(() => null))?.id ?? null : null
+    const mijnPersoon = vast || !magKaarten ? (await persoonVanGebruiker(admin, user.id))?.id ?? null : null
     // De weergave Alles / Media / Solutions (versie 3): enkel de taken van het gekozen bedrijf.
     const taken = alleTaken.filter((t) => {
       if (!magTaak(t.soort, t, { userId: user.id, persoonId: mijnPersoon, vast, magKaarten })) return false
@@ -115,7 +115,7 @@ export async function PATCH(req: NextRequest) {
     if (vast || !magKaarten) {
       const [{ data: rij }, persoon] = await Promise.all([
         admin.from(soort === 'team' ? 'team_taken' : 'opdracht_taken').select('*').eq('id', id).maybeSingle(),
-        persoonVanGebruiker(admin, user.id).catch(() => null),
+        persoonVanGebruiker(admin, user.id),
       ])
       if (!rij || !magTaak(soort, rij, { userId: user.id, persoonId: persoon?.id ?? null, vast, magKaarten })) return NextResponse.json({ error: 'Taak niet gevonden.' }, { status: 404 })
     }

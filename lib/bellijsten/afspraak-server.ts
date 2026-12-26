@@ -259,7 +259,7 @@ export async function openAanvragen(admin: Admin, vast: string | null): Promise<
     .eq('status', 'aangevraagd').order('starts_at', { ascending: true }).limit(100)
   if (vast) q = q.eq('bedrijf', vast)
   const { data, error } = await q
-  if (error) return { aanvragen: [], agendaLijsten: { nextgenmedia: null, nextgensolutions: null } }
+  stopBijLeesfout({ error }) // een prospect wacht op ons: dan liever zeggen dat het niet geladen is
   const rijen = (data ?? []) as { id: string; link_id: string; lead_id: string; agenda_id: string | null; bedrijf: BelBedrijf; starts_at: string; ends_at: string; naam: string; email: string; telefoon: string | null; bericht: string | null; created_at: string }[]
   const [leads, links, agendas, media, solutions] = await Promise.all([
     rijen.length ? admin.from('abm_bedrijven').select('id, naam, lijst_id').in('id', [...new Set(rijen.map((r) => r.lead_id))]) : Promise.resolve({ data: [] }),

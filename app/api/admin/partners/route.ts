@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient, insertResilient , isActiveStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
+import { haalLoginWeg } from '@/lib/login-weg'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -51,8 +52,8 @@ export async function POST(req: NextRequest) {
 
     const { error: rolErr } = await admin.from('user_roles').insert({ user_id: created.user.id, role: 'freelancer' })
     if (rolErr) {
-      try { await admin.auth.admin.deleteUser(created.user.id) } catch { }
-      throw new Error(rolErr.message)
+      const bleef = await haalLoginWeg(admin, created.user.id)
+      return NextResponse.json({ error: `De partner is niet aangemaakt. Probeer het opnieuw.${bleef}` }, { status: 500 })
     }
 
     // Two schema versions of `freelancers` exist across migrations:
@@ -88,8 +89,8 @@ export async function POST(req: NextRequest) {
 
     if (partnerErr) {
       // Roll back the auth user so we don't leave an orphaned login
-      try { await admin.auth.admin.deleteUser(created.user.id) } catch { }
-      throw new Error(partnerErr.message)
+      const bleef = await haalLoginWeg(admin, created.user.id)
+      return NextResponse.json({ error: `De partner is niet aangemaakt. Probeer het opnieuw.${bleef}` }, { status: 500 })
     }
 
     let inviteLink: string | null = null

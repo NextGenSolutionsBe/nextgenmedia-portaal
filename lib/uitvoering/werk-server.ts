@@ -40,7 +40,8 @@ export async function werkVan(admin: Admin, d: WerkDoel): Promise<{ bijlagen: We
     admin.from('werk_bijlagen').select('id, naam, pad, url, type, grootte, door, created_at').eq(doelKolom(d), d.id).is('verwijderd_op', null).order('created_at').limit(200),
     admin.from('ag_items').select('id, titel, status, deadline_op, afgerond_op').like('bron_ref', `${taakRef(d)}%`).is('verwijderd_op', null).order('created_at').limit(200),
   ])
-  const bijlagen = ((bijR.error ? [] : bijR.data ?? []) as { id: string; naam: string; pad: string | null; url: string | null; type: string | null; grootte: number | null; door: string | null; created_at: string }[])
+  stopBijLeesfout(bijR, takR)
+  const bijlagen = ((bijR.data ?? []) as { id: string; naam: string; pad: string | null; url: string | null; type: string | null; grootte: number | null; door: string | null; created_at: string }[])
     .map((b) => ({ id: b.id, naam: b.naam, url: b.pad ? null : b.url, type: b.type, grootte: b.grootte, door: b.door, created_at: b.created_at, bestand: !!b.pad }))
   const items = (takR.data ?? []) as { id: string; titel: string; status: string; deadline_op: string | null; afgerond_op: string | null }[]
   const wieVan = new Map<string, string[]>()

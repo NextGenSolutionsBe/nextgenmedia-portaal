@@ -11,6 +11,7 @@ import type { OpenAanvraag } from '@/lib/bellijsten/afspraak-server'
 import type { Opties, Meeting } from '@/app/admin/meetings/meetings-client'
 import { api, post, ApiFout, focusRing, type AgendaLijsten } from './gedeeld'
 import { cn } from '@/lib/utils'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 const PlanVenster = dynamic(() => import('@/app/admin/meetings/meetings-client').then((m) => m.PlanVenster), { ssr: false, loading: () => null })
 
@@ -35,9 +36,10 @@ export function AanvragenBlok({ open }: { open: string | null }) {
   const [data, setData] = useState<Antwoord | null>(null)
   const [bevestig, setBevestig] = useState<OpenAanvraag | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
+  const [mislukt, setMislukt] = useState(false)
 
   const laad = useCallback(() => {
-    api<Antwoord>('/api/admin/bellijsten?aanvragen=1').then(setData).catch(() => setData({ aanvragen: [], agendaLijsten: { nextgenmedia: null, nextgensolutions: null } }))
+    api<Antwoord>('/api/admin/bellijsten?aanvragen=1').then((j) => { setData(j); setMislukt(false) }).catch(() => setMislukt(true))
   }, [])
   useEffect(() => { laad() }, [laad])
   useEffect(() => {
@@ -54,6 +56,7 @@ export function AanvragenBlok({ open }: { open: string | null }) {
     finally { setBezig(null) }
   }
 
+  if (!data && mislukt) return <div className="card-base !py-2"><LaadFout opnieuw={laad} tekst="De aangevraagde afspraken konden even niet geladen worden." klein /></div>
   if (!data?.aanvragen.length) return null
   return (
     <section className="card-base space-y-3">

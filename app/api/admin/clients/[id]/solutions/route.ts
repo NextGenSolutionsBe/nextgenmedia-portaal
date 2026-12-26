@@ -34,7 +34,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const admin = createAdminSupabaseClient()
     const [diensten, projecten, kanAanpassen] = await Promise.all([
       ngsDienstenVan(admin, id),
-      urenProjectenVan(admin, id).catch(() => []),
+      urenProjectenVan(admin, id),
       toegang(id, 'aanpassen').then((p) => !!p),
     ])
     return NextResponse.json({ diensten, keuzes: NGS_DIENSTEN, urenProjecten: projecten.map((p) => ({ id: p.id, titel: p.titel })), kanAanpassen }, { headers: { 'Cache-Control': 'no-store' } })

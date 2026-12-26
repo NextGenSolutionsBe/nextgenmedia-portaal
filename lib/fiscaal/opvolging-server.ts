@@ -1,4 +1,5 @@
 import 'server-only'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { datumKort, deadlineVanTaak, herinneringVoor, isAfgewerkt, ondernemingLabel, resterend, rodeWaarschuwing, type FiscaleTaak } from '@/lib/fiscaal/model'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -12,7 +13,7 @@ export async function fiscaleHerinneringen(admin: Admin): Promise<{ taak: Fiscal
   const { data, error } = await admin.from('fiscale_taken')
     .select('id, sleutel, serie, soort, onderneming, categorie, titel, aangifteperiode, wettelijke_deadline, interne_deadline, startdatum, status, actief, bedrag_te_betalen, betaling_uitgevoerd, herinneringen, deadline_te_bevestigen')
     .eq('actief', true).not('status', 'in', '(betaald,niet_van_toepassing,oninbaar)').limit(1000)
-  if (error) return []
+  stopBijLeesfout({ error })
   const uit: { taak: FiscaleTaak; drempel: number; deadline: string }[] = []
   for (const r of (data ?? []) as Record<string, unknown>[]) {
     const t = { ...r, bedrag_te_betalen: r.bedrag_te_betalen == null ? null : Number(r.bedrag_te_betalen), herinneringen: Array.isArray(r.herinneringen) ? r.herinneringen : [] } as unknown as FiscaleTaak

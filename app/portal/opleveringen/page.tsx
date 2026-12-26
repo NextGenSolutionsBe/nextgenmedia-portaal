@@ -14,7 +14,7 @@ import { leesInstellingen } from '@/lib/instellingen/laden'
  */
 export default async function PortalOpleveringenPage() {
   const session = await requirePortalView('opleveringen')
-  const [lijst, inst] = await Promise.all([laadOpleveringen(createAdminSupabaseClient(), { klant: session.clientId }).catch(() => []), leesInstellingen()])
+  const [lijst, inst] = await Promise.all([laadOpleveringen(createAdminSupabaseClient(), { klant: session.clientId }), leesInstellingen()])
   return (
     <OpleveringenKlant
       opleveringen={lijst.filter((o) => o.versies.length).map((o) => voorKlant(o))}

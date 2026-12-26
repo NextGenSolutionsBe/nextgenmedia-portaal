@@ -22,6 +22,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { afspraakHerinneringBijwerken } from '@/lib/meetings/server'
 import { controleerVrij } from '@/lib/meetings/kalender-server'
+import { TijdslimietFout } from '@/lib/fetch-met-limiet'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -650,6 +651,20 @@ export async function PATCH(req: NextRequest) {
     }
 
     const waarschuwingen: string[] = []
+    /** Weigert Google een nieuw uur of een andere agenda, dan gaat de afspraak in de app terug zoals ze was: app en agenda zeggen altijd hetzelfde. */
+    const terugZoalsZeWas = async (e: unknown, wie = 'de agenda') => {
+      const reden = `${wie} gaf een fout (${e instanceof Error ? e.message : 'onbekend'}).`
+      const terug: Record<string, unknown> = {}
+      for (const k of Object.keys(patch)) terug[k] = vorig[k] ?? null
+      const { error: terugFout } = await admin.from('sales_appointments').update(terug).eq('id', id)
+      // Kwam er geen antwoord, dan weten we niet of Google ze toch verzette.
+      if (e instanceof TijdslimietFout && !terugFout) return NextResponse.json({ error: 'Google antwoordde niet op tijd. In de app staat de afspraak nog zoals ze was. Kijk in Google Agenda of ze daar ook nog juist staat.' }, { status: 502 })
+      return NextResponse.json({
+        error: terugFout
+          ? `In Google Agenda is niets gewijzigd: ${reden} In de app staat de wijziging wel al en terugzetten lukte niet. Open de afspraak en kijk dag, uur en agenda na.`
+          : `Niets gewijzigd: ${reden}`,
+      }, { status: 502 })
+    }
     if (nieuweAgenda) {
       /**
        * Andere persoon = ander Google-agenda. Eerst het nieuwe event maken; pas
@@ -671,15 +686,7 @@ export async function PATCH(req: NextRequest) {
         const { error: koppelFout } = await admin.from('sales_appointments').update(bij).eq('id', id)
         if (koppelFout) waarschuwingen.push(KOPPELING_KWIJT)
       } catch (e) {
-        const terug: Record<string, unknown> = {}
-        for (const k of Object.keys(patch)) terug[k] = vorig[k] ?? null
-        const { error: terugFout } = await admin.from('sales_appointments').update(terug).eq('id', id)
-        const reden = `de agenda van ${nieuweAgenda.name} gaf een fout (${e instanceof Error ? e.message : 'onbekend'}).`
-        return NextResponse.json({
-          error: terugFout
-            ? `In Google Agenda is niets gewijzigd: ${reden} In de app staat de wijziging wel al en terugzetten lukte niet. Open de afspraak en kijk dag, uur en agenda na.`
-            : `Niets gewijzigd: ${reden}`,
-        }, { status: 502 })
+        return terugZoalsZeWas(e, `de agenda van ${nieuweAgenda.name}`)
       }
       if (appt.external_event_id && appt.calendar_id) {
         const reden = await deleteEvent(appt.calendar_id, appt.external_event_id)
@@ -690,7 +697,7 @@ export async function PATCH(req: NextRequest) {
         try {
           await moveEvent(appt.calendar_id, appt.external_event_id, start, end, org.timezone, !!appt.attendee_email)
         } catch (e) {
-          return NextResponse.json({ error: `Verplaatst in de app, maar de agenda gaf een fout: ${e instanceof Error ? e.message : 'onbekend'}` }, { status: 502 })
+          return terugZoalsZeWas(e)
         }
       }
       if (detailsGewijzigd) {
@@ -704,7 +711,7 @@ export async function PATCH(req: NextRequest) {
             tijd: tijdGewijzigd ? { start, eind: end, zone: org.timezone } : null,
           })
         } catch (e) {
-          if (tijdGewijzigd) return NextResponse.json({ error: `Verplaatst in de app, maar de agenda gaf een fout: ${e instanceof Error ? e.message : 'onbekend'}` }, { status: 502 })
+          if (tijdGewijzigd) return terugZoalsZeWas(e)
           waarschuwingen.push(`Bijgewerkt in de app, maar het agenda-item niet: ${e instanceof Error ? e.message : 'onbekende fout'}`)
         }
       }

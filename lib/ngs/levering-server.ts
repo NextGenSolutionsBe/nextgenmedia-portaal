@@ -90,7 +90,8 @@ export async function laadLevering(admin: Admin, opties: { klant?: string } = {}
   let cq = admin.from('ngs_care').select('*').is('gearchiveerd_op', null).order('naam', { ascending: true }).limit(1000)
   if (opties.klant) { pq = pq.eq('client_id', opties.klant); cq = cq.eq('client_id', opties.klant) }
   const [{ data: p, error }, { data: c }] = await Promise.all([pq, cq])
-  if (error) return { projecten: [], care: [], klaar: false }
+  stopBijLeesfout({ error })
+  if (error) return { projecten: [], care: [], klaar: false } // vóór de migratie
   const projecten = ((p ?? []) as Record<string, unknown>[]).map(naarProject)
   const { data: s } = projecten.length ? await admin.from('ngs_user_stories').select('project_id, status, schatting_uren, bestede_uren').in('project_id', projecten.map((x) => x.id)).is('verwijderd_op', null) : { data: [] }
   const per = new Map<string, ProjectKort['stories']>()
@@ -183,7 +184,7 @@ export async function projectStarten(admin: Admin, dealIdIn: unknown, door: stri
   const d = deal as { id: string; bedrijf: string; fase: string; client_id: string | null; verantwoordelijke: string | null }
   if (d.fase !== 'won') throw new LeveringFout('Een leveringsproject start pas na Closed Won.')
   // De briefing komt uit het auditrapport (een voorstel: nog te bevestigen).
-  const briefing = await briefingVanDeal(admin, d.id).catch(() => null)
+  const briefing = await briefingVanDeal(admin, d.id)
   const { data, error } = await admin.from('ngs_projecten').insert({
     deal_id: d.id, client_id: d.client_id, titel: d.bedrijf, verantwoordelijke: d.verantwoordelijke, created_by: door, ...(briefing ? { briefing } : {}),
   }).select('id').single()
@@ -516,9 +517,9 @@ export async function portaalSolutions(admin: Admin, clientIdIn: unknown): Promi
     : { data: [] }
   const stories = ((st ?? []) as Record<string, unknown>[]).map(naarStory)
   const { klantWorkflows } = await import('./workflow-levering-server')
-  const wf = await klantWorkflows(admin, projecten.map((p) => p.id)).catch(() => ({} as Record<string, import('./workflow-levering').KlantWfLevering[]>))
+  const wf = await klantWorkflows(admin, projecten.map((p) => p.id))
   const { klantCareStand } = await import('./care-server')
-  const careStand = await klantCareStand(admin, ((cr ?? []) as { id: string }[]).map((c) => c.id)).catch(() => ({} as Awaited<ReturnType<typeof klantCareStand>>))
+  const careStand = await klantCareStand(admin, ((cr ?? []) as { id: string }[]).map((c) => c.id))
   const dag = vandaag()
   return {
     projecten: projecten.map((p) => ({

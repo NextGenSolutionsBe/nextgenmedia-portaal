@@ -854,8 +854,7 @@ export async function laadAankoopFacturen(admin: Admin, o: { status: AankoopStat
   const [{ data, error }, t1, t2, t3, e1, e2, e3, { data: scans }, gmails, portalen, regimes, clearfacts, og] = await Promise.all([
     q, telling('te_verwerken'), telling('verwerkt'), telling('geen_factuur'), perEnt('bv'), perEnt('eenmanszaak'), perEnt(null),
     admin.from('aankoop_factuur_scan').select('mailbox, laatst_gelezen_op, fout'),
-    laadGmails(admin).catch(() => []), laadPortalen(admin).catch(() => []), laadRegimes(admin).catch(() => leesRegimes(null)),
-    laadClearfacts(admin).catch(() => leesClearfacts(null)),
+    laadGmails(admin), laadPortalen(admin), laadRegimes(admin), laadClearfacts(admin),
     admin.from('aankoop_overgeslagen').select('id', { count: 'exact', head: true }).gte('ontvangen_op', sinds30),
   ])
   if (error) throw new Error(error.message)

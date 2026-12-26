@@ -74,7 +74,7 @@ export type Ik = { userId: string; email: string; naam: string; persoonId: strin
 
 /** Naam uit de agenda (volledige naam), anders uit het account. */
 export async function wieBenIk(admin: Admin, p: { userId: string; email: string; naam: string | null }): Promise<Ik> {
-  const persoon = await persoonVanGebruiker(admin as never, p.userId).catch(() => null)
+  const persoon = await persoonVanGebruiker(admin as never, p.userId) // niet te lezen = een fout: anders staat een belletje op de verkeerde naam
   return { userId: p.userId, email: p.email, naam: (persoon?.naam || p.naam || p.email).trim(), persoonId: persoon?.id ?? null }
 }
 

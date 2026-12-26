@@ -302,7 +302,7 @@ export async function kostenVan(admin: Admin, personeelIds?: string[]): Promise<
   let q = admin.from('personeel_tarieven').select('*').limit(5000)
   if (personeelIds) q = q.in('personeel_id', personeelIds)
   const { data, error } = await q
-  if (error) return m
+  stopBijLeesfout({ error }) // zonder de kost lijkt elk project rendabel
   for (const r of (data ?? []) as Record<string, unknown>[]) {
     const t = normaliseerTarief(r)
     const pid = String(r.personeel_id ?? '')
@@ -361,7 +361,8 @@ export async function facturenVan(admin: Admin, k: TijdKaart, p?: Pipeline | nul
     pipe?.ngs_deal_id ? admin.from('ngs_deals').select('audit_factuur_id').eq('id', pipe.ngs_deal_id).maybeSingle() : Promise.resolve({ data: null }),
     pipe?.ngs_deal_id ? admin.from('ngs_workflows').select('factuur_id').eq('deal_id', pipe.ngs_deal_id).not('factuur_id', 'is', null) : Promise.resolve({ data: [] }),
   ])
-  const links = new Map(((linksR.error ? [] : linksR.data ?? []) as { invoice_id: string; soort: string; maand: string | null; geschreven_bedrag: number | null }[])
+  stopBijLeesfout(linksR, opContract, opSleutel, deal, workflows)
+  const links = new Map(((linksR.data ?? []) as { invoice_id: string; soort: string; maand: string | null; geschreven_bedrag: number | null }[])
     .map((l) => [l.invoice_id, { soort: l.soort, maand: l.maand, geschreven_bedrag: l.geschreven_bedrag === null ? null : Number(l.geschreven_bedrag) }]))
   const bron = new Map<string, ProjectFactuurRij['bron']>()
   for (const f of (opContract.data ?? []) as FactuurDb[]) bron.set(f.id, 'contract')
@@ -371,7 +372,7 @@ export async function facturenVan(admin: Admin, k: TijdKaart, p?: Pipeline | nul
   for (const [id, l] of links) if (l.soort === 'hand' && !bron.has(id)) bron.set(id, 'hand')
   for (const [id, l] of links) if (l.soort === 'uit' && bron.get(id) !== 'uren') bron.delete(id)
   const nogTeLezen = [...bron.keys()].filter((id) => ![...((opContract.data ?? []) as FactuurDb[]), ...((opSleutel.data ?? []) as FactuurDb[])].some((f) => f.id === id))
-  const extra = nogTeLezen.length ? ((await admin.from('invoices').select(FACTUUR).in('id', nogTeLezen)).data ?? []) as FactuurDb[] : []
+  const extra = nogTeLezen.length ? await lijstOfFout<FactuurDb>(admin.from('invoices').select(FACTUUR).in('id', nogTeLezen)) : []
   const alle = new Map<string, FactuurDb>()
   for (const f of [...((opContract.data ?? []) as FactuurDb[]), ...((opSleutel.data ?? []) as FactuurDb[]), ...extra]) alle.set(f.id, f)
   const facturen: ProjectFactuurRij[] = []
@@ -680,9 +681,10 @@ async function extraKostenVan(admin: Admin, opdrachtId: string | null): Promise<
     admin.from('cost_entries').select('type, amount_excl, cost_date, start_date, end_date, billing_frequency').eq('opdracht_id', opdrachtId).limit(500),
     admin.from('purchases').select('amount_excl, status, cost_entry_id, deleted_at').eq('opdracht_id', opdrachtId).limit(500),
   ])
+  stopBijLeesfout(kos, aank) // anders staat de winst te hoog
   let som = 0
-  if (!kos.error) for (const c of (kos.data ?? []) as Parameters<typeof kostTotaal>[0][]) som += kostTotaal(c, vandaag())
-  if (!aank.error) for (const a of (aank.data ?? []) as { amount_excl: number | null; status: string; cost_entry_id: string | null; deleted_at: string | null }[]) {
+  for (const c of (kos.data ?? []) as Parameters<typeof kostTotaal>[0][]) som += kostTotaal(c, vandaag())
+  for (const a of (aank.data ?? []) as { amount_excl: number | null; status: string; cost_entry_id: string | null; deleted_at: string | null }[]) {
     if (!a.deleted_at && !a.cost_entry_id && ['approved', 'approved_under_threshold'].includes(a.status)) som += Number(a.amount_excl) || 0
   }
   return Math.round(som * 100) / 100
@@ -691,11 +693,11 @@ async function extraKostenVan(admin: Admin, opdrachtId: string | null): Promise<
 export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<TijdData> {
   const k = await kaartVan(admin, kaartId)
   const [rijen, lopend] = await Promise.all([
-    alleRijen<UrenDb>((a, b) => admin.from('project_uren').select(UREN).eq('kaart_id', k.id).is('verwijderd_op', null).order('datum', { ascending: false }).order('created_at', { ascending: false }).order('id').range(a, b)).catch(() => [] as UrenDb[]),
-    mijnTimer(admin, ik.userId).catch(() => null),
+    alleRijen<UrenDb>((a, b) => admin.from('project_uren').select(UREN).eq('kaart_id', k.id).is('verwijderd_op', null).order('datum', { ascending: false }).order('created_at', { ascending: false }).order('id').range(a, b)),
+    mijnTimer(admin, ik.userId),
   ])
   const factuurIds = [...new Set(rijen.map((r) => r.factuur_id).filter((x): x is string => !!x))]
-  const standen = factuurIds.length ? await factuurStanden(admin, factuurIds).catch(() => new Map<string, 'open' | 'verstuurd'>()) : new Map<string, 'open' | 'verstuurd'>()
+  const standen = factuurIds.length ? await factuurStanden(admin, factuurIds) : new Map<string, 'open' | 'verstuurd'>()
   const uren: UrenRegel[] = rijen.map((r) => ({
     id: r.id, wie_naam: r.wie_naam, datum: r.datum, start_op: r.start_op, eind_op: r.eind_op, minuten: r.minuten, notitie: r.notitie,
     factureerbaar: r.factureerbaar, bron: r.bron, factuur_id: ik.zaakvoerder ? r.factuur_id : null, created_at: r.created_at,
@@ -705,7 +707,7 @@ export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<T
   const basis = { soort: k.facturatie_soort, magLoggen: magLoggen(k, ik), zaakvoerder: ik.zaakvoerder, lopend: lopend ? { id: lopend.id, kaart_id: lopend.kaart_id, start_op: lopend.start_op, titel: lopend.titel, notitie: lopend.notitie } : null, uren, totaalMinuten }
   if (!ik.zaakvoerder) return { ...basis, geld: null }
 
-  const pipe = await pipelineVan(admin, k).catch(() => null)
+  const pipe = await pipelineVan(admin, k)
   const { clientId, contractId } = await klantEnContract(admin, k, pipe)
   const [{ facturen }, kosten, extraKosten, contractR] = await Promise.all([
     facturenVan(admin, k, pipe),
@@ -738,7 +740,7 @@ export async function laadTijd(admin: Admin, kaartId: string, ik: Ik): Promise<T
 export async function minutenPerKaart(admin: Admin, ids: string[]): Promise<Map<string, number>> {
   const m = new Map<string, number>()
   if (!ids.length) return m
-  const rijen = await rijenBijIds<{ kaart_id: string; minuten: number }>(ids, (blok, a, b) => admin.from('project_uren').select('kaart_id, minuten').in('kaart_id', blok).is('verwijderd_op', null).not('minuten', 'is', null).order('id').range(a, b)).catch(() => [])
+  const rijen = await rijenBijIds<{ kaart_id: string; minuten: number }>(ids, (blok, a, b) => admin.from('project_uren').select('kaart_id, minuten').in('kaart_id', blok).is('verwijderd_op', null).not('minuten', 'is', null).order('id').range(a, b))
   for (const r of rijen) m.set(r.kaart_id, (m.get(r.kaart_id) ?? 0) + (r.minuten ?? 0))
   return m
 }
@@ -748,7 +750,7 @@ export async function facturatiePerKaart(admin: Admin, ids: string[]): Promise<M
   const m = new Map<string, { soort: FacturatieSoort; uurtarief: number | null }>()
   if (!ids.length) return m
   const { data, error } = await admin.from('uitvoering_kaarten').select('id, facturatie_soort, uurtarief').in('id', ids).limit(5000)
-  if (error) return m
+  stopBijLeesfout({ error })
   for (const r of (data ?? []) as { id: string; facturatie_soort: string | null; uurtarief: number | string | null }[]) {
     m.set(r.id, { soort: isFacturatieSoort(r.facturatie_soort) ? r.facturatie_soort : 'vast', uurtarief: r.uurtarief === null ? null : Number(r.uurtarief) })
   }
@@ -821,8 +823,8 @@ export async function overzicht(admin: Admin, bedrijf: string, ik: Ik): Promise<
   // Tien tegelijk: snel genoeg, zonder de databank te overspoelen.
   for (let i = 0; i < kaarten.length; i += 10) {
     const deel = await Promise.all(kaarten.slice(i, i + 10).map(async (k) => {
-      const t = await laadTijd(admin, k.id, ik).catch(() => null)
-      return t?.geld ? { id: k.id, naam: k.klant_naam || k.titel, soort: t.soort, fase: k.fase, r: t.geld.rendabiliteit } : null
+      const t = await laadTijd(admin, k.id, ik)
+      return t.geld ? { id: k.id, naam: k.klant_naam || k.titel, soort: t.soort, fase: k.fase, r: t.geld.rendabiliteit } : null
     }))
     for (const d of deel) if (d) uit.push(d)
   }
@@ -882,7 +884,7 @@ export type ContractKeuze = { id: string; titel: string; klant: string | null; s
 /** Contracten om aan een project te koppelen: eerst die van de klant of met de naam van het project, dan de rest van dat bedrijf. */
 export async function contractKandidaten(admin: Admin, kaartId: string): Promise<ContractKeuze[]> {
   const k = await kaartVan(admin, kaartId)
-  const pipe = await pipelineVan(admin, k).catch(() => null)
+  const pipe = await pipelineVan(admin, k)
   const klant = k.client_id ?? pipe?.client_id ?? null
   const { data, error } = await admin.from('contracts').select('id, title, client_id, status, bedrijf, signed_at, created_at, clients(company_name)')
     .or(`bedrijf.eq.${k.bedrijf},bedrijf.is.null${klant ? `,client_id.eq.${klant}` : ''}`).order('created_at', { ascending: false }).limit(120)
@@ -953,8 +955,8 @@ export async function urenVerslag(admin: Admin, invoiceId: string): Promise<Uren
   if (!UUID.test(invoiceId)) return null
   type Rij = { id: string; kaart_id: string; wie_naam: string; datum: string; start_op: string | null; eind_op: string | null; minuten: number | null; notitie: string | null; bron: 'timer' | 'hand'; factureerbaar: boolean }
   const rijen = await alleRijen<Rij>((a, b) => admin.from('project_uren').select('id, kaart_id, wie_naam, datum, start_op, eind_op, minuten, notitie, bron, factureerbaar')
-    .eq('factuur_id', invoiceId).is('verwijderd_op', null).order('datum').order('start_op', { ascending: true, nullsFirst: true }).order('id').range(a, b)).catch(() => null)
-  if (!rijen?.length) return null
+    .eq('factuur_id', invoiceId).is('verwijderd_op', null).order('datum').order('start_op', { ascending: true, nullsFirst: true }).order('id').range(a, b))
+  if (!rijen.length) return null
   const kaartId = rijen[0].kaart_id
   const { data: kd } = await admin.from('uitvoering_kaarten').select('titel, klant_naam, bedrijf, uurtarief').eq('id', kaartId).maybeSingle()
   const kaart = kd as { titel: string | null; klant_naam: string | null; bedrijf: string | null; uurtarief: number | null } | null
@@ -977,11 +979,11 @@ export async function urenFacturenVan(admin: Admin, w: { contractId?: string | n
   let q = admin.from('invoices').select('id, description, invoice_date, status, amount_excl, extern_factuurnummer, cancelled_at').not('voorstel_sleutel', 'is', null).like('voorstel_sleutel', 'uren:%')
   q = w.contractId ? q.eq('contract_id', w.contractId) : q.eq('client_id', w.clientId!)
   const { data, error } = await q.order('invoice_date', { ascending: false }).limit(60)
-  if (error) return []
+  stopBijLeesfout({ error })
   const facturen = ((data ?? []) as { id: string; description: string | null; invoice_date: string | null; status: string; amount_excl: number | null; extern_factuurnummer: string | null; cancelled_at: string | null }[])
     .filter((f) => !f.cancelled_at && f.status !== 'geannuleerd' && f.status !== 'gecrediteerd')
   if (!facturen.length) return []
-  const u = await rijenBijIds<{ factuur_id: string; datum: string; minuten: number | null }>(facturen.map((f) => f.id), (blok, a, b) => admin.from('project_uren').select('factuur_id, datum, minuten').in('factuur_id', blok).is('verwijderd_op', null).order('id').range(a, b)).catch(() => [])
+  const u = await rijenBijIds<{ factuur_id: string; datum: string; minuten: number | null }>(facturen.map((f) => f.id), (blok, a, b) => admin.from('project_uren').select('factuur_id, datum, minuten').in('factuur_id', blok).is('verwijderd_op', null).order('id').range(a, b))
   const per = new Map<string, { minuten: number; dagen: Set<string> }>()
   for (const r of u) {
     const x = per.get(r.factuur_id) ?? { minuten: 0, dagen: new Set<string>() }

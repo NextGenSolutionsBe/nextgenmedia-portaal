@@ -21,7 +21,7 @@ export async function MaintenanceOverview() {
     admin.from('clients')
       .select('id, company_name, maintenance_included, maintenance_start_date, maintenance_months, maintenance_reminder_sent_for, website_url, website_platform')
       .eq('maintenance_included', true),
-    standenVanKlanten(admin).catch(() => []),
+    standenVanKlanten(admin),
   ])
   const urenVan = new Map(standen.map((x) => [x.klant.id, x.stand]))
 

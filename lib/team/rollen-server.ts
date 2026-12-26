@@ -48,7 +48,7 @@ export async function onboardingVan(admin: Admin, staffId: string, streng = fals
 export async function onboardingOverzicht(admin: Admin): Promise<Map<string, { gedaan: number; totaal: number }>> {
   const { data, error } = await admin.from('onboarding_stappen').select('staff_id, gedaan_op').limit(5000)
   const uit = new Map<string, { gedaan: number; totaal: number }>()
-  if (error) return uit
+  stopBijLeesfout({ error })
   for (const r of (data ?? []) as { staff_id: string; gedaan_op: string | null }[]) {
     const v = uit.get(r.staff_id) ?? { gedaan: 0, totaal: 0 }
     v.totaal++; if (r.gedaan_op) v.gedaan++

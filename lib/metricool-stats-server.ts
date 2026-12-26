@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { brandProfielen, mcVraag, metricoolConfigured } from '@/lib/metricool'
 import { BRONNEN, bronSleutel, isNetwerk, reeksUit, type Bron, type Netwerk, type Punt, type Rij, type StatPost } from '@/lib/metricool-stats'
 import { schrijfRijen } from '@/lib/rij-per-rij'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
@@ -243,7 +244,7 @@ export async function laadRijen(admin: Admin, blogId: string, vanaf: string): Pr
   for (let i = 0; i < 20; i++) {
     const { data, error } = await admin.from('metricool_statistieken').select('netwerk, kpi, datum, waarde')
       .eq('blog_id', blogId).gte('datum', vanaf).order('datum').order('netwerk').order('kpi').range(i * 1000, i * 1000 + 999)
-    if (error) break
+    stopBijLeesfout({ error })
     const blok = (data ?? []) as { netwerk: string; kpi: string; datum: string; waarde: number | string }[]
     uit.push(...blok.map((r) => ({ netwerk: r.netwerk, kpi: r.kpi, datum: String(r.datum).slice(0, 10), waarde: Number(r.waarde) })))
     if (blok.length < 1000) break
@@ -258,9 +259,9 @@ export async function laadStatistieken(admin: Admin, blogId: string): Promise<St
     laadRijen(admin, blogId, vanaf),
     admin.from('metricool_posts').select('netwerk, post_id, gepubliceerd_op, soort, tekst, link, beeld, metrics')
       .eq('blog_id', blogId).gte('gepubliceerd_op', `${vanaf}T00:00:00Z`).order('gepubliceerd_op', { ascending: false }).limit(600)
-      .then((r) => (r.error ? [] : ((r.data ?? []) as StatPost[]))),
+      .then((r) => { stopBijLeesfout(r); return (r.data ?? []) as StatPost[] }),
     admin.from('metricool_sync').select('laatst_op, netwerken').eq('blog_id', blogId).maybeSingle()
-      .then((r) => (r.data as { laatst_op: string | null; netwerken: string[] | null } | null)),
+      .then((r) => rijOfFout<{ laatst_op: string | null; netwerken: string[] | null } | null>(r)),
   ])
   return { rijen, posts, laatstOp: sync?.laatst_op ?? null, netwerken: sync?.netwerken ?? [] }
 }

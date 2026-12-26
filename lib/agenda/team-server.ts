@@ -44,10 +44,11 @@ export async function laadReeksen(admin: Admin, vanDag: string, totDag: string, 
 /** De keren van de reeksen als items (wat je ziet) en, voor de teamweergave, de privé blokken van anderen als Bezet. */
 export async function reeksenInBereik(admin: Admin, z: Zicht, vanIso: string, totIso: string, bezet?: Bezet[]): Promise<Item[]> {
   const vanDag = dag(vanIso, TZ), totDag = dag(new Date(Date.parse(totIso) - 1).toISOString(), TZ)
-  const reeksen = await laadReeksen(admin, vanDag, totDag)
+  const reeksen = await laadReeksen(admin, vanDag, totDag, { streng: true })
   if (!reeksen.length) return []
   // Een keer die al een eigen item werd (afgevinkt, aangepast of verwijderd), toont de reeks niet meer.
-  const { data: eigen } = await admin.from('ag_items').select('reeks_id, reeks_datum').in('reeks_id', reeksen.map((r) => r.id)).gte('reeks_datum', vanDag).lte('reeks_datum', totDag)
+  const { data: eigen, error: eigenFout } = await admin.from('ag_items').select('reeks_id, reeks_datum').in('reeks_id', reeksen.map((r) => r.id)).gte('reeks_datum', vanDag).lte('reeks_datum', totDag)
+  nietTeLezen(eigenFout)
   const al = new Map<string, Set<string>>()
   for (const e of (eigen ?? []) as { reeks_id: string; reeks_datum: string }[]) al.set(e.reeks_id, new Set([...(al.get(e.reeks_id) ?? []), e.reeks_datum]))
   const uit: Item[] = []

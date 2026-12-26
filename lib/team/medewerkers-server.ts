@@ -254,8 +254,8 @@ export async function vraagVerlof(admin: Admin, lid: { id: string; voornaam: str
 /** Mijn verlof (Mijn werk): de eigen aanvragen en wie goedkeurt. */
 export async function mijnVerlof(admin: Admin, lid: { id: string }): Promise<{ lijst: AfwezigRij[]; goedkeurder: string | null; regels: MedewerkerInstellingen['verlof']; vandaag: string }> {
   const [lijst, dossier, { m }, vennoten] = await Promise.all([
-    veilig<AfwezigRij>(admin.from('personeel_afwezigheid').select('*').eq('personeel_id', lid.id).order('van', { ascending: false }).limit(60)),
-    dossierVan(admin, lid.id).catch(() => null), instellingen(), laadVennoten(admin),
+    gelezen<AfwezigRij>(admin.from('personeel_afwezigheid').select('*').eq('personeel_id', lid.id).order('van', { ascending: false }).limit(60)),
+    dossierVan(admin, lid.id), instellingen(), laadVennoten(admin, true),
   ])
   const g = dossier ? goedkeurderVan(dossier) : null
   return { lijst, goedkeurder: vennoten.find((v) => v.user_id === g)?.naam ?? null, regels: m.verlof, vandaag: vandaag() }
@@ -437,7 +437,7 @@ export async function zetDossier(admin: Admin, ik: Ik, b: Record<string, unknown
   if (!ik.isAdmin) throw new MedewerkerFout('Enkel een zaakvoerder past dit aan.', 403)
   const d = typeof b.personeel === 'string' && UUID.test(b.personeel) ? await dossierVan(admin, b.personeel) : null
   if (!d) throw new MedewerkerFout('Onbekende medewerker.')
-  const vennoten = await laadVennoten(admin)
+  const vennoten = await laadVennoten(admin, true)
   const isVennoot = (v: unknown) => v === null || v === '' || (typeof v === 'string' && vennoten.some((x) => x.user_id === v))
   const patch: Record<string, unknown> = { updated_at: nu() }
   const wat: string[] = []
@@ -458,15 +458,15 @@ export async function dossierWerking(admin: Admin, ik: Ik, pid: string) {
   const d = await dossierVan(admin, pid)
   if (!d) throw new MedewerkerFout('Onbekende medewerker.', 404)
   const [vennoten, { m, w }, afwezig, laatste, punten, sjabloon] = await Promise.all([
-    laadVennoten(admin), instellingen(),
-    veilig<AfwezigRij>(admin.from('personeel_afwezigheid').select('*').eq('personeel_id', pid).neq('status', 'ingetrokken').order('van', { ascending: false }).limit(40)),
-    veilig<{ datum: string; met_user_id: string | null }>(admin.from('een_op_een').select('datum, met_user_id').eq('personeel_id', pid).is('verwijderd_op', null).order('datum', { ascending: false }).limit(1)),
-    veilig<{ id: string; tekst: string; created_at: string }>(admin.from('een_op_een_punten').select('id, tekst, created_at').eq('personeel_id', pid).is('besproken_op', null).order('created_at')),
-    d.auth_user_id ? veilig<{ rol_sjabloon: string | null }>(admin.from('staff_members').select('rol_sjabloon').eq('auth_user_id', d.auth_user_id)) : Promise.resolve([]),
+    laadVennoten(admin, true), instellingen(),
+    gelezen<AfwezigRij>(admin.from('personeel_afwezigheid').select('*').eq('personeel_id', pid).neq('status', 'ingetrokken').order('van', { ascending: false }).limit(40)),
+    gelezen<{ datum: string; met_user_id: string | null }>(admin.from('een_op_een').select('datum, met_user_id').eq('personeel_id', pid).is('verwijderd_op', null).order('datum', { ascending: false }).limit(1)),
+    gelezen<{ id: string; tekst: string; created_at: string }>(admin.from('een_op_een_punten').select('id, tekst, created_at').eq('personeel_id', pid).is('besproken_op', null).order('created_at')),
+    d.auth_user_id ? gelezen<{ rol_sjabloon: string | null }>(admin.from('staff_members').select('rol_sjabloon').eq('auth_user_id', d.auth_user_id)) : Promise.resolve([]),
   ])
-  const t = d.auth_user_id ? await tellers(admin, d.auth_user_id) : null
-  const gebroken = d.auth_user_id ? await gebrokenVan(admin, [d.auth_user_id], m.afspraken.telperiode_dagen) : []
-  const reeks = d.een_op_een_reeks_id ? (await veilig<{ id: string; dagen: number[]; van: string; tot: string; interval_weken: number; eind_datum: string | null }>(admin.from('ag_reeksen').select('id, dagen, van, tot, interval_weken, eind_datum').eq('id', d.een_op_een_reeks_id).is('verwijderd_op', null)))[0] ?? null : null
+  const t = d.auth_user_id ? await tellers(admin, d.auth_user_id, true) : null
+  const gebroken = d.auth_user_id ? await gebrokenVan(admin, [d.auth_user_id], m.afspraken.telperiode_dagen, true) : []
+  const reeks = d.een_op_een_reeks_id ? (await gelezen<{ id: string; dagen: number[]; van: string; tot: string; interval_weken: number; eind_datum: string | null }>(admin.from('ag_reeksen').select('id, dagen, van, tot, interval_weken, eind_datum').eq('id', d.een_op_een_reeks_id).is('verwijderd_op', null)))[0] ?? null : null
   const vennoot = eenOpEenVennoot(d, laatste[0]?.met_user_id)
   return {
     personeel: { id: d.id, voornaam: d.voornaam, auth_user_id: d.auth_user_id, groeifase: d.groeifase, groeifase_op: d.groeifase_op, groeifase_door: d.groeifase_door, een_op_een_door: d.een_op_een_door, verlof_goedkeurder: d.verlof_goedkeurder, sjabloon: sjabloon[0]?.rol_sjabloon ?? null },
@@ -500,10 +500,11 @@ const dagBegin = (d: string) => new Date(zoneNaarIso(d, '00:00'))
  * De voorstellen "Gebroken afspraak registreren?": deadlines in de telperiode
  * (vanaf de startdag uit Werking) die voorbij gingen zonder dat de taak af was
  * of verschoven werd, en beloftes uit het weekoverleg die te laat zijn. Wat al
- * beslist is, komt niet terug. Enkel personen met een account. `streng` (bij
- * het beslissen): de hoeveelste keer het is, moet zeker zijn.
+ * beslist is, komt niet terug. Enkel personen met een account. `streng` (op het
+ * scherm en bij het beslissen): niet te lezen is een fout, geen half lijstje.
  */
 export async function gebrokenVoorstellen(admin: Admin, streng = false): Promise<Voorstel[]> {
+  const lees = streng ? gelezen : veilig
   const { m } = await instellingen()
   const nuD = new Date()
   const vanaf = new Date(Math.max(dagBegin(m.afspraken.vanaf).getTime(), nuD.getTime() - m.afspraken.telperiode_dagen * 86_400_000))
@@ -511,18 +512,18 @@ export async function gebrokenVoorstellen(admin: Admin, streng = false): Promise
   type Rij = { id: string; titel: string; deadline_op: string; status: string; afgerond_op: string | null; eigenaar_id: string | null; soort: string; verwijderd_op?: string | null }
   const kol = 'id, titel, deadline_op, status, afgerond_op, eigenaar_id, soort'
   const [open, klaar, gemist, beslist, vennoten, personen, overleg, taakRefs] = await Promise.all([
-    veilig<Rij>(admin.from('ag_items').select(kol).is('verwijderd_op', null).neq('soort', 'meeting').neq('status', 'klaar').gte('deadline_op', V).lt('deadline_op', N).limit(500)),
-    veilig<Rij>(admin.from('ag_items').select(kol).is('verwijderd_op', null).neq('soort', 'meeting').eq('status', 'klaar').not('afgerond_op', 'is', null).gte('deadline_op', V).lt('deadline_op', N).limit(500)),
-    veilig<{ item_id: string; deadline_op: string; titel: string | null }>(admin.from('ag_gemiste_deadlines').select('item_id, deadline_op, titel').gte('deadline_op', V).lt('deadline_op', N).limit(500)),
-    veilig<{ ref: string }>(admin.from('gebroken_afspraken').select('ref').gte('deadline', V)),
-    laadVennoten(admin),
-    veilig<{ id: string; user_id: string | null; naam: string }>(admin.from('ag_personen').select('id, user_id, naam').not('user_id', 'is', null)),
-    veilig<{ week: string; acties: unknown }>(admin.from('ritme_weekoverleg').select('week, acties').gte('week', plusDagen(brusselDag(vanaf), -14))),
-    veilig<{ opvolg_ref: string | null }>(admin.from('team_taken').select('opvolg_ref').like('opvolg_ref', 'overleg:%')),
+    lees<Rij>(admin.from('ag_items').select(kol).is('verwijderd_op', null).neq('soort', 'meeting').neq('status', 'klaar').gte('deadline_op', V).lt('deadline_op', N).limit(500)),
+    lees<Rij>(admin.from('ag_items').select(kol).is('verwijderd_op', null).neq('soort', 'meeting').eq('status', 'klaar').not('afgerond_op', 'is', null).gte('deadline_op', V).lt('deadline_op', N).limit(500)),
+    lees<{ item_id: string; deadline_op: string; titel: string | null }>(admin.from('ag_gemiste_deadlines').select('item_id, deadline_op, titel').gte('deadline_op', V).lt('deadline_op', N).limit(500)),
+    lees<{ ref: string }>(admin.from('gebroken_afspraken').select('ref').gte('deadline', V)),
+    laadVennoten(admin, streng),
+    lees<{ id: string; user_id: string | null; naam: string }>(admin.from('ag_personen').select('id, user_id, naam').not('user_id', 'is', null)),
+    lees<{ week: string; acties: unknown }>(admin.from('ritme_weekoverleg').select('week, acties').gte('week', plusDagen(brusselDag(vanaf), -14))),
+    lees<{ opvolg_ref: string | null }>(admin.from('team_taken').select('opvolg_ref').like('opvolg_ref', 'overleg:%')),
   ])
   const ids = [...new Set([...open, ...klaar].map((r) => r.id).concat(gemist.map((g) => g.item_id)))]
-  const gemisteItems = gemist.length ? await veilig<Rij>(admin.from('ag_items').select(`${kol}, verwijderd_op`).in('id', [...new Set(gemist.map((g) => g.item_id))])) : []
-  const toeg = ids.length ? await veilig<{ item_id: string; persoon_id: string }>(admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', ids)) : []
+  const gemisteItems = gemist.length ? await lees<Rij>(admin.from('ag_items').select(`${kol}, verwijderd_op`).in('id', [...new Set(gemist.map((g) => g.item_id))])) : []
+  const toeg = ids.length ? await lees<{ item_id: string; persoon_id: string }>(admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', ids)) : []
   const userVan = new Map(personen.map((p) => [p.id, p.user_id!]))
   const naamVan = new Map(personen.map((p) => [p.user_id!, p.naam]))
   const wie = (id: string, eigenaar: string | null) => {
@@ -730,7 +731,7 @@ export async function verschuivingenVan(admin: Admin, ik: Ik, itemId: string) {
     const { data } = await admin.from('ag_items').select('eigenaar_id').eq('id', itemId).maybeSingle()
     if (!data || !(await opTaak(admin, ik.userId, itemId, (data as { eigenaar_id: string | null }).eigenaar_id))) return []
   }
-  return veilig<{ oude_deadline: string; nieuwe_deadline: string; reden: string; oplossing: string; door: string | null; created_at: string }>(
+  return gelezen<{ oude_deadline: string; nieuwe_deadline: string; reden: string; oplossing: string; door: string | null; created_at: string }>(
     admin.from('deadline_verschuivingen').select('oude_deadline, nieuwe_deadline, reden, oplossing, door, created_at').eq('item_id', itemId).order('created_at', { ascending: false }).limit(20))
 }
 
@@ -740,16 +741,16 @@ export async function verschuivingenVan(admin: Admin, ik: Ik, itemId: string) {
 export async function teBeslissen(admin: Admin, ik: Ik) {
   if (!ik.isAdmin) throw new MedewerkerFout('Enkel voor de zaakvoerders.', 403)
   const [{ m, w }, vennoten, verlof, controles, voorstellen] = await Promise.all([
-    instellingen(), laadVennoten(admin),
-    veilig<AfwezigRij>(admin.from('personeel_afwezigheid').select('*').eq('soort', 'verlof').eq('status', 'aangevraagd').order('van').limit(100)),
-    veilig<AanvraagRij>(admin.from('nakijk_aanvragen').select('*').eq('status', 'wacht').order('created_at').limit(100)),
-    gebrokenVoorstellen(admin),
+    instellingen(), laadVennoten(admin, true),
+    gelezen<AfwezigRij>(admin.from('personeel_afwezigheid').select('*').eq('soort', 'verlof').eq('status', 'aangevraagd').order('van').limit(100)),
+    gelezen<AanvraagRij>(admin.from('nakijk_aanvragen').select('*').eq('status', 'wacht').order('created_at').limit(100)),
+    gebrokenVoorstellen(admin, true),
   ])
-  const geregistreerd = await gebrokenVan(admin, null, m.afspraken.telperiode_dagen)
+  const geregistreerd = await gebrokenVan(admin, null, m.afspraken.telperiode_dagen, true)
   const pids = [...new Set(verlof.map((v) => v.personeel_id))]
-  const pers = pids.length ? await leesPersoneel(admin, (q) => (q as unknown as { in: (k: string, v: string[]) => unknown }).in('id', pids)).catch(() => []) : []
+  const pers = pids.length ? await leesPersoneel(admin, (q) => (q as unknown as { in: (k: string, v: string[]) => unknown }).in('id', pids)) : []
   const tels = new Map<string, Record<NakijkSoort, number>>()
-  for (const u of [...new Set(controles.map((c) => c.aanvrager_user_id))]) tels.set(u, await tellers(admin, u))
+  for (const u of [...new Set(controles.map((c) => c.aanvrager_user_id))]) tels.set(u, await tellers(admin, u, true))
   return {
     verlof: verlof.map((v) => {
       const p = pers.find((x) => x.id === v.personeel_id)
@@ -770,14 +771,14 @@ export async function teBeslissen(admin: Admin, ik: Ik) {
 export async function mijnWerking(admin: Admin, ik: Ik) {
   const [{ m, w }, aanvragen, gebroken, dossier] = await Promise.all([
     instellingen(),
-    veilig<AanvraagRij>(admin.from('nakijk_aanvragen').select('*').eq('aanvrager_user_id', ik.userId).order('created_at', { ascending: false }).limit(30)),
-    gebrokenVan(admin, [ik.userId], STANDAARD_TELPERIODE_MAX),
-    dossierVanUser(admin, ik.userId).catch(() => null),
+    gelezen<AanvraagRij>(admin.from('nakijk_aanvragen').select('*').eq('aanvrager_user_id', ik.userId).order('created_at', { ascending: false }).limit(30)),
+    gebrokenVan(admin, [ik.userId], STANDAARD_TELPERIODE_MAX, true),
+    dossierVanUser(admin, ik.userId),
   ])
   const binnen = gebroken.filter((g) => Date.parse(g.deadline) >= Date.now() - m.afspraken.telperiode_dagen * 86_400_000)
   const nakijken = !ik.isAdmin && !(dossier && (dossier.groeifase === 'daarna' || dossier.groeifase === 'op_termijn'))
   return {
-    nakijken, drempel: m.nakijken.drempel, tellers: nakijken ? await tellers(admin, ik.userId) : null,
+    nakijken, drempel: m.nakijken.drempel, tellers: nakijken ? await tellers(admin, ik.userId, true) : null,
     beoordelaars: { media: w.domeinen.marketing, solutions: w.domeinen.solutions },
     aanvragen: aanvragen.map((a) => ({ id: a.id, soort: a.soort, label: nakijkSoort(a.soort as NakijkSoort).label, titel: a.titel, href: a.href, status: a.status, opmerking: a.opmerking, beoordeeld_door: a.beoordeeld_door, created_at: a.created_at })),
     gebroken: binnen.map((g) => ({ id: g.id, titel: g.titel, deadline: g.deadline, nieuwe_afspraak: g.nieuwe_afspraak })),
@@ -789,8 +790,8 @@ const STANDAARD_TELPERIODE_MAX = 120
 
 /** Weekoverleg: de gebroken afspraken van de vennoten in de telperiode, bovenaan. */
 export async function gebrokenVennoten(admin: Admin) {
-  const [{ m }, vennoten] = await Promise.all([instellingen(), laadVennoten(admin)])
-  const lijst = await gebrokenVan(admin, vennoten.map((v) => v.user_id), m.afspraken.telperiode_dagen)
+  const [{ m }, vennoten] = await Promise.all([instellingen(), laadVennoten(admin, true)])
+  const lijst = await gebrokenVan(admin, vennoten.map((v) => v.user_id), m.afspraken.telperiode_dagen, true)
   return { lijst: lijst.map((g) => ({ id: g.id, naam: g.persoon_naam, titel: g.titel, deadline: g.deadline, nieuwe_afspraak: g.nieuwe_afspraak })), telperiode: m.afspraken.telperiode_dagen }
 }
 
@@ -808,10 +809,10 @@ export async function opvolgMedewerkers(userId: string | null): Promise<MwItem[]
     const ik = await wieBenIk(admin, { userId, isAdmin: true, naam: null, email: null })
     const [t, { m }, pers, gesprekken] = await Promise.all([
       teBeslissen(admin, ik), instellingen(),
-      leesPersoneel(admin, (q) => q.eq('actief', true as unknown as string)).catch(() => []),
-      veilig<{ personeel_id: string; datum: string; met_user_id: string | null }>(admin.from('een_op_een').select('personeel_id, datum, met_user_id').is('verwijderd_op', null).order('datum', { ascending: false }).limit(1000)),
+      leesPersoneel(admin, (q) => q.eq('actief', true as unknown as string)),
+      gelezen<{ personeel_id: string; datum: string; met_user_id: string | null }>(admin.from('een_op_een').select('personeel_id, datum, met_user_id').is('verwijderd_op', null).order('datum', { ascending: false }).limit(1000)),
     ])
-    const vennoten = new Set((await laadVennoten(admin)).map((v) => v.user_id))
+    const vennoten = new Set((await laadVennoten(admin, true)).map((v) => v.user_id))
     const v = vandaag()
     const uit: MwItem[] = []
     // 1-op-1's: te laat bij de vennoot die het gesprek doet (niemand ingesteld = bij elke zaakvoerder).

@@ -45,7 +45,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     } catch { /* tabel mogelijk nog niet gemigreerd */ }
 
     // Website-onderhoud met uren (werking versie 3, fase 6b): pakket, database en de stand van deze maand.
-    const [inst, stand] = await Promise.all([leesInstellingen(), standVoorKlant(admin, client).catch(() => null)])
+    const [inst, stand] = await Promise.all([leesInstellingen(), standVoorKlant(admin, client)])
     return NextResponse.json({
       platform: client.website_platform ?? '',
       adminUrl: client.website_admin_url ?? '',

@@ -74,7 +74,7 @@ async function getContract(id: string) {
     isSigned || (contract.enkel_ons === true && !!contract.tegengetekend_op) ? trySignedUrl(admin, 'contracts', contract.signed_pdf_path) : Promise.resolve(null),
     isSigned ? trySignedUrl(admin, 'contracts', `signed/${contract.id}.pdf`) : Promise.resolve(null),
     // Nieuwste archiefversie (certificaatnummer, datum) — enkel relevant als getekend.
-    isSigned ? laatsteArchief(admin, contract.id).catch(() => null) : Promise.resolve(null),
+    isSigned ? laatsteArchief(admin, contract.id) : Promise.resolve(null),
   ])
   const [{ data: klantenLijst }, kaart] = await Promise.all([
     admin.from('clients').select('id, company_name, contact_name, email, archived_at').order('company_name').limit(2000),

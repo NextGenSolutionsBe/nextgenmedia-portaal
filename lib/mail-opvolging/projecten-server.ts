@@ -5,7 +5,7 @@ import { kolomInfo, kolomVan, dienstInfo, isBedrijf, normaliseerDiensten, projec
 import { vandaagISO } from '@/lib/opdrachten'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { inBlokken } from '@/lib/alle-rijen'
-import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { isWeigering } from '@/lib/rij-per-rij'
 import { mailboxen, mapPaden, veiligeFout } from './mailboxen'
 import { beoordeelProject } from './ai'
@@ -277,7 +277,7 @@ const UUID = /^[0-9a-f-]{36}$/i
 export async function mailProjectenLijst(admin: Admin): Promise<MailProject[]> {
   const sinds = new Date(Date.now() - 45 * 86_400_000).toISOString()
   const { data, error } = await admin.from('mail_projecten').select('*').gte('ontvangen_op', sinds).neq('status', 'al_op_bord').order('ontvangen_op', { ascending: false }).limit(200)
-  if (error) return []
+  stopBijLeesfout({ error })
   const rijen = (data ?? []) as Record<string, unknown>[]
   const ids = (k: string) => [...new Set(rijen.map((r) => r[k]).filter((x): x is string => typeof x === 'string' && UUID.test(x)))]
   const kaartIds = [...new Set([...ids('opdracht_id'), ...ids('lopende_opdracht_id')])]

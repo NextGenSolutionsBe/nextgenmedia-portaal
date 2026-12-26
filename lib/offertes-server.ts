@@ -57,7 +57,7 @@ async function bestaat(admin: Admin, pad: string): Promise<{ bytes: number | nul
   const map = pad.slice(0, pad.lastIndexOf('/'))
   const naam = pad.slice(pad.lastIndexOf('/') + 1)
   const { data, error } = await admin.storage.from(OFFERTE_BUCKET).list(map, { search: naam, limit: 5 })
-  if (error) return null
+  if (error) throw new OfferteFout('De pdf kon even niet nagekeken worden. Probeer het opnieuw.', 503)
   const f = ((data ?? []) as { name: string; metadata?: { size?: number } | null }[]).find((x) => x.name === naam)
   return f ? { bytes: typeof f.metadata?.size === 'number' ? f.metadata.size : null } : null
 }
@@ -453,8 +453,12 @@ async function bewaarAkkoordPdf(admin: Admin, o: Offerte, a: { naam: string; op:
   const pad = `offertes/${o.id}/akkoord-${stamp}.pdf`
   const { error } = await admin.storage.from(OFFERTE_BUCKET).upload(pad, bytes, { contentType: 'application/pdf', upsert: false })
   if (error) throw new Error(error.message)
-  const { data } = await admin.from('offertes').update({ getekend_pdf_pad: pad, handtekening_pad: handtekeningPad, getekend_op: a.handtekening ? a.op : null }).eq('id', o.id).select('*')
-  return ((data ?? [])[0] ?? null) as Offerte | null
+  // De klant ondertekende al: lukt het bewaren even niet, dan nog één keer. Anders staat het document met het akkoord er, maar toont niemand het.
+  for (let i = 0; ; i++) {
+    const { data, error: fout } = await admin.from('offertes').update({ getekend_pdf_pad: pad, handtekening_pad: handtekeningPad, getekend_op: a.handtekening ? a.op : null }).eq('id', o.id).select('*')
+    if (!fout) return ((data ?? [])[0] ?? null) as Offerte | null
+    if (i) throw new Error(fout.message)
+  }
 }
 
 /**

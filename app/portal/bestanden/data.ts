@@ -119,6 +119,6 @@ export async function laadMapKeuzes(clientId: string): Promise<{ id: string; naa
     .select('id, naam')
     .eq('client_id', clientId)
     .order('naam')
-  if (error) return []
+  if (error) throw new Error(error.message)
   return (data ?? []) as { id: string; naam: string }[]
 }

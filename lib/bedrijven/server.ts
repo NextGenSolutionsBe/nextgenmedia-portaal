@@ -6,7 +6,7 @@ import {
   type Catalogus, type BedrijfRij, type DienstRij, type DienstInvoer, type KlassificatieRij, type KlassificatieVeld,
 } from './model'
 import { leesDeliverables, netteDeliverables, type Deliverable } from './deliverables'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -100,7 +100,8 @@ export async function klassificatieLijst(admin: Admin = createAdminSupabaseClien
   const { data, error } = await admin.from('te_classificeren')
     .select('id, tabel, rij_id, veld, voorstel, reden, aangemaakt_op')
     .is('opgelost_op', null).order('aangemaakt_op', { ascending: true }).limit(500)
-  if (error || !data?.length) return []
+  stopBijLeesfout({ error })
+  if (!data?.length) return []
   const rijen = (data as Ruw[]).filter((r) => r.tabel in KLASSIFICATIE_TABELLEN)
 
   const perTabel = new Map<string, string[]>()
@@ -247,18 +248,14 @@ export async function bevestigVoorstellen(admin: Admin, tabel: string, veld: Kla
 // ── Standaard-deliverables per dienst (fase 6, punt 65) ─────────────────────
 // Aparte vraag, zodat de catalogus blijft werken vóór de migratie.
 
-/** Per dienst de standaard-deliverables. Kolom ontbreekt of fout = leeg. */
+/** Per dienst de standaard-deliverables. Kolom ontbreekt = leeg; niet te lezen is een fout, nooit "niets afgesproken". */
 export async function laadDeliverables(admin: Admin = createAdminSupabaseClient()): Promise<Record<string, Deliverable[]>> {
-  try {
-    const { data, error } = await admin.from('diensten_catalogus').select('slug, deliverables')
-    if (error || !data) return {}
-    const uit: Record<string, Deliverable[]> = {}
-    for (const r of data as { slug: string; deliverables: unknown }[]) {
-      const l = netteDeliverables(r.deliverables)
-      if (l.length) uit[r.slug] = l
-    }
-    return uit
-  } catch { return {} }
+  const uit: Record<string, Deliverable[]> = {}
+  for (const r of await lijstOfFout<{ slug: string; deliverables: unknown }>(admin.from('diensten_catalogus').select('slug, deliverables'))) {
+    const l = netteDeliverables(r.deliverables)
+    if (l.length) uit[r.slug] = l
+  }
+  return uit
 }
 
 export async function bewaarDeliverables(admin: Admin, slug: string, tekst: string, actor: Actor): Promise<{ ok: true; deliverables: Deliverable[] } | { ok: false; fout: string }> {

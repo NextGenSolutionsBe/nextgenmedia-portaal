@@ -225,7 +225,7 @@ export async function loadCore(year: number): Promise<FinanceCore> {
   // Per 1000 gelezen, en een leesfout is een fout: een half boekjaar toont verkeerde cijfers.
   type MaandRij = { recurring_id: string; month: string; status: string; invoice_id: string | null; verwijderd_op: string | null } & MaandBedrag
   const [entries, clients, costs, { data: fiscalRow }, invoices, recurring, recMonths] = await Promise.all([
-    alleRijen<RevenueEntry>((a, b) => admin.from('revenue_entries').select('*').order('created_at', { ascending: false }).order('id').range(a, b)).catch(() => [] as RevenueEntry[]),
+    alleRijen<RevenueEntry>((a, b) => admin.from('revenue_entries').select('*').order('created_at', { ascending: false }).order('id').range(a, b)),
     // ALLE klanten (ook gearchiveerde) zodat de klantnaam bij een prognose altijd
     // getoond wordt — anders lijkt een correct gekoppelde prognose "ontkoppeld".
     alleRijen<{ id: string; company_name: string }>((a, b) => admin.from('clients').select('id, company_name').order('id').range(a, b)),

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { revalidatePath } from 'next/cache'
+import { haalLoginWeg } from '@/lib/login-weg'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -161,6 +162,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (fetchErr) throw new Error(fetchErr.message)
     if (!partner) return NextResponse.json({ error: 'Partner niet gevonden' }, { status: 404 })
 
+    let bleef = ''
     if (hard) {
       // Hard delete: remove all related data then the freelancer record
       await Promise.allSettled([
@@ -173,7 +175,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 
       // Delete auth user — best effort. Niet als die login ook van een klant, een teamlid, iemand van het Kantoor of een beheerder is.
       if (partner.user_id && !(await loginOokElders(admin, partner.user_id))) {
-        try { await admin.auth.admin.deleteUser(partner.user_id) } catch { }
+        bleef = await haalLoginWeg(admin, partner.user_id)
       }
     } else {
       // Soft delete: deactivate only
@@ -205,7 +207,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       revalidatePath(`/admin/partners/${id}`)
     } catch { }
 
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, ...(bleef ? { waarschuwing: `De partner is verwijderd.${bleef}` } : {}) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
