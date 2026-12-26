@@ -3,13 +3,13 @@
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, CheckCheck, Save, Bell, Mail } from 'lucide-react'
 import { api } from '@/components/personeel/ui'
 import { MELDING_EVENTS, type MeldingInstellingen } from '@/lib/personeel/model'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 type Melding = { id: string; titel: string; tekst: string | null; link: string | null; gelezen_op: string | null; created_at: string }
 
@@ -44,7 +44,7 @@ export function MeldingenTab() {
           <div key={m.id} className={`card-base p-3 ${m.gelezen_op ? '' : 'border-gray-300 bg-gray-50'}`}>
             <div className="flex items-start justify-between gap-2"><div className={`text-sm ${m.gelezen_op ? '' : 'font-semibold'}`}>{m.titel}</div><span className="text-[10px] text-gray-400 whitespace-nowrap">{new Date(m.created_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span></div>
             {m.tekst && <div className="text-xs text-gray-600 mt-0.5">{m.tekst}</div>}
-            <div className="flex gap-3 mt-1.5 text-xs">{m.link && <Link href={m.link} prefetch={false} onClick={() => gelezen(m.id)} className="text-blue-700 hover:underline">Openen</Link>}{!m.gelezen_op && <button type="button" onClick={() => gelezen(m.id)} className="text-gray-500 hover:text-black">Gelezen</button>}</div>
+            <div className="flex gap-3 mt-1.5 text-xs">{m.link && <PaginaLink knop href={m.link} prefetch={false} onClick={() => gelezen(m.id)} className="text-blue-700 hover:underline">Openen</PaginaLink>}{!m.gelezen_op && <button type="button" onClick={() => gelezen(m.id)} className="text-gray-500 hover:text-black">Gelezen</button>}</div>
           </div>
         ))}
       </div>

@@ -21,6 +21,7 @@ M._load = function (req: string, parent: unknown, isMain: boolean) {
 const { NextRequest } = require('next/server') as typeof import('next/server')
 const print = require('../app/api/admin/agenda/print/route') as typeof import('../app/api/admin/agenda/print/route')
 const { zoneNaarIso, plusDagen } = require('../lib/agenda/model') as typeof import('../lib/agenda/model')
+const { laatsteDag } = require('../lib/agenda/dag-afsluiten') as typeof import('../lib/agenda/dag-afsluiten')
 
 const DI = '2027-01-12', MA = plusDagen(DI, -1), WO = plusDagen(DI, 1), DO = plusDagen(DI, 2)
 const taak = (n: number, titel: string, x: any) => ({
@@ -76,4 +77,37 @@ test('een taak zonder uur van vandaag is nooit meteen te laat, en wat af is staa
   assert.deepEqual(wo.klaar, [])
   assert.ok(!di.teLaat.includes('Zonder uur op dinsdag'))
   assert.ok((await van(DO)).teLaat.includes('Maandag tot woensdag'))
+})
+
+test('elke vorm van een open taak (begin, einde, deadline, op welke dag ook) staat er hoogstens één keer, en voorbij en open altijd', async () => {
+  const dagen = [plusDagen(DI, -2), MA, DI, WO, DO], momenten = [null, ...dagen.map((d) => zoneNaarIso(d, '10:00')), zoneNaarIso(WO, '00:00')], items: any[] = []
+  for (const start_op of momenten) for (const eind_op of momenten) for (const deadline_op of momenten) for (const heel_dag of [false, true]) {
+    if (!start_op && !eind_op && !deadline_op) continue
+    if (start_op && eind_op && eind_op <= start_op) continue
+    items.push(taak(100 + items.length, `Vorm ${items.length}`, { start_op, eind_op, deadline_op, heel_dag }))
+  }
+  assert.ok(items.length > 200)
+  Object.assign(db.tabellen, { ag_items: items, ag_toegewezen: items.map((i) => ({ item_id: i.id, persoon_id: U(1) })) })
+  for (const dag of [DI, WO]) {
+    const l = await van(dag), waar = new Map<string, number>()
+    for (const t of [...l.deadlines, ...l.afspraken, ...l.taken]) waar.set(t, (waar.get(t) ?? 0) + 1)
+    const vandaag = new Set(waar.keys())
+    // De lijst met wat bleef liggen is begrensd tot een blad: hier tellen we wat de route in totaal vond.
+    for (const t of l.teLaat) waar.set(t, (waar.get(t) ?? 0) + 1)
+    for (const [t, n] of waar) assert.equal(n, 1, `${t} staat ${n} keer op ${dag}: ${JSON.stringify(items.find((i) => i.titel === t))}`)
+    const voorbij = items.filter((i) => { const p = laatsteDag(i); return p && p < dag }).filter((i) => !vandaag.has(i.titel))
+    assert.equal(lijst.teLaatTotaal, voorbij.length, `wat voorbij en open is op ${dag}`)
+  }
+})
+
+test('meer dan zestig taken die bleven liggen: de recentste staan er, en de kop weet hoeveel het er zijn', async () => {
+  const oud = Array.from({ length: 70 }, (_, n) => taak(1000 + n, `Oud ${n}`, uren(plusDagen(DI, -40 + Math.floor(n / 3)), '09:00', plusDagen(DI, -40 + Math.floor(n / 3)), '10:00')))
+  const items = [...oud, taak(1100, 'Gisteren niet afgeraakt', uren(MA, '15:00', MA, '16:00'))]
+  Object.assign(db.tabellen, { ag_items: items, ag_toegewezen: items.map((i) => ({ item_id: i.id, persoon_id: U(1) })) })
+  const l = await van(DI)
+  assert.equal(l.teLaat.length, 60)
+  assert.equal(lijst.teLaatTotaal, 71)
+  assert.ok(l.teLaat.includes('Gisteren niet afgeraakt'))
+  assert.ok(!l.teLaat.includes('Oud 0'))
+  assert.equal(lijst.teLaat[59].item.titel, 'Gisteren niet afgeraakt', 'oudste eerst, dus gisteren onderaan')
 })

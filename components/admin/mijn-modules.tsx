@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from 'react'
 import Link from 'next/link'
-import { modulesForPagePath } from '@/lib/staff'
+import { paginaModules } from '@/lib/staff'
 
 const Modules = createContext<string[] | null>(null)
 
@@ -24,7 +24,7 @@ export function useMagModule(): (module: string) => boolean {
 export function useMagPagina(): (href: string) => boolean {
   const modules = useContext(Modules)
   return (href) => {
-    const nodig = modules && modulesForPagePath(href.split(/[?#]/)[0])
+    const nodig = modules && paginaModules(href.split(/[?#]/)[0])
     return !nodig || nodig.some((m) => modules.includes(m))
   }
 }

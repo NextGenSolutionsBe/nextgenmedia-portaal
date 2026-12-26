@@ -6,6 +6,7 @@ import { Check, Search, X, Folder, List as ListIcon, ChevronRight, Plus } from '
 import { toast } from 'sonner'
 import { PersoonFoto, PersoonKnop } from '@/components/admin/persoon-foto'
 import { zoekVeld } from '@/lib/zoekveld'
+import { naarKlembord } from '@/lib/kopieer'
 import type { Persoon, Label, Space, Map as AgMap, Lijst, DocKort, BestandKort, Item, KleurContext } from '@/lib/agenda/model'
 import { PALET, mapKleur, isKleur } from '@/lib/agenda/model'
 import { stelLabelVoor, labelInvoerVoor, klantNamenVoorLabels } from '@/lib/agenda/label-voorstel'
@@ -60,9 +61,15 @@ export const actie = async <T = { ok: true; id?: string; versie?: string }>(body
 }
 
 /** Het venster is al dicht en de laatste bewaring werd geweigerd omdat een collega de tekst intussen aanpaste: niet stil laten verdwijnen. */
-export const meldNietBewaard = (tekst: string) => toast.error('Een collega paste deze tekst intussen aan. Wat jij net typte, is niet bewaard.', {
-  duration: Infinity, action: { label: 'Kopieer mijn tekst', onClick: () => { void navigator.clipboard?.writeText(tekst) } },
-})
+export const meldNietBewaard = (tekst: string) => {
+  const uitleg = 'Een collega paste deze tekst intussen aan. Wat jij net typte, is niet bewaard.'
+  const id = toast.error(uitleg, { duration: Infinity, action: { label: 'Kopieer mijn tekst', onClick: async (e) => {
+    // De melding gaat pas weg als het lukte, want je tekst staat nergens anders meer. Weigert de browser, dan staat ze hier om zelf te kopiëren.
+    e.preventDefault()
+    if (await naarKlembord(tekst)) { toast.dismiss(id); toast.success('Je tekst is gekopieerd.') }
+    else toast.error(`${uitleg} Kopiëren lukte niet, selecteer ze hier:`, { id, duration: Infinity, description: <span className="block max-h-48 overflow-y-auto whitespace-pre-wrap select-text">{tekst}</span> })
+  } } })
+}
 
 /** Kleurcontext voor kleurVan (klant via de map, labels, lijsten). */
 export function kleurContext(b: BoomData): KleurContext {

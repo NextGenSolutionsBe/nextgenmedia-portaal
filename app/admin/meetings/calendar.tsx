@@ -18,6 +18,7 @@ import { AgendaDialog } from '@/app/admin/sales/appointments/agenda-dialog'
 import { BusyCalendarsPanel } from '@/app/admin/sales/appointments/busy-calendars'
 import { AvailabilityPanel } from '@/app/admin/sales/appointments/availability-panel'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 // Items met bron 'clickup' komen sinds werking v3 uit de agenda van de app.
 const BRON_LABEL: Record<KalenderBron, string> = { ...BRON_LABEL_LIB, clickup: 'Agenda' }
@@ -740,7 +741,7 @@ function InfoVenster({ item, onSluit }: { item: KalenderItem; onSluit: () => voi
       </dl>
       {item.bron === 'clickup'
         ? item.link?.startsWith('/') && (
-          <a href={item.link} className={`btn-secondary w-fit ${focusRing}`}>Openen in de agenda</a>
+          <PaginaLink knop href={item.link} className={`btn-secondary w-fit ${focusRing}`}>Openen in de agenda</PaginaLink>
         )
         : item.link && (
           <a href={item.link} target="_blank" rel="noreferrer" className={`btn-secondary w-fit ${focusRing}`}>

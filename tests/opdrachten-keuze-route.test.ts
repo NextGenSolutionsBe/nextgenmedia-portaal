@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import Module from 'module'
 
-let rechten: string[] = [], gevraagd: any[] = []
+let rechten: string[] = [], gevraagd: any[] = [], laatste: any = null
 const KLANT = '3f2b6c1e-0000-4000-8000-000000000001'
 const M = Module as any, vorige = M._load
 M._load = function (req: string, ...rest: unknown[]) {
@@ -23,11 +23,13 @@ M._load = function (req: string, ...rest: unknown[]) {
 const { NextRequest } = require('next/server') as typeof import('next/server')
 const { GET } = require('../app/api/admin/opdrachten/keuze/route') as typeof import('../app/api/admin/opdrachten/keuze/route')
 const { modulesForApiPath, modulesForPagePath } = require('../lib/staff') as typeof import('../lib/staff')
-const vraag = async (vraagstuk: string) => { gevraagd = []; const r = await GET(new NextRequest(`http://x/api/admin/opdrachten/keuze?${vraagstuk}`)); return [r.status, gevraagd] as const }
+const vraag = async (vraagstuk: string) => { gevraagd = []; const r = await GET(new NextRequest(`http://x/api/admin/opdrachten/keuze?${vraagstuk}`)); laatste = await r.json(); return [r.status, gevraagd] as const }
 
 test('met enkel Klanten: de klant en zijn kaarten, zonder te zoeken in heel de Pipeline', async () => {
   rechten = ['clients/toevoegen']
   assert.deepEqual(await vraag(`voor=offerte&client=${KLANT}&q=bakker`), [200, [{ klant: KLANT, q: null }]])
+  // Het scherm moet weten dat zoeken hier niets doet, anders staat er een zoekveld dat nooit iets vindt.
+  assert.equal(laatste.zoeken, false)
   rechten = ['clients/bekijken']
   assert.equal((await vraag(`voor=offerte&client=${KLANT}`))[0], 403)
   rechten = []
@@ -38,6 +40,7 @@ test('met Offertes, Klantovereenkomsten of de Pipeline: ook zoeken', async () =>
   for (const r of ['offertes/toevoegen', 'contracts/toevoegen', 'opdrachten/bekijken']) {
     rechten = [r]
     assert.deepEqual(await vraag(`voor=offerte&client=${KLANT}&q=bakker`), [200, [{ klant: KLANT, q: 'bakker' }]], r)
+    assert.equal(laatste.zoeken, true, r)
   }
 })
 

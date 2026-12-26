@@ -7,6 +7,7 @@ import { MERKEN, MAX_NOTITIE, MAX_OMSCHRIJVING, SNELLE_TAKEN, leadTaakNaam, merk
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /**
  * Taken in de agenda, bij een lead (leadfiche) of een opdracht (kaartvenster).
@@ -141,7 +142,7 @@ export function ClickupTaken({ api: basis, waarbij, standaardMerk, onGewijzigd, 
                       {s.label}
                     </span>
                     {t.clickup_url && t.sync_status === 'ok' && (
-                      <a href={t.clickup_url} className="text-[11px] underline underline-offset-2 inline-flex items-center gap-0.5 text-gray-600 hover:text-black">Agenda<ExternalLink className="h-3 w-3" /></a>
+                      <PaginaLink knop href={t.clickup_url} className="text-[11px] underline underline-offset-2 inline-flex items-center gap-0.5 text-gray-600 hover:text-black">Agenda<ExternalLink className="h-3 w-3" /></PaginaLink>
                     )}
                     {t.sync_status === 'fout' && (
                       <button type="button" onClick={() => opnieuw(t)} disabled={bezig === t.id} className="text-[11px] underline inline-flex items-center gap-0.5">

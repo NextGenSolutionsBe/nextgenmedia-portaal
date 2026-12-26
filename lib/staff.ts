@@ -210,6 +210,11 @@ export function modulesForPagePath(path: string): string[] | null {
   return single ? [single] : null
 }
 
+/** Zoals modulesForPagePath, met Instellingen en Werknemers erbij: die regelt de middleware apart. Voor de links op het scherm. */
+export function paginaModules(path: string): string[] | null {
+  return path.startsWith('/admin/instellingen') ? ['instellingen'] : path.startsWith('/admin/werknemers') ? ['werknemers'] : modulesForPagePath(path)
+}
+
 /** Module-key voor een /admin-pad (langste prefix wint), of null = niet gegate. */
 export function pathToModule(path: string): string | null {
   let best: { key: string; len: number } | null = null

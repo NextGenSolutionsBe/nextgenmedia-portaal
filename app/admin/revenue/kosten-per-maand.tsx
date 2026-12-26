@@ -3,9 +3,9 @@
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
 import { Fragment, useState } from 'react'
-import Link from 'next/link'
 import { ChevronRight, ExternalLink } from 'lucide-react'
 import { formatEuro } from '@/lib/utils'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /**
  * Alle kosten per maand, in één tabel: abonnementen, eenmalige kosten,
@@ -62,7 +62,7 @@ export function KostenPerMaand({ rijen, year, actieveMaand }: { rijen: MaandRij[
                             <span className="flex items-center gap-2 min-w-0">
                               <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap ${SOORT_KLEUR[k.soort]}`}>{SOORT_LABEL[k.soort]}</span>
                               <span className="min-w-0">
-                                {k.href ? <Link href={k.href} prefetch={false} className="font-medium hover:underline inline-flex items-center gap-1">{k.label}<ExternalLink className="h-3 w-3 text-gray-400" /></Link> : <span className="font-medium">{k.label}</span>}
+                                {k.href ? <PaginaLink href={k.href} prefetch={false} className="font-medium inline-flex items-center gap-1" klik="hover:underline">{k.label}<ExternalLink className="h-3 w-3 text-gray-400" /></PaginaLink> : <span className="font-medium">{k.label}</span>}
                                 {k.sub && <span className="block text-gray-500 truncate">{k.sub}</span>}
                               </span>
                             </span>

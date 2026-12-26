@@ -1,7 +1,6 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
 import { CalendarCheck, CalendarDays, Clock, Euro, Loader2, Percent, Phone, PhoneCall, PhoneOff, Trophy, X } from 'lucide-react'
 import { duurTekst } from '@/lib/bellijsten/model'
 import type { StatsAntwoord } from '@/lib/bellijsten/server'
@@ -83,7 +82,7 @@ export function StatistiekenClient() {
           <h1 className="text-xl sm:text-2xl font-semibold">Verkoopstatistieken</h1>
           <p className="text-sm text-gray-500">Cold calling per jaar. December 2026 telt mee bij 2027.</p>
         </div>
-        <Link href="/admin/bellijsten" className="btn-secondary"><Phone className="h-4 w-4" />Bellijsten</Link>
+        <PaginaLink knop href="/admin/bellijsten" className="btn-secondary"><Phone className="h-4 w-4" />Bellijsten</PaginaLink>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -311,7 +310,7 @@ function DetailPaneel({ soort, periode, perPersoon, geclosed, detail, laden, onS
         <ul className="divide-y divide-gray-100">
           {detail.afspraken.map((r) => (
             <li key={r.leadId} className="py-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
-              <Link href={leadLink(r)} className="font-medium hover:underline">{r.naam}</Link>
+              <PaginaLink href={leadLink(r)} className="font-medium" klik="hover:underline">{r.naam}</PaginaLink>
               <span className="text-gray-600">gezet door <b className="font-medium text-gray-900">{r.wie}</b> op {dag(r.op)}</span>
               {r.andereWeg && <span className="text-[11px] rounded-full bg-gray-100 px-2 py-0.5 text-gray-600">via een andere weg</span>}
               <span className={cn('text-[11px] rounded-full px-2 py-0.5', r.uitkomst === 'gewonnen' ? 'bg-emerald-50 text-emerald-700' : r.uitkomst === 'verloren' ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-600')}>
@@ -330,7 +329,7 @@ function DetailPaneel({ soort, periode, perPersoon, geclosed, detail, laden, onS
           {detail.geenHit.map((r, i) => (
             <li key={`${r.leadId}-${i}`} className="py-2 text-sm">
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                <Link href={leadLink(r)} className="font-medium hover:underline">{r.naam}</Link>
+                <PaginaLink href={leadLink(r)} className="font-medium" klik="hover:underline">{r.naam}</PaginaLink>
                 <span className="text-gray-600"><b className="font-medium text-gray-900">{r.wie}</b> · {dag(r.op)}</span>
                 <span className={cn('text-[11px] rounded-full px-2 py-0.5', r.soort === 'verloren' ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-600')}>{r.soort === 'verloren' ? 'Afspraak, maar verloren' : 'Geen interesse'}</span>
               </div>
@@ -361,7 +360,7 @@ function DetailPaneel({ soort, periode, perPersoon, geclosed, detail, laden, onS
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 {r.taakId && <PaginaLink knop href={`/admin/agenda?item=${r.taakId}`} className="btn-secondary text-xs h-8"><CalendarDays className="h-3.5 w-3.5" />In de agenda</PaginaLink>}
-                <Link href={leadLink(r)} className="btn-primary text-xs h-8"><Phone className="h-3.5 w-3.5" />Bellen</Link>
+                <PaginaLink knop href={leadLink(r)} className="btn-primary text-xs h-8"><Phone className="h-3.5 w-3.5" />Bellen</PaginaLink>
               </div>
             </li>
           ))}
