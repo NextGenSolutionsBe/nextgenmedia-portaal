@@ -9,6 +9,7 @@ import { SERVICE_LABELS } from '@/lib/utils'
 import { DURATION_TYPES } from '@/lib/contract-status'
 import { KlantKiezer, useDocKlant, vulOndertekenaar, type KlantOptie } from '@/components/admin/klant-kiezer'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { useMagModule } from '@/components/admin/mijn-modules'
 
 type Gegevens = { title: string; client_id: string | null; service_slug: string | null; signer_name: string | null; signer_email: string | null; duration_type: string | null }
 const LBL = 'block text-xs font-medium text-gray-600 mb-1'
@@ -23,6 +24,7 @@ const naarServer = (g: Gegevens) => ({ ...g, title: g.title.trim(), signer_name:
 export function ContractGegevens({ contractId, begin, isSigned, klanten: beginKlanten }: { contractId: string; begin: Gegevens; isSigned: boolean; klanten: KlantOptie[] }) {
   const [klanten, setKlanten] = useState<KlantOptie[]>(beginKlanten)
   const router = useRouter()
+  const magFacturen = useMagModule()('invoices')
   const [open, setOpen] = useState(false)
   const [v, setV] = useState<Gegevens>(begin)
   /** Zoals het venster openging: enkel wat je veranderde gaat mee. */
@@ -39,7 +41,7 @@ export function ContractGegevens({ contractId, begin, isSigned, klanten: beginKl
       if (!r.ok) throw new Error(j.error || 'Opslaan mislukt')
       toast.success('Contractgegevens bewaard.'); setOpen(false); router.refresh()
       // Een andere klant: aan facturen verandert de app zelf niets, dus zeggen wat nog op de vorige staat.
-      if (j.facturen) toast.warning(j.facturen, { duration: 20000, action: { label: 'Naar Facturen', onClick: () => router.push('/admin/invoices') } })
+      if (j.facturen) toast.warning(j.facturen, { duration: 20000, ...(magFacturen ? { action: { label: 'Naar Facturen', onClick: () => router.push('/admin/invoices') } } : {}) })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt') } finally { setBezig(false) }
   }
   return (

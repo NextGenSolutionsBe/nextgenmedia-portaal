@@ -2,13 +2,13 @@
 
 import { VERLIES_REDENEN } from '@/lib/sales/bronnen'
 import { useMemo, useState } from 'react'
-import Link from 'next/link'
 import { Loader2, X, Send, FileSignature, Ban, CheckCircle2, Euro } from 'lucide-react'
 import { OFFERTE_VIA, DIENSTEN, kolomInfo, statusVoorKolom, ontbreektVoorFase, normaliseerBtw, projectNaam, type KolomKey } from '@/lib/opdrachten-kanban'
 import { BtwOpzoeken } from '@/components/admin/btw-opzoeken'
 import { formatEuro } from '@/lib/utils'
 import { vandaagISO, type OpdrachtStatus } from '@/lib/opdrachten'
 import type { ContractOptie, KaartOpdracht, VerplaatsExtra } from './types'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 export type VerplaatsSoort = 'offerte' | 'contract' | 'stop' | 'afronden' | 'gegevens'
 
@@ -178,9 +178,9 @@ export function VerplaatsDialoog({ o, soort, doel = 'offerte', contracten, onClo
                   {opties.rest.map((c) => <option key={c.id} value={c.id}>{c.titel} · {c.label}</option>)}
                 </optgroup>
               </select>
-              <Link href={`/admin/contracts/new${o.client_id ? `?client=${o.client_id}` : ''}`} className="text-xs text-blue-700 underline mt-2 inline-block" target="_blank">
+              <PaginaLink knop href={`/admin/contracts/new${o.client_id ? `?client=${o.client_id}` : ''}`} className="text-xs text-blue-700 underline mt-2 inline-block" target="_blank">
                 Nog geen contract? Maak er een (nieuw tabblad)
-              </Link>
+              </PaginaLink>
             </div>
           )}
 

@@ -1,10 +1,10 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
 import { Newspaper, Loader2, Sparkles, ArrowRight } from 'lucide-react'
 import { toast } from 'sonner'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 type Account = {
   id: string; name: string; client_id: string | null; active: boolean; framer_valid: boolean
@@ -40,13 +40,13 @@ export function ClientBlogs({ clientId }: { clientId: string }) {
     <div className="card-base space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-semibold text-sm text-gray-900 flex items-center gap-2"><Newspaper className="h-4 w-4 text-gray-400" />Blogs</h2>
-        <Link href="/admin/blogaccounts" className="text-xs text-gray-500 hover:text-black inline-flex items-center gap-1">Blogaccounts <ArrowRight className="h-3 w-3" /></Link>
+        <PaginaLink knop href="/admin/blogaccounts" className="text-xs text-gray-500 hover:text-black inline-flex items-center gap-1">Blogaccounts <ArrowRight className="h-3 w-3" /></PaginaLink>
       </div>
 
       {!account && mislukt ? <LaadFout klein opnieuw={load} /> : !account ? (
         <div className="text-sm text-gray-500">
           Geen blogaccount gekoppeld aan deze klant.
-          <Link href="/admin/blogaccounts" className="btn-secondary text-xs mt-2 inline-flex">Blogaccount aanmaken</Link>
+          <PaginaLink knop href="/admin/blogaccounts" className="btn-secondary text-xs mt-2 inline-flex">Blogaccount aanmaken</PaginaLink>
         </div>
       ) : (
         <>
@@ -62,8 +62,8 @@ export function ClientBlogs({ clientId }: { clientId: string }) {
             {account.failed > 0 && <span className="status-badge bg-red-100 text-red-700">{account.failed} gefaald</span>}
           </div>
           <div className="flex gap-2 flex-wrap">
-            <Link href={`/admin/blog-calendar?account=${account.id}`} className="btn-secondary text-sm">Kalender</Link>
-            <Link href="/admin/blogaccounts" className="btn-secondary text-sm">Blogproject</Link>
+            <PaginaLink knop href={`/admin/blog-calendar?account=${account.id}`} className="btn-secondary text-sm">Kalender</PaginaLink>
+            <PaginaLink knop href="/admin/blogaccounts" className="btn-secondary text-sm">Blogproject</PaginaLink>
             <button onClick={generate} disabled={busy} className="btn-primary text-sm">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}Genereer nu</button>
           </div>
         </>

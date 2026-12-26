@@ -198,7 +198,7 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
             <div className="rounded-xl bg-[#166534] text-white p-3 space-y-2">
               <div className="flex items-center gap-2 text-sm font-medium"><CheckCircle2 className="h-4 w-4" />Gefactureerd{data.verzonden_op ? ` op ${datumNl(data.verzonden_op)}` : ''}{data.verzonden_door ? ` door ${data.verzonden_door.split('@')[0]}` : ''}</div>
               <div className="grid sm:grid-cols-[1fr_auto_auto] gap-2 items-end">
-                <div><label className="block text-[11px] text-green-100 mb-1">Extern factuurnummer</label><input className={`${INP} text-gray-900`} value={extern} onChange={(e) => setExtern(e.target.value)} placeholder="bv. 2026-124" /></div>
+                <div><label className="block text-[11px] text-[#dcfce7] mb-1">Extern factuurnummer</label><input className={`${INP} text-gray-900`} value={extern} onChange={(e) => setExtern(e.target.value)} placeholder="bv. 2026-124" /></div>
                 <button type="button" disabled={bezig || extern === (data.detail.extern_factuurnummer ?? '')} onClick={() => actie('extern_nummer', { extern_nummer: extern }, 'Factuurnummer bewaard.')} className="btn-secondary text-sm">Bewaren</button>
                 <button type="button" disabled={bezig} onClick={() => setVraag('heropen')} className="btn-secondary text-sm"><RotateCcw className="h-4 w-4" />Terugzetten</button>
               </div>

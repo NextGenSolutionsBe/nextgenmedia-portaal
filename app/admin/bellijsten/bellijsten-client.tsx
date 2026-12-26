@@ -13,6 +13,7 @@ import { LijstVenster } from './lijst-venster'
 import { BelKlok } from './belklok'
 import { AanvragenBlok } from './aanvragen'
 import { cn } from '@/lib/utils'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 type Overzicht = { lijsten: (Lijst & { tellingen: NonNullable<Lijst['tellingen']> })[]; vast: BelBedrijf | null; rechten: Rechten }
 
@@ -58,7 +59,7 @@ function LijstOverzicht() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {data?.rechten.aanpassen && <BelKlok />}
-          <Link href="/admin/verkoopstatistieken" className="btn-secondary"><BarChart3 className="h-4 w-4" />Statistieken</Link>
+          <PaginaLink knop href="/admin/verkoopstatistieken" className="btn-secondary"><BarChart3 className="h-4 w-4" />Statistieken</PaginaLink>
           {data?.rechten.toevoegen && <button type="button" onClick={() => (data.lijsten.length ? setUpload(true) : setVenster({ soort: 'nieuw' }))} className="btn-secondary"><Upload className="h-4 w-4" />Leads uploaden</button>}
           {data?.rechten.toevoegen && <button type="button" onClick={() => setVenster({ soort: 'nieuw' })} className="btn-primary"><Plus className="h-4 w-4" />Nieuwe lijst</button>}
         </div>

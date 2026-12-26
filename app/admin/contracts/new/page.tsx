@@ -58,7 +58,14 @@ export default function NewContractPage() {
 
   useEffect(() => {
     // cache: 'no-store' guarantees the freshest clients list (newly created/deleted clients show immediately)
-    void haalKlanten().then(setClients)
+    void haalKlanten().then((l) => {
+      setClients(l)
+      // Kwam de klant uit het adres (?client=), dan de ondertekenaar invullen zoals wanneer je hem zelf kiest. Wat je al typte, blijft staan.
+      setForm((p) => {
+        const o = vulOndertekenaar({ naam: p.signer_name, email: p.signer_email }, null, l.find((k) => k.id === p.client_id) ?? null)
+        return { ...p, signer_name: o.naam, signer_email: o.email }
+      })
+    })
   }, [])
 
   // Deep-link vanuit een klantmap: /admin/contracts/new?client=<id> (of ?client_id=).

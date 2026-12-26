@@ -119,7 +119,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   // Na een opvolgmail of een nieuwe taak: de activiteit opnieuw laden (er staat een regel bij).
   const [notitieVersie, setNotitieVersie] = useState(0)
   // Taken van de kaart (gedeeld door Taken en Activiteit) en de mails en meetings uit de opvolging.
-  const { taken, setTaken, statusFout: takenFout, laad: laadTaken } = useKaartTaken(o?.id ?? null)
+  const { taken, setTaken, statusFout: takenFout, mislukt: takenMislukt, laad: laadTaken } = useKaartTaken(o?.id ?? null)
   const [gebeurtenissen, setGebeurtenissen] = useState<Gebeurtenis[]>([])
   const aangeraakt = useRef(new Set<Veld>())
   /** De verantwoordelijke die uit de gekozen klant kwam (niet zelf aangeklikt). */
@@ -332,7 +332,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
 
           {/* Taken en activiteit (2 dec 2026): wat moet er gebeuren en wat gebeurde er al. */}
           {o && (
-            <KaartTaken opdrachtId={o.id} taken={taken} setTaken={setTaken} statusFout={takenFout} laad={laadTaken}
+            <KaartTaken opdrachtId={o.id} taken={taken} setTaken={setTaken} statusFout={takenFout} mislukt={takenMislukt} laad={laadTaken}
               merk={merkKaart} klant={klantNaam} context={dicteerContext}
               onGewijzigd={() => { setNotitieVersie((v) => v + 1); onVernieuw?.() }} />
           )}

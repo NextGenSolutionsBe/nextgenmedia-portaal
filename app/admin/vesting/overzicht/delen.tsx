@@ -8,6 +8,7 @@ import { VENNOTEN, type Onderwerp, type Vennoot } from '@/lib/vesting-akkoord'
 import type { AkkoordWeergave, CertificaatKort, ContractWeergave } from '@/lib/vesting-weergave'
 import { LEAD_SOORTEN, type Herkomst } from '@/lib/vesting'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 export const eur = (n: number | null | undefined, cent = false) =>
   n === null || n === undefined ? '—' : new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', minimumFractionDigits: cent ? 2 : 0, maximumFractionDigits: cent ? 2 : 0 }).format(n)
@@ -65,18 +66,21 @@ export function Akkoord({ onderwerp, id, akkoord, certificaat, vennoten, ik, laa
   uitleg: string
 }) {
   const [lijst, setLijst] = useState<OpgeslagenHandtekening[] | null>(null)
+  // De handtekeningen zelf en de eerdere versies; wie tekende, staat al vast in `akkoord`.
+  const [mislukt, setMislukt] = useState(false)
+  const [poging, setPoging] = useState(0)
   const [png, setPng] = useState<string | null>(null)
   const [akkoordVinkje, setAkkoordVinkje] = useState(false)
   const [bezig, setBezig] = useState(false)
 
   useEffect(() => {
     let weg = false
-    setLijst(null)
+    setLijst(null); setMislukt(false)
     api(`/api/admin/vesting/akkoord?onderwerp=${onderwerp}&id=${id}`)
       .then((j) => { if (!weg) setLijst((j.handtekeningen as OpgeslagenHandtekening[]) ?? []) })
-      .catch(() => { if (!weg) setLijst([]) })
+      .catch(() => { if (!weg) setMislukt(true) })
     return () => { weg = true }
-  }, [onderwerp, id, akkoord.tekst])
+  }, [onderwerp, id, akkoord.tekst, poging])
 
   const mijnStand = ik ? akkoord.stand.per[ik].stand : null
 
@@ -128,7 +132,7 @@ export function Akkoord({ onderwerp, id, akkoord, certificaat, vennoten, ik, laa
               {geldige?.handtekening
                 // eslint-disable-next-line @next/next/no-img-element
                 ? <img src={geldige.handtekening} alt={`Handtekening ${vennoten[v]}`} className="h-10 w-28 object-contain shrink-0" />
-                : lijst === null && s.stand === 'getekend' ? <Loader2 className="h-4 w-4 animate-spin text-gray-300 shrink-0" /> : null}
+                : lijst === null && !mislukt && s.stand === 'getekend' ? <Loader2 className="h-4 w-4 animate-spin text-gray-300 shrink-0" /> : null}
             </li>
           )
         })}
@@ -136,6 +140,7 @@ export function Akkoord({ onderwerp, id, akkoord, certificaat, vennoten, ik, laa
 
       <CertificaatBlok onderwerp={onderwerp} id={id} certificaat={certificaat ?? null} volledig={akkoord.stand.volledig} heeftOoit={!!akkoord.stand.laatsteVolledig} onVernieuw={onGetekend} />
 
+      {mislukt && <LaadFout klein tekst="De handtekeningen konden even niet geladen worden." opnieuw={() => setPoging((n) => n + 1)} />}
       <Geschiedenis lijst={lijst} huidig={akkoord.tekst} vennoten={vennoten} />
 
       {ik && mijnStand !== 'getekend' && (

@@ -367,8 +367,9 @@ export async function setterCostByMonth(year: number): Promise<number[]> {
   const rateById = new Map(setters.map((s) => [s.id, effectiefUurtarief(s)]))
   const ids = setters.map((s) => s.id)
 
-  const from = new Date(year, 0, 1)
-  const to = new Date(year + 1, 0, 1)
+  // De Belgische maanden, zoals in Resultaten en de uitbetaling: anders staan er twee bedragen voor dezelfde maand.
+  const grens = Array.from({ length: 13 }, (_, m) => Date.parse(brusselNaarIso(`${year + Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, '0')}-01`, '00:00')))
+  const from = new Date(grens[0]), to = new Date(grens[12])
   const now = Date.now()
 
   const [tijdR, afspraakR] = await Promise.all([
@@ -393,10 +394,8 @@ export async function setterCostByMonth(year: number): Promise<number[]> {
     // Per maand knippen: een blok dat over de maandgrens loopt hoort niet
     // volledig in één maand terecht te komen.
     for (let mi = 0; mi < 12; mi++) {
-      const mStart = new Date(year, mi, 1).getTime()
-      const mEnd = new Date(year, mi + 1, 1).getTime()
-      const s = Math.max(new Date(t.started_at).getTime(), mStart)
-      const e = Math.min(t.ended_at ? new Date(t.ended_at).getTime() : now, mEnd)
+      const s = Math.max(new Date(t.started_at).getTime(), grens[mi])
+      const e = Math.min(t.ended_at ? new Date(t.ended_at).getTime() : now, grens[mi + 1])
       if (e > s) centsPerMonth[mi] += earnedCents(Math.floor((e - s) / 1000), rate)
     }
   }
@@ -408,9 +407,9 @@ export async function setterCostByMonth(year: number): Promise<number[]> {
     if (a.status === 'cancelled' || !a.commission_cents) continue
     // De commissie valt in de maand waarin de deal is afgesloten; is dat niet
     // bekend, dan in de maand van de afspraak.
-    const when = new Date(a.outcome_at ?? a.starts_at)
-    if (when.getFullYear() !== year) continue
-    centsPerMonth[when.getMonth()] += a.commission_cents
+    const dag = dagBrussel(a.outcome_at ?? a.starts_at)
+    if (Number(dag.slice(0, 4)) !== year) continue
+    centsPerMonth[Number(dag.slice(5, 7)) - 1] += a.commission_cents
   }
 
   return centsPerMonth.map((c) => c / 100)

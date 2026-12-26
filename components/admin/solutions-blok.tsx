@@ -1,12 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
 import { projectFaseLabel } from '@/lib/ngs/levering'
 import { faseLabel } from '@/lib/ngs/model'
 import type { KlantSolutions } from '@/lib/ngs/levering-server'
 import { CareLijst } from '@/app/admin/nextgensolutions/levering/care'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /**
  * NextGenSolutions op de klantfiche (verbeterplan fase 5, punt 30): deals,
@@ -33,17 +33,17 @@ export function SolutionsBlok({ clientId }: { clientId: string }) {
       </div>
       {d.deals.length > 0 && (
         <ul className="space-y-1 text-sm">
-          {d.deals.map((x) => <li key={x.id} className="flex justify-between gap-2"><Link href={`/admin/nextgensolutions?deal=${x.id}`} className="hover:underline truncate">{x.bedrijf}</Link><span className="text-xs text-gray-500 shrink-0">{faseLabel(x.fase)}</span></li>)}
+          {d.deals.map((x) => <li key={x.id} className="flex justify-between gap-2"><PaginaLink href={`/admin/nextgensolutions?deal=${x.id}`} className="truncate" klik="hover:underline">{x.bedrijf}</PaginaLink><span className="text-xs text-gray-500 shrink-0">{faseLabel(x.fase)}</span></li>)}
         </ul>
       )}
       {d.projecten.length > 0 && (
         <div className="space-y-1">
           <div className="text-[11px] text-gray-500">Levering</div>
           {d.projecten.map((p) => (
-            <Link key={p.id} href={`/admin/nextgensolutions/levering?project=${p.id}`} className="block rounded-lg border border-gray-100 px-2.5 py-1.5 hover:bg-gray-50">
+            <PaginaLink key={p.id} href={`/admin/nextgensolutions/levering?project=${p.id}`} className="block rounded-lg border border-gray-100 px-2.5 py-1.5" klik="hover:bg-gray-50">
               <div className="text-sm font-medium flex justify-between gap-2"><span className="truncate">{p.titel}</span><span className="text-xs text-gray-500 shrink-0">{projectFaseLabel(p.fase)}</span></div>
               {p.stories.totaal > 0 && <div className="text-[11px] text-gray-500">{p.stories.klaar}/{p.stories.totaal - p.stories.voorstel} stories klaar · {p.stories.besteed}/{p.stories.geschat} u</div>}
-            </Link>
+            </PaginaLink>
           ))}
         </div>
       )}

@@ -20,6 +20,7 @@ import { LaadFout, Laden } from '@/components/ui/laad-fout'
 import { haalKlanten } from '@/lib/klanten-lijst'
 import { useNieuwste } from '@/lib/laatste-vraag'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 type Rij = Offerte & { link: string }
 type Filter = 'alles' | 'opvolgen' | 'open' | 'geaccepteerd' | 'concept' | 'gesloten'
@@ -398,7 +399,7 @@ function OfferteInstellingenTab() {
       <div className="card-base space-y-3">
         <div>
           <h2 className="font-semibold">Contactpersoon op de offerte</h2>
-          <p className="text-xs text-gray-500 mt-0.5">Bij elke offerte kies je wie de klant contacteert. Naam, functie, telefoon, e-mail en profielfoto komen uit <Link href="/admin/personeel" className="underline">Personeel</Link>; pas ze daar aan en elke nieuwe offerte volgt.</p>
+          <p className="text-xs text-gray-500 mt-0.5">Bij elke offerte kies je wie de klant contacteert. Naam, functie, telefoon, e-mail en profielfoto komen uit <PaginaLink href="/admin/personeel" klik="underline">Personeel</PaginaLink>; pas ze daar aan en elke nieuwe offerte volgt.</p>
         </div>
         <div className="grid sm:grid-cols-2 gap-3">
           {(['marco', 'bram'] as const).map((k) => {

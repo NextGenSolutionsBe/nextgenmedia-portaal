@@ -1,6 +1,5 @@
 'use client'
 
-import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -24,6 +23,8 @@ import { UrenExcel } from '@/components/admin/uren-excel'
 import { DatumInvoer } from '@/components/ui/datum-invoer'
 import { haalKlanten } from '@/lib/klanten-lijst'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /**
  * Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf. Bovenaan "Alles"
@@ -60,6 +61,9 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
   const [nieuw, setNieuw] = useState(false)
   const [rendabel, setRendabel] = useState(false)
 
+  // Welk bord er geladen is: het gewone bord mag nooit als Archief (of omgekeerd) in beeld blijven als het laden mislukt.
+  const bord = `${pad}|${archief ? 'archief' : ''}`
+  const [dataVan, setDataVan] = useState('')
   const vraag = useLaatsteVraag()
   const laadKeuze = useCallback(async () => {
     const geldt = vraag()
@@ -68,7 +72,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
       const j = await r.json().catch(() => ({}))
       if (!geldt()) return
       if (!r.ok) throw new Error(j.error || 'Laden mislukt')
-      setData(j as Bord); setFout(null)
+      setData(j as Bord); setDataVan(`${pad}|${archief ? 'archief' : ''}`); setFout(null)
     } catch (e) { if (geldt()) setFout(e instanceof Error ? e.message : 'Laden mislukt') }
   }, [pad, archief, vraag])
   const laad = useNieuwste(laadKeuze)
@@ -103,8 +107,8 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
   const kop = bedrijf === 'nextgensolutions'
     ? <Kop actief="projecten" titel="Projecten" sub="Het werk na de Pipeline: audits en implementaties." tabs={tabs}
         rechts={<>
-          <Link href="/admin/nextgensolutions/levering?tab=audits" className="btn-secondary !py-1.5 text-sm">Auditrapporten</Link>
-          <Link href="/admin/nextgensolutions/levering?tab=care" className="btn-secondary !py-1.5 text-sm">Care</Link>
+          <PaginaLink knop href="/admin/nextgensolutions/levering?tab=audits" className="btn-secondary !py-1.5 text-sm">Auditrapporten</PaginaLink>
+          <PaginaLink knop href="/admin/nextgensolutions/levering?tab=care" className="btn-secondary !py-1.5 text-sm">Care</PaginaLink>
           {data?.zaakvoerder && <button type="button" onClick={() => setRendabel(true)} className="btn-secondary !py-1.5 text-sm"><Timer className="h-4 w-4" />Uren en winst</button>}
           {/* Uren als Excel: dag, week of maand (eigen uren; zaakvoerders ook iedereen). */}
           {data && <UrenExcel zaakvoerder={!!data.zaakvoerder} standaard="maand" />}
@@ -119,7 +123,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
       </div>
     )
 
-  if (fout && !data) return <div className="space-y-5">{kop}<div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{fout}</div></div>
+  if (fout && !data) return <div className="space-y-5">{kop}<LaadFout opnieuw={laad} tekst={fout} /></div>
   if (!data) return <div className="space-y-5">{kop}<div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div></div>
 
   const soortTab = data.soorten.find((s) => s.key === tab)
@@ -129,7 +133,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
       {!data.klaar && <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">De databank is nog niet klaar voor Projecten (migratie ontbreekt).</div>}
 
       {/* Solutions: de wachtrij. Elk project dat In uitvoering gaat, staat hier eerst; van hier naar audit of meteen naar implementatie. */}
-      {!archief && kiezen.length > 0 && (
+      {!archief && dataVan === bord && kiezen.length > 0 && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 space-y-2">
           <p className="text-sm font-semibold text-blue-950">Wachtrij <span className="font-normal text-blue-900/70">· {kiezen.length} {kiezen.length === 1 ? 'project' : 'projecten'}, kies audit of meteen implementatie</span></p>
           {kiezen.map((k) => <KiesRij key={k.id} kaart={k} onOpen={() => setOpen(k.id)} onKies={(s) => naarSoort(k, s)} />)}
@@ -172,7 +176,10 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
         )}
       </div>
 
-      {tab === 'alles' || !soortTab ? (
+      {fout && dataVan === bord && <LaadFout klein opnieuw={laad} tekst="Het bord kon niet ververst worden." />}
+      {dataVan !== bord ? (
+        fout ? <LaadFout opnieuw={laad} tekst={fout} /> : <div className="py-16 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      ) : tab === 'alles' || !soortTab ? (
         <AllesLijst kaarten={zichtbaar} fasesPer={fasesPer} onOpen={setOpen} archief={archief} />
       ) : (
         <div className="flex gap-3 overflow-x-auto pb-3 -mx-1 px-1 snap-x">
@@ -381,9 +388,9 @@ function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string
   return (
     <Venster breed titel={k.klant_naam || k.titel} sub={<span>{BEDRIJF_NAAM[k.bedrijf]} · {soortLabel(k.soort)}{k.gearchiveerd_op ? ' · in het archief' : ''}</span>} onSluit={onSluit}>
       <div className="flex flex-wrap gap-2">
-        {k.opdracht_id && <Link href={`/admin/opdrachten?opdracht=${k.opdracht_id}`} className="btn-secondary !py-1.5 text-sm"><ExternalLink className="h-4 w-4" />Kaart in de Pipeline</Link>}
-        {d.contract && <Link href={`/admin/contracts/${d.contract.id}`} className="btn-secondary !py-1.5 text-sm"><FileText className="h-4 w-4" />Contract</Link>}
-        {d.levering && <Link href={`/admin/nextgensolutions/levering?project=${d.levering.id}`} className="btn-secondary !py-1.5 text-sm"><ExternalLink className="h-4 w-4" />Workflows en user stories</Link>}
+        {k.opdracht_id && <PaginaLink knop href={`/admin/opdrachten?opdracht=${k.opdracht_id}`} className="btn-secondary !py-1.5 text-sm"><ExternalLink className="h-4 w-4" />Kaart in de Pipeline</PaginaLink>}
+        {d.contract && <PaginaLink knop href={`/admin/contracts/${d.contract.id}`} className="btn-secondary !py-1.5 text-sm"><FileText className="h-4 w-4" />Contract</PaginaLink>}
+        {d.levering && <PaginaLink knop href={`/admin/nextgensolutions/levering?project=${d.levering.id}`} className="btn-secondary !py-1.5 text-sm"><ExternalLink className="h-4 w-4" />Workflows en user stories</PaginaLink>}
       </div>
 
       <label className="block">

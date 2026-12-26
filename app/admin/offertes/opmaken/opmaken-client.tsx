@@ -27,6 +27,7 @@ import { InsprekenBlok } from './inspreken-blok'
 import { kopInvullen, metKlantContact, vulOfferteIn } from '@/lib/offerte-invullen'
 import type { OfferteVoorstel } from '@/lib/offerte-inspreken'
 import { haalKlanten } from '@/lib/klanten-lijst'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 const plus = (n: number) => { const d = new Date(`${vandaag()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
@@ -303,7 +304,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
               {contact && (
                 <p className="text-[11px] text-gray-500 mt-1">
                   Contactpersoon op de offerte: {[contact.functie, contact.telefoon || 'nog geen telefoon', contact.email, contact.heeftFoto ? 'met foto' : 'nog geen foto'].join(' · ')}.
-                  {(!contact.telefoon || contact.email === 'info@nextgenmedia.be') && <> Vul aan in <a href="/admin/personeel" target="_blank" rel="noreferrer" className="underline">Personeel</a>.</>}
+                  {(!contact.telefoon || contact.email === 'info@nextgenmedia.be') && <> Vul aan in <PaginaLink href="/admin/personeel" target="_blank" rel="noreferrer" klik="underline">Personeel</PaginaLink>.</>}
                 </p>
               )}
               {fout('verantwoordelijke') && <p className="text-[11px] text-red-700 mt-0.5">{fout('verantwoordelijke')}</p>}

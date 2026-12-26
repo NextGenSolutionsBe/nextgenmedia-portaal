@@ -168,3 +168,13 @@ test('beschikbaarheid en abonnement: niet gelezen of niet ingetrokken = een fout
   }
   assert.deepEqual(db.tabellen.ag_ical_links.map((l: Rij) => l.ingetrokken_op), [null])
 })
+
+test('de mappen: iets wat geen scherm nog toont (de oude koppeling met ClickUp) houdt de agenda niet tegen', async () => {
+  maak()
+  stuk = (t) => t === 'ag_clickup_bronnen'
+  const [st, j] = await haal('boom=1')
+  assert.equal(st, 200, j.error)
+  assert.deepEqual(j.lijsten.map((l: Rij) => l.id), [LIJST])
+  // De klanten en hun kleuren wel: anders staan taken zonder klant of in de verkeerde kleur.
+  for (const tabel of ['clients', 'ag_klant_kleuren']) { stuk = (t) => t === tabel; assert.ok((await haal('boom=1'))[0] >= 400, tabel) }
+})

@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { formatEuro } from '@/lib/utils'
 import { FileText, Newspaper, TrendingUp, Receipt, Users, Globe, Calendar, ListChecks, Inbox } from 'lucide-react'
@@ -8,6 +7,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { maandIsGefactureerd, normalizeInvoiceStatus } from '@/lib/invoices'
 import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { metReeksContract, zonderWachtend } from '@/lib/facturen/wacht-op-contract'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /** De omzet van een klant ziet enkel wie Facturen of Financiën mag bekijken (zoals Klantwaarde lager op de fiche). */
 export async function magOmzetZien(): Promise<boolean> {
@@ -44,7 +44,7 @@ async function omzetVan(admin: ReturnType<typeof createAdminSupabaseClient>, cli
 
 // Klant als centrale hub: één klikbaar overzicht van alles wat aan deze klant hangt.
 // Alles afgeleid uit bestaande data (geen nieuwe tabellen), met deep-links.
-export async function ClientHub({ clientId, btw }: { clientId: string; btw?: string | null }) {
+export async function ClientHub({ clientId, btw, metGebruikers = true }: { clientId: string; btw?: string | null; metGebruikers?: boolean }) {
   const admin = createAdminSupabaseClient()
   const metOmzet = await magOmzetZien()
 
@@ -60,7 +60,7 @@ export async function ClientHub({ clientId, btw }: { clientId: string; btw?: str
     safe(lijstOfFout<{ status: string }>(admin.from('contracts').select('status').eq('client_id', clientId))),
     safe(lijstOfFout<{ id: string }>(admin.from('blog_accounts').select('id').eq('client_id', clientId))),
     metOmzet ? safe(omzetVan(admin, clientId)) : null,
-    countOf('client_users', (q) => q.eq('client_id', clientId)),
+    metGebruikers ? countOf('client_users', (q) => q.eq('client_id', clientId)) : null,
     safe(lijstOfFout<{ service_slug: string; active: boolean }>(admin.from('client_services').select('service_slug, active').eq('client_id', clientId))),
     countOf('client_tasks', (q) => q.eq('client_id', clientId).neq('status', 'done')),
     countOf('klant_aanvragen', (q) => q.eq('client_id', clientId).in('status', ['ontvangen', 'in_behandeling', 'offerte', 'aanvaard', 'ingepland'])),
@@ -85,7 +85,8 @@ export async function ClientHub({ clientId, btw }: { clientId: string; btw?: str
       { icon: TrendingUp, value: omzetTotal === null ? '–' : formatEuro(Math.round(omzetTotal)), label: 'omzet', href: '/admin/invoices' },
       { icon: Receipt, value: invoicesToSend === null ? '–' : String(invoicesToSend), label: 'te versturen', href: '/admin/invoices', accent: invoicesToSend ? 'text-amber-600' : undefined },
     ] : []),
-    { icon: Users, value: String(subaccounts ?? '–'), label: 'gebruikers', href: `/admin/clients/${clientId}#gebruikers` },
+    // Het blok met de gebruikers staat enkel op de fiche van een zaakvoerder.
+    ...(metGebruikers ? [{ icon: Users, value: String(subaccounts ?? '–'), label: 'gebruikers', href: `/admin/clients/${clientId}#gebruikers` }] : []),
     { icon: Globe, value: heeft('webdesign'), label: 'website', href: '/admin/services/website' },
     { icon: Calendar, value: heeft('social-media'), label: 'social media', href: `/admin/services/social-media?client=${clientId}` },
     { icon: ListChecks, value: String(openTasks ?? '–'), label: 'open taken', href: `/admin/clients/${clientId}#taken`, accent: openTasks ? 'text-amber-600' : undefined },
@@ -99,11 +100,11 @@ export async function ClientHub({ clientId, btw }: { clientId: string; btw?: str
       )}
       <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-9 gap-2">
       {tiles.map((t, i) => (
-        <Link key={i} href={t.href} className="card-base !px-2 !py-3 hover:ring-2 hover:ring-gray-200 transition-shadow text-center">
+        <PaginaLink key={i} href={t.href} className="card-base !px-2 !py-3 transition-shadow text-center" klik="hover:ring-2 hover:ring-gray-200">
           <t.icon className="h-4 w-4 mx-auto text-gray-400 mb-1" />
           <div className={`text-lg xl:text-base 2xl:text-lg font-bold leading-tight truncate ${t.accent ?? ''}`}>{t.value}</div>
           <div className="text-[11px] text-gray-400 leading-tight">{t.label}</div>
-        </Link>
+        </PaginaLink>
       ))}
       </div>
     </div>

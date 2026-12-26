@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, Receipt, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react'
 import { FACTUREN_GENEREREN } from './contract-facturatie'
+import { useMagModule } from '@/components/admin/mijn-modules'
 
 type Laatste = { sync_status: 'ok' | 'onvolledig' | 'fout' | 'bezig'; fout: string | null; details: { samenvatting?: string; opmerkingen?: string[]; ontbreekt?: string[] } | null; created_at: string } | null
 
@@ -16,6 +17,7 @@ type Laatste = { sync_status: 'ok' | 'onvolledig' | 'fout' | 'bezig'; fout: stri
  */
 export function FacturenUitContract({ contractId }: { contractId: string }) {
   const router = useRouter()
+  const mag = useMagModule()
   const [laatste, setLaatste] = useState<Laatste>(null)
   const [facturen, setFacturen] = useState<number | null>(null)
   const [bezig, setBezig] = useState(false)
@@ -54,7 +56,7 @@ export function FacturenUitContract({ contractId }: { contractId: string }) {
     return (
       <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-950 space-y-1">
         <p className="flex items-start gap-2"><CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0" />
-          <span><b className="font-semibold">Facturen automatisch gepland uit het contract:</b> {laatste?.details?.samenvatting}. <Link href="/admin/invoices" className="underline">Te factureren</Link></span></p>
+          <span><b className="font-semibold">Facturen automatisch gepland uit het contract:</b> {laatste?.details?.samenvatting}. {mag('invoices') ? <Link href="/admin/invoices" className="underline">Te factureren</Link> : 'Te factureren'}</span></p>
         {opm.length > 0 && <ul className="pl-6 list-disc text-xs text-green-900 space-y-0.5">{opm.map((o, i) => <li key={i}>{o}</li>)}</ul>}
       </div>
     )

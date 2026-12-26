@@ -9,6 +9,7 @@ import {
 import { NieuweTaak } from '@/components/admin/clickup-taken'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { deadlineTekst, taakIsAf } from '@/lib/sales/lead-taken'
 import { bouwActiviteit, relatief, volledig, type ActiviteitItem, type ActiviteitSoort } from '@/lib/opdrachten-activiteit'
 import type { Gebeurtenis } from '@/lib/mail-opvolging/regels'
@@ -45,25 +46,28 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 export function useKaartTaken(opdrachtId: string | null) {
   const [taken, setTaken] = useState<KaartTaak[] | null>(null)
   const [statusFout, setStatusFout] = useState<string | null>(null)
+  // Niet te laden: dat staat er dan, nooit "Geen open taken". Wat er al stond, blijft staan.
+  const [mislukt, setMislukt] = useState(false)
   const laad = useCallback(async () => {
     if (!opdrachtId) return
     try {
       const j = await api<{ taken: KaartTaak[]; statusFout: string | null }>(`/api/admin/opdrachten/${opdrachtId}/taken`)
-      setTaken(j.taken ?? []); setStatusFout(j.statusFout)
-    } catch (e) { setTaken((t) => t ?? []); setStatusFout(e instanceof Error ? e.message : 'Taken laden mislukt') }
+      setTaken(j.taken ?? []); setStatusFout(j.statusFout); setMislukt(false)
+    } catch { setMislukt(true) }
   }, [opdrachtId])
   useEffect(() => { void laad() }, [laad])
-  return { taken, setTaken, statusFout, laad }
+  return { taken, setTaken, statusFout, mislukt, laad }
 }
 
 /** Open taken eerst op deadline (te laat bovenaan, zonder deadline achteraan). */
 const opDeadline = (a: KaartTaak, b: KaartTaak) => (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999') || a.created_at.localeCompare(b.created_at)
 
-export function KaartTaken({ opdrachtId, taken, setTaken, statusFout, laad, merk, klant, context, onGewijzigd }: {
+export function KaartTaken({ opdrachtId, taken, setTaken, statusFout, mislukt, laad, merk, klant, context, onGewijzigd }: {
   opdrachtId: string
   taken: KaartTaak[] | null
   setTaken: React.Dispatch<React.SetStateAction<KaartTaak[] | null>>
   statusFout: string | null
+  mislukt: boolean
   laad: () => Promise<void>
   merk: string
   klant: string | null
@@ -139,8 +143,9 @@ export function KaartTaken({ opdrachtId, taken, setTaken, statusFout, laad, merk
         </div>
       )}
       {statusFout && <p className="mt-2 text-[11px] text-amber-700">{statusFout}</p>}
+      {mislukt && <LaadFout klein tekst="De taken konden niet geladen worden." opnieuw={laad} />}
       {taken === null ? (
-        <div className="py-3 text-center text-gray-300"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
+        !mislukt && <div className="py-3 text-center text-gray-300"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
       ) : open.length === 0 ? (
         !nieuw && <p className="mt-2 text-xs text-gray-500">Geen open taken.</p>
       ) : (
@@ -232,6 +237,7 @@ export function KaartActiviteit({ opdrachtId, ik, taken, gebeurtenissen, versie 
   onTaak?: () => void
 }) {
   const [lijst, setLijst] = useState<Notitie[] | null>(null)
+  const [mislukt, setMislukt] = useState(false)
   const [tekst, setTekst] = useState('')
   // "Opvolgen": de notitie plaatsen en meteen een opvolgtaak (wat, wanneer, wie) met de notitie erbij.
   const [opvolgen, setOpvolgen] = useState<{ notitie: string } | null>(null)
@@ -242,8 +248,8 @@ export function KaartActiviteit({ opdrachtId, ik, taken, gebeurtenissen, versie 
   const laad = useCallback(async () => {
     try {
       const j = await api<{ notities: Notitie[] }>(`/api/admin/opdrachten/${opdrachtId}/notities`)
-      setLijst(j.notities ?? [])
-    } catch (e) { setLijst((l) => l ?? []); toast.error(e instanceof Error ? e.message : 'Activiteit laden mislukt') }
+      setLijst(j.notities ?? []); setMislukt(false)
+    } catch { setMislukt(true) }
   }, [opdrachtId])
   useEffect(() => { void laad() }, [laad, versie])
 
@@ -307,8 +313,9 @@ export function KaartActiviteit({ opdrachtId, ik, taken, gebeurtenissen, versie 
         </div>
       )}
 
+      {mislukt && <LaadFout klein tekst="De activiteit kon niet geladen worden." opnieuw={laad} />}
       {lijst === null ? (
-        <div className="py-6 text-center text-gray-300"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
+        !mislukt && <div className="py-6 text-center text-gray-300"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
       ) : zichtbaar.length === 0 ? (
         <p className="py-5 text-center text-xs text-gray-500">{enkelNotities ? 'Nog geen notities.' : 'Nog niets gebeurd op deze kaart.'}</p>
       ) : (

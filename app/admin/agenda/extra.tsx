@@ -379,6 +379,7 @@ export function AfgevinktPaneel({ boom, onSluit, onOpen, onVernieuw }: { boom: B
   const [zoek, setZoek] = useState('')
   const [q, setQ] = useState('')
   const [laden, setLaden] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   // Zoeken wacht even tot je stopt met typen.
   useEffect(() => { const t = setTimeout(() => setQ(zoek.trim().length >= 2 ? zoek.trim() : ''), 300); return () => clearTimeout(t) }, [zoek])
   const personen = useMemo(() => new Map(boom.personen.map((p) => [p.id, p])), [boom.personen])
@@ -393,8 +394,8 @@ export function AfgevinktPaneel({ boom, onSluit, onOpen, onVernieuw }: { boom: B
       if (na) p.set('na', na)
       const j = await api<{ items: Item[]; volgende: string | null }>(`/api/admin/agenda?${p}`)
       if (!geldt()) return
-      setItems((x) => (na ? [...(x ?? []), ...j.items] : j.items)); setVolgende(j.volgende)
-    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (geldt()) setLaden(false) }
+      setItems((x) => (na ? [...(x ?? []), ...j.items] : j.items)); setVolgende(j.volgende); setMislukt(false)
+    } catch (e) { if (geldt()) { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') } } finally { if (geldt()) setLaden(false) }
   }, [persoon, q, vraag])
   useEffect(() => { setItems(null); laad(null) }, [laad])
   const heropen = async (i: Item) => {
@@ -420,7 +421,7 @@ export function AfgevinktPaneel({ boom, onSluit, onOpen, onVernieuw }: { boom: B
           <button key={p.id} type="button" onClick={() => setPersoon(p.id)} aria-pressed={persoon === p.id} className={`inline-flex items-center gap-1 rounded-full border pl-0.5 pr-2.5 py-0.5 text-xs ${persoon === p.id ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200'}`}><PersoonFoto naam={p.naam} maat={20} />{p.naam.split(' ')[0]}</button>
         ))}
       </div>
-      {!items && <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
+      {!items && <Laden mislukt={mislukt} opnieuw={() => { setMislukt(false); return laad(null) }} />}
       {items && !items.length && <p className="text-sm text-gray-500 py-6 text-center">{q ? `Niets completed met "${q}" in de naam.` : 'Nog niets completed.'}</p>}
       {laden && items && <div className="flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div>}
       {perDag.map(([d, l]) => (

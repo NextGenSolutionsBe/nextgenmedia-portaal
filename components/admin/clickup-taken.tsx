@@ -6,6 +6,7 @@ import { ListTodo, Plus, Loader2, ExternalLink, RotateCcw, X, Check, UserRound }
 import { MERKEN, MAX_NOTITIE, MAX_OMSCHRIJVING, SNELLE_TAKEN, leadTaakNaam, merkNaam, snelleDatums, statusToon } from '@/lib/sales/lead-taken'
 import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 /**
  * Taken in de agenda, bij een lead (leadfiche) of een opdracht (kaartvenster).
@@ -46,14 +47,16 @@ export function ClickupTaken({ api: basis, waarbij, standaardMerk, onGewijzigd, 
   const [opties, setOpties] = useState<Opties | null>(null)
   const [wijzig, setWijzig] = useState<string | null>(null)
   const [statusFout, setStatusFout] = useState<string | null>(null)
+  // Niet te laden: dat staat er dan, nooit "Nog geen taken". Wat er al stond, blijft staan.
+  const [mislukt, setMislukt] = useState(false)
   const [open, setOpen] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
 
   const laad = useCallback(async () => {
     try {
       const j = await api<{ taken: Taak2[]; statusFout: string | null }>(basis)
-      setTaken(j.taken); setStatusFout(j.statusFout)
-    } catch (e) { setTaken([]); setStatusFout(e instanceof Error ? e.message : 'Laden mislukt') }
+      setTaken(j.taken); setStatusFout(j.statusFout); setMislukt(false)
+    } catch { setMislukt(true) }
   }, [basis])
   useEffect(() => { setTaken(null); laad() }, [laad])
   // Een taak die elders gemaakt werd (bv. Opvolgen bij een notitie): stil herladen.
@@ -95,8 +98,9 @@ export function ClickupTaken({ api: basis, waarbij, standaardMerk, onGewijzigd, 
       </div>
       {open && <NieuweTaak basis={basis} waarbij={waarbij} standaardMerk={standaardMerk} klant={klant} context={context} onSluit={() => setOpen(false)} onKlaar={() => { setOpen(false); laad(); onGewijzigd?.() }} />}
       {statusFout && <p className="text-[11px] text-amber-700 mb-1.5">{statusFout}</p>}
+      {mislukt && <LaadFout klein tekst="De taken konden niet geladen worden." opnieuw={() => { setMislukt(false); return laad() }} />}
       {taken === null ? (
-        <div className="py-2 text-center text-gray-300"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
+        !mislukt && <div className="py-2 text-center text-gray-300"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
       ) : taken.length === 0 ? (
         !open && <p className="text-xs text-gray-400">Nog geen taken.</p>
       ) : (

@@ -30,6 +30,7 @@ import type { BoomData } from '@/app/admin/agenda/gedeeld'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { PaginaLink, useMagPagina } from '@/components/admin/mijn-modules'
 
 // De lijst in de agenda kiezen (6 dec 2026), ook in de Meeting Inplanner: pas geladen als het venster opengaat.
 const LijstKiezer = dynamic(() => import('@/app/admin/agenda/lijst-kiezer').then((m) => m.LijstKiezer), { ssr: false, loading: () => null })
@@ -173,7 +174,7 @@ function BelLeadBlok({ lead }: { lead: MeetingLead }) {
           <div className="font-semibold text-gray-900 break-words">{lead.naam}</div>
           {lead.afspraakDoor && <div className="text-xs text-gray-500">Afspraak gezet door {lead.afspraakDoor}</div>}
         </div>
-        <a href={`/admin/bellijsten?lijst=${lead.lijstId ?? ''}&lead=${lead.id}`} className={`btn-secondary !px-2.5 !py-1 text-xs ${focusRing}`}>In de bellijst<ArrowUpRight className="h-3.5 w-3.5" /></a>
+        <PaginaLink knop href={`/admin/bellijsten?lijst=${lead.lijstId ?? ''}&lead=${lead.id}`} className={`btn-secondary !px-2.5 !py-1 text-xs ${focusRing}`}>In de bellijst<ArrowUpRight className="h-3.5 w-3.5" /></PaginaLink>
       </div>
       <div className="grid sm:grid-cols-2 gap-x-4 gap-y-1.5">
         {lead.contactpersoon && rij(<UserRound className="h-4 w-4" />, <>{lead.contactpersoon}{lead.functie ? <span className="text-gray-500"> · {lead.functie}</span> : null}</>)}
@@ -1106,7 +1107,7 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
         <div><div className={lbl}>Genodigden</div>{m.klant_ontvangers.map((p) => persoonMetAntwoord(p))}{m.deelnemers.map((p) => persoonMetAntwoord(p, true))}</div>
         <div>
           <div className={lbl}>Koppelingen</div>
-          <div>{d.klant ? <a className="underline underline-offset-2" href={`/admin/clients/${d.klant.id}`}>{d.klant.company_name}</a> : <span className="text-gray-500">Geen klant</span>}</div>
+          <div>{d.klant ? <PaginaLink klik="underline underline-offset-2" href={`/admin/clients/${d.klant.id}`}>{d.klant.company_name}</PaginaLink> : <span className="text-gray-500">Geen klant</span>}</div>
           {d.project && !d.kaart && <div>Project: {d.project.titel}</div>}
         </div>
         {/* In de Pipeline (16 dec 2026): vanuit de agenda de meeting aan een kaart hangen, een nieuwe (mogelijk project) of een bestaande. */}
@@ -1281,6 +1282,7 @@ function afspraakStappen(a: Afspraak): StapWeergave[] {
 
 function AfspraakVenster({ a, opties, onSluit, onVeranderd }: { a: Afspraak; opties: Opties; onSluit: () => void; onVeranderd: () => void }) {
   const router = useRouter()
+  const mag = useMagPagina()
   const [bezig, setBezig] = useState<string | null>(null)
   const agenda = opties.agendas.find((x) => x.id === a.calendar_id)
   const actief = a.status !== 'cancelled'
@@ -1314,7 +1316,7 @@ function AfspraakVenster({ a, opties, onSluit, onVeranderd }: { a: Afspraak; opt
         <div><div className={lbl}>Prospect</div>{[a.bedrijf, a.contact].filter(Boolean).join(' · ') || '—'}{a.attendee_email && <div className="text-gray-600 break-words">{a.attendee_email}</div>}</div>
         <div><div className={lbl}>Agenda</div>{agenda?.naam ?? '—'}</div>
         {a.adres && <div><div className={lbl}>Adres</div>{a.adres}</div>}
-        {a.lead_id && <div><div className={lbl}>Pipeline</div><a className="underline underline-offset-2" href={`/admin/sales/pipeline?lead=${a.lead_id}`}>Lead openen</a></div>}
+        {a.lead_id && mag('/admin/sales/pipeline') && <div><div className={lbl}>Pipeline</div><a className="underline underline-offset-2" href={`/admin/sales/pipeline?lead=${a.lead_id}`}>Lead openen</a></div>}
       </div>
       <div className="divide-y divide-gray-100 border-y border-gray-100">
         {afspraakStappen(a).map((s, i) => (

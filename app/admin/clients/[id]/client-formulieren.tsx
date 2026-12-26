@@ -1,11 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
 import { ClipboardPen, Send } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { INZENDING_STATUS_INFO, type InzendingStatus } from '@/lib/formulieren/model'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 type Rij = { id: string; formulier_id: string; formulier_titel: string; naam: string | null; status: InzendingStatus; created_at: string }
 
@@ -38,7 +38,7 @@ export function ClientFormulieren({ clientId }: { clientId: string }) {
     <div className="card-base space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-semibold text-sm text-gray-900 flex items-center gap-1.5"><ClipboardPen className="h-4 w-4 text-gray-400" />Formulieren</h2>
-        <Link href={`/admin/formulieren?klant=${clientId}`} className="btn-secondary text-xs px-2.5 py-1"><Send className="h-3.5 w-3.5" />Formulier versturen</Link>
+        <PaginaLink knop href={`/admin/formulieren?klant=${clientId}`} className="btn-secondary text-xs px-2.5 py-1"><Send className="h-3.5 w-3.5" />Formulier versturen</PaginaLink>
       </div>
       {mislukt ? (
         <LaadFout klein opnieuw={laad} />
@@ -50,13 +50,13 @@ export function ClientFormulieren({ clientId }: { clientId: string }) {
         <ul className="space-y-1">
           {rijen.map((r) => (
             <li key={r.id}>
-              <Link href={`/admin/formulieren/${r.formulier_id}?tab=inzendingen`} className="flex items-center gap-2 py-1.5 px-2 rounded-lg hover:bg-gray-50">
+              <PaginaLink href={`/admin/formulieren/${r.formulier_id}?tab=inzendingen`} className="flex items-center gap-2 py-1.5 px-2 rounded-lg" klik="hover:bg-gray-50">
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium truncate">{r.formulier_titel}</div>
                   <div className="text-xs text-gray-400 truncate">{new Date(r.created_at).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })}{r.naam ? ` · ${r.naam}` : ''}</div>
                 </div>
                 <span className={cn('status-badge shrink-0', INZENDING_STATUS_INFO[r.status]?.kleur)}>{INZENDING_STATUS_INFO[r.status]?.label ?? r.status}</span>
-              </Link>
+              </PaginaLink>
             </li>
           ))}
         </ul>

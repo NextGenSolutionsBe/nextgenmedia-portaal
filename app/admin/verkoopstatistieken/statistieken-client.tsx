@@ -9,6 +9,7 @@ import type { Ranglijst, RanglijstSoort, OmzetCollega, OmzetRij, StatDetail, Det
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { cn } from '@/lib/utils'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 const EURO = new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 const euro = (n: number) => EURO.format(n).replace(/[  ]/g, ' ')
@@ -107,10 +108,11 @@ export function StatistiekenClient() {
         )}
       </div>
 
-      {fout && <div className="card-base text-sm text-red-700">{fout}</div>}
+      {fout && <LaadFout opnieuw={laad} tekst={fout} />}
       {!data && !fout && <div className="py-16 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
-      {data && data.omzet && tab === 'omzet' && <OmzetTab omzet={data.omzet} periode={periode} isGekozen={isGekozen} persoon={gekozenNaam} />}
-      {data && t && (tab === 'overzicht' || !data.omzet) && (
+      {!fout && data && data.omzet && tab === 'omzet' && <OmzetTab omzet={data.omzet} periode={periode} isGekozen={isGekozen} persoon={gekozenNaam} />}
+      {/* Niet te laden: niet de cijfers van een andere periode of persoon laten staan. */}
+      {!fout && data && t && (tab === 'overzicht' || !data.omzet) && (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
             <Tegel icoon={Clock} titel="Uren gebeld" periode={periode} cijfer={duurTekst(t.seconden)} sub="met de belklok" actief={open === 'uren'} onKlik={() => setOpen(open === 'uren' ? null : 'uren')} />

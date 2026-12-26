@@ -409,7 +409,12 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
         )}
       </div>
 
-      {fout && <div className="card-base text-sm text-red-700 bg-red-50 border-red-100">Laden mislukt: {fout}</div>}
+      {fout && (
+        <div role="alert" className="card-base text-sm text-red-700 bg-red-50 border-red-100 flex items-center justify-between gap-3 flex-wrap">
+          <span>Laden mislukt: {fout}</span>
+          <button type="button" onClick={ververs} className="btn-secondary text-xs">Opnieuw proberen</button>
+        </div>
+      )}
 
       {/* ── Mogelijke dubbels: enkel een waarschuwing, nooit iets weg ── */}
       {weergave === 'lijst' && (aantalDubbel > 0 || enkelDubbels) && (

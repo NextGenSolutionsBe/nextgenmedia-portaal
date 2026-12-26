@@ -152,6 +152,8 @@ type Props = {
   weergave: Weergave
   datum: string
   items: Item[]
+  /** False zolang deze periode nog niet geladen is: dan staat er nergens "Niets gepland". */
+  geladen?: boolean
   kleur: (i: Item) => string
   /** Bij welke klant of map een item hoort, als label op het blok. */
   herkomst?: (i: Item) => Herkomst | null
@@ -812,14 +814,16 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
     // Iets met uren over meerdere dagen staat ook in deze rij: het houdt zijn uren en zijn lengte.
     onVerplaats(item, { start_op: verschuifDagen(item.start_op, n), eind_op: verschuifDagen(item.eind_op, n), heel_dag: item.heel_dag })
   }
-  const dropOpDag = (e: React.DragEvent, d: string) => {
+  // Een balk over meerdere dagen schuift zoveel dagen op als je sleepte: de dag waar je hem vastnam telt (zoals met de vinger).
+  const gegrepen = useRef<number | null>(null)
+  const dropOpDag = (e: React.DragEvent, n: number) => {
     const id = e.dataTransfer.getData('text/agenda-item')
     const item = items.find((x) => x.id === id)
     if (!item) return
     e.preventDefault()
     const p = plaatsVan(item)
-    const van = p ? (p.soort === 'dag' ? p.van : p.dag) : d
-    naarDag(item, dagenTussen(van, d))
+    const van = p ? (p.soort === 'dag' ? p.van : p.dag) : dagen[n]
+    naarDag(item, gegrepen.current !== null ? n - gegrepen.current : dagenTussen(van, dagen[n]))
   }
 
   const vandaagD = vandaag()
@@ -904,7 +908,8 @@ function Rooster({ weergave, datum, items, kleur, herkomst, personen, magAanpass
             <div ref={dagRijRef} className="relative" style={strook}
               onDragOver={(e) => { if (!magAanpassen || !e.dataTransfer.types.includes('text/agenda-item')) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const n = dagOnder(e.clientX, e.currentTarget.getBoundingClientRect()); if (n !== dropDag) setDropDag(n) }}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropDag(null) }}
-              onDrop={(e) => { const n = dagOnder(e.clientX, e.currentTarget.getBoundingClientRect()); setDropDag(null); dropOpDag(e, dagen[n]) }}>
+              onDragStart={(e) => { gegrepen.current = dagOnder(e.clientX, e.currentTarget.getBoundingClientRect()) }} onDragEnd={() => { gegrepen.current = null }}
+              onDrop={(e) => { const n = dagOnder(e.clientX, e.currentTarget.getBoundingClientRect()); setDropDag(null); dropOpDag(e, n) }}>
             <div data-strook-grid className="absolute inset-0 grid" style={{ gridTemplateColumns: kolTpl }}>
               {dagen.map((d, n) => (
                 <div key={d} className={`border-l border-gray-100 group relative transition-colors ${dropDag === n || doelDag === n ? 'bg-gray-200/60' : ''}`}
@@ -1077,8 +1082,8 @@ function DagKaart({ i, kleur, h, personen, onOpen, onKlaar, opDag }: { i: Item; 
 }
 
 /** Wat er op één dag staat, als lijst (onder de maand op de gsm). */
-function DagLijst({ d, items, kleur, herkomst, personen, magToevoegen, onOpen, onKlaar, onNieuw, onDag }: {
-  d: string; items: Item[]; kleur: (i: Item) => string; herkomst?: (i: Item) => Herkomst | null; personen: Map<string, Persoon>; magToevoegen: boolean
+function DagLijst({ d, items, geladen, kleur, herkomst, personen, magToevoegen, onOpen, onKlaar, onNieuw, onDag }: {
+  d: string; items: Item[]; geladen: boolean; kleur: (i: Item) => string; herkomst?: (i: Item) => Herkomst | null; personen: Map<string, Persoon>; magToevoegen: boolean
   onOpen: (i: Item) => void; onKlaar: (i: Item) => void; onNieuw: (m: NieuwMoment) => void; onDag: (d: string) => void
 }) {
   const vandaagD = vandaag()
@@ -1092,13 +1097,13 @@ function DagLijst({ d, items, kleur, herkomst, personen, magToevoegen, onOpen, o
       </div>
       <div className="p-2.5 space-y-1.5">
         {items.length ? items.map((i) => <DagKaart key={`${i.bron}-${i.id}`} i={i} kleur={kleur(i)} h={herkomst?.(i)} personen={personen} onOpen={onOpen} onKlaar={onKlaar} opDag={d} />)
-          : <p className="text-sm text-gray-400 text-center py-6">Niets gepland op deze dag.</p>}
+          : geladen && <p className="text-sm text-gray-400 text-center py-6">Niets gepland op deze dag.</p>}
       </div>
     </div>
   )
 }
 
-function Maand({ datum, items, kleur, herkomst, personen, magAanpassen, magToevoegen, onOpen, onKlaar, onVerplaats, onNieuw, onDag }: Props) {
+function Maand({ datum, items, geladen = true, kleur, herkomst, personen, magAanpassen, magToevoegen, onOpen, onKlaar, onVerplaats, onNieuw, onDag }: Props) {
   const dagen = useMemo(() => dagenVan('maand', datum), [datum])
   const maand = datum.slice(0, 7)
   const perDag = useMemo(() => perDagVan(items, dagen), [items, dagen])
@@ -1107,12 +1112,14 @@ function Maand({ datum, items, kleur, herkomst, personen, magAanpassen, magToevo
   // Gsm: de aangetikte dag staat onder de maand (standaard vandaag, of de eerste van de maand).
   const [gekozen, setGekozen] = useState(() => (vandaagD.slice(0, 7) === maand ? vandaagD : `${maand}-01`))
   useEffect(() => { setGekozen((g) => (g.slice(0, 7) === maand ? g : vandaagD.slice(0, 7) === maand ? vandaagD : `${maand}-01`)) }, [maand, vandaagD])
+  // De dag waar je een blokje vastnam: iets over meerdere dagen schuift zoveel dagen op als je sleepte.
+  const gegrepen = useRef<string | null>(null)
   const drop = (e: React.DragEvent, d: string) => {
     const item = items.find((x) => x.id === e.dataTransfer.getData('text/agenda-item'))
     if (!item) return
     e.preventDefault()
     const p = plaatsVan(item)
-    const van = p ? (p.soort === 'dag' ? p.van : p.dag) : d
+    const van = gegrepen.current ?? (p ? (p.soort === 'dag' ? p.van : p.dag) : d)
     const n = dagenTussen(van, d)
     if (!n) return
     if (enkelDeadline(item)) { onVerplaats(item, deadlineVerschoven(item, n)); return }
@@ -1144,7 +1151,7 @@ function Maand({ datum, items, kleur, herkomst, personen, magAanpassen, magToevo
             )
           })}
         </div>
-        <DagLijst d={gekozen} items={perDag.get(gekozen) ?? []} kleur={kleur} herkomst={herkomst} personen={personen} magToevoegen={magToevoegen}
+        <DagLijst d={gekozen} items={perDag.get(gekozen) ?? []} geladen={geladen} kleur={kleur} herkomst={herkomst} personen={personen} magToevoegen={magToevoegen}
           onOpen={onOpen} onKlaar={onKlaar} onNieuw={onNieuw} onDag={onDag} />
       </div>
     )
@@ -1161,6 +1168,7 @@ function Maand({ datum, items, kleur, herkomst, personen, magAanpassen, magToevo
           const toon = l.slice(0, 4)
           return (
             <div key={d} className={`group relative border-l border-t border-gray-100 p-1.5 min-w-0 ${d.slice(0, 7) !== maand ? 'bg-gray-50/70' : ''}`}
+              onDragStart={() => { gegrepen.current = d }} onDragEnd={() => { gegrepen.current = null }}
               onDragOver={(e) => { if (magAanpassen) e.preventDefault() }} onDrop={(e) => drop(e, d)}>
               <div className="flex items-center justify-between mb-0.5">
                 <button type="button" onClick={() => onDag(d)} className={`h-7 min-w-7 px-1 rounded-full text-[13px] font-bold ${d === vandaagD ? 'bg-gray-900 text-white' : d.slice(0, 7) !== maand ? 'text-gray-400' : 'text-gray-800'} hover:ring-1 hover:ring-gray-300 ${focusRing}`}>{Number(d.slice(8))}</button>
@@ -1183,7 +1191,7 @@ function Maand({ datum, items, kleur, herkomst, personen, magAanpassen, magToevo
 
 // ── Planning: de week als lijst per dag ─────────────────────────────────────
 
-function Planning({ datum, items, kleur, herkomst, personen, magToevoegen, onOpen, onKlaar, onNieuw, onDag }: Props) {
+function Planning({ datum, items, geladen = true, kleur, herkomst, personen, magToevoegen, onOpen, onKlaar, onNieuw, onDag }: Props) {
   const dagen = useMemo(() => dagenVan('planning', datum), [datum])
   const perDag = useMemo(() => perDagVan(items, dagen), [items, dagen])
   const vandaagD = vandaag()
@@ -1191,7 +1199,7 @@ function Planning({ datum, items, kleur, herkomst, personen, magToevoegen, onOpe
   return (
     <div className="card-base !p-0 overflow-hidden h-full flex flex-col min-h-0 max-md:!rounded-none max-md:!border-x-0 max-md:!shadow-none">
       <div className="flex-1 min-h-0 overflow-y-auto">
-        {!totaal && <p className="text-sm text-gray-500 text-center pt-6">Niets gepland deze week.</p>}
+        {geladen && !totaal && <p className="text-sm text-gray-500 text-center pt-6">Niets gepland deze week.</p>}
         {dagen.map((d) => {
           const l = perDag.get(d) ?? []
           const wd = weekdag(d)
@@ -1204,7 +1212,7 @@ function Planning({ datum, items, kleur, herkomst, personen, magToevoegen, onOpe
               </button>
               <div className="flex-1 min-w-0 space-y-1.5">
                 {l.length ? l.map((i) => <DagKaart key={`${i.bron}-${i.id}`} i={i} kleur={kleur(i)} h={herkomst?.(i)} personen={personen} onOpen={onOpen} onKlaar={onKlaar} opDag={d} />)
-                  : <p className="text-sm text-gray-400 pt-2.5">Niets gepland</p>}
+                  : geladen && <p className="text-sm text-gray-400 pt-2.5">Niets gepland</p>}
                 {magToevoegen && (
                   <button type="button" onClick={() => onNieuw({ dag: d, heelDag: true })} className={`inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs text-gray-500 hover:text-gray-900 hover:bg-gray-100 ${focusRing}`}>
                     <Plus className="h-3.5 w-3.5" />Taak toevoegen

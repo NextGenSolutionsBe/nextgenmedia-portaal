@@ -45,7 +45,7 @@ async function takenlijst(req: NextRequest) {
     itemsInBereik(admin, van, tot),
     // Wat nog open staat van de voorbije 60 dagen (einde of, zonder einde, de deadline).
     alleRijen<RuwItem>((a, b) => admin.from('ag_items').select(ITEM_VELDEN).is('verwijderd_op', null).eq('status', 'open').eq('soort', 'taak')
-      .or(`and(eind_op.gte.${V},eind_op.lt.${D}),and(eind_op.is.null,deadline_op.gte.${V},deadline_op.lt.${D})`).order('id').range(a, b), 3000),
+      .or(`and(eind_op.gte.${V},eind_op.lte.${D}),and(eind_op.is.null,deadline_op.gte.${V},deadline_op.lt.${D})`).order('id').range(a, b), 3000),
     // Deadlines van die dag, ook van taken die op een andere dag gepland staan.
     alleRijen<RuwItem>((a, b) => admin.from('ag_items').select(ITEM_VELDEN).is('verwijderd_op', null).eq('status', 'open')
       .gte('deadline_op', van).lt('deadline_op', tot).order('id').range(a, b), 1000),
@@ -67,7 +67,8 @@ async function takenlijst(req: NextRequest) {
   const shoots = alleShoots.filter((s) => opDag(s, d) && (!k.vast || s.bedrijf === k.vast || s.toegewezen.includes(k.persoonId)))
   const metDeadline = [...ruw, ...dl.filter((r) => !ruw.some((x) => x.id === r.id))]
   const vandaagItems = [...await metToegewezen(admin, metDeadline.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z), ...meetingsVoorKijker(k, mt.items), ...shoots, ...reeksen]
-  const teLaatItems = await metToegewezen(admin, laat, z)
+  // Tot middernacht = van gisteren (een taak zonder uur die vandaag eindigt niet).
+  const teLaatItems = await metToegewezen(admin, laat.filter((r) => !r.eind_op || Date.parse(r.eind_op) < Date.parse(van) || (!r.heel_dag && !!r.start_op && Date.parse(r.start_op) < Date.parse(van))), z)
   const voorWie = (i: Item) => !wie.length || i.toegewezen.some((p) => wie.includes(p))
 
   const [{ data: lijsten }, { data: mappen }] = await Promise.all([
@@ -86,9 +87,11 @@ async function takenlijst(req: NextRequest) {
     }
   }
   const sorteer = (a: Item, b: Item) => Number(b.urgent) - Number(a.urgent) || (a.start_op ?? a.eind_op ?? '').localeCompare(b.start_op ?? b.eind_op ?? '') || a.titel.localeCompare(b.titel)
-  const dezeDag = vandaagItems.filter(voorWie)
+  // Wat tot middernacht liep, raakt het begin van deze dag maar hoort bij gisteren.
+  const heeftDeadline = (i: Item) => !!i.deadline_op && Date.parse(i.deadline_op) >= Date.parse(van) && Date.parse(i.deadline_op) < Date.parse(tot)
+  const dezeDag = vandaagItems.filter((i) => voorWie(i) && (opDag(i, d) || heeftDeadline(i)))
   // Deadlines bovenaan, op uur. Wat daar staat, staat niet nog eens bij de afspraken of taken.
-  const deadlines = dezeDag.filter((i) => i.status === 'open' && i.deadline_op && Date.parse(i.deadline_op) >= Date.parse(van) && Date.parse(i.deadline_op) < Date.parse(tot))
+  const deadlines = dezeDag.filter((i) => i.status === 'open' && heeftDeadline(i))
     .sort((a, b) => a.deadline_op!.localeCompare(b.deadline_op!) || a.titel.localeCompare(b.titel))
   const isDeadline = new Set(deadlines.map((i) => i.id))
   const afspraken = dezeDag.filter((i) => !isDeadline.has(i.id) && plaatsVan(i)?.soort === 'rooster' && (i.status === 'open' || i.soort === 'meeting')).sort((a, b) => (a.start_op ?? a.eind_op ?? '').localeCompare(b.start_op ?? b.eind_op ?? ''))

@@ -9,6 +9,7 @@ import {
   type KaartKort, type DealKort, type AbmNotitie,
 } from './verkoopcijfers'
 import { kolomVan } from '@/lib/opdrachten-kanban'
+import { brusselNaarIso, plusDagen } from '@/lib/personeel/tijd'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
@@ -17,12 +18,13 @@ type Admin = ReturnType<typeof createAdminSupabaseClient>
  * Enkel lezen. Kan één bron niet gelezen worden, dan een fout en geen cijfers die niet kloppen.
  */
 export async function laadVerkoopcijfers(admin: Admin, van: string, tot: string) {
-  const vanIso = `${van}T00:00:00Z`, totIso = `${tot}T23:59:59Z`
+  // Van middernacht tot middernacht in België: een lead van nieuwjaarsnacht telt in het nieuwe jaar.
+  const vanIso = brusselNaarIso(van, '00:00'), totIso = brusselNaarIso(plusDagen(tot, 1), '00:00')
   const [kaarten, deals, notities, afspraken, reeksen, personen] = await Promise.all([
-    lijstOfFout(admin.from('opdrachten').select('status, bron, stop_reden, offerte_op, offerte_via, contract_id, created_at, bedrijf, merk').gte('created_at', vanIso).lte('created_at', totIso).limit(5000)),
-    lijstOfFout(admin.from('ngs_deals').select('fase, bron, verloren_reden, created_at').is('verwijderd_op', null).gte('created_at', vanIso).lte('created_at', totIso).limit(5000)),
-    alleRijen<AbmNotitie>((a, b) => admin.from('abm_notities').select('id, door, uitkomst, soort, created_at, abm_id').gte('created_at', vanIso).lte('created_at', totIso).order('id').range(a, b)),
-    lijstOfFout(admin.from('sales_appointments').select('starts_at, ends_at, aanwezigheid, status').eq('aanwezigheid', 'gehouden').gte('starts_at', vanIso).lte('starts_at', totIso).limit(5000)),
+    lijstOfFout(admin.from('opdrachten').select('status, bron, stop_reden, offerte_op, offerte_via, contract_id, created_at, bedrijf, merk').gte('created_at', vanIso).lt('created_at', totIso).limit(5000)),
+    lijstOfFout(admin.from('ngs_deals').select('fase, bron, verloren_reden, created_at').is('verwijderd_op', null).gte('created_at', vanIso).lt('created_at', totIso).limit(5000)),
+    alleRijen<AbmNotitie>((a, b) => admin.from('abm_notities').select('id, door, uitkomst, soort, created_at, abm_id').gte('created_at', vanIso).lt('created_at', totIso).order('id').range(a, b)),
+    lijstOfFout(admin.from('sales_appointments').select('starts_at, ends_at, aanwezigheid, status').eq('aanwezigheid', 'gehouden').gte('starts_at', vanIso).lt('starts_at', totIso).limit(5000)),
     laadReeksen(admin, van, tot),
     lijstOfFout(admin.from('ag_personen').select('id, naam').limit(500)),
   ]) as [(KaartKort & { merk: string | null })[], DealKort[], AbmNotitie[], { starts_at: string; ends_at: string | null }[], Awaited<ReturnType<typeof laadReeksen>>, { id: string; naam: string }[]]
