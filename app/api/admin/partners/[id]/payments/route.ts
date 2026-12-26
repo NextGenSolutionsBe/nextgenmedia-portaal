@@ -4,6 +4,8 @@ import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/s
 import { logAudit, requestMeta } from '@/lib/audit'
 import { padOnder } from '@/lib/veilig-pad'
 import { randomUUID } from 'crypto'
+import { dagBrussel } from '@/lib/personeel/tijd'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -28,13 +30,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const fd = await req.formData()
     const direction = fd.get('direction') as string
     const amount = Number(fd.get('amount'))
-    const paidOn = (fd.get('paid_on') as string) || new Date().toISOString().slice(0, 10)
+    const paidOn = (fd.get('paid_on') as string) || dagBrussel(new Date())
     const note = (fd.get('note') as string)?.trim() || null
     if (!['we_pay_partner', 'partner_pays_us'].includes(direction)) return NextResponse.json({ error: 'Ongeldige richting' }, { status: 400 })
     if (!amount || amount <= 0) return NextResponse.json({ error: 'Bedrag is verplicht' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: partner } = await admin.from('freelancers').select('id').eq('id', id).maybeSingle()
+    const { data: partner, error: partnerFout } = await admin.from('freelancers').select('id').eq('id', id).maybeSingle()
+    nietTeLezen(partnerFout)
     if (!partner) return NextResponse.json({ error: 'Partner niet gevonden' }, { status: 404 })
 
     let proofPath: string | null = null
@@ -43,7 +46,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const ext = (file.name.split('.').pop() ?? 'pdf').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'pdf'
       const path = `partner-payments/${id}/${randomUUID()}.${ext}`
       const { error: upErr } = await admin.storage.from(BUCKET).upload(path, Buffer.from(await file.arrayBuffer()), { contentType: file.type || 'application/octet-stream', upsert: false })
-      if (!upErr) proofPath = path
+      if (upErr) return NextResponse.json({ error: 'Het bewijs kon niet opgeladen worden. Er is niets bewaard: probeer opnieuw.' }, { status: 400 })
+      proofPath = path
     }
 
     const nowIso = new Date().toISOString()
@@ -79,7 +83,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!payment_id) return NextResponse.json({ error: 'payment_id vereist' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: existing } = await admin.from('partner_payments').select('id, status, amount, paid_on, note').eq('id', payment_id).eq('freelancer_id', id).maybeSingle()
+    const { data: existing, error: existingFout } = await admin.from('partner_payments').select('id, status, amount, paid_on, note').eq('id', payment_id).eq('freelancer_id', id).maybeSingle()
+    nietTeLezen(existingFout)
     if (!existing) return NextResponse.json({ error: 'Betaling niet gevonden' }, { status: 404 })
 
     const patch: Record<string, unknown> = {}
@@ -138,8 +143,10 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       return NextResponse.json({ error: 'Een goedgekeurde betaling telt mee in het saldo. Annuleer ze eerst; daarna kun je ze verwijderen.' }, { status: 409 })
     }
 
-    const { error } = await admin.from('partner_payments').delete().eq('id', paymentId).eq('freelancer_id', id)
+    // Enkel zolang ze nog de status heeft die we net lazen: een goedkeuring kan er tussen gekomen zijn.
+    const { data: weg, error } = await admin.from('partner_payments').delete().eq('id', paymentId).eq('freelancer_id', id).eq('status', existing.status).select('id')
     if (error) throw new Error(error.message)
+    if (!weg?.length) return NextResponse.json({ error: 'Deze betaling werd intussen aangepast. Herlaad de pagina.' }, { status: 409 })
     // Enkel een bewijs van deze partner: in dezelfde bucket staan ook de contracten.
     if (padOnder(existing.proof_path, `partner-payments/${id}/`)) {
       try { await admin.storage.from(BUCKET).remove([existing.proof_path as string]) } catch { }

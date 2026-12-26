@@ -1,11 +1,12 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { ExternalLink, FileSignature, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { BTW_KEUZES, VIA_LABEL, sorteerFacturen, type PlanFactuur, type PotentieelContract } from '@/lib/financieel/planning/detail'
 import { periodeNaam, type Ctx } from './opbouw'
 import { Info, Kaart, e0, e2, datumKort, maandLabel } from './gedeeld'
@@ -54,6 +55,8 @@ async function post(body: Record<string, unknown>) {
 function Formulier({ id, begin, klanten, onKlaar }: { id: string | null; begin: Invoer; klanten: string[]; onKlaar: () => void }) {
   const router = useRouter()
   const [v, setV] = useState<Invoer>(begin)
+  /** Zoals het venster openging: bij aanpassen gaat enkel mee wat je zelf veranderde. */
+  const was = useRef(begin)
   const [bezig, setBezig] = useState(false)
   const zet = <K extends keyof Invoer>(k: K, w: Invoer[K]) => setV((x) => ({ ...x, [k]: w }))
   const btw = Math.round((v.bedrag_excl ?? 0) * v.btw_pct) / 100
@@ -62,7 +65,7 @@ function Formulier({ id, begin, klanten, onKlaar }: { id: string | null; begin: 
     e.preventDefault()
     setBezig(true)
     try {
-      await post({ actie: 'factuur.bewaar', id, factuur: v })
+      await post({ actie: 'factuur.bewaar', id, factuur: id ? enkelGewijzigd(v, was.current) : v })
       toast.success(id ? 'Aangepast.' : `${v.factuurnummer} staat erin.`)
       router.refresh()
       if (id) onKlaar()

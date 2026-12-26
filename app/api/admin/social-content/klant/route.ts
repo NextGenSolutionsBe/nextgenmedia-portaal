@@ -4,6 +4,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { leesMedia, zetStilAkkoord } from '@/lib/content/stil-akkoord-server'
 import { MEDIA_PAKKET_KEYS } from '@/lib/werking/instellingen'
 
@@ -29,12 +30,13 @@ export async function GET(req: NextRequest) {
     if (!UUID.test(id)) return NextResponse.json({ error: 'Onbekende klant' }, { status: 400 })
     if (!(await magKlantZien(p.userId, id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const [{ data: k }, media, { data: svc }, { data: termijnen }] = await Promise.all([
+    const [klant, media, dienst, open] = await Promise.all([
       admin.from('clients').select('media_pakket, media_opties, media_start, media_start_bron, stil_akkoord, stil_akkoord_sinds').eq('id', id).maybeSingle(),
       leesMedia(admin),
       admin.from('client_services').select('active').eq('client_id', id).eq('service_slug', 'social-media').maybeSingle(),
       admin.from('content_goedkeuring_deadlines').select('maanden, deadline').eq('client_id', id).eq('status', 'open'),
     ])
+    const k = rijOfFout(klant), svc = rijOfFout(dienst), termijnen = rijOfFout(open)
     if (!k) return NextResponse.json({ error: 'Onbekende klant' }, { status: 404 })
     return NextResponse.json({
       klant: { ...k, media_opties: Array.isArray(k.media_opties) ? k.media_opties : [] },
@@ -69,11 +71,19 @@ export async function POST(req: NextRequest) {
       const opties = Array.isArray(b.media_opties) ? [...new Set((b.media_opties as unknown[]).map(String).filter((o) => (OPTIES as readonly string[]).includes(o)))] : []
       const start = b.media_start == null || b.media_start === '' ? null : String(b.media_start)
       if (start && (!/^\d{4}-\d{2}-\d{2}$/.test(start) || Number.isNaN(Date.parse(`${start}T12:00:00Z`)))) return NextResponse.json({ error: 'Kies een geldige startdatum.' }, { status: 400 })
-      const { data: oud } = await admin.from('clients').select('media_start, media_start_bron').eq('id', id).maybeSingle()
-      const bron = start === (oud?.media_start ?? null) ? oud?.media_start_bron ?? null : start ? 'hand' : null
-      const { error } = await admin.from('clients').update({ media_pakket: pakket, media_opties: opties, media_start: start, media_start_bron: bron }).eq('id', id)
+      const oud = rijOfFout(await admin.from('clients').select('media_pakket, media_opties, media_start, media_start_bron').eq('id', id).maybeSingle())
+      if (!oud) return NextResponse.json({ error: 'Onbekende klant' }, { status: 404 })
+      // Enkel wat meekomt verandert: vulde het contract intussen de start in, dan blijft die (met haar bron).
+      const patch = {
+        ...('media_pakket' in b ? { media_pakket: pakket } : {}),
+        ...('media_opties' in b ? { media_opties: opties } : {}),
+        ...('media_start' in b ? { media_start: start, media_start_bron: start === (oud.media_start ?? null) ? oud.media_start_bron ?? null : start ? 'hand' : null } : {}),
+      }
+      if (Object.keys(patch).length === 0) return NextResponse.json({ ok: true })
+      const { error } = await admin.from('clients').update(patch).eq('id', id)
       if (error) throw new Error(error.message)
-      await logAudit({ action: 'content.media_klant', entityType: 'client', entityId: id, summary: `Social media: pakket ${pakket ?? 'geen'}, ${opties.length ? opties.join(', ') : 'geen opties'}, start ${start ?? 'geen'}`, actorUserId: p.userId, actorEmail: p.email, ...requestMeta(req) })
+      const na: { media_pakket?: string | null; media_opties?: string[] | null; media_start?: string | null } = { ...oud, ...patch }
+      await logAudit({ action: 'content.media_klant', entityType: 'client', entityId: id, summary: `Social media: pakket ${na.media_pakket ?? 'geen'}, ${na.media_opties?.length ? na.media_opties.join(', ') : 'geen opties'}, start ${na.media_start ?? 'geen'}`, actorUserId: p.userId, actorEmail: p.email, ...requestMeta(req) })
       return NextResponse.json({ ok: true })
     }
     return NextResponse.json({ error: 'Onbekende actie' }, { status: 400 })

@@ -1,6 +1,7 @@
 import 'server-only'
 import { controleerBlokken } from './planning'
 import { dagBrussel, minutenVanUur } from './tijd'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import type { Admin } from './server'
 
 /**
@@ -20,17 +21,20 @@ export type Uitkomst = { ok: true; id?: string; ingeboekt?: string | null } | { 
 const ACTIEF = ['ingediend', 'goedgekeurd', 'gedeeltelijk']
 const fout = (f: string, status = 400): Uitkomst => ({ ok: false, fout: f, status })
 
+// Beide lezingen beslissen of iets mag: niet te lezen is een fout, nooit "er staat niets".
 async function andereBlokken(admin: Admin, personeelId: string, datum: string, zonderId?: string) {
   let q = admin.from('personeel_beschikbaarheid').select('id, start_tijd, eind_tijd').eq('personeel_id', personeelId).eq('datum', datum).in('status', ACTIEF)
   if (zonderId) q = q.neq('id', zonderId)
-  const { data } = await q
+  const { data, error } = await q
+  stopBijLeesfout({ error })
   return (data ?? []) as { id: string; start_tijd: string; eind_tijd: string }[]
 }
 
 /** Actieve werkblokken van die dag (niet geannuleerd, niet geweigerd). */
 async function werkblokken(admin: Admin, personeelId: string, datum: string) {
-  const { data } = await admin.from('personeel_planning').select('id, start_tijd, eind_tijd, status, bevestiging, taak')
+  const { data, error } = await admin.from('personeel_planning').select('id, start_tijd, eind_tijd, status, bevestiging, taak')
     .eq('personeel_id', personeelId).eq('datum', datum).neq('status', 'geannuleerd')
+  stopBijLeesfout({ error })
   return ((data ?? []) as { id: string; start_tijd: string; eind_tijd: string; bevestiging: string | null; taak: string | null }[])
     .filter((w) => w.bevestiging !== 'geweigerd')
 }
@@ -49,14 +53,17 @@ export async function voegBeschikbaarheidToe(admin: Admin, p: { personeelId: str
   return { ok: true, id: (data as { id: string }).id }
 }
 
-export async function wijzigBeschikbaarheid(admin: Admin, p: { id: string; personeelId?: string; start: string; eind: string }): Promise<Uitkomst> {
+/** `start` of `eind` niet meegegeven = dat uur blijft zoals het nu staat. */
+export async function wijzigBeschikbaarheid(admin: Admin, p: { id: string; personeelId?: string; start?: unknown; eind?: unknown }): Promise<Uitkomst> {
   let q = admin.from('personeel_beschikbaarheid').select('id, personeel_id, datum, start_tijd, eind_tijd, status').eq('id', p.id)
   if (p.personeelId) q = q.eq('personeel_id', p.personeelId)
-  const { data: a } = await q.maybeSingle()
+  const { data: a, error: aFout } = await q.maybeSingle()
+  nietTeLezen(aFout)
   const rij = a as { id: string; personeel_id: string; datum: string; start_tijd: string; eind_tijd: string; status: string } | null
   if (!rij || !ACTIEF.includes(rij.status)) return fout('Niet gevonden', 404)
-  const f = controleerBlokken(rij.datum, [{ start: p.start, eind: p.eind }]); if (f) return fout(f)
-  const blok = { s: minutenVanUur(p.start), e: minutenVanUur(p.eind) }
+  const start = String(p.start ?? rij.start_tijd).slice(0, 5), eind = String(p.eind ?? rij.eind_tijd).slice(0, 5)
+  const f = controleerBlokken(rij.datum, [{ start, eind }]); if (f) return fout(f)
+  const blok = { s: minutenVanUur(start), e: minutenVanUur(eind) }
   if ((await andereBlokken(admin, rij.personeel_id, rij.datum, rij.id)).some((x) => overlapt(blok, x))) return fout('Dat overlapt met andere beschikbaarheid op die dag.', 409)
   // Werkblokken die in het oude blok vielen, moeten er ook in het nieuwe in blijven vallen.
   const oud = { s: minutenVanUur(rij.start_tijd), e: minutenVanUur(rij.eind_tijd) }
@@ -64,7 +71,7 @@ export async function wijzigBeschikbaarheid(admin: Admin, p: { id: string; perso
     .filter((w) => overlapt(oud, w))
     .find((w) => minutenVanUur(w.start_tijd) < blok.s || minutenVanUur(w.eind_tijd) > blok.e)
   if (buiten) return fout(`Er is al ingeboekt van ${buiten.start_tijd.slice(0, 5)} tot ${buiten.eind_tijd.slice(0, 5)}${buiten.taak ? ` (${buiten.taak})` : ''}. Dat moet binnen je beschikbaarheid blijven.`, 409)
-  const { error } = await admin.from('personeel_beschikbaarheid').update({ start_tijd: p.start.slice(0, 5), eind_tijd: p.eind.slice(0, 5), updated_at: new Date().toISOString() }).eq('id', rij.id)
+  const { error } = await admin.from('personeel_beschikbaarheid').update({ start_tijd: start, eind_tijd: eind, updated_at: new Date().toISOString() }).eq('id', rij.id)
   if (error) throw new Error(error.message)
   return { ok: true, id: rij.id }
 }
@@ -72,7 +79,8 @@ export async function wijzigBeschikbaarheid(admin: Admin, p: { id: string; perso
 export async function verwijderBeschikbaarheid(admin: Admin, p: { id: string; personeelId?: string; forceer?: boolean }): Promise<Uitkomst> {
   let q = admin.from('personeel_beschikbaarheid').select('id, personeel_id, datum, start_tijd, eind_tijd, status').eq('id', p.id)
   if (p.personeelId) q = q.eq('personeel_id', p.personeelId)
-  const { data: a } = await q.maybeSingle()
+  const { data: a, error: aFout } = await q.maybeSingle()
+  nietTeLezen(aFout)
   const rij = a as { id: string; personeel_id: string; datum: string; start_tijd: string; eind_tijd: string; status: string } | null
   if (!rij || !ACTIEF.includes(rij.status)) return fout('Niet gevonden', 404)
   const oud = { s: minutenVanUur(rij.start_tijd), e: minutenVanUur(rij.eind_tijd) }

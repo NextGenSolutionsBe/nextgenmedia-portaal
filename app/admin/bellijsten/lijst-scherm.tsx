@@ -15,6 +15,7 @@ import { BelKlok } from './belklok'
 import { ImportVenster } from './import-venster'
 import { LijstVenster } from './lijst-venster'
 import { cn } from '@/lib/utils'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type LijstData = { lijst: Lijst; leads: Lead[]; agendaLijsten: AgendaLijsten; vast: BelBedrijf | null; vandaag: string; rechten: Rechten }
 type Dialoog = { soort: 'geen' | 'terug' | 'afspraak'; lead: Lead } | null
@@ -45,7 +46,7 @@ export function LijstScherm({ id, startLead, startFocus, startImport }: { id: st
   useEffect(() => { if (startLead || startFocus || startImport) router.replace(`${pad}?lijst=${id}`, { scroll: false }) }, [id, startLead, startFocus, startImport, router, pad])
 
   const u = useUitkomsten(() => { void laad() })
-  const vandaag = data?.vandaag ?? new Date().toISOString().slice(0, 10)
+  const vandaag = data?.vandaag ?? dagBrussel(new Date())
 
   const gezocht = useMemo(() => {
     if (!data) return []

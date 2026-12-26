@@ -82,7 +82,8 @@ export function InterneKostCheck({ momentId, onStatus, klein }: {
       const r = await fetch('/api/admin/invoices/kosten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...ref, ...body }) })
       const j = await r.json()
       if (!r.ok) throw new Error(j.error || 'Mislukt')
-      zet(j); toast.success(melding); return true
+      if (j.berekend) zet(j); else void laad()
+      toast.success(melding); return true
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(false) }
   }
 

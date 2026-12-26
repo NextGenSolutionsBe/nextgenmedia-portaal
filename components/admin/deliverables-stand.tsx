@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { maandStand, deliverableTekst, type Deliverable } from '@/lib/bedrijven/deliverables'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 const maandNaam = (m: string) => MAANDEN[Number(m.slice(5, 7)) - 1] ?? m
@@ -39,7 +40,7 @@ export function DeliverablesStand({ items, pakket = null }: {
     : null
   const perMaand = (uitPakket ?? (lijst ?? [])).filter((d) => d.per === 'maand')
   if (!perMaand.length) return null
-  const nu = new Date().toISOString().slice(0, 7)
+  const nu = dagBrussel(new Date()).slice(0, 7)
   return (
     <div className="card-base py-3">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">

@@ -36,6 +36,7 @@
 
 import { normaliseerVerzendstatus } from './facturen/status'
 import { btwOfStandaard } from './invoices'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export type ContractStatus = 'actief' | 'voltooid' | 'stopgezet' | 'niet_betaler'
 export type Facturatiemodel = 'maandcontract' | 'eenmalig'
@@ -973,7 +974,7 @@ export function berekenVesting(
   let volgendeProcent: VestingOverzicht['volgendeProcent'] = null
   if (marcoVoorlopig < i.max_aandeel_marco) {
     const resterendGoedkoop = Math.max(0, goedkoopBudget - cumulatief)
-    const huidigJaar = contractjaar(new Date().toISOString().slice(0, 10), i)
+    const huidigJaar = contractjaar(dagBrussel(new Date()), i)
     const tariefNu = resterendGoedkoop > 0 ? i.regulier_tarief : (jaartarief(huidigJaar, i) ?? i.jaar3_tarief)
     const fractieOver = somVesting - Math.floor(somVesting * 100 + 1e-9) / 100   // wat al richting de volgende % staat
     const nodig = Math.max(0, (0.01 - fractieOver) * 100 * tariefNu)

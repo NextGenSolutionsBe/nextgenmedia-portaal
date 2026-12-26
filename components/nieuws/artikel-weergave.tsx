@@ -13,7 +13,7 @@ export type ArtikelData = {
   blokken: Blok[]; gepubliceerd_op: string | null; leestijd: number; auteur_naam: string | null
 }
 
-export const datumLang = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Nog niet gepubliceerd')
+export const datumLang = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' }) : 'Nog niet gepubliceerd')
 
 /** Een nieuwsbrief als leesbaar artikel: zelfde weergave in de klantapp en in het voorbeeld van de editor. */
 export function ArtikelWeergave({ a }: { a: ArtikelData }) {

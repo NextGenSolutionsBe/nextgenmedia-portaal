@@ -38,7 +38,7 @@ const RijkeEditor = dynamic(() => import('./rijke-editor').then((m) => m.RijkeEd
 type Bijlage = { id: string; naam: string; type: string | null; grootte: number | null; geupload_door: string | null; created_at: string; url?: string | null }
 type TaakDoc = { id: string; titel: string; updated_at: string; bijgewerkt_door: string | null }
 type Detail = { item: Item; beschrijving_json?: DocNode | null; subtaken: Item[]; ouder: { id: string; titel: string } | null; gemaakt_door: string | null; gemaakt_op: string; bijlagen: Bijlage[]; docs: TaakDoc[]; voorlopig?: true
-  /** De kaart in de Pipeline waar de taak bij hoort (Agenda → Pipeline, 4 dec 2026); null = geen of geen recht. */
+  /** De kaart in de Pipeline waar de taak bij hoort (Agenda → Pipeline, 4 dec 2026); null = geen of geen recht, leeg = niet gelezen. */
   pipeline?: PipelineKaart | null }
 
 /**
@@ -327,7 +327,7 @@ function Inhoud({ d, boom, mag, personen, bewaar, bewaarBeschrijving, herleesTek
         </div>
 
         {/* Agenda → Pipeline: bij welke kaart de taak hoort, of met één klik een (nieuwe) kaart. */}
-        {i.bron === 'ag' && !d.voorlopig && (d.pipeline || boom.pipeline?.nieuw || boom.pipeline?.koppelen) && <>
+        {i.bron === 'ag' && !d.voorlopig && d.pipeline !== undefined && (d.pipeline || boom.pipeline?.nieuw || boom.pipeline?.koppelen) && <>
           <Kop icoon={<KanbanSquare className="h-3.5 w-3.5" />}>Pipeline</Kop>
           <PipelineVeld boom={boom} itemId={i.id} titel={i.titel} lijstId={i.lijst_id} clientId={i.client_id} kaart={d.pipeline ?? null}
             onGekoppeld={() => { onGewijzigd(); herlaad() }} />

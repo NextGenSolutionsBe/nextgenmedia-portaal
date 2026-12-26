@@ -5,6 +5,8 @@ import { toast } from 'sonner'
 import { Plus, Trash2, Loader2, Save, X } from 'lucide-react'
 import { WeekKalender, WeekNavigatie, maandagVan, plusDagen, type WkItem, type WkSelectie } from '@/components/personeel/week-kalender'
 import { api, dagLang, kortUur, vandaagBE, verwijderBeschikbaarheid, INP, LBL } from '@/components/personeel/ui'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Beschikbaar = { id: string; datum: string; start_tijd: string; eind_tijd: string; status: string }
 type Blok = { id: string; datum: string; start_tijd: string; eind_tijd: string; taak: string | null; project: string | null; klant: string | null; status: string; bevestiging: string | null }
@@ -29,14 +31,18 @@ export default function BeschikbaarheidPagina() {
   const [open, setOpen] = useState<Beschikbaar | null>(null)
   const [snel, setSnel] = useState({ datum: vandaag, start: '10:00', eind: '17:00' })
 
-  const laad = useCallback(async () => {
+  const vraag = useLaatsteVraag()
+  const laadKeuze = useCallback(async () => {
+    const geldt = vraag()
     try {
       const j = await api<{ beschikbaarheid: Beschikbaar[]; planning: Blok[] }>(`/api/team/planning?van=${maandag}&tot=${plusDagen(maandag, 6)}`)
+      if (!geldt()) return
       setVrij(j.beschikbaarheid.filter((b) => ['ingediend', 'goedgekeurd', 'gedeeltelijk'].includes(b.status)))
       setBlokken(j.planning.filter((p) => p.status !== 'geannuleerd' && p.bevestiging !== 'geweigerd'))
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
-  }, [maandag])
-  useEffect(() => { laad() }, [laad])
+    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+  }, [maandag, vraag])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { laadKeuze() }, [laadKeuze])
 
   const voegToe = async (datum: string, start: string, eind: string) => {
     if (datum < vandaag) { toast.error('Een dag in het verleden kan je niet meer doorgeven.'); return }
@@ -80,7 +86,7 @@ export default function BeschikbaarheidPagina() {
         <span className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: `repeating-linear-gradient(135deg, ${ZWART}, ${ZWART} 3px, #6b7280 3px, #6b7280 6px)` }} />Wacht op jouw bevestiging</span>
       </div>
 
-      {open && <BewerkBlok b={open} onSluit={() => setOpen(null)} onKlaar={async () => { setOpen(null); await laad() }} />}
+      {open && <BewerkBlok key={open.id} b={open} onSluit={() => setOpen(null)} onKlaar={async () => { setOpen(null); await laad() }} />}
 
       {/* Snel toevoegen (handig op de telefoon) */}
       <form className="card-base p-3 space-y-2" onSubmit={(e) => { e.preventDefault(); voegToe(snel.datum, snel.start, snel.eind) }}>
@@ -104,7 +110,7 @@ function BewerkBlok({ b, onSluit, onKlaar }: { b: Beschikbaar; onSluit: () => vo
   const doe = async (methode: 'PATCH' | 'DELETE') => {
     setBezig(true)
     try {
-      if (methode === 'PATCH') await api(`/api/team/beschikbaarheid/${b.id}`, { method: 'PATCH', body: { start, eind } })
+      if (methode === 'PATCH') await api(`/api/team/beschikbaarheid/${b.id}`, { method: 'PATCH', body: enkelGewijzigd({ start, eind }, { start: kortUur(b.start_tijd), eind: kortUur(b.eind_tijd) }) })
       else if (!(await verwijderBeschikbaarheid(`/api/team/beschikbaarheid/${b.id}`))) return
       toast.success(methode === 'PATCH' ? 'Aangepast.' : 'Verwijderd.')
       onKlaar()

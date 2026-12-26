@@ -1,12 +1,14 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronLeft, ChevronRight, CalendarDays, Sparkles, Eye, Clock, CheckCircle2, X, Loader2, Save, RefreshCw, Trash2, UploadCloud, FileText, ImageIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatDate } from '@/lib/utils'
 import { postJson, patchJson } from '@/lib/api-client'
 import { maandVerder } from '@/lib/maand-verder'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 export type CalBlog = {
   id: string; titel: string; slug: string; content: string | null
@@ -26,12 +28,13 @@ const KIND: Record<CalEvent['kind'], { label: string; cls: string; dot: string; 
 const DOW = ['Ma', 'Di', 'Wo', 'Do', 'Vr', 'Za', 'Zo']
 const MONTHS = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 
-const iso = (d: Date) => d.toISOString().slice(0, 10)
+// Op de eigen delen van de datum: via toISOString() (UTC) werd de Belgische middernacht de dag ervoor, en stond elke blog een vakje te ver.
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const startOfWeek = (d: Date) => { const x = new Date(d); const dow = (x.getDay() + 6) % 7; x.setDate(x.getDate() - dow); x.setHours(0, 0, 0, 0); return x }
 
 export function BlogCalendar({ events, blogs, accounts, initialAccount }: { events: CalEvent[]; blogs: CalBlog[]; accounts: { id: string; name: string }[]; initialAccount: string }) {
   const [view, setView] = useState<'maand' | 'week' | 'lijst'>('maand')
-  const [cursor, setCursor] = useState(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d })
+  const [cursor, setCursor] = useState(() => vandaagAlsDatum())
   const [fAccount, setFAccount] = useState(initialAccount)
   const [open, setOpen] = useState<CalBlog | null>(null)
 
@@ -56,7 +59,7 @@ export function BlogCalendar({ events, blogs, accounts, initialAccount }: { even
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <button onClick={() => move(-1)} className="h-8 w-8 flex items-center justify-center rounded-lg border border-gray-200 hover:bg-gray-50"><ChevronLeft className="h-4 w-4" /></button>
-          <button onClick={() => { const d = new Date(); d.setHours(0, 0, 0, 0); setCursor(d) }} className="btn-secondary text-xs">Vandaag</button>
+          <button onClick={() => setCursor(vandaagAlsDatum())} className="btn-secondary text-xs">Vandaag</button>
           <button onClick={() => move(1)} className="h-8 w-8 flex items-center justify-center rounded-lg border border-gray-200 hover:bg-gray-50"><ChevronRight className="h-4 w-4" /></button>
           <span className="ml-2 font-semibold text-sm">{view === 'week' ? `Week van ${startOfWeek(cursor).getDate()} ${MONTHS[startOfWeek(cursor).getMonth()]}` : `${MONTHS[cursor.getMonth()]} ${cursor.getFullYear()}`}</span>
         </div>
@@ -94,7 +97,7 @@ function EventChip({ e, onOpen }: { e: CalEvent; onOpen: (e: CalEvent) => void }
 function MonthView({ cursor, byDate, onOpen }: { cursor: Date; byDate: Map<string, CalEvent[]>; onOpen: (e: CalEvent) => void }) {
   const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1)
   const gridStart = startOfWeek(first)
-  const todayIso = iso(new Date())
+  const todayIso = iso(vandaagAlsDatum())
   const cells: Date[] = []
   for (let i = 0; i < 42; i++) { const d = new Date(gridStart); d.setDate(gridStart.getDate() + i); cells.push(d) }
 
@@ -125,7 +128,7 @@ function MonthView({ cursor, byDate, onOpen }: { cursor: Date; byDate: Map<strin
 
 function WeekView({ cursor, byDate, onOpen }: { cursor: Date; byDate: Map<string, CalEvent[]>; onOpen: (e: CalEvent) => void }) {
   const start = startOfWeek(cursor)
-  const todayIso = iso(new Date())
+  const todayIso = iso(vandaagAlsDatum())
   const days: Date[] = []
   for (let i = 0; i < 7; i++) { const d = new Date(start); d.setDate(start.getDate() + i); days.push(d) }
   return (
@@ -154,7 +157,7 @@ function ListView({ byDate, onOpen }: { byDate: Map<string, CalEvent[]>; onOpen:
     <div className="space-y-2">
       {dates.map((di) => (
         <div key={di} className="card-base">
-          <div className="text-xs font-medium text-gray-500 mb-2">{new Date(di).toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
+          <div className="text-xs font-medium text-gray-500 mb-2">{new Date(di).toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' })}</div>
           <div className="space-y-1">
             {(byDate.get(di) ?? []).map((e, j) => {
               const k = KIND[e.kind]
@@ -181,10 +184,22 @@ function BlogEditorModal({ blog, onClose }: { blog: CalBlog; onClose: () => void
   const [tags, setTags] = useState((blog.tags ?? []).join(', '))
   const [date, setDate] = useState(blog.publish_at ? blog.publish_at.slice(0, 10) : '')
   const [busy, setBusy] = useState<string | null>(null)
+  const isPublished = blog.status === 'gepubliceerd'
+
+  // Enkel wat je hier veranderde gaat mee: de klant kan dezelfde blog intussen in de klantapp aangepast hebben.
+  const velden = { ...f, tags: tags.split(',').map((t) => t.trim()).filter(Boolean) }
+  const begin = useRef(velden)
+  const bewaar = async () => {
+    const w = enkelGewijzigd(velden, begin.current)
+    if (Object.keys(w).length) { await patchJson('/api/admin/blogs', { id: blog.id, ...w }); begin.current = velden }
+    return w
+  }
 
   const call = async (key: string, body: object, okMsg?: string) => {
     setBusy(key)
     try {
+      // Publiceren of inplannen neemt mee wat je hier net typte.
+      if ((body as { action?: string }).action === 'approve') await bewaar()
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const j = await patchJson('/api/admin/blogs', { id: blog.id, ...body }) as any
       if ((body as { action?: string }).action === 'approve') {
@@ -203,7 +218,16 @@ function BlogEditorModal({ blog, onClose }: { blog: CalBlog; onClose: () => void
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Fout') } finally { setBusy(null) }
   }
 
-  const save = () => call('save', { ...f, tags: tags.split(',').map((t) => t.trim()).filter(Boolean) }, 'Opgeslagen.')
+  const save = async () => {
+    setBusy('save')
+    try {
+      const { tags: _tags, ...opDeSite } = await bewaar()
+      void _tags
+      // Een blog die live staat, gaat met de wijziging meteen ook naar de website.
+      if (isPublished && (Object.keys(opDeSite).length || blog.sync_status === 'pending' || blog.sync_status === 'failed')) { await publishNow(); return }
+      toast.success('Opgeslagen.'); router.refresh(); onClose()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Fout') } finally { setBusy(null) }
+  }
   const otherImage = async () => {
     setBusy('image')
     try {
@@ -224,7 +248,6 @@ function BlogEditorModal({ blog, onClose }: { blog: CalBlog; onClose: () => void
   }
 
   const inp = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg'
-  const isPublished = blog.status === 'gepubliceerd'
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[92dvh] overflow-y-auto">

@@ -4,6 +4,7 @@ import {
   controleerCall, klantenVoorCall, gebeldIn, callNodig, callTegen, callVerantwoordelijke, aandeelGebeld, lopendContract, maandVan,
   type CallContract, type CallRij,
 } from './klantcall'
+import { lijstOfFout, nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 /**
  * Maandelijkse klantcall op de server (werking versie 3, fase 5). Regels in
@@ -19,16 +20,12 @@ export class KlantcallFout extends Error { constructor(m: string, public status 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const vandaagBrussel = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 const brussel = (ts: string) => new Date(ts).toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
-const veilig = async <T,>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> => {
-  try { const r = await q; return r.error ? [] : (r.data ?? []) } catch { return [] }
-}
 
 type Klant = { id: string; company_name: string | null; sales_verantwoordelijke: string | null }
 type Contract = CallContract & { bedrijf?: string | null }
 
 async function vanafDag(admin: Admin): Promise<number> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
-  return leesWerking(data?.value).klantcontact.call_vanaf_dag
+  return leesWerking(rijOfFout<{ value: unknown } | null>(await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle())?.value).klantcontact.call_vanaf_dag
 }
 
 const CONTRACT_KOL = 'client_id, status, looptijd_status, stop_datum, end_date, bedrijf'
@@ -40,14 +37,15 @@ export type KlantcallStand = { telt: boolean; verantwoordelijke: string | null; 
 export async function klantcallStand(admin: Admin, clientId: unknown): Promise<KlantcallStand> {
   if (typeof clientId !== 'string' || !UUID.test(clientId)) throw new KlantcallFout('Klant niet gevonden.', 404)
   const vandaag = vandaagBrussel()
-  const [{ data: k }, contracten, callsR, dag] = await Promise.all([
+  const [klantR, contracten, callsR, dag] = await Promise.all([
     admin.from('clients').select('id, company_name, sales_verantwoordelijke').eq('id', clientId).maybeSingle(),
-    veilig<Contract>(admin.from('contracts').select(CONTRACT_KOL).eq('client_id', clientId).limit(200)),
+    lijstOfFout<Contract>(admin.from('contracts').select(CONTRACT_KOL).eq('client_id', clientId).limit(200)),
     admin.from('klant_calls').select('id, maand, gebeld_op, uitkomst, notitie, doorverwijzing_gevraagd, door, verantwoordelijke, verwijderd_op, client_id').eq('client_id', clientId).is('verwijderd_op', null).order('gebeld_op', { ascending: false }).limit(24),
     vanafDag(admin),
   ])
-  if (!k) throw new KlantcallFout('Klant niet gevonden.', 404)
-  const klant = k as Klant
+  nietTeLezen(klantR.error)
+  if (!klantR.data) throw new KlantcallFout('Klant niet gevonden.', 404)
+  const klant = klantR.data as Klant
   const calls = (callsR.error ? [] : (callsR.data ?? [])) as (CallLog & CallRij)[]
   const maand = maandVan(vandaag)
   const gebeld = gebeldIn(calls, maand).has(clientId)
@@ -63,7 +61,8 @@ export async function logCall(admin: Admin, clientId: unknown, b: Record<string,
   if (typeof clientId !== 'string' || !UUID.test(clientId)) throw new KlantcallFout('Klant niet gevonden.', 404)
   const c = controleerCall(b)
   if (!c.ok) throw new KlantcallFout(c.fout)
-  const { data: k } = await admin.from('clients').select('id, sales_verantwoordelijke').eq('id', clientId).maybeSingle()
+  const { data: k, error: kFout } = await admin.from('clients').select('id, sales_verantwoordelijke').eq('id', clientId).maybeSingle()
+  nietTeLezen(kFout)
   if (!k) throw new KlantcallFout('Klant niet gevonden.', 404)
   const nu = new Date().toISOString()
   const { data, error } = await admin.from('klant_calls').insert({
@@ -84,9 +83,9 @@ export async function verwijderCall(admin: Admin, clientId: unknown, id: unknown
 async function basis(admin: Admin, sinds: string) {
   const vandaag = vandaagBrussel()
   const [klanten, contracten, calls, dag] = await Promise.all([
-    veilig<Klant>(admin.from('clients').select('id, company_name, sales_verantwoordelijke').limit(5000)),
-    veilig<Contract>(admin.from('contracts').select(CONTRACT_KOL).in('status', ['signed', 'getekend']).limit(20000)),
-    veilig<CallRij>(admin.from('klant_calls').select('client_id, maand, gebeld_op, uitkomst, verwijderd_op').is('verwijderd_op', null).gte('maand', sinds.slice(0, 7)).limit(20000)),
+    lijstOfFout<Klant>(admin.from('clients').select('id, company_name, sales_verantwoordelijke').limit(5000)),
+    lijstOfFout<Contract>(admin.from('contracts').select(CONTRACT_KOL).in('status', ['signed', 'getekend']).limit(20000)),
+    lijstOfFout<CallRij>(admin.from('klant_calls').select('client_id, maand, gebeld_op, uitkomst, verwijderd_op').is('verwijderd_op', null).gte('maand', sinds.slice(0, 7)).limit(20000)),
     vanafDag(admin),
   ])
   return { vandaag, klanten: klantenVoorCall(klanten, contracten, vandaag), contracten, calls, dag }

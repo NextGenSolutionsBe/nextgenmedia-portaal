@@ -1,5 +1,6 @@
 // Onderhoudspakketten (jaarlijks). Pure datumlogica — geen server-only imports,
 // zodat dit zowel in servercomponenten als in de UI gebruikt kan worden.
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export type MaintenanceClient = {
   id: string
@@ -65,7 +66,7 @@ export function maintenanceStatus(c: MaintenanceClient, now = new Date()): Maint
   const months = Number(c.maintenance_months) > 0 ? Number(c.maintenance_months) : 12
   const end = addMonths(start, months)
 
-  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
+  const today = new Date(`${dagBrussel(now)}T00:00:00Z`)
   const daysLeft = Math.round((end.getTime() - today.getTime()) / 86400000)
   const expired = daysLeft < 0
   const expiringSoon = !expired && daysLeft <= REMINDER_DAYS
@@ -120,7 +121,7 @@ export function resterendTekst(s: MaintenanceStatus, now = new Date()): string {
   if (s.daysLeft < 0) { const d = -s.daysLeft; return `${d} ${d === 1 ? 'dag' : 'dagen'} verlopen` }
   if (s.daysLeft === 0) return 'Loopt vandaag af'
   if (s.daysLeft < 60) return `nog ${s.daysLeft} ${s.daysLeft === 1 ? 'dag' : 'dagen'}`
-  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
+  const today = new Date(`${dagBrussel(now)}T00:00:00Z`)
   const m = heleMaanden(today, parseDate(s.endDate) as Date)
   return `nog ${m} ${m === 1 ? 'maand' : 'maanden'}`
 }

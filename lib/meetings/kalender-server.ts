@@ -6,6 +6,7 @@ import type { kijkerVan } from '@/lib/agenda/server'
 import { meetingVanVast } from '@/lib/bedrijven/afscherming'
 import { isBookable, mergeIntervals, type Interval } from '@/lib/sales/availability'
 import { veiligeFout } from '@/lib/meetings/server'
+import { rijOfFout } from '@/lib/leesfout'
 import { vasteBlokkenVoor, reeksZichtbaar } from '@/lib/agenda/team-server'
 import {
   voegSamen, verbergItems, clickupMeetingBezet, zelfdePersoon, clickupPersoon,
@@ -39,8 +40,9 @@ export type Negeer = { meetingId?: string | null; afspraakId?: string | null }
 
 /** Welke agenda tonen we zonder keuze? De vaste closer van NextGenMedia, anders de eerste. */
 async function standaardAgenda(admin: Admin, owners: CalendarOwner[]): Promise<CalendarOwner | null> {
-  const { data } = await admin.from('sales_pipelines').select('default_calendar_id').eq('key', 'nextgenmedia').maybeSingle()
-  const id = (data as { default_calendar_id?: string | null } | null)?.default_calendar_id
+  // Niet te lezen = een fout: anders toont (en plant) Calendar ongemerkt in de agenda van iemand anders.
+  const rij = rijOfFout<{ default_calendar_id?: string | null } | null>(await admin.from('sales_pipelines').select('default_calendar_id').eq('key', 'nextgenmedia').maybeSingle())
+  const id = rij?.default_calendar_id
   return owners.find((o) => o.id === id) ?? owners[0] ?? null
 }
 
@@ -244,6 +246,7 @@ export async function controleerConflicten(admin: Admin, opts: { agendaId: strin
     .map((i) => ({ titel: i.titel, start: i.start, eind: i.eind, bron: i.bron as string }))
   // Een vast blok (Sales, Focuswerk …) of herhalende afspraak is geen verbod intern, wel een waarschuwing met de reden.
   for (const b of d.blokken ?? []) if (Date.parse(b.start) < opts.eind && opts.start < Date.parse(b.eind)) lijst.push({ titel: b.titel, start: b.start, eind: b.eind, bron: 'blok' })
-  const fouten = [d.bronnen.google.fout, d.bronnen.clickup.fout].filter(Boolean) as string[]
-  return { betrouwbaar: fouten.length === 0, fout: fouten.length ? fouten.join(' ') : null, lijst }
+  // Ook een meeting of vast blok dat niet gelezen kon worden: dan weten we niet of er iets overlapt.
+  const fout = [d.bronnen.google.fout, d.bronnen.clickup.fout].filter(Boolean).join(' ') || d.beschikbaarheid.fout
+  return { betrouwbaar: !fout, fout, lijst }
 }

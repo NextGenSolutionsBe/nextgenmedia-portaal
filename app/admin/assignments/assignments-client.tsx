@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
@@ -10,6 +10,7 @@ import {
 import { formatDate, formatEuro } from '@/lib/utils'
 import { toast } from 'sonner'
 import { GEEN_BEDRAG, getalAlsInvoer, isGeenBedrag, leesGetal } from '@/lib/getal'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Assignment = {
   id: string
@@ -442,7 +443,9 @@ export function AssignmentsClient({
   roleLabels: Record<string, string>
 }) {
   const router = useRouter()
+  // Een wijziging staat er meteen; na een router.refresh volgt de lijst de server.
   const [assignments, setAssignments] = useState(initialAssignments)
+  useEffect(() => { setAssignments(initialAssignments) }, [initialAssignments])
   const [showCreate, setShowCreate] = useState(false)
   const [editing, setEditing] = useState<Assignment | null>(null)
   const [tab, setTab] = useState<Tab>('outbound')
@@ -634,6 +637,13 @@ function EditDialog({
     status: assignment.status,
     roles: (assignment.roles ?? []) as string[],
   })
+  // Enkel wat je hier veranderde gaat mee: de partner of een collega kan dezelfde opdracht intussen aangepast hebben.
+  const velden = {
+    title: form.title, description: form.description || null, service_slug: form.service_slug || null, client_id: form.client_id || null,
+    freelancer_id: form.freelancer_id || null, bedrag: leesGetal(form.budget), deadline: form.deadline || null, status: form.status,
+    ...(form.roles.length > 0 ? { roles: form.roles } : {}),
+  }
+  const begin = useRef(velden)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -642,25 +652,15 @@ function EditDialog({
     // Partnervoorstellen hebben (nog) geen rollen; enkel eigen opdrachten vereisen er één.
     if (assignment.origin !== 'partner' && form.roles.length === 0) { setError('Selecteer minstens één rol'); return }
     if (isGeenBedrag(form.budget)) { setError(GEEN_BEDRAG); return }
+    const { bedrag, ...w } = enkelGewijzigd(velden, begin.current)
+    if (bedrag === undefined && Object.keys(w).length === 0) { onClose(); return }
     setLoading(true)
     try {
-      const amount = leesGetal(form.budget)
+      const amount = velden.bedrag
       const res = await fetch('/api/admin/assignments', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: assignment.id,
-          title: form.title,
-          description: form.description || null,
-          service_slug: form.service_slug || null,
-          client_id: form.client_id || null,
-          freelancer_id: form.freelancer_id || null,
-          budget: amount,
-          payout: amount,
-          deadline: form.deadline || null,
-          status: form.status,
-          ...(form.roles.length > 0 ? { roles: form.roles } : {}),
-        }),
+        body: JSON.stringify({ id: assignment.id, ...w, ...(bedrag === undefined ? {} : { budget: bedrag, payout: bedrag }) }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)

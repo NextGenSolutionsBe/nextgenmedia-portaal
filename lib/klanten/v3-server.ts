@@ -1,6 +1,7 @@
 import 'server-only'
 import { leesWerking, type WerkingInstellingen } from '@/lib/werking/instellingen'
 import { maakAppTaak, appPersonen, kiesPersoon, appTaakUrl } from '@/lib/agenda/app-taken-server'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { stopperVan, zelfdePersoon, gunstenDitKwartaal, controleerGunst, controleerStop, isOnbetaald, dagenTeLaat, type Gunst, type Tak } from './v3'
 
 /**
@@ -14,17 +15,17 @@ type Admin = any
 export class KlantFout extends Error { constructor(m: string, public status = 400) { super(m) } }
 
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
+/** Hier staat wie een klant mag stoppen en hoeveel gunsten er mogen: niet te lezen is een fout, nooit de beginwaarden. */
 export async function werking(admin: Admin): Promise<WerkingInstellingen> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
-  return leesWerking(data?.value)
+  return leesWerking(rijOfFout<{ value: unknown } | null>(await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle())?.value)
 }
 
 // ── Gunsten ─────────────────────────────────────────────────────────────────
 
 export async function gunsten(admin: Admin, clientId: string): Promise<Gunst[]> {
-  const { data, error } = await admin.from('klant_gunsten').select('id, wat, normaal_bedrag, op, door').eq('client_id', clientId).order('op', { ascending: false }).limit(50)
-  if (error) return []
-  return (data ?? []) as Gunst[]
+  const r = await admin.from('klant_gunsten').select('id, wat, normaal_bedrag, op, door').eq('client_id', clientId).order('op', { ascending: false }).limit(50)
+  stopBijLeesfout(r)
+  return (r.data ?? []) as Gunst[]
 }
 
 /**
@@ -81,7 +82,8 @@ export async function stopTerugzetten(admin: Admin, clientId: string, stopId: st
   if (!s) throw new KlantFout('Niet gevonden.', 404)
   const rechten = await stopRechten(admin, ik.magNaam)
   if (!rechten[s.bedrijf].mag) throw new KlantFout(`Enkel ${rechten[s.bedrijf].wie || 'de verantwoordelijke van die tak'} kan dit terugzetten.`, 403)
-  await admin.from('klant_stops').update({ teruggezet_op: new Date().toISOString(), teruggezet_door: ik.naam ?? ik.email }).eq('id', stopId).is('teruggezet_op', null)
+  const { error } = await admin.from('klant_stops').update({ teruggezet_op: new Date().toISOString(), teruggezet_door: ik.naam ?? ik.email }).eq('id', stopId).is('teruggezet_op', null)
+  if (error) throw new Error(error.message)
 }
 
 // ── Onbetaalde facturen ─────────────────────────────────────────────────────

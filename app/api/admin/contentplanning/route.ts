@@ -7,10 +7,13 @@ import { alleRijen } from '@/lib/alle-rijen'
 import { planningEigenaars } from '@/lib/werking/uitvoering'
 import { zetShootVast } from '@/lib/contentplanning/kwartaal-server'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { samenIds, samenLijst, samenObject } from '@/lib/samen-wijzigen'
 import {
-  leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, FASE_KEYS, STANDAARD_CP,
+  leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, fasesVanMaand, FASE_KEYS, STANDAARD_CP,
   batchNr, startmaandVoorBatch, leesKlantTaken, BORD_BATCHES, BORD_MAANDELIJKS, ritmeNaVerplaatsen, type BordKolom,
-  type ActiviteitRitme, type CpInstellingen, type Ritme, type Reeks,
+  type ActiviteitRitme, type CpInstellingen, type KlantTaak, type Ritme, type Reeks,
   SHOOT_STATUSSEN, shootStatusSleutel, type ShootStatus,
 } from '@/lib/contentplanning/model'
 
@@ -43,7 +46,8 @@ type Admin = { from: (t: string) => any }
  * aangemaakt; de startmaand volgt de bestaande batches (telkens een maand later).
  */
 async function batchVoorNr(admin: Admin, n: number): Promise<string> {
-  const { data } = await admin.from('batches').select('id, name, start_month')
+  const { data, error: leesFout } = await admin.from('batches').select('id, name, start_month')
+  if (leesFout) throw new Error(leesFout.message) // anders lijkt de batch er nog niet te zijn en komt er een tweede
   const lijst = ((data ?? []) as { id: string; name: string; start_month: number }[])
   const bestaand = lijst.find((b) => batchNr(b.name) === n)
   if (bestaand) return bestaand.id
@@ -57,6 +61,20 @@ const bordBatch = (v: unknown): number | null | undefined => (v === null ? null 
 
 async function leesInstellingenCp(admin: Admin): Promise<CpInstellingen> {
   return leesCp(await leesOmTeWijzigen(admin, SLEUTEL))
+}
+/** Wat in het instellingenpaneel veranderde (tegenover wat het toonde), op de instellingen van nu. */
+function metWijzigingen(nu: CpInstellingen, gezien: CpInstellingen, nieuw: CpInstellingen): CpInstellingen {
+  return {
+    ...nu, ...enkelGewijzigd(nieuw, gezien),
+    onderdelen: samenLijst(nu.onderdelen, gezien.onderdelen, nieuw.onderdelen, (o) => o.key),
+    statussen: samenLijst(nu.statussen, gezien.statussen, nieuw.statussen, (s) => s.key),
+    vaste_taken: samenLijst(nu.vaste_taken, gezien.vaste_taken, nieuw.vaste_taken, (t) => t.key),
+    // Een link heeft geen eigen sleutel: naam en adres samen, zo blijven twee links naar dezelfde site allebei staan.
+    routine_links: samenLijst(nu.routine_links, gezien.routine_links, nieuw.routine_links, (l) => `${l.label} ${l.url}`),
+    fase_reeks: samenObject(nu.fase_reeks, gezien.fase_reeks, nieuw.fase_reeks),
+    reeks_detail: samenObject(nu.reeks_detail, gezien.reeks_detail, nieuw.reeks_detail),
+    reeks_rol: samenObject(nu.reeks_rol, gezien.reeks_rol, nieuw.reeks_rol),
+  }
 }
 
 /** Wie mag wat? Hoofdbeheerder altijd; anders via de rechtenmatrix van module "info". */
@@ -77,7 +95,7 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const ruimVan = plusDagen(van, -200)
     const maandVanaf = plusMaanden(maandVan(van), -6), maandTot = plusMaanden(maandVan(tot), 3)
-    const [inst, { data: batches }, { data: klanten }, { data: cpKlanten }, { data: cycli }, { data: taken }, { data: notities }, { data: checks }, { data: fases }, { data: staff }, { data: admins }, { data: bord }, { data: social }, { data: meetings }, content, { data: meetingsExtra }] = await Promise.all([
+    const [inst, { data: batches }, { data: klanten, error: klantFout }, { data: cpKlanten, error: cpFout }, { data: cycli }, { data: taken }, { data: notities }, { data: checks }, { data: fases, error: faseFout }, { data: staff }, { data: admins }, { data: bord, error: bordFout }, { data: social, error: socialFout }, { data: meetings, error: meetingFout }, content, { data: meetingsExtra }] = await Promise.all([
       leesInstellingenCp(admin),
       admin.from('batches').select('*').order('sort_order').order('name'),
       admin.from('clients').select('id, company_name, batch_id, contact_name, email').is('archived_at', null).order('company_name'),
@@ -97,13 +115,17 @@ export async function GET(req: NextRequest) {
       // Reeks 3: meetings voor de volgende maand (per klant: nodig / niet nodig / ingepland).
       admin.from('cp_meeting_planning').select('*').gte('maand', maandVanaf).lte('maand', maandTot),
       // Werkwijze 1: hoe ver staat de contentkalender per klant al gepland? (enkel klant + datum)
-      alleRijen<{ client_id: string | null; planned_date: string }>((a, b) => admin.from('social_content_items').select('client_id, planned_date').gte('planned_date', `${maandVan(van)}-01`).order('id').range(a, b)).catch(() => []),
+      alleRijen<{ client_id: string | null; planned_date: string }>((a, b) => admin.from('social_content_items').select('client_id, planned_date').gte('planned_date', `${maandVan(van)}-01`).order('id').range(a, b)).catch(() => null),
       // Meetings inplannen: de extra rijen (INN · K · J). Zonder tabel: gewoon leeg.
       admin.from('cp_meeting_planning_extra').select('*').gte('maand', maandVanaf).lte('maand', maandTot),
     ])
-    const contentMaanden: Record<string, string[]> = {}
-    for (const r of content) {
-      if (!r.client_id) continue
+    // De klantfiche en de reeksen bewaren wat ze hier kregen, met de wijziging erbij: een lege lezing zou wissen wat er staat.
+    // Zonder de klanten, de dienst social media of de reeksen klopt het advies niet ("nog niet in reeks 1").
+    stopBijLeesfout({ error: cpFout }, { error: faseFout }, { error: klantFout }, { error: socialFout }, { error: bordFout })
+    // Niet te lezen wat er al gepland staat = null: dan stelt het scherm niemand voor reeks 1 voor, in plaats van iedereen.
+    const contentMaanden: Record<string, string[]> | null = content && !meetingFout ? {} : null
+    for (const r of content ?? []) {
+      if (!r.client_id || !contentMaanden) continue
       const m = String(r.planned_date).slice(0, 7)
       const lijst = (contentMaanden[r.client_id] ??= [])
       if (!lijst.includes(m)) lijst.push(m)
@@ -170,8 +192,9 @@ export async function POST(req: NextRequest) {
       const id = uuid(b.id); if (!id) return NextResponse.json({ error: 'Onbekende taak.' }, { status: 400 })
       const { velden, fout } = taakVelden(b)
       if (fout) return NextResponse.json({ error: fout }, { status: 400 })
-      // Een werkdatum geven aan een taak die nog in te plannen was → ingepland (tenzij de status zelf meegegeven is).
-      if (velden.werkdatum && !('status' in b)) {
+      // Een werkdatum geven aan een taak die nog in te plannen was → ingepland (tenzij de status zelf meegegeven is,
+      // of in het taakvenster bewust op Nog in te plannen bleef staan).
+      if (velden.werkdatum && !('status' in b) && b.status_blijft !== true) {
         const { data: oud } = await admin.from('cp_taken').select('status').eq('id', id).maybeSingle()
         if (oud?.status === 'nog_in_te_plannen') velden.status = 'ingepland'
       }
@@ -224,7 +247,11 @@ export async function POST(req: NextRequest) {
     if (actie === 'routine.check') {
       const key = tekst(b.routine_key, 80); const d = dag(b.datum)
       if (!key || !d) return NextResponse.json({ error: 'Onbekende check.' }, { status: 400 })
-      if (b.aan === false) { await admin.from('cp_routine_checks').delete().eq('routine_key', key).eq('datum', d); return NextResponse.json({ ok: true }) }
+      if (b.aan === false) {
+        const { error } = await admin.from('cp_routine_checks').delete().eq('routine_key', key).eq('datum', d)
+        if (error) throw new Error(error.message)
+        return NextResponse.json({ ok: true })
+      }
       const { error } = await admin.from('cp_routine_checks').upsert({ routine_key: key, datum: d, door: ik }, { onConflict: 'routine_key,datum', ignoreDuplicates: true })
       if (error) throw new Error(error.message)
       return NextResponse.json({ ok: true })
@@ -271,17 +298,20 @@ export async function POST(req: NextRequest) {
       const maand = typeof b.maand === 'string' && YM.test(b.maand) ? b.maand : null
       const ids = Array.isArray(b.client_ids) ? [...new Set((b.client_ids as unknown[]).map(uuid).filter((x): x is string => !!x))] : []
       if (!maand || !ids.length) return NextResponse.json({ error: 'Geen klanten om in reeks 1 te zetten.' }, { status: 400 })
-      const [{ data: social }, { data: bestaand }] = await Promise.all([
+      const [{ data: social, error: f1 }, { data: bestaand, error: f2 }] = await Promise.all([
         admin.from('client_services').select('client_id').eq('service_slug', 'social-media').eq('active', true).in('client_id', ids),
         admin.from('cp_maand_reeksen').select('client_id').eq('maand', maand).eq('reeks', 1).in('client_id', ids),
       ])
+      stopBijLeesfout({ error: f1 }, { error: f2 })
       const mag = new Set(((social ?? []) as { client_id: string }[]).map((x) => x.client_id))
       const al = new Set(((bestaand ?? []) as { client_id: string }[]).map((x) => x.client_id))
       const nieuw = ids.filter((id) => mag.has(id) && !al.has(id)).map((client_id) => ({ client_id, maand, reeks: 1, actief: true, door: ik, updated_at: nu }))
       if (nieuw.length) {
-        const { error } = await admin.from('cp_maand_reeksen').insert(nieuw); if (error) throw new Error(error.message)
         // Zoals bij het bord: wie erop staat, hoort bij de contentplanning. Een bestaande (ook uitgezette) klantrij blijft ongemoeid.
-        await admin.from('cp_klanten').upsert(nieuw.map((x) => ({ client_id: x.client_id, actief: true, updated_at: nu })), { onConflict: 'client_id', ignoreDuplicates: true })
+        // Eerst deze: staat de klant al op het bord, dan slaat een nieuwe poging hem over.
+        const { error: e1 } = await admin.from('cp_klanten').upsert(nieuw.map((x) => ({ client_id: x.client_id, actief: true, updated_at: nu })), { onConflict: 'client_id', ignoreDuplicates: true })
+        if (e1) throw new Error(e1.message)
+        const { error } = await admin.from('cp_maand_reeksen').insert(nieuw); if (error) throw new Error(error.message)
       }
       return NextResponse.json({ ok: true, toegevoegd: nieuw.length })
     }
@@ -315,13 +345,14 @@ export async function POST(req: NextRequest) {
       const id = uuid(b.client_id); if (!id) return NextResponse.json({ error: 'Kies een klant.' }, { status: 400 })
       const maandelijks = b.batch_nr === BORD_MAANDELIJKS
       const nr = maandelijks ? null : bordBatch(b.batch_nr); if (nr === undefined) return NextResponse.json({ error: 'Kies batch 1, 2, 3 of maandelijks.' }, { status: 400 })
+      // Eerst het ritme van nu: is dat niet te lezen, dan verandert er niets.
+      const cp = rijOfFout(await admin.from('cp_klanten').select('ritme').eq('client_id', id).maybeSingle())
       // De batch blijft staan bij Maandelijks: die bepaalt nog wat per kwartaal gebeurt (bv. de kwartaalmeeting).
       if (!maandelijks) {
         const bid = nr === null ? null : await batchVoorNr(admin, nr)
         const { error } = await admin.from('clients').update({ batch_id: bid }).eq('id', id)
         if (error) throw new Error(error.message)
       }
-      const { data: cp } = await admin.from('cp_klanten').select('ritme').eq('client_id', id).maybeSingle()
       const ritme = ritmeNaVerplaatsen(maandelijks ? BORD_MAANDELIJKS : (nr as BordKolom), ((cp as { ritme?: Ritme | null } | null)?.ritme ?? null))
       const { error: e2 } = await admin.from('cp_klanten').upsert({ client_id: id, actief: true, ritme, updated_at: nu }, { onConflict: 'client_id' })
       if (e2) throw new Error(e2.message)
@@ -332,7 +363,8 @@ export async function POST(req: NextRequest) {
       const naam = tekst(b.naam, 200); if (!naam) return NextResponse.json({ error: 'Vul de naam van de klant in.' }, { status: 400 })
       const maandelijks = b.batch_nr === BORD_MAANDELIJKS
       const nr = maandelijks ? null : bordBatch(b.batch_nr); if (!maandelijks && (nr === undefined || nr === null)) return NextResponse.json({ error: 'Kies batch 1, 2, 3 of maandelijks.' }, { status: 400 })
-      const { data: zelfde } = await admin.from('clients').select('id, company_name').ilike('company_name', naam.replace(/[%_\\]/g, (c) => `\\${c}`))
+      const { data: zelfde, error: leesFout } = await admin.from('clients').select('id, company_name').ilike('company_name', naam.replace(/[%_\\]/g, (c) => `\\${c}`))
+      if (leesFout) throw new Error(leesFout.message)
       const gevonden = ((zelfde ?? []) as { id: string; company_name: string }[]).find((k) => k.company_name.trim().toLowerCase() === naam.toLowerCase())
       let id = gevonden?.id ?? null
       if (!id) {
@@ -405,15 +437,23 @@ export async function POST(req: NextRequest) {
       if ('extra_taken' in b) v.extra_taken = leesKlantTaken(b.extra_taken)
       if ('contactpersonen' in b && Array.isArray(b.contactpersonen)) v.contactpersonen = (b.contactpersonen as Record<string, unknown>[]).slice(0, 20).map((c) => ({ naam: tekst(c.naam, 120) ?? '', rol: tekst(c.rol, 120), email: tekst(c.email, 200), telefoon: tekst(c.telefoon, 40) })).filter((c) => c.naam)
       if ('links' in b && Array.isArray(b.links)) v.links = (b.links as Record<string, unknown>[]).slice(0, 30).map((l) => ({ label: tekst(l.label, 120) ?? '', url: tekst(l.url, 800) ?? '' })).filter((l) => /^https?:\/\//i.test(l.url))
+      // Het venster stuurt mee wat het toonde (gezien): enkel wat daar veranderde telt, de rest blijft zoals het nu is.
+      type Act = Record<string, ActiviteitRitme>
+      const gezien = (b.gezien && typeof b.gezien === 'object' ? b.gezien : {}) as { activiteiten?: Act; extra_taken?: unknown }
+      const cp = (gezien.activiteiten || gezien.extra_taken ? rijOfFout(await admin.from('cp_klanten').select('activiteiten, extra_taken').eq('client_id', id).maybeSingle()) : null) as { activiteiten?: Act; extra_taken?: unknown } | null
+      const activiteiten = (huidig: Act) => (gezien.activiteiten ? samenObject(huidig, gezien.activiteiten, v.activiteiten as Act) : v.activiteiten)
+      if ('extra_taken' in v && gezien.extra_taken) v.extra_taken = samenLijst(leesKlantTaken(cp?.extra_taken), leesKlantTaken(gezien.extra_taken), v.extra_taken as KlantTaak[], (t) => t.key)
       // Ritme en activiteiten zijn terugkerende instellingen: "alleen deze cyclus" of "ook toekomstige".
       const terugkerend = 'ritme' in v || 'activiteiten' in v
       if (terugkerend && scope === 'cyclus') {
         const cid = uuid(b.cyclus_id); if (!cid) return NextResponse.json({ error: 'Kies de cyclus.' }, { status: 400 })
-        const { data: c } = await admin.from('cp_cycli').select('instellingen').eq('id', cid).maybeSingle()
-        const inst = { ...((c?.instellingen ?? {}) as Record<string, unknown>), ...('ritme' in v ? { ritme: v.ritme } : {}), ...('activiteiten' in v ? { activiteiten: v.activiteiten } : {}) }
-        await admin.from('cp_cycli').update({ instellingen: inst, updated_at: nu }).eq('id', cid)
+        const c = rijOfFout(await admin.from('cp_cycli').select('instellingen').eq('id', cid).maybeSingle())
+        const inst = { ...((c?.instellingen ?? {}) as Record<string, unknown>), ...('ritme' in v ? { ritme: v.ritme } : {}), ...('activiteiten' in v ? { activiteiten: activiteiten({ ...cp?.activiteiten, ...(c?.instellingen as { activiteiten?: Act } | null)?.activiteiten }) } : {}) }
+        const { error } = await admin.from('cp_cycli').update({ instellingen: inst, updated_at: nu }).eq('id', cid)
+        if (error) throw new Error(error.message)
         delete v.ritme; delete v.activiteiten
       }
+      if ('activiteiten' in v) v.activiteiten = activiteiten(cp?.activiteiten ?? {})
       if (Object.keys(v).length) {
         const { error } = await admin.from('cp_klanten').upsert({ client_id: id, ...v, updated_at: nu }, { onConflict: 'client_id' })
         if (error) throw new Error(error.message)
@@ -448,7 +488,8 @@ export async function POST(req: NextRequest) {
     }
     if (actie === 'batch.verwijder') {
       const id = uuid(b.id); if (!id) return NextResponse.json({ error: 'Onbekende batch.' }, { status: 400 })
-      const { count } = await admin.from('clients').select('id', { count: 'exact', head: true }).eq('batch_id', id)
+      const { count, error: telFout } = await admin.from('clients').select('id', { count: 'exact', head: true }).eq('batch_id', id)
+      if (telFout) throw new Error(telFout.message)
       if ((count ?? 0) > 0) return NextResponse.json({ error: 'Er staan nog klanten in deze batch. Verplaats ze eerst.' }, { status: 409 })
       const { error } = await admin.from('batches').delete().eq('id', id)
       if (error) throw new Error(error.message)
@@ -460,12 +501,18 @@ export async function POST(req: NextRequest) {
       const maand = typeof b.maand === 'string' && YM.test(b.maand) ? b.maand : null
       const dagen = b.dagen && typeof b.dagen === 'object' ? b.dagen as Record<string, unknown> : null
       if (!maand || !dagen) return NextResponse.json({ error: 'Kies de maand.' }, { status: 400 })
-      const geldig = new Set(werkdagenVanMaand(maand))
-      const rijen = Object.entries(dagen).filter(([d]) => geldig.has(d)).map(([d, cats]) => ({
-        plan_date: d, categories: (Array.isArray(cats) ? cats : []).filter((c): c is string => typeof c === 'string' && (FASE_KEYS as string[]).includes(c)),
+      const werkdagen = werkdagenVanMaand(maand).filter((d) => d in dagen)
+      if (!werkdagen.length) return NextResponse.json({ error: 'Geen werkdagen om te bewaren.' }, { status: 400 })
+      // `gezien` = de fases die het scherm toonde: enkel wat daar veranderde, op wat er nu op die dag staat.
+      const gezien = (b.gezien && typeof b.gezien === 'object' ? b.gezien : {}) as Record<string, unknown>
+      const staan = await admin.from('month_planning_overrides').select('plan_date, categories').in('plan_date', werkdagen)
+      stopBijLeesfout(staan)
+      const nuOp = fasesVanMaand(maand, Object.fromEntries(((staan.data ?? []) as { plan_date: string; categories: string[] }[]).map((f) => [String(f.plan_date).slice(0, 10), f.categories])))
+      const fases = (v: unknown) => FASE_KEYS.filter((k) => Array.isArray(v) && v.includes(k))
+      const rijen = werkdagen.map((d) => ({
+        plan_date: d, categories: Array.isArray(gezien[d]) ? fases(samenIds(nuOp.get(d) ?? [], fases(gezien[d]), fases(dagen[d]))) : fases(dagen[d]),
         updated_by: r.persoon?.userId ?? null, updated_at: nu,
       }))
-      if (!rijen.length) return NextResponse.json({ error: 'Geen werkdagen om te bewaren.' }, { status: 400 })
       const { error } = await admin.from('month_planning_overrides').upsert(rijen, { onConflict: 'plan_date' })
       if (error) throw new Error(error.message)
       return NextResponse.json({ ok: true })
@@ -490,7 +537,8 @@ export async function POST(req: NextRequest) {
         const { error } = await admin.from('cp_maand_reeksen').upsert(cellen.map((rk) => ({ client_id: cid, maand, reeks: rk, actief: b.actief === true, door: ik, updated_at: nu })), { onConflict: 'client_id,maand,reeks' })
         if (error) throw new Error(error.message)
         // Wie op het bord staat, hoort bij de contentplanning (de klant zelf blijft ongewijzigd).
-        await admin.from('cp_klanten').upsert({ client_id: cid, actief: true, updated_at: nu }, { onConflict: 'client_id' })
+        const { error: e2 } = await admin.from('cp_klanten').upsert({ client_id: cid, actief: true, updated_at: nu }, { onConflict: 'client_id' })
+        if (e2) throw new Error(e2.message)
       }
       return NextResponse.json({ ok: true })
     }
@@ -499,10 +547,11 @@ export async function POST(req: NextRequest) {
       const van = typeof b.van === 'string' && YM.test(b.van) ? b.van : null
       const naar = typeof b.naar === 'string' && YM.test(b.naar) ? b.naar : null
       if (!van || !naar) return NextResponse.json({ error: 'Kies de maanden.' }, { status: 400 })
-      const [{ data: bron }, { data: doel }] = await Promise.all([
+      const [{ data: bron, error: f1 }, { data: doel, error: f2 }] = await Promise.all([
         admin.from('cp_maand_reeksen').select('client_id, reeks, actief').eq('maand', van),
         admin.from('cp_maand_reeksen').select('client_id, reeks').eq('maand', naar),
       ])
+      stopBijLeesfout({ error: f1 }, { error: f2 })
       const bestaat = new Set(((doel ?? []) as { client_id: string; reeks: number }[]).map((x) => `${x.client_id}:${x.reeks}`))
       const nieuw = ((bron ?? []) as { client_id: string; reeks: number; actief: boolean }[]).filter((x) => !bestaat.has(`${x.client_id}:${x.reeks}`)).map((x) => ({ ...x, maand: naar, door: ik, updated_at: nu }))
       if (nieuw.length) { const { error } = await admin.from('cp_maand_reeksen').insert(nieuw); if (error) throw new Error(error.message) }
@@ -517,7 +566,9 @@ export async function POST(req: NextRequest) {
       const inst = await leesInstellingenCp(admin)
       let q = admin.from('cp_klanten').select('*').eq('actief', true)
       if (enkel) q = q.eq('client_id', enkel)
-      const [{ data: kl }, { data: clients }, { data: batches }, { data: bordRijen }] = await Promise.all([q, admin.from('clients').select('id, batch_id, company_name'), admin.from('batches').select('id, start_month'), admin.from('cp_maand_reeksen').select('client_id, reeks, actief').eq('maand', maand)])
+      const antwoorden = await Promise.all([q, admin.from('clients').select('id, batch_id, company_name'), admin.from('batches').select('id, start_month'), admin.from('cp_maand_reeksen').select('client_id, reeks, actief').eq('maand', maand)])
+      stopBijLeesfout(...antwoorden) // een leeg bord of een lege batch zou taken van de verkeerde klanten klaarzetten
+      const [{ data: kl }, { data: clients }, { data: batches }, { data: bordRijen }] = antwoorden
       // Klantenbatches-bord van deze maand: gaat voor op ritme en batch.
       // Eén ✓ op het bord = het bord is in gebruik → niet aangevinkt betekent "deze maand niet".
       const bordAlle = (bordRijen ?? []) as { client_id: string; reeks: Reeks; actief: boolean }[]
@@ -529,7 +580,7 @@ export async function POST(req: NextRequest) {
         const bid = batchVan.get(k.client_id) ?? null
         const ki = { ritme: k.ritme, activiteiten: k.activiteiten ?? {}, batch_start_maand: bid ? (batchStart.get(bid) ?? null) : null }
         // Bestaande cyclus: haar eigen momentopname telt (een wijziging "alleen deze cyclus").
-        let { data: cyc } = await admin.from('cp_cycli').select('*').eq('client_id', k.client_id).eq('maand', maand).maybeSingle()
+        let cyc = rijOfFout(await admin.from('cp_cycli').select('*').eq('client_id', k.client_id).eq('maand', maand).maybeSingle())
         if (cyc && cyc.status !== 'actief') continue   // gepauzeerd of gearchiveerd: niets bijmaken
         const eff = cyc ? { ...ki, ...(cyc.instellingen as Record<string, unknown>) } as typeof ki : ki
         const bt = beurtenMetBord(maand, inst.onderdelen, eff, bordVanKlant(bordAlle, k.client_id))
@@ -539,7 +590,7 @@ export async function POST(req: NextRequest) {
         if (!cyc) {
           const { data: c, error } = await admin.from('cp_cycli').upsert({ client_id: k.client_id, maand, instellingen: { ritme: ki.ritme, activiteiten: ki.activiteiten, batch_id: bid }, created_by: ik }, { onConflict: 'client_id,maand', ignoreDuplicates: true }).select('*').maybeSingle()
           if (error) throw new Error(error.message)
-          cyc = c ?? (await admin.from('cp_cycli').select('*').eq('client_id', k.client_id).eq('maand', maand).maybeSingle()).data
+          cyc = c ?? rijOfFout(await admin.from('cp_cycli').select('*').eq('client_id', k.client_id).eq('maand', maand).maybeSingle())
           if (c) cycliNieuw++
         }
         if (!cyc) continue
@@ -563,7 +614,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (actie === 'instellingen.opslaan') {
-      const nieuw = leesCp(b.instellingen)
+      const nieuw = b.gezien ? metWijzigingen(await leesInstellingenCp(admin), leesCp(b.gezien), leesCp(b.instellingen)) : leesCp(b.instellingen)
       // Statussen: de vaste sleutels blijven bestaan (de logica rekent erop); labels en kleuren zijn vrij.
       for (const s of STANDAARD_CP.statussen) if (!nieuw.statussen.some((x) => x.key === s.key)) nieuw.statussen.push(s)
       nieuw.onderdelen = nieuw.onderdelen.map((o) => ({ ...o, key: String(o.key).slice(0, 60).replace(/[^a-z0-9_]/gi, '_') || `onderdeel_${Date.now()}`, label: String(o.label).slice(0, 80) || 'Onderdeel' }))

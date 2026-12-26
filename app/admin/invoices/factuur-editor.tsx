@@ -19,6 +19,7 @@ import { heeftKilometers, berekenTotalen, berekenRegel, nieuweRegel, hernummer, 
 import { VERZENDSTATUS, KIESBARE_STATUSSEN, redenVerplicht, normaliseerVerzendstatus, type Verzendstatus, type Betaalstatus } from '@/lib/facturen/status'
 import { Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { KostenEnWinstDialoog, KostenSamenvatting } from './kosten-en-winst'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /**
  * De factuureditor: één venster voor een nieuwe én een bestaande factuur, vanuit
@@ -48,6 +49,9 @@ export type EditorProps = {
 
 const dag = (s: string | null | undefined) => (s ? String(s).slice(0, 10) : '')
 const plusDagen = (d: string, n: number) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
+/** De kop van een bewaarde factuur zoals de velden ze tonen, en zoals ze naar de server gaat. */
+const kopVan = (inv: Factuur) => ({ invoice_date: dag(inv.invoice_date), due_date: dag(inv.due_date), payment_term_days: inv.payment_term_days === null || inv.payment_term_days === undefined ? '' : String(inv.payment_term_days), periode: inv.periode ?? '', client_id: inv.client_id ?? '', contract_id: inv.contract_id ?? '', description: inv.description ?? '', reference: inv.reference ?? '', currency: inv.currency ?? 'EUR', note: inv.note ?? '', vat_pct: String(inv.vat_pct ?? DEFAULT_VAT), verantwoordelijke: inv.verantwoordelijke ?? '', klant_referentie: inv.klant_referentie ?? '' })
+const naarServer = (k: ReturnType<typeof kopVan>) => ({ ...k, client_id: k.client_id || null, contract_id: k.contract_id || null, payment_term_days: k.payment_term_days === '' ? null : getal(k.payment_term_days, 30) })
 const ACTIE_LABEL: Record<string, string> = { aangemaakt: 'Aangemaakt', bevestigd: 'Bevestigd uit voorstel', aangepast: 'Aangepast', verplaatst: 'Datum verplaatst', verstuurd: 'Verstuurd', geannuleerd: 'Geannuleerd', gecrediteerd: 'Gecrediteerd', betaalstatus: 'Betaling' }
 const VELD_LABEL: Record<string, string> = { invoice_date: 'factuurdatum', due_date: 'vervaldatum', periode: 'periode', reference: 'referentie', note: 'interne notitie', payment_term_days: 'betaaltermijn', client_id: 'klant', contract_id: 'contract', description: 'omschrijving', currency: 'valuta', vat_pct: 'btw-tarief', amount_excl: 'bedrag excl.', amount_incl: 'bedrag incl.', contract_bedrag_excl: 'contractueel bedrag', regels: 'factuurregels', status: 'status', betaald_bedrag: 'betaald bedrag' }
 
@@ -186,7 +190,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
         setVertrokken(f.vertrokken ?? null)
         const inv = f.factuur as Factuur
         setFactuur(inv); setWijzigingen(f.wijzigingen ?? [])
-        const k2 = { invoice_date: dag(inv.invoice_date), due_date: dag(inv.due_date), payment_term_days: inv.payment_term_days === null || inv.payment_term_days === undefined ? '' : String(inv.payment_term_days), periode: inv.periode ?? '', client_id: inv.client_id ?? '', contract_id: inv.contract_id ?? '', description: inv.description ?? '', reference: inv.reference ?? '', currency: inv.currency ?? 'EUR', note: inv.note ?? '', vat_pct: String(inv.vat_pct ?? DEFAULT_VAT), verantwoordelijke: inv.verantwoordelijke ?? '', klant_referentie: inv.klant_referentie ?? '' }
+        const k2 = kopVan(inv)
         setKop(k2); setRegels(f.regels ?? []); samengevoegd.current = samengevoegdeRegels(f.regels ?? []); geladen.current = f.regels ?? []; const verzonden = dagBrussel(inv.sent_at) ?? ''
         setOrigineel(JSON.stringify({ k: k2, r: f.regels ?? [], v: verzonden })); setVerzendDatum(verzonden)
       }
@@ -221,13 +225,20 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
     setBezig('opslaan')
     geladen.current = [...geladen.current, ...regels]
     try {
-      const body = { ...kop, client_id: kop.client_id || null, contract_id: kop.contract_id || null, payment_term_days: kop.payment_term_days === '' ? null : getal(kop.payment_term_days, 30), regels }
+      const body = { ...naarServer(kop), regels }
+      // Van een bestaande factuur gaat van de kop enkel mee wat je zelf veranderde. De vervaldatum hoort bij datum en termijn, het btw-tarief bij de regels.
+      const anders = factuur ? enkelGewijzigd(naarServer(kop), naarServer(kopVan(factuur))) : body
+      // Volgt ze gewoon uit die twee, dan rekent de server ze uit met wat er nu bewaard staat; enkel een dag die je zelf koos gaat mee.
+      const volgt = !!kop.invoice_date && !!kop.payment_term_days && kop.due_date === plusDagen(kop.invoice_date, Math.max(0, Math.round(getal(kop.payment_term_days, 30))))
+      const deel = { ...anders, ...('invoice_date' in anders || 'payment_term_days' in anders ? { due_date: volgt ? undefined : body.due_date } : {}), vat_pct: body.vat_pct, regels }
+      const anderVerzonden = status === 'verstuurd' && !!verzendDatum && verzendDatum !== dagBrussel(factuur?.sent_at ?? null)
       const r = nieuw
         ? (herhaling === 'maandelijks'
           ? await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'recurring', client_id: body.client_id, contract_id: body.contract_id, start_month: kop.invoice_date.slice(0, 7), end_month: null, description: kop.description, amount_excl: totalen.excl, vat_pct: totalen.perBtw.length === 1 ? totalen.perBtw[0].pct : btw, invoice_day: factuurdagVan(kop.invoice_date), verantwoordelijke: kop.verantwoordelijke, payment_term_days: body.payment_term_days, klant_referentie: kop.klant_referentie || null, note: kop.note || null, aanmaak_sleutel: aanmaakSleutel.current, lines: reeksLijnen(regels) }) })
           : await fetch('/api/admin/invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'aanmaken', aanmaak_sleutel: aanmaakSleutel.current, ...body }) }))
-        : await fetch(`/api/admin/invoices/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, samengevoegde_regels: samengevoegd.current, geladen_regels: geladen.current, al_vertrokken: !!vertrokken || status === 'verstuurd', ...(status === 'verstuurd' && verzendDatum ? { sent_at: verzendDatum } : {}) }) })
+        : await fetch(`/api/admin/invoices/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...deel, samengevoegde_regels: samengevoegd.current, geladen_regels: geladen.current, al_vertrokken: !!vertrokken || status === 'verstuurd', ...(anderVerzonden ? { sent_at: verzendDatum } : {}) }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
+      if (!nieuw && j.factuur) setFactuur(j.factuur)
       if (nieuw && j.warning) toast.warning(`Niet gelukt: ${j.warning}.`)
       // Viel het antwoord van de vorige poging weg, dan stond ze er al zoals ze toen was.
       if (nieuw && j.al_opgeslagen) toast.info('De vorige poging was toch gelukt. Kijk even na of alles erop staat.')
@@ -266,7 +277,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
     if (!id) return
     setBezig('verwijderen')
     try {
-      const r = await fetch(`/api/admin/invoices/${id}`, { method: 'DELETE' })
+      const r = await fetch(`/api/admin/invoices/${id}?gezien=${status}`, { method: 'DELETE' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       toast.success('Factuur verwijderd.')
       setVraagVerwijder(false)
@@ -404,7 +415,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
                       {wijzigingen.length === 0 && <li className="px-3 py-2 text-gray-400">Nog geen wijzigingen geregistreerd.</li>}
                       {wijzigingen.map((w) => (
                         <li key={w.id} className="px-3 py-1.5 flex flex-wrap gap-x-2">
-                          <span className="text-gray-400 tabular-nums">{new Date(w.created_at).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+                          <span className="text-gray-400 tabular-nums">{new Date(w.created_at).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}</span>
                           <span className="font-medium">{ACTIE_LABEL[w.actie] ?? w.actie}</span>
                           {w.veld && <span className="text-gray-600">{VELD_LABEL[w.veld] ?? w.veld}: <s className="text-gray-400">{w.oud || '—'}</s> → {w.nieuw || '—'}</span>}
                           {!w.veld && w.nieuw && <span className="text-gray-600">{w.nieuw}</span>}

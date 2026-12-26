@@ -52,12 +52,20 @@ test('de pdf van een factuur die al gemaild is maar nog niet gemarkeerd, houdt d
   assert.equal(await controle([]), vandaagBrussel())
 })
 
-test('nooit vertrokken, of met een ander nummer: dan telt de dag van markeren', async () => {
-  for (const links of [[], [mail({ nummer: '2027-0019' })]]) {
+test('nooit vertrokken: dan telt de dag van markeren', async () => {
+  for (const links of [[], [mail({ status: 'mislukt' })]]) {
     const db = wereld({ factuur_links: links }), voor = new Date().toISOString()
     assert.equal((await markeer(db, `inv:${F}`, NR)).status, 200)
     assert.ok(db.tabellen.invoices[0].sent_at >= voor)
   }
+})
+
+test('vertrok ze met een ander nummer, dan markeert de app ze niet met een nieuw: de klant heeft dat andere', async () => {
+  const db = wereld({ factuur_links: [mail({ nummer: '2027-0019' })] })
+  const r = await markeer(db, `inv:${F}`, NR)
+  assert.equal(r.status, 409)
+  assert.match(r.body.error, /2027-0019/)
+  assert.deepEqual([db.tabellen.invoices[0].status, db.tabellen.invoices[0].sent_at ?? null], ['te_versturen', null])
 })
 
 test('kan de app niet lezen of ze al vertrok, dan markeert ze niets', async () => {
@@ -97,8 +105,9 @@ test('een maand die de klant al heeft, volgt geen nieuwe prijs of dag van de ree
     assert.match(r.body.error, /januari 2027 vertrok al als 2027-0020/)
   }
   assert.equal(db.tabellen.recurring_invoices[0].amount_excl, 595)
-  // Iets anders aanpassen, of hetzelfde bedrag mee opslaan, kan gewoon.
-  assert.equal((await wijzig({ description: 'Hosting en onderhoud', amount_excl: 595, vat_pct: 21, invoice_day: 'prev_last' })).status, 200)
+  // Ook de tekst niet: die staat op de factuur die de klant al heeft. Hetzelfde bedrag mee opslaan kan gewoon.
+  assert.equal((await wijzig({ description: 'Hosting en onderhoud' })).status, 409)
+  assert.equal((await wijzig({ amount_excl: 595, vat_pct: 21, invoice_day: 'prev_last' })).status, 200)
   // Gemarkeerd: de maand heeft haar eigen bedrag, de reeks mag veranderen.
   assert.equal((await markeer(db, item, NR)).status, 200)
   assert.equal((await wijzig({ amount_excl: 650 })).status, 200)

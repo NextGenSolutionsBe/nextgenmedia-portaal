@@ -12,7 +12,10 @@ import { laadAflettering } from '@/lib/contracten/aflettering-server'
 import { isActiefItem } from '@/lib/contracten/aflettering'
 import { duurUitContract, frequentieUitContract, maandPlus, type Afspraken } from '@/lib/facturatie/factuurvoorstellen'
 import { brandingFacturenVan } from '@/lib/branding/server'
+import { dealFacturenVan } from '@/lib/facturatie/contract-facturen-server'
 import { leesVoorwaarden } from '@/lib/contract-voorwaarden-ai'
+import { bewaarMetRegels } from '@/lib/facturatie/factuur-bewaren'
+import { rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -30,6 +33,8 @@ export const maxDuration = 60
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any; storage: any }
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Rij = Record<string, any>
 const UUID = /^[0-9a-f-]{36}$/i
 const ISO = /^\d{4}-\d{2}-\d{2}$/
 
@@ -44,26 +49,26 @@ async function bestaandePeriodes(admin: Admin, id: string): Promise<Record<strin
     if (!uit.eenmalig) uit.eenmalig = i.omschrijving ?? 'Bestaand factuuritem'
   }
   // Ook de prestatieperiode van bestaande facturen (factuur in december voor november).
-  const [{ data, error }, branding] = await Promise.all([
+  const [{ data, error }, branding, deal] = await Promise.all([
     admin.from('invoices').select('periode, prestatie_van, description, status, gebundeld_in, cancelled_at').eq('contract_id', id),
-    brandingFacturenVan(admin, [id]),
+    brandingFacturenVan(admin, [id]), dealFacturenVan(admin, [id]),
   ])
   if (error) throw new Error(error.message)
   for (const f of (data ?? []) as { periode: string | null; prestatie_van: string | null; description: string | null; status: string; gebundeld_in: string | null; cancelled_at: string | null }[]) {
     if (!factuurBestaat(f)) continue
     for (const m of [f.periode, f.prestatie_van].map((x) => (x && /^\d{4}-\d{2}/.test(x) ? x.slice(0, 7) : null))) if (m && !uit[m]) uit[m] = f.description ?? 'Bestaand factuuritem'
   }
-  // Ook de aanvaarde brandingofferte van dit project zette facturen klaar. Die horen bij geen maand van het contract: ze
-  // tellen enkel als het contract één eenmalige factuur is.
-  const schema = branding.get(id)?.facturen[0]
-  if (schema && !uit.eenmalig) uit.eenmalig = schema.description ?? 'Bestaand factuuritem'
+  // Ook de aanvaarde brandingofferte van dit project, of de audit en de workflows van de deal, zetten facturen klaar. Die
+  // horen bij geen maand van het contract: ze tellen enkel als het contract één eenmalige factuur is.
+  const elders = branding.get(id)?.facturen[0] ?? deal.get(id)?.facturen[0]
+  if (elders && !uit.eenmalig) uit.eenmalig = elders.description ?? 'Bestaand factuuritem'
   return uit
 }
 
 async function laad(admin: Admin, id: string) {
-  const { data: c } = await admin.from('contracts').select('*').eq('id', id).maybeSingle()
+  const c = rijOfFout<Rij | null>(await admin.from('contracts').select('*').eq('id', id).maybeSingle())
   if (!c) throw new Error('Contract niet gevonden')
-  const { data: k } = c.client_id ? await admin.from('clients').select('id, company_name, btw_nummer, email, facturatie_email, adres_straat, adres_postcode, adres_gemeente, adres_land').eq('id', c.client_id).maybeSingle() : { data: null }
+  const k = c.client_id ? rijOfFout<Rij | null>(await admin.from('clients').select('id, company_name, btw_nummer, email, facturatie_email, adres_straat, adres_postcode, adres_gemeente, adres_land').eq('id', c.client_id).maybeSingle()) : null
   const duur = duurUitContract(c.duration_type, c.start_date, c.end_date)
   const freq = frequentieUitContract(c.invoice_frequency, c.duration_type)
   const waarde = c.contract_waarde_excl === null || c.contract_waarde_excl === undefined ? null : Number(c.contract_waarde_excl)
@@ -114,7 +119,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await magRijZien(actor.userId, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient() as unknown as Admin
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
-    const { data: c } = await admin.from('contracts').select('id, title, client_id, service_slug, pdf_path, bedrijf').eq('id', id).maybeSingle()
+    const c = rijOfFout<Rij | null>(await admin.from('contracts').select('id, title, client_id, service_slug, pdf_path, bedrijf').eq('id', id).maybeSingle())
     if (!c) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     if (b.action === 'ai') {
@@ -150,11 +155,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           payment_term_days: termijn, due_date: vervaldatum.toISOString().slice(0, 10), betaalstatus: 'niet_betaald', betaald_bedrag: 0,
           voorstel_sleutel: `${id}:${periode === 'eenmalig' ? `eenmalig:${datum}` : periode}${v.forceer === true ? `:extra:${datum}` : ''}`, created_by: actor.userId,
         }
-        const res = await invoegen(admin, rij)
+        // De factuur met haar regel, of geen van beide: dan staat er niets en maakt nog eens bevestigen ze alsnog.
+        const res = await bewaarMetRegels(admin, rij, [{ volgnr: 1, artikel, omschrijving: omschrijving || artikel, aantal: 1, eenheid: periode === 'eenmalig' ? 'forfait' : 'maand', prijs_excl: bedrag, btw_pct: btw, korting_pct: 0, is_extra: false, classificatie: 'dienst' }], invoegen)
         if (res === 'dubbel') { overgeslagen.push({ periode, reden: 'bestaat al' }); continue }
         aangemaakt.push(res)
         for (const m of maanden) bestaand[m] = artikel
-        try { await admin.from('invoice_lines').insert({ invoice_id: res, volgnr: 1, artikel, omschrijving: omschrijving || artikel, aantal: 1, eenheid: periode === 'eenmalig' ? 'forfait' : 'maand', prijs_excl: bedrag, btw_pct: btw, korting_pct: 0, is_extra: false, classificatie: 'dienst' }) } catch { /* bedrag staat ook op de factuur */ }
         try { await admin.from('invoice_wijzigingen').insert({ invoice_id: res, actie: 'aangemaakt', veld: 'contract', oud: null, nieuw: `Factuurvoorstel bevestigd vanuit contract ${c.title ?? id} (${periode})`, actor_email: actor.email ?? null }) } catch { /* */ }
       }
       const meta = requestMeta(req)

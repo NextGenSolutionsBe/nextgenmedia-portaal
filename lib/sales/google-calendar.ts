@@ -1,5 +1,6 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { rijOfFout } from '@/lib/leesfout'
 import { encryptSecret, decryptSecret, isOnleesbaar } from '@/lib/crypto'
 import { baseUrl } from '@/lib/email'
 import type { Interval } from '@/lib/sales/availability'
@@ -105,7 +106,8 @@ export async function exchangeCode(
    * Geen PostgREST-upsert meer: de unieke index gebruikt COALESCE(pipeline_id)
    * en zo'n expressie kan niet als onConflict-doel. Dus zelf zoeken → update
    * of insert; bij een botsing (twee koppelingen tegelijk) vangt de unieke
-   * index de tweede af en proberen we die als update opnieuw.
+   * index de tweede af en proberen we die als update opnieuw. Lukt het zoeken
+   * niet, dan stoppen we: anders komt er een tweede koppeling naast de eerste.
    */
   const calendarId = email ?? 'primary'
   const pipelineId = merk?.pipelineId ?? null
@@ -134,11 +136,12 @@ export async function exchangeCode(
     // Kolom pipeline_id bestaat nog niet (oude databank)? Dan op de oude
     // sleutel zoeken — er kán dan maar één rij per account bestaan.
     if (error && /pipeline_id|PGRST204|could not find|column/i.test(error.message)) {
-      const { data: oud } = await admin.from('sales_calendar_connections').select('id')
+      const oud = rijOfFout(await admin.from('sales_calendar_connections').select('id')
         .eq('sales_client_id', salesClientId).eq('provider', 'google').eq('calendar_id', calendarId)
-        .maybeSingle()
+        .maybeSingle())
       return (oud as { id: string } | null)?.id ?? null
     }
+    if (error) throw new Error(error.message)
     if (data) return (data as { id: string }).id
 
     /**
@@ -149,10 +152,10 @@ export async function exchangeCode(
      * krijgt — niet dat er stilletjes een tweede rij naast komt te staan.
      */
     if (pipelineId) {
-      const { data: merkloos } = await admin.from('sales_calendar_connections').select('id')
+      const merkloos = rijOfFout(await admin.from('sales_calendar_connections').select('id')
         .eq('sales_client_id', salesClientId).eq('provider', 'google').eq('calendar_id', calendarId)
         .is('pipeline_id', null)
-        .maybeSingle()
+        .maybeSingle())
       return (merkloos as { id: string } | null)?.id ?? null
     }
     return null

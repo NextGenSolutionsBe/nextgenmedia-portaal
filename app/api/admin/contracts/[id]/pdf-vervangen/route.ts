@@ -4,6 +4,7 @@ import { PDFDocument } from 'pdf-lib'
 import { createClient, createAdminSupabaseClient, isActiveStaff } from '@/lib/supabase/server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { canonicalStatus } from '@/lib/contract-status'
 import { logContractEvent } from '@/lib/contract-audit'
 import { isOpgeladenPad, haalOpgeladenPdf, ruimOpgeladenOp, PDF_BEVEILIGD } from '@/lib/contracten/pdf-opgeladen-server'
@@ -37,10 +38,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const keuze = isVeldenKeuze(b.velden) ? b.velden : 'behouden'
 
     const admin = createAdminSupabaseClient()
-    const [{ data: contract }, { count }] = await Promise.all([
+    const [{ data: contract, error: contractFout }, { count, error: tekenFout }] = await Promise.all([
       admin.from('contracts').select('*').eq('id', id).maybeSingle(),
       admin.from('contract_signatures').select('id', { count: 'exact', head: true }).eq('contract_id', id),
     ])
+    stopBijLeesfout({ error: contractFout }, { error: tekenFout }) // een telling die mislukt, is geen "nog niet getekend"
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 404 })
     const blok = waaromNietVervangen({ status: canonicalStatus(contract.status), handtekeningen: count ?? 0, tegengetekend: !!contract.tegengetekend_op })
     if (blok) return NextResponse.json({ error: blok }, { status: 409 })
@@ -50,8 +52,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     let beveiligd = false
     try { const doc = await PDFDocument.load(bytes, { ignoreEncryption: true }); paginas = doc.getPageCount(); beveiligd = doc.isEncrypted } catch { /* hieronder */ }
     if (!paginas) return NextResponse.json({ error: 'Deze PDF kunnen we niet openen. Sla hem opnieuw op als PDF en probeer nog eens.' }, { status: 400 })
-    // Tekenen enkel wij, dan mag de pdf beveiligd zijn; via de tekenlink kan er dan geen handtekening op.
-    if (beveiligd && contract.enkel_ons !== true) return NextResponse.json({ error: PDF_BEVEILIGD }, { status: 400 })
+    // Er moet altijd nog een handtekening op: van de klant, of enkel van ons.
+    if (beveiligd) return NextResponse.json({ error: PDF_BEVEILIGD }, { status: 400 })
 
     // De nieuwe versie op een eigen pad: de vorige pdf blijft bewaard.
     const nieuwPad = nieuwPdfPad(contract.client_id, id, new Date())

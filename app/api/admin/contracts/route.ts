@@ -16,6 +16,7 @@ import { controleerPipelineKeuze } from '@/lib/opdrachten-keuze-server'
 import { idOf } from '@/lib/contracten/koppeling'
 import { controleerKoppeling } from '@/lib/contracten/koppeling-server'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -82,8 +83,8 @@ export async function POST(req: NextRequest) {
 
     // De pdf zelf: uit het formulier (klein) of uit de opslag (rechtstreeks opgeladen, tot 10 MB).
     const pdfBytes = pdfPad ? await haalOpgeladenPdf(admin, pdfPad) : new Uint8Array(await pdf!.arrayBuffer())
-    // Tekent de klant via de link, dan moet er een handtekening op de pdf kunnen: nu zeggen, niet pas als de klant vastzit.
-    if (!alreadySigned && !enkelOns) {
+    // Tekent de klant via de link of tekenen wij nog, dan moet er een handtekening op de pdf kunnen: nu zeggen, niet pas bij het tekenen.
+    if (!alreadySigned || enkelOns) {
       const nietTekenbaar = await waaromNietTeTekenen(pdfBytes)
       if (nietTekenbaar) return NextResponse.json({ error: nietTekenbaar }, { status: 400 })
     }
@@ -126,7 +127,7 @@ export async function POST(req: NextRequest) {
         status: alreadySigned ? 'signed' : 'draft',
         signer_name: signer_name || null,
         signer_email: signer_email || null,
-        signed_at: alreadySigned ? (signedAt || new Date().toISOString().slice(0, 10)) : null,
+        signed_at: alreadySigned ? (signedAt || dagBrussel(new Date())) : null,
         start_date: startDate,
         end_date: endDate,
         access_token: accessToken,
@@ -153,11 +154,16 @@ export async function POST(req: NextRequest) {
       throw new Error(`PDF upload mislukt: ${uploadErr.message}`)
     }
 
+    // Zonder het pad van haar pdf bestaat het contract maar half: dan ook opruimen, het opgeladen bestand blijft staan voor een nieuwe poging.
+    const { error: padErr } = await admin.from('contracts').update({ pdf_path: pdfPath }).eq('id', contractId)
+    if (padErr) {
+      await admin.from('contracts').delete().eq('id', contractId)
+      throw new Error('De PDF kon niet bij het contract bewaard worden. Er is niets aangemaakt, probeer het opnieuw.')
+    }
     if (pdfPad) await ruimOpgeladenOp(admin, pdfPad)
 
     // For an already-signed upload, the uploaded PDF IS the signed document, so
     // store it as signed_pdf_path too (client + admin can download it directly).
-    await admin.from('contracts').update({ pdf_path: pdfPath }).eq('id', contractId)
     if (alreadySigned) {
       // Separate update so a missing signed_pdf_path column doesn't block pdf_path.
       try { await admin.from('contracts').update({ signed_pdf_path: pdfPath }).eq('id', contractId) } catch { }
@@ -177,7 +183,9 @@ export async function POST(req: NextRequest) {
     } catch { }
 
     // Projecten: een contract opmaken zet meteen een kaart in "Contract verstuurd".
-    await kaartVoorContract(admin, contractId, { opdrachtId, verantwoordelijke: String(formData.get('verantwoordelijke') ?? '') || null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
+    // Mislukt dat, dan één nieuwe poging: het vangnet maakt later wel een kaart, maar kent de gekozen kaart en persoon niet.
+    const kaart = () => kaartVoorContract(admin, contractId, { opdrachtId, verantwoordelijke: String(formData.get('verantwoordelijke') ?? '') || null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' })
+    await kaart().catch(async () => { await new Promise((r) => setTimeout(r, 1500)); return kaart() }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
     return NextResponse.json({ id: contractId })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

@@ -29,7 +29,8 @@ export async function POST(req: NextRequest) {
 
     // Speciale actie: standaardtemplates toevoegen (enkel wat nog niet bestaat).
     if (b.action === 'seed_defaults') {
-      const { data: existing } = await admin.from('email_templates').select('name')
+      const { data: existing, error: leesfout } = await admin.from('email_templates').select('name')
+      if (leesfout) throw new Error(leesfout.message)
       const have = new Set((existing ?? []).map((t: { name: string }) => t.name))
       const toAdd = DEFAULT_TEMPLATES.filter((t) => !have.has(t.name)).map((t) => ({ ...t, created_by: actor.id }))
       if (toAdd.length > 0) {

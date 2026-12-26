@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import Module from 'module'
 import { NextRequest } from 'next/server'
 import { NepDb } from './hulp-nepdb'
+import { DEFAULT_TEMPLATES } from '../lib/email-templates-defaults'
 
 const adres = (n: string) => [n, 'voorbeeld.test'].join('@')
 const KLANT = '11111111-1111-4111-8111-111111111111', ANDER = '22222222-2222-4222-8222-222222222222', ID = '33333333-3333-4333-8333-333333333333'
@@ -95,6 +96,33 @@ test('een taak van een andere klant komt niet in de mail', async () => {
   assert.equal((await vraag(`client_id=${KLANT}&task_id=${ID}`)).j.vars.taak_titel, 'Teksten nalezen')
   db.tabellen.client_tasks[0].client_id = ANDER
   assert.equal((await vraag(`client_id=${KLANT}&task_id=${ID}`)).j.vars.taak_titel, '')
+})
+
+test('mailvenster: lukt een lezing niet, dan een fout en geen lege link of de datum van vandaag', async () => {
+  db.tabellen.contracts = [{ id: ID, client_id: KLANT, title: 'Contract', access_token: 'geheim' }]
+  db.tabellen.shoot_briefings = [{ id: ID, client_id: KLANT, shoot_date: '2027-03-04', start_time: '09:30' }]
+  db.tabellen.client_tasks = [{ id: ID, client_id: KLANT, title: 'Teksten nalezen' }]
+  db.tabellen.content_goedkeuring_deadlines = [{ id: ID, client_id: KLANT, deadline: '2027-01-20', status: 'open', maanden: ['2027-02'], mail_verstuurd_op: '2027-01-02T10:00:00Z' }]
+  const alles = `client_id=${KLANT}&contract_id=${ID}&shoot_id=${ID}&task_id=${ID}&deadline_id=${ID}`
+  const goed = await vraag(alles)
+  assert.deepEqual([goed.status, goed.j.vars.datum, goed.j.vars.uur, goed.j.vars.taak_titel, goed.j.vars.contract_link, goed.j.deadline.mail_verstuurd_op],
+    [200, '4 maart 2027', '09:30', 'Teksten nalezen', 'https://app.test/sign/geheim', '2027-01-02T10:00:00Z'])
+  for (const t of ['clients', 'contracts', 'client_services', 'shoot_briefings', 'client_tasks', 'content_goedkeuring_deadlines', 'social_content_items']) {
+    db.stuk = new Set([t])
+    assert.equal((await vraag(alles)).status, 400, t)
+  }
+})
+
+test('standaardtemplates: niet te zien wat er al staat = niets toevoegen', async () => {
+  const voegToe = () => templates.POST(new NextRequest('https://app.test/api', { method: 'POST', body: JSON.stringify({ action: 'seed_defaults' }) }))
+  db.tabellen.email_templates = DEFAULT_TEMPLATES.map((t) => ({ name: t.name }))
+  db.stuk.add('email_templates')
+  assert.equal((await voegToe()).status, 400)
+  assert.equal(db.rijen('email_templates').length, DEFAULT_TEMPLATES.length)
+  db.stuk.clear()
+  assert.equal((await (await voegToe()).json()).added, 0)
+  db.tabellen.email_templates.pop()
+  assert.equal((await (await voegToe()).json()).added, 1)
 })
 
 test('templates: lezen kan altijd, wijzigen enkel met het E-mail Center', async () => {

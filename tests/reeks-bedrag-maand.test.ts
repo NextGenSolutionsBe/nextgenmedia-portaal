@@ -82,6 +82,29 @@ test('Kosten en winst: de omzet van een gefactureerde maand is haar eigen bedrag
   assert.match((await laadFactuurMetKosten(b, { recurring_id: REEKS, maand: '2027-02' }))!.berekend.waarschuwingen.join(' '), /tellen op tot 1479, de factuur staat op 1079/)
 })
 
+test('veranderde de reeks na het factureren, dan lezen contract, omzet per dienst en kosten de eigen kopie van de maand', async () => {
+  const { bouwFeiten, NIET_GECATEGORISEERD, DOORGEREKEND } = { ...await import('../lib/omzet/analyse'), ...await import('../lib/omzet/diensten') } as any
+  const { laadFactuurMetKosten } = await import('../lib/facturen/kosten-data')
+  // Gefactureerd: € 500 beheer en € 100 extra. Daarna werd de extra lijn € 300 en de reeks € 800.
+  const van = (extra: number) => [lijn('Beheer', 500, { recurring_id: REEKS, service_slug: 'social-media' }), lijn('Extra', extra, { recurring_id: REEKS, volgnr: 2, is_extra: true })]
+  const jan = { id: 'm1', recurring_id: REEKS, month: '2027-01', status: 'verstuurd', amount_excl: 600, vat_pct: 21, amount_incl: 726, billing_date: '2027-01-31' }
+  const kopie = { titel: 'Beheer (januari 2027)', regels: van(100).map(({ service_slug, ...x }: any) => ({ ...x, dienst: service_slug ?? null })), klant_referentie: null, betaaltermijn: 30, mededeling: null }
+  const met = { ...jan, factuur_inhoud: kopie }
+  const reeks = { id: REEKS, contract_id: CONTRACT, client_id: KLANT, description: 'Beheer', service_slug: null, start_month: '2027-01', end_month: '2027-02', amount_excl: 800 }
+  const delen = (m: any) => itemsUitReeks(reeks, [m], van(300) as any, null, '2027-12').items.map((i) => [i.omschrijving, i.contractCent, i.extraCent])
+  assert.deepEqual(delen(met), [['Beheer (januari 2027)', 50000, 10000], ['Beheer', 50000, 30000]])
+  // Terug te factureren: dan geldt de reeks weer.
+  assert.deepEqual(delen({ ...met, status: 'te_versturen', amount_excl: null })[0], ['Beheer', 50000, 30000])
+  const feiten = (regels: any[], m: any = met) => bouwFeiten([], regels, [reeks], [m]).map((f: any) => [f.dienst, f.bedrag])
+  assert.deepEqual(feiten(van(300)), [['social-media', 50000], [DOORGEREKEND, 10000]])
+  // Een dienst die je nu koppelt, geldt ook voor de maand die al vertrok; van een artikel dat weg is, geldt die van toen.
+  assert.deepEqual(feiten([{ ...van(300)[0], service_slug: 'webdesign' }, van(300)[1]])[0], ['webdesign', 50000])
+  assert.deepEqual(feiten([lijn('Nieuw', 800, { recurring_id: REEKS })])[0], ['social-media', 50000])
+  assert.deepEqual(feiten(van(300), jan), [[NIET_GECATEGORISEERD, 60000]])
+  const kw = await laadFactuurMetKosten(bank({ reeks: 800, lijnen: van(300), maanden: [met] }), { recurring_id: REEKS, maand: '2027-01' })
+  assert.deepEqual([kw!.berekend.omzetExcl, kw!.berekend.waarschuwingen], [600, []])
+})
+
 test('een factuur waarvan de artikelen niet het bedrag geven, vertrekt niet', async () => {
   const { bereidFactuur } = await import('../lib/facturen/factuur-server')
   const f = { id: FACTUUR, client_id: KLANT, contract_id: null, status: 'te_versturen', invoice_date: '2026-12-31', description: 'Beheer', amount_excl: 1000, amount_incl: 1210, vat_pct: 21, payment_term_days: 30, bedrijf: 'nextgenmedia' }

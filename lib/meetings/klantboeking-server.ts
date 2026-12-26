@@ -5,7 +5,7 @@ import { sendEmail, baseUrl, EMAIL_FROM } from '@/lib/email'
 import { buildEmailHtml } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { haalBezetStrikt } from '@/lib/sales/google-calendar'
-import { persoonVanKoppeling, agendaBezetVoor } from '@/lib/agenda/bezet-server'
+import { persoonVanKoppeling, agendaBezetVoor, wegVoor } from '@/lib/agenda/bezet-server'
 import { zelfdePersoon } from '@/lib/meetings/kalender'
 import { rijOfFout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg, loadCalendar } from '@/lib/sales/service'
@@ -176,7 +176,7 @@ const CACHE_MS = 60_000
 /**
  * Vrije momenten voor klanten in [van, tot). Alle bronnen moeten lukken:
  * werkuren + verkoopafspraken (loadCalendar), Google vrij/bezet (strikt),
- * ClickUp-taken van de eigenaar en de meetings uit de app.
+ * wat in de agenda van de app staat, shoots en verlof van de eigenaar (en het gekozen teamlid), en de meetings uit de app.
  */
 export async function berekenVrijeSlots(admin: Admin, opts: { nu?: Date; van?: number; tot?: number; vers?: boolean; negeerMeetingId?: string; teamlidId?: string | null } = {}): Promise<Beschikbaarheid> {
   const nu = opts.nu ?? new Date()
@@ -195,21 +195,25 @@ export async function berekenVrijeSlots(admin: Admin, opts: { nu?: Date; van?: n
   let werkuren: Interval[]
   let google: Interval[]
   let clickup: Interval[]
+  let weg: Interval[]
   try {
     const org = await getOrCreateSalesOrg()
     // Wat in de Agenda van de app tijd inneemt, van de agenda-eigenaar én van het gekozen teamlid.
-    const personen = [...new Set((await Promise.all([
+    const [eigenaar, lid] = await Promise.all([
       persoonVanKoppeling(admin, agenda),
       teamlid ? persoonVanKoppeling(admin, { clickup_assignee_id: teamlid.clickup_user_id, name: teamlid.voornaam }) : Promise.resolve(null),
-    ])).filter(Boolean) as string[])]
-    const [cal, g, taken] = await Promise.all([
+    ])
+    const personen = [...new Set([eigenaar, lid].filter(Boolean) as string[])]
+    const [cal, g, taken, w] = await Promise.all([
       loadCalendar(org.id, van, tot, agenda.id),
       haalBezetStrikt(agenda.id, van, tot),
       Promise.all(personen.map((p) => agendaBezetVoor(admin, p, van - 86400_000, tot + 86400_000))).then((l) => l.flat()),
+      Promise.all(personen.map((p) => wegVoor(admin, p, p === eigenaar ? agenda.signature_email : null, van, tot))).then((l) => l.flat()),
     ])
     if (!cal || cal.ownerId !== agenda.id) throw new Error('Werkuren van de agenda niet gelezen')
     werkuren = cal.segments
     google = g
+    weg = w
     const eigenTaak = opts.negeerMeetingId ? (await leesMeeting(admin, opts.negeerMeetingId))?.clickup_task_id ?? null : null
     clickup = clickupBezet(taken.filter((t) => t.id !== eigenTaak))
   } catch (e) {
@@ -238,7 +242,7 @@ export async function berekenVrijeSlots(admin: Admin, opts: { nu?: Date; van?: n
   const blokken = (await Promise.all([{ id: agenda.clickup_assignee_id, naam: agenda.name }, ...(teamlid ? [{ id: teamlid.clickup_user_id, naam: teamlid.voornaam }] : [])]
     .map((p) => vasteBlokkenVoor(admin, p.id, van, tot, p.naam, { streng: true })))
     .catch((e) => { throw new BoekingFout(NIET_BETROUWBAAR, 503, veiligeFout(e)) })).flat().map((b) => ({ start: b.start, end: b.end }))
-  const slots = vrijeSlots(kandidaten, { werkuren, bezet: [...zonderEigen(google), ...clickup, ...meetings, ...blokken] })
+  const slots = vrijeSlots(kandidaten, { werkuren, bezet: [...zonderEigen(google), ...clickup, ...weg, ...meetings, ...blokken] })
   const waarde = { agendaId: agenda.id, slots }
   cache.set(sleutel, { tot: Date.now() + CACHE_MS, waarde })
   return waarde
@@ -426,7 +430,9 @@ async function herhaalBoeking(admin: Admin, m: MeetingRij, invoer: BoekingInvoer
 export async function boekKlantmeeting(admin: Admin, invoer: BoekingInvoer & { aanvraag_sleutel?: unknown }, nu: Date = new Date(), klantapp?: Klantapp): Promise<BoekResultaat> {
   const sleutel = String(invoer.aanvraag_sleutel ?? '')
   if (!UUID.test(sleutel)) throw new BoekingFout('Ververs de pagina en probeer opnieuw.')
-  const { data: al } = await admin.from('klant_meetings').select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
+  const { data: al, error: alFout } = await admin.from('klant_meetings').select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
+  // Staat deze boeking er misschien al, dan is haar eigen moment "niet meer vrij" en boekt de klant een tweede.
+  if (alFout) throw new BoekingFout(NIET_BETROUWBAAR, 503, alFout.message)
   if (al) return herhaalBoeking(admin, al as MeetingRij, invoer, klantapp)
 
   const v = valideerBoeking(invoer, nu)

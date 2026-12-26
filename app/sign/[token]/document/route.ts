@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { isNietDoorgegaan } from '@/lib/contract-status'
 import { rijOfFout } from '@/lib/leesfout'
 import { BESTAND_HAPERT, haalBestand } from '@/lib/opslag-lezen'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,7 +24,7 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
 
     const signed = contract.status === 'signed' || contract.status === 'getekend'
     // Zoals de tekenpagina: niet meer geldig of verlopen = ook het document niet meer.
-    const verlopen = !!contract.expires_at && String(contract.expires_at).slice(0, 10) < new Date().toISOString().slice(0, 10)
+    const verlopen = !!contract.expires_at && String(contract.expires_at).slice(0, 10) < dagBrussel(new Date())
     if (!signed && (isNietDoorgegaan(contract.status) || verlopen)) return new NextResponse('Niet beschikbaar', { status: 404 })
     const path = (signed && contract.signed_pdf_path) ? contract.signed_pdf_path : contract.pdf_path
     if (!path) return new NextResponse('Geen document', { status: 404 })

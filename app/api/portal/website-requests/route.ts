@@ -7,6 +7,7 @@ import { revalidatePath } from 'next/cache'
 import { notifyMaintenanceRequest } from '@/lib/admin-alerts'
 import { requirePortalPermission, logPortalAction, type PortalSession } from '@/lib/portal-auth'
 import { padOnder } from '@/lib/veilig-pad'
+import { rijOfFout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
 
     // Aanpassingen aanvragen is onderhoudswerk: zonder lopend onderhoudspakket
     // mag er geen aanvraag binnenkomen (de UI verbergt het al; dit is de gate).
-    const { data: cRow } = await admin.from('clients').select('*').eq('id', client_id).maybeSingle()
+    const cRow = rijOfFout(await admin.from('clients').select('*').eq('id', client_id).maybeSingle())
     if (!(cRow as { maintenance_included?: boolean | null } | null)?.maintenance_included) {
       return NextResponse.json({ error: 'Onderhoud is niet inbegrepen voor dit account.' }, { status: 403 })
     }

@@ -59,15 +59,27 @@ test('ook als de regel in de tijdlijn van de offerte toen niet bewaard werd', as
   assert.deepEqual(standen(), ['1-start geannuleerd', '2-concept te_versturen', '3-oplevering te_versturen'])
 })
 
-test('brak de eerste keer halverwege af, dan vult de volgende keer enkel aan wat ontbreekt', async () => {
+test('lukt één factuur niet, dan komen de andere er wel, en vult de volgende keer enkel aan wat ontbreekt', async () => {
   let n = 0
-  db.fout = (tabel, soort) => (tabel === 'invoices' && soort === 'insert' && ++n === 2 ? 'databank bezet' : undefined)
+  // De tweede factuur, twee keer na elkaar: na één keer probeert de app het zelf nog eens.
+  db.fout = (tabel, soort) => (tabel === 'invoices' && soort === 'insert' && [2, 3].includes(++n) ? 'databank bezet' : undefined)
   await assert.rejects(na())
   db.fout = null
-  assert.deepEqual(standen(), ['1-start te_versturen'])
-  assert.equal((await na()).aantal, 2)
-  assert.deepEqual(standen(), ALLE.map((k) => `${k} te_versturen`))
+  assert.deepEqual(standen(), ['1-start te_versturen', '3-oplevering te_versturen'])
+  assert.equal((await na()).aantal, 1)
+  assert.deepEqual(standen().sort(), ALLE.map((k) => `${k} te_versturen`))
   assert.equal((await na()).aantal, 0)
+})
+
+test('een factuur van het schema komt er nooit zonder haar omschrijving', async () => {
+  db.tabellen.invoice_lines = []
+  let n = 0
+  db.fout = (tabel, soort) => (tabel === 'invoice_lines' && soort === 'insert' && [1, 3, 4].includes(++n) ? 'databank bezet' : undefined)
+  await assert.rejects(na())
+  db.fout = null
+  // De eerste keer lukte de regel pas bij de tweede poging; de tweede factuur raakte er niet mee en is er dus niet.
+  assert.deepEqual(standen(), ['1-start te_versturen', '3-oplevering te_versturen'])
+  assert.deepEqual(db.tabellen.invoice_lines.map((r) => r.invoice_id), db.tabellen.invoices.map((f) => f.id))
 })
 
 test('niet na te kijken wat er al is: dan komen er geen facturen bij', async () => {
@@ -79,6 +91,32 @@ test('niet na te kijken wat er al is: dan komen er geen facturen bij', async () 
     db.fout = null
     assert.equal(db.tabellen.invoices.length, 3, stuk)
   }
+})
+
+test('de betaaltermijn even niet te lezen: de facturen komen er toch, met de gewone 30 dagen', async () => {
+  db.fout = (tabel) => (tabel === 'bedrijven' ? 'databank bezet' : undefined)
+  assert.equal((await na()).aantal, 3)
+  assert.deepEqual(db.tabellen.invoices.map((f) => f.payment_term_days), [30, 30, 30])
+})
+
+test('de instellingen even niet te lezen: het schema dat op de offerte staat telt, de facturen komen er toch', async () => {
+  db.fout = (tabel) => (tabel === 'app_settings' ? 'canceling statement due to statement timeout' : undefined)
+  assert.equal((await na()).aantal, 3)
+  assert.deepEqual(standen(), ALLE.map((k) => `${k} te_versturen`))
+})
+
+test('een offerte zonder branding heeft de instellingen niet nodig; een brandingofferte zonder eigen schema wel', async () => {
+  db.fout = (tabel) => (tabel === 'app_settings' ? 'canceling statement due to statement timeout' : undefined)
+  const o = db.tabellen.offertes[0], metBranding = o.inhoud
+  o.inhoud = { ...metBranding, extra: [] }
+  assert.equal((await na()).aantal, 0)
+  const zonder = structuredClone(metBranding)
+  const wis = (x: any): void => { if (x && typeof x === 'object') for (const k of Object.keys(x)) { if (/schema/i.test(k)) delete x[k]; else wis(x[k]) } }
+  wis(zonder); o.inhoud = zonder
+  const heeft = require('../lib/offerte-presets').brandingUitInhoud(require('../lib/offerte-fiche').leesInhoud(zonder)) // eslint-disable-line @typescript-eslint/no-require-imports
+  assert.ok(heeft && !heeft.schema, 'proef: branding zonder schema')
+  await assert.rejects(na())
+  assert.equal(db.tabellen.invoices.length, 0)
 })
 
 test('Voorschot ontvangen: enkel bij een verstuurde, onbetaalde voorschotfactuur, en daarna heeft het traject een startdag', async () => {

@@ -81,11 +81,11 @@ async function systeem(admin: Admin, dealId: string, tekst: string, door: string
   await admin.from('ngs_deal_notities').insert({ deal_id: dealId, tekst, soort: 'systeem', door }).then(() => null, () => null)
 }
 
-/** Een open rapport: na afronden ligt alles vast tot iemand het weer opent. */
-async function openRapport(admin: Admin, dealId: unknown): Promise<{ deal: RapportDeal; prijzen: Prijzen }> {
+/** Een open rapport: na afronden ligt alles vast tot iemand het weer opent. Wie met de prijzen rekent, doet dat nooit met de beginprijzen. */
+async function openRapport(admin: Admin, dealId: unknown, metPrijzen: boolean): Promise<{ deal: RapportDeal; prijzen: Prijzen }> {
   const deal = await leesDeal(admin, dealId)
   if (deal.rapport_afgerond_op) throw new RapportFout('Het rapport is afgerond. Open het opnieuw om iets te veranderen.', 409)
-  return { deal, prijzen: (await leesInstellingen()).werking.prijzen }
+  return { deal, prijzen: (await leesInstellingen(metPrijzen)).werking.prijzen }
 }
 
 /** Een workflow voor één proces (als het minimum gehaald wordt). */
@@ -155,7 +155,8 @@ export async function rapportActie(admin: Admin, b: Record<string, unknown>, doo
     await systeem(admin, deal.id, 'Rapport weer geopend', door)
     return { ok: true }
   }
-  const { deal, prijzen } = await openRapport(admin, b.deal)
+  // Een notitie, een project zonder tijdswinst of een workflow weghalen heeft de prijzen niet nodig.
+  const { deal, prijzen } = await openRapport(admin, b.deal, !['notities', 'workflow.andere', 'workflow.weg'].includes(actie))
 
   if (actie === 'notities') {
     const patch: Record<string, unknown> = { updated_at: nu() }
@@ -230,8 +231,11 @@ export async function rapportActie(admin: Admin, b: Record<string, unknown>, doo
     const wf = workflows.find((x) => x.id === b.id)
     if (!wf) throw new RapportFout('Workflow niet gevonden.', 404)
     if (actie === 'workflow.weg') {
-      await admin.from('ngs_workflows').update({ verwijderd_op: nu() }).eq('id', wf.id)
-      await admin.from('ngs_audit_processen').update({ workflow_id: null }).eq('workflow_id', wf.id)
+      // Eerst de processen los, dan pas de workflow weg: hapert een van de twee, dan maakt nog eens klikken het af.
+      const los = await admin.from('ngs_audit_processen').update({ workflow_id: null }).eq('workflow_id', wf.id)
+      if (los.error) throw new Error(los.error.message)
+      const weg = await admin.from('ngs_workflows').update({ verwijderd_op: nu() }).eq('id', wf.id)
+      if (weg.error) throw new Error(weg.error.message)
       return { ok: true }
     }
     const uren = workflowUren(wf, processen)
@@ -276,7 +280,8 @@ export async function rapportActie(admin: Admin, b: Record<string, unknown>, doo
     const cl = rijOfFout(await admin.from('ngs_deals').select('audit_checklist').eq('id', deal.id).maybeSingle())
     const lijst = { ...(((cl as { audit_checklist?: Record<string, string | null> } | null)?.audit_checklist) ?? {}) }
     if (!lijst.rapport) lijst.rapport = nu()
-    await admin.from('ngs_deals').update({ rapport_afgerond_op: nu(), rapport_afgerond_door: door, audit_checklist: lijst, updated_at: nu() }).eq('id', deal.id)
+    const { error } = await admin.from('ngs_deals').update({ rapport_afgerond_op: nu(), rapport_afgerond_door: door, audit_checklist: lijst, updated_at: nu() }).eq('id', deal.id)
+    if (error) throw new Error(error.message)
     const totaal = r.workflows.reduce((s, w) => s + (w.prijs ?? 0), 0)
     await systeem(admin, deal.id, `Rapport afgerond: ${r.workflows.length} ${r.workflows.length === 1 ? 'workflow' : 'workflows'}, samen € ${totaal.toLocaleString('nl-BE')}`, door)
     return { ok: true }

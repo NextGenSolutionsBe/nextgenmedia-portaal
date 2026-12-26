@@ -12,6 +12,7 @@ import { DicteerKnop } from '@/components/admin/dicteer-knop'
 import { Venster, inp, lbl, dagKort, eur, tijdstip } from '../ui'
 import { CareLijst, lever, type CareRij } from './care'
 import { WorkflowsSectie, type WfData } from './workflows'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Project = {
   id: string; deal_id: string | null; client_id: string | null; titel: string; fase: ProjectFase; verantwoordelijke: string | null
@@ -20,7 +21,7 @@ type Project = {
   acties: { id: string; tekst: string; wie: string | null; tegen: string | null; gedaan_op: string | null; uit_review: string | null }[]
 }
 type Rapport = { afgerond_op: string | null; getekend_op: string | null; briefing_notities: string | null }
-type Detail = { project: Project; stories: UserStory[]; klant: string | null; deal: { id: string; bedrijf: string; fase: string } | null; care: CareRij[]; rapport: Rapport | null }
+type Detail = { project: Project; stories: UserStory[]; klant: string | null; deal: { id: string; bedrijf: string; fase: string; koppelbaar: boolean } | null; care: CareRij[]; rapport: Rapport | null }
 const DAGEN = ['ma', 'di', 'wo', 'do', 'vr']
 
 function Sectie({ titel, sub, open, children, waarschuwing }: { titel: string; sub?: string; open?: boolean; children: React.ReactNode; waarschuwing?: boolean }) {
@@ -98,7 +99,7 @@ export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSlui
 
       <div className="flex flex-wrap gap-2 text-sm">
         <Link href="/admin/opleveringen" className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Oplevering delen (demo, handleiding)</Link>
-        {p.client_id && <Link href={`/admin/contracts/templates?client=${p.client_id}`} className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Contract opmaken</Link>}
+        {p.client_id && <Link href={`/admin/contracts/templates?client=${p.client_id}${d.deal?.koppelbaar ? `&deal=${d.deal.id}` : ''}`} className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Contract opmaken</Link>}
         <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Dit project archiveren? Alles blijft bewaard.')) void doe({ actie: 'project.archiveer' }, 'arch', 'Gearchiveerd.').then((j) => { if (j) onSluit() }) }} className="text-xs text-gray-500 inline-flex items-center gap-1 hover:text-gray-900 ml-auto"><Archive className="h-3.5 w-3.5" />Archiveren</button>
       </div>
     </Venster>
@@ -258,7 +259,9 @@ function StoryDetail({ p, s, bezig, doe, klaarFout, workflows }: { p: Project; s
   const [v, setV] = useState({ titel: s.titel, als: s.als, wil: s.wil, zodat: s.zodat, acceptatiecriteria: s.acceptatiecriteria.join('\n'), schatting_uren: s.schatting_uren === null ? '' : String(s.schatting_uren).replace('.', ',') })
   const [uren, setUren] = useState('')
   const [dodNieuw, setDodNieuw] = useState('')
-  const gewijzigd = v.titel !== s.titel || v.als !== s.als || v.wil !== s.wil || v.zodat !== s.zodat || v.acceptatiecriteria !== s.acceptatiecriteria.join('\n') || v.schatting_uren !== (s.schatting_uren === null ? '' : String(s.schatting_uren).replace('.', ','))
+  // Zoals de story openging of het laatst bewaard werd: enkel wat je aanpast gaat mee.
+  const [begin, setBegin] = useState(v)
+  const nieuw = enkelGewijzigd(v, begin)
   const wijzig = (extra: Record<string, unknown>, sleutel: string, ok?: string) => doe({ actie: 'story.wijzig', story: s.id, ...extra }, sleutel, ok)
   return (
     <div className="px-3 pb-3 space-y-2.5 border-t border-gray-100 pt-2.5">
@@ -286,22 +289,22 @@ function StoryDetail({ p, s, bezig, doe, klaarFout, workflows }: { p: Project; s
       <label className="block"><span className={lbl}>Acceptatiecriteria (één per regel)</span><textarea rows={3} className={inp} value={v.acceptatiecriteria} onChange={(e) => setV({ ...v, acceptatiecriteria: e.target.value })} /></label>
       <div className="flex flex-wrap gap-2 items-end">
         <label className="block"><span className={lbl}>Schatting (uren)</span><input inputMode="decimal" className={`${inp} !w-28`} value={v.schatting_uren} onChange={(e) => setV({ ...v, schatting_uren: e.target.value })} /></label>
-        {gewijzigd && <button type="button" disabled={!!bezig} onClick={() => wijzig({ velden: v }, `v${s.id}`, 'Bewaard.')} className="btn-secondary !py-2 !text-sm"><Check className="h-4 w-4" />Bewaren</button>}
+        {Object.keys(nieuw).length > 0 && <button type="button" disabled={!!bezig} onClick={async () => { if (await wijzig({ velden: nieuw }, `v${s.id}`, 'Bewaard.')) setBegin(v) }} className="btn-secondary !py-2 !text-sm"><Check className="h-4 w-4" />Bewaren</button>}
         <div className="flex-1" />
         <label className="block"><span className={lbl}>Uren bijtellen (nu {s.bestede_uren})</span>
           <div className="flex gap-1"><input inputMode="decimal" className={`${inp} !w-20`} value={uren} onChange={(e) => setUren(e.target.value)} placeholder="1,5" />
-            <button type="button" disabled={!uren || !!bezig} onClick={async () => { const n = Number(uren.replace(',', '.')); if (!Number.isFinite(n)) return; const j = await wijzig({ bestede_uren: Math.max(0, s.bestede_uren + n) }, `u${s.id}`, 'Uren bijgeteld.'); if (j) setUren('') }} className="btn-secondary !py-2 !text-sm">+</button></div>
+            <button type="button" disabled={!uren || !!bezig} onClick={async () => { const n = Number(uren.replace(',', '.')); if (!Number.isFinite(n)) return; const j = await wijzig({ uren_erbij: n }, `u${s.id}`, 'Uren bijgeteld.'); if (j) setUren('') }} className="btn-secondary !py-2 !text-sm">+</button></div>
         </label>
       </div>
       <div className="space-y-1">
         <div className="text-xs font-semibold">Definitie van klaar</div>
         {s.dod.map((punt, i) => (
           <label key={i} className="flex items-center gap-2 text-sm cursor-pointer">
-            <input type="checkbox" checked={punt.gedaan} disabled={!!bezig} onChange={(e) => wijzig({ dod: s.dod.map((x, j) => (j === i ? { ...x, gedaan: e.target.checked } : x)) }, `d${s.id}`)} />
+            <input type="checkbox" checked={punt.gedaan} disabled={!!bezig} onChange={(e) => wijzig({ dod: s.dod.map((x, j) => (j === i ? { ...x, gedaan: e.target.checked } : x)), dod_gezien: s.dod }, `d${s.id}`)} />
             <span className={punt.gedaan ? 'line-through text-gray-400' : ''}>{punt.titel}</span>
           </label>
         ))}
-        <form className="flex gap-1" onSubmit={(e) => { e.preventDefault(); if (dodNieuw.trim()) { void wijzig({ dod: [...s.dod, { titel: dodNieuw.trim(), gedaan: false }] }, `d${s.id}`); setDodNieuw('') } }}>
+        <form className="flex gap-1" onSubmit={(e) => { e.preventDefault(); if (dodNieuw.trim()) { void wijzig({ dod: [...s.dod, { titel: dodNieuw.trim(), gedaan: false }], dod_gezien: s.dod }, `d${s.id}`); setDodNieuw('') } }}>
           <input className={`${inp} !py-1`} value={dodNieuw} onChange={(e) => setDodNieuw(e.target.value)} placeholder="Punt toevoegen" />
           <button type="submit" className="btn-secondary !py-1 !px-2" aria-label="Toevoegen"><Plus className="h-3.5 w-3.5" /></button>
         </form>

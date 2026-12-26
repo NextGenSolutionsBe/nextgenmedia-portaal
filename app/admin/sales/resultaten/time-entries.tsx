@@ -5,6 +5,8 @@ import { toast } from 'sonner'
 import { Loader2, Trash2, Clock, Plus, X, Pencil, Check } from 'lucide-react'
 import { secondsOf, hoursText, euro, earnedCents } from '@/lib/sales/earnings'
 import { uitFormulier, valideerPeriode } from '@/lib/sales/tijd-invoer'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { dagBrussel, uurBrussel } from '@/lib/personeel/tijd'
 
 type Entry = {
   id: string
@@ -17,15 +19,13 @@ type Entry = {
 }
 
 const time = (iso: string) =>
-  new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' })
+  new Date(iso).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
 const day = (iso: string) =>
-  new Date(iso).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short' })
-const pad = (n: number) => String(n).padStart(2, '0')
-/** Lokale datum (JJJJ-MM-DD) en klokuur (UU:MM) — dezelfde tijdzone als uitFormulier. */
-const lokaleDatum = (iso: string) => { const d = new Date(iso); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` }
-const lokaalUur = (iso: string) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}` }
+  new Date(iso).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
 
 type Bewerk = { id: string; datum: string; van: string; tot: string; notitie: string }
+/** Wat Bewaren verstuurt; `begin` = zoals het formulier openging, zodat de server enkel een ander uur of een andere notitie bewaart. */
+const velden = (b: Bewerk) => ({ ...uitFormulier(b.datum, b.van, b.tot), note: b.notitie })
 
 /**
  * De belperiodes van een maand, met de mogelijkheid om er een te wissen.
@@ -45,26 +45,29 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
   const [busy, setBusy] = useState<string | null>(null)
   // Handmatig bijboeken: van–tot op één dag.
   const [openForm, setOpenForm] = useState(false)
-  const [datum, setDatum] = useState(() => new Date().toISOString().slice(0, 10))
+  const [datum, setDatum] = useState(() => dagBrussel(new Date()))
   const [van, setVan] = useState('')
   const [tot, setTot] = useState('')
   const [notitie, setNotitie] = useState('')
   const [bewaren, setBewaren] = useState(false)
   // Een bestaande periode rechtzetten (begin, einde, notitie).
-  const [bewerk, setBewerk] = useState<Bewerk | null>(null)
+  const [bewerk, setBewerk] = useState<(Bewerk & { begin: ReturnType<typeof velden> }) | null>(null)
 
-  const load = useCallback(async () => {
+  const vraag = useLaatsteVraag()
+  const loadKeuze = useCallback(async () => {
+    const geldt = vraag()
     setLoading(true)
     try {
       const p = new URLSearchParams({ month })
       if (setterId) p.set('setter', setterId)
       const r = await fetch(`/api/admin/sales/time?${p}`, { cache: 'no-store' })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error)
+      const j = await r.json(); if (!geldt()) return; if (!r.ok) throw new Error(j.error)
       setEntries(j.entries ?? [])
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
-    finally { setLoading(false) }
-  }, [month, setterId])
-  useEffect(() => { load() }, [load])
+    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+    finally { if (geldt()) setLoading(false) }
+  }, [month, setterId, vraag])
+  const load = useNieuwste(loadKeuze)
+  useEffect(() => { loadKeuze() }, [loadKeuze])
 
   const remove = async (e: Entry) => {
     const secs = secondsOf(e)
@@ -135,7 +138,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
     try {
       const r = await fetch('/api/admin/sales/time', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: bewerk.id, ...bewerkCheck.stukken, note: bewerk.notitie }),
+        body: JSON.stringify({ id: bewerk.id, ...velden(bewerk), gezien: bewerk.begin }),
       })
       const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? 'Opslaan mislukt')
       toast.success(`Periode aangepast — ${bewerkCheck.tekst}.`)
@@ -181,7 +184,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
             <label className="text-[11px] text-gray-500">
               Datum
               <input type="date" className="input-base mt-0.5 text-sm" value={datum}
-                max={new Date().toISOString().slice(0, 10)}
+                max={dagBrussel(new Date())}
                 onChange={(e) => setDatum(e.target.value)} />
             </label>
             <label className="text-[11px] text-gray-500">
@@ -223,7 +226,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <label className="text-[11px] text-gray-500">Datum
                       <input type="date" className="input-base mt-0.5 text-sm" value={bewerk.datum}
-                        max={lokaleDatum(new Date().toISOString())} onChange={(x) => setBewerk({ ...bewerk, datum: x.target.value })} />
+                        max={dagBrussel(new Date().toISOString())} onChange={(x) => setBewerk({ ...bewerk, datum: x.target.value })} />
                     </label>
                     <label className="text-[11px] text-gray-500">Van
                       <input type="time" className="input-base mt-0.5 text-sm" value={bewerk.van} onChange={(x) => setBewerk({ ...bewerk, van: x.target.value })} />
@@ -264,7 +267,7 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
                   </div>
                 </div>
                 {!running && (
-                  <button onClick={() => setBewerk({ id: e.id, datum: lokaleDatum(e.started_at), van: lokaalUur(e.started_at), tot: lokaalUur(e.ended_at!), notitie: e.note ?? '' })}
+                  <button onClick={() => { const b = { id: e.id, datum: dagBrussel(e.started_at), van: uurBrussel(e.started_at), tot: uurBrussel(e.ended_at!), notitie: e.note ?? '' }; setBewerk({ ...b, begin: velden(b) }) }}
                     disabled={busy === e.id} title="Deze periode aanpassen"
                     className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-gray-100 text-gray-400 hover:text-black disabled:opacity-50">
                     <Pencil className="h-3.5 w-3.5" />

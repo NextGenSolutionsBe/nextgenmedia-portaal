@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Plus, Trash2, Building2, Mail, ShieldCheck, Clock, Archive, RotateCcw, KeyRound, Copy, Check, Pencil } from 'lucide-react'
 import { Dialoog, INP } from '@/app/admin/instellingen/ui'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Bedrijf = { id: string; naam: string; is_eigen: boolean; email: string | null; actief: boolean }
 type Lid = {
@@ -65,11 +66,13 @@ export function PartnerBeheer() {
   const bewaarBedrijf = async () => {
     if (!bewerk) return
     if (!bewerkNaam.trim()) { toast.error('Geef het bedrijf een naam'); return }
+    const anders = enkelGewijzigd({ naam: bewerkNaam.trim(), email: bewerkEmail.trim() }, { naam: bewerk.naam, email: bewerk.email ?? '' })
+    if (Object.keys(anders).length === 0) { setBewerk(null); return }
     setBewerkBezig(true)
     try {
       const res = await fetch('/api/kantoor/bedrijven', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bedrijf_id: bewerk.id, naam: bewerkNaam.trim(), email: bewerkEmail.trim() }),
+        body: JSON.stringify({ bedrijf_id: bewerk.id, ...anders }),
       })
       const j = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(j.error ?? 'Opslaan mislukt')
@@ -375,7 +378,7 @@ Wil je "${b.naam}" nu op non-actief zetten? Dan verdwijnt het uit alle keuzelijs
                       {l.toestand === 'klaar' && (
                         <span className="text-gray-400">
                           {l.laatste_login
-                            ? 'laatst ingelogd ' + new Date(l.laatste_login).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' })
+                            ? 'laatst ingelogd ' + new Date(l.laatste_login).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
                             : 'kan inloggen'}
                         </span>
                       )}

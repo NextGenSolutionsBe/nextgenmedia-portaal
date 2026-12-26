@@ -10,8 +10,11 @@ export const MAIL_BEZIG = 'Deze mail wordt al verstuurd. Wacht even en vernieuw 
  * nog eens: met dezelfde sleutel stuurt de provider geen tweede. Hij onthoudt een sleutel 24 uur, daarna dus niet meer.
  */
 export const magNogEens = (regel: { created_at?: string | null }): boolean => !(Date.now() - Date.parse(String(regel.created_at)) >= 24 * 3_600_000)
+/** Wat iemand leest als de provider niet antwoordde, of deze mail al kreeg. De technische tekst staat in het logboek van de server. */
+export const GEEN_ANTWOORD = 'De mailprovider antwoordde niet, dus we weten niet zeker of de mail vertrok.'
+export const AL_GEKREGEN = 'De mailprovider kreeg deze mail al bij je vorige poging. Kijk na of ze aankwam. Toch nog eens sturen? Vernieuw dan eerst de pagina.'
 /** Loopt de eerste poging echt nog, dan weigert de provider de tweede; hoe het afliep, schrijft die eerste zelf. */
-export const looptNog = (r: { ok: boolean; error?: string | null }): boolean => !r.ok && /idempoten/i.test(r.error ?? '')
+export const looptNog = (r: { ok: boolean; error?: string | null }): boolean => !r.ok && (r.error === AL_GEKREGEN || /idempoten/i.test(r.error ?? ''))
 
 export type Poging = { id: string | null; fout?: undefined } | { id: null; fout: string; status: 409 | 503 }
 

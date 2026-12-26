@@ -7,7 +7,7 @@ import { alleRijen } from '@/lib/alle-rijen'
 import { bouwFeiten, type RuweMaand, type RuweReeks } from '@/lib/omzet/analyse'
 import { billingDateFor, normalizeInvoiceStatus, shiftYM } from '@/lib/invoices'
 
-export type Reeks = RuweReeks & { invoice_day?: string | null }
+export type Reeks = RuweReeks & { invoice_day?: string | null; contract_id?: string | null }
 export type FactuurRij = { invoice_date: string; amount_excl: number; bedrijf: string | null; kind: null }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -15,15 +15,13 @@ type Admin = { from: (t: string) => any }
 
 const jm = (v: string | null | undefined) => (v && /^\d{4}-\d{2}/.test(v) ? v.slice(0, 7) : null)
 
-/** De maandreeksen met hun maanden (Facturen). Lukt één van de twee niet, dan geen van beide: zonder de maanden lijkt alles nog open. */
+/** De maandreeksen met hun maanden (Facturen). Lukt één van de twee niet, dan een fout: zonder de maanden lijkt alles nog open. */
 export async function laadMaandreeksen(admin: Admin): Promise<{ reeksen: Reeks[]; maanden: RuweMaand[] }> {
-  try {
-    const [reeksen, maanden] = await Promise.all([
-      alleRijen<Reeks>((a, b) => admin.from('recurring_invoices').select('id, client_id, description, service_slug, amount_excl, start_month, end_month, invoice_day, active, deleted_at, bedrijf').order('id').range(a, b)),
-      alleRijen<RuweMaand>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status, amount_excl, billing_date, invoice_id, verwijderd_op').order('id').range(a, b)),
-    ])
-    return { reeksen, maanden }
-  } catch { return { reeksen: [], maanden: [] } }
+  const [reeksen, maanden] = await Promise.all([
+    alleRijen<Reeks>((a, b) => admin.from('recurring_invoices').select('id, client_id, description, service_slug, amount_excl, start_month, end_month, invoice_day, active, deleted_at, bedrijf, contract_id').order('id').range(a, b)),
+    alleRijen<RuweMaand>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status, amount_excl, billing_date, invoice_id, verwijderd_op').order('id').range(a, b)),
+  ])
+  return { reeksen, maanden }
 }
 
 /** Maanden die al vertrokken: dezelfde regel als de Omzetrapportage (bouwFeiten), zodat beide schermen hetzelfde zeggen. */

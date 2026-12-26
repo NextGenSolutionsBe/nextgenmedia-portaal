@@ -2,6 +2,8 @@ import { SERVICE_LABELS } from '@/lib/utils'
 import { INVOICE_STATUS_LABEL, monthLabel } from '@/lib/invoices'
 import { KOSTEN_STATUS_LABEL, type KostenStatus } from '@/lib/facturen/kosten-winst'
 import { type Werkmap, type Cel, type Blad, euro, datum, formule, som, aantal, layoutVan, bladBereik } from '../spec'
+import { dagBrussel } from '@/lib/personeel/tijd'
+import { STATUS_INFO, type PlannerStatus } from '@/lib/facturatie/planner-model'
 
 /**
  * Excel-export van Facturen, opgebouwd in de browser uit precies de rijen die
@@ -37,11 +39,18 @@ export type FactuurExportInvoer = {
   summary: { omzetExcl: number; openExcl?: number; doneExcl?: number; pct: number }
 }
 
+/** Enkel wat te factureren of gefactureerd is, telt. Wat op een handtekening of oplevering wacht nog niet, zoals op het scherm. */
+const telt = (r: { status: string }) => r.status === 'te_versturen' || r.status === 'verstuurd'
+const statusLabel = (s: string) => INVOICE_STATUS_LABEL[s] ?? STATUS_INFO[s as PlannerStatus]?.label ?? s
+
 const SOORT: Record<string, string> = { client: 'Klantfactuur', wam: 'WAM · Vesting', setter_hours: 'Te betalen · uren setter', setter_commission: 'Te betalen · commissie setter' }
 
 /** Factuurnummer/referentie: de app heeft geen eigen nummering; de unieke id (kort) is de referentie. */
 export const factuurRef = (r: { kind: string; sourceId?: string; billing_date?: string }, maand?: string) =>
   r.sourceId ? `${r.kind === 'recurring' ? 'REC' : 'F'}-${r.sourceId.slice(0, 8).toUpperCase()}${r.kind === 'recurring' && maand ? `-${maand}` : ''}` : ''
+
+/** Enkel wat telt, als Excel-formule: te versturen en verstuurd samen. */
+const teltSom = (status: string, kolom: string) => `(SUMIF(${status},"${INVOICE_STATUS_LABEL.te_versturen}",${kolom})+SUMIF(${status},"${INVOICE_STATUS_LABEL.verstuurd}",${kolom}))`
 
 export function facturenWerkmap(inv: FactuurExportInvoer): Werkmap {
   const label = monthLabel(inv.month)
@@ -50,30 +59,35 @@ export function facturenWerkmap(inv: FactuurExportInvoer): Werkmap {
     filters: [{ label: 'Maand', waarde: label }, ...inv.filters],
     bladen: [],
   }
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = dagBrussel(new Date())
   const klant = (r: FactuurExportRij) => (r.setterName ? r.setterName : inv.klantNaam(r.client_id))
+  const teltFormule = `OR(I{R}="${INVOICE_STATUS_LABEL.te_versturen}",I{R}="${INVOICE_STATUS_LABEL.verstuurd}")`
+  const levend = inv.rijen.filter(telt)
+  // Zelfde regel als de samenvatting: wat geannuleerd is of nog wacht, staat in de lijst maar telt niet in het totaal.
+  const totaal = (kolom: string, waarde: (r: FactuurExportRij) => number) => formule(teltSom('I{R1}:I{R2}', `${kolom}{R1}:${kolom}{R2}`), levend.reduce((s, r) => s + waarde(r), 0), 'totaal_euro')
 
   const rijen: Cel[][] = inv.rijen.map((r) => {
     const aandacht = r.status === 'geannuleerd' ? 'Geannuleerd'
+      : !telt(r) ? 'Telt nog niet mee'
       : r.status === 'te_versturen' && r.billing_date && r.billing_date < vandaag ? 'Factuurdatum voorbij — nog niet verstuurd'
       : 'In orde'
     const k = r.kosten
-    const geannuleerd = r.status === 'geannuleerd'
+    const weg = !telt(r)
     return [
       factuurRef(r, inv.month), klant(r),
       r.kind === 'recurring' ? 'Recurring' : 'Eenmalig',
       SOORT[r.invoiceKind ?? 'client'] ?? (r.invoiceKind ?? 'client'),
       r.service_slug ? (SERVICE_LABELS[r.service_slug] ?? r.service_slug) : '—',
       r.description ?? '', r.contract_title ?? '',
-      datum(r.billing_date), INVOICE_STATUS_LABEL[r.status] ?? r.status,
+      datum(r.billing_date), statusLabel(r.status),
       euro(r.amount_excl), Number(r.vat_pct ?? 0),
       formule('IFERROR(J{R}*K{R}/100,0)', r.amount_excl * Number(r.vat_pct ?? 0) / 100),
       formule('J{R}+L{R}', r.amount_incl),
       // Kosten en winst (intern): winst en marge als formule op omzet en directe kosten.
       euro(k ? k.directeKosten : 0),
-      formule('IF(I{R}="Geannuleerd",0,J{R}-N{R})', geannuleerd ? 0 : (k ? k.winst : r.amount_excl)),
-      formule('IFERROR(O{R}/J{R},"")', geannuleerd ? '' : (k ? (k.margePct ?? '') : 1)),
-      formule('O{R}', geannuleerd ? 0 : (k ? k.vestingWaarde : r.amount_excl)),
+      formule(`IF(${teltFormule},J{R}-N{R},0)`, weg ? 0 : (k ? k.winst : r.amount_excl)),
+      formule(`IF(${teltFormule},IFERROR(O{R}/J{R},""),"")`, weg ? '' : (k ? (k.margePct ?? '') : 1)),
+      formule('O{R}', weg ? 0 : (k ? k.vestingWaarde : r.amount_excl)),
       formule('N{R}', k ? k.nietMeetellend : 0),
       KOSTEN_STATUS_LABEL[k?.status ?? 'ongecontroleerd'],
       r.kind === 'recurring' && r.recurring_start ? `${r.recurring_start}${r.recurring_end ? ` → ${r.recurring_end}` : ' → onbepaald'}` : '',
@@ -95,8 +109,8 @@ export function facturenWerkmap(inv: FactuurExportInvoer): Werkmap {
       ],
       rijen,
       totaal: ['Totaal', null, null, null, null, null, null, null, null,
-        som('J', inv.rijen.reduce((s, r) => s + r.amount_excl, 0)), null, som('L'), som('M', inv.rijen.reduce((s, r) => s + r.amount_incl, 0)),
-        som('N'), som('O'), formule('IFERROR(SUM(O{R1}:O{R2})/SUM(J{R1}:J{R2}),"")', undefined, 'totaal_pct'), som('Q'), som('R'), null, null, null, null],
+        totaal('J', (r) => r.amount_excl), null, totaal('L', (r) => r.amount_excl * Number(r.vat_pct ?? 0) / 100), totaal('M', (r) => r.amount_incl),
+        totaal('N', (r) => r.kosten?.directeKosten ?? 0), som('O'), formule(`IFERROR(SUM(O{R1}:O{R2})/${teltSom('I{R1}:I{R2}', 'J{R1}:J{R2}')},"")`, undefined, 'totaal_pct'), som('Q'), totaal('R', (r) => r.kosten?.nietMeetellend ?? 0), null, null, null, null],
       leeg: 'Geen facturen voor deze maand en filters.',
     }],
   }
@@ -119,7 +133,7 @@ export function facturenWerkmap(inv: FactuurExportInvoer): Werkmap {
     }],
   }
 
-  const live = inv.alleRijen.filter((r) => r.status !== 'geannuleerd')
+  const live = inv.alleRijen.filter(telt)
   const teVersturen = live.filter((r) => r.status === 'te_versturen').length
   const verstuurd = live.filter((r) => r.status === 'verstuurd').length
   const L = layoutVan(werkmap, factuurBlad)[0]
@@ -127,7 +141,6 @@ export function facturenWerkmap(inv: FactuurExportInvoer): Werkmap {
   const excl = bladBereik(factuurBlad.naam, 'J', L.eersteDataRij!, L.laatsteDataRij!)
   const kosten = bladBereik(factuurBlad.naam, 'N', L.eersteDataRij!, L.laatsteDataRij!)
   const winst = bladBereik(factuurBlad.naam, 'O', L.eersteDataRij!, L.laatsteDataRij!)
-  const levend = inv.rijen.filter((r) => r.status !== 'geannuleerd')
   const kostenTot = levend.reduce((s, r) => s + (r.kosten?.directeKosten ?? 0), 0)
   const omzetTot = levend.reduce((s, r) => s + r.amount_excl, 0)
 
@@ -147,12 +160,12 @@ export function facturenWerkmap(inv: FactuurExportInvoer): Werkmap {
         ],
       },
       {
-        soort: 'kpis', titel: 'Omzet, doorgerekende kosten en winst (geëxporteerde rijen, zonder geannuleerd)',
+        soort: 'kpis', titel: 'Omzet, doorgerekende kosten en winst (geëxporteerde rijen, zonder geannuleerd en zonder wat nog wacht)',
         items: [
-          { label: 'Omzet excl. btw', waarde: formule(`SUM(${excl})-SUMIF(${status},"${INVOICE_STATUS_LABEL.geannuleerd}",${excl})`, omzetTot), stijl: 'euro' },
-          { label: 'Doorgerekende (directe) kosten', waarde: formule(`SUM(${kosten})`, kostenTot), stijl: 'euro' },
+          { label: 'Omzet excl. btw', waarde: formule(teltSom(status, excl), omzetTot), stijl: 'euro' },
+          { label: 'Doorgerekende (directe) kosten', waarde: formule(teltSom(status, kosten), kostenTot), stijl: 'euro' },
           { label: 'Omzet die bijdraagt aan de winst', waarde: formule(`SUM(${winst})`, omzetTot - kostenTot), stijl: 'euro' },
-          { label: 'Marge', waarde: formule(`IFERROR(SUM(${winst})/(SUM(${excl})-SUMIF(${status},"${INVOICE_STATUS_LABEL.geannuleerd}",${excl})),"")`, omzetTot > 0 ? (omzetTot - kostenTot) / omzetTot : ''), stijl: 'pct' },
+          { label: 'Marge', waarde: formule(`IFERROR(SUM(${winst})/${teltSom(status, excl)},"")`, omzetTot > 0 ? (omzetTot - kostenTot) / omzetTot : ''), stijl: 'pct' },
           { label: 'Facturen met kostenstatus "Volledig"', waarde: aantal(levend.filter((r) => r.kosten?.status === 'volledig').length) },
           { label: 'Voorlopig / controle vereist / nog niet gecontroleerd', waarde: `${levend.filter((r) => r.kosten?.status === 'voorlopig').length} / ${levend.filter((r) => r.kosten?.status === 'controle_vereist').length} / ${levend.filter((r) => (r.kosten?.status ?? 'ongecontroleerd') === 'ongecontroleerd').length}` },
         ],

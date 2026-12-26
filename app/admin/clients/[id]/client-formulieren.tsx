@@ -46,7 +46,7 @@ export function ClientFormulieren({ clientId }: { clientId: string }) {
               <Link href={`/admin/formulieren/${r.formulier_id}?tab=inzendingen`} className="flex items-center gap-2 py-1.5 px-2 rounded-lg hover:bg-gray-50">
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium truncate">{r.formulier_titel}</div>
-                  <div className="text-xs text-gray-400 truncate">{new Date(r.created_at).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })}{r.naam ? ` · ${r.naam}` : ''}</div>
+                  <div className="text-xs text-gray-400 truncate">{new Date(r.created_at).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })}{r.naam ? ` · ${r.naam}` : ''}</div>
                 </div>
                 <span className={cn('status-badge shrink-0', INZENDING_STATUS_INFO[r.status]?.kleur)}>{INZENDING_STATUS_INFO[r.status]?.label ?? r.status}</span>
               </Link>

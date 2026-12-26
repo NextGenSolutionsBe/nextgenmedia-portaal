@@ -8,6 +8,8 @@ import { WeekKalender, WeekNavigatie, maandagVan, plusDagen, tint, type WkItem, 
 import { api, Chip, datumNl, dagLang, kortUur, vandaagBE, verwijderBeschikbaarheid, INP, LBL, type LinkItem } from '@/components/personeel/ui'
 import { WERKSTATUS, PRIORITEITEN, type BeschikbaarheidStatus, type Werkstatus } from '@/lib/personeel/model'
 import { bevestigingVan, binnenBeschikbaarheid, BEVESTIGING_INFO, TELT_ALS_BESCHIKBAAR } from '@/lib/personeel/planning'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Mw = { id: string; voornaam: string; achternaam: string | null; actief: boolean; kleur: string | null; type?: string | null }
 type Beschikbaar = { id: string; personeel_id: string; datum: string; start_tijd: string; eind_tijd: string; opmerking: string | null; status: BeschikbaarheidStatus }
@@ -45,11 +47,14 @@ export function PlanningTab({ personeelId }: { personeelId?: string }) {
   const [inboeken, setInboeken] = useState<Inboeking | null>(null)
   const [bewerk, setBewerk] = useState<Beschikbaar | null>(null)
 
-  const laad = useCallback(async () => {
+  const vraag = useLaatsteVraag()
+  const laadKeuze = useCallback(async () => {
+    const geldt = vraag()
     const q = new URLSearchParams({ van: maandag, tot: plusDagen(maandag, 6), ...(personeelId ? { personeel_id: personeelId } : {}) })
-    try { setData(await api<Data>(`/api/admin/personeel/planning?${q}`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
-  }, [maandag, personeelId])
-  useEffect(() => { laad() }, [laad])
+    try { const j = await api<Data>(`/api/admin/personeel/planning?${q}`); if (geldt()) setData(j) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
+  }, [maandag, personeelId, vraag])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { laadKeuze() }, [laadKeuze])
 
   const actief = useMemo(() => (data?.medewerkers ?? []).filter((m) => m.actief && (!personeelId || m.id === personeelId)), [data, personeelId])
   const kleurVan = useMemo(() => {
@@ -289,7 +294,7 @@ function BeschikbaarheidDialoog({ b, naam, onSluit, onKlaar, onInboeken }: { b: 
   const doe = async (methode: 'PATCH' | 'DELETE') => {
     setBezig(true)
     try {
-      if (methode === 'PATCH') await api(`/api/admin/personeel/beschikbaarheid/${b.id}`, { method: 'PATCH', body: { start, eind } })
+      if (methode === 'PATCH') await api(`/api/admin/personeel/beschikbaarheid/${b.id}`, { method: 'PATCH', body: enkelGewijzigd({ start, eind }, { start: kortUur(b.start_tijd), eind: kortUur(b.eind_tijd) }) })
       else if (!(await verwijderBeschikbaarheid(`/api/admin/personeel/beschikbaarheid/${b.id}`))) return
       toast.success(methode === 'PATCH' ? 'Aangepast.' : 'Verwijderd.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
@@ -344,7 +349,7 @@ function WerkblokDialoog({ w, data, onSluit, onKlaar }: { w: Partial<Werkblok>; 
     setBezig(true)
     try {
       const body = { ...v, verwachte_duur_min: v.verwachte_duur_min === '' ? null : v.verwachte_duur_min }
-      const r = bestaand ? await api<{ waarschuwing?: string | null }>(`/api/admin/personeel/planning/${w.id}`, { method: 'PATCH', body }) : await api<{ waarschuwing?: string | null }>('/api/admin/personeel/planning', { body })
+      const r = bestaand ? await api<{ waarschuwing?: string | null }>(`/api/admin/personeel/planning/${w.id}`, { method: 'PATCH', body: enkelGewijzigd(body, w) }) : await api<{ waarschuwing?: string | null }>('/api/admin/personeel/planning', { body })
       if (r.waarschuwing) toast.warning(r.waarschuwing)
       toast.success(bestaand ? 'Werkblok bijgewerkt.' : 'Ingepland — de medewerker krijgt een melding.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
@@ -352,14 +357,20 @@ function WerkblokDialoog({ w, data, onSluit, onKlaar }: { w: Partial<Werkblok>; 
   const annuleer = async () => {
     const reden = prompt('Reden van de annulering (de medewerker ziet dit):') ?? ''
     setBezig(true)
-    try { await api(`/api/admin/personeel/planning/${w.id}?reden=${encodeURIComponent(reden)}`, { method: 'DELETE' }); toast.success('Werkblok geannuleerd.'); onKlaar() }
-    catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
+    try {
+      const r = await api<{ waarschuwing?: string | null }>(`/api/admin/personeel/planning/${w.id}?reden=${encodeURIComponent(reden)}`, { method: 'DELETE' })
+      if (r.waarschuwing) toast.warning(r.waarschuwing, { duration: 15000 })
+      toast.success('Werkblok geannuleerd.'); onKlaar()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const verwijder = async () => {
     if (!confirm('Dit werkblok definitief verwijderen? Dit kan niet ongedaan gemaakt worden. Gelogde uren blijven bewaard.')) return
     setBezig(true)
-    try { await api(`/api/admin/personeel/planning/${w.id}?definitief=1`, { method: 'DELETE' }); toast.success('Werkblok verwijderd.'); onKlaar() }
-    catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
+    try {
+      const r = await api<{ waarschuwing?: string | null }>(`/api/admin/personeel/planning/${w.id}?definitief=1`, { method: 'DELETE' })
+      if (r.waarschuwing) toast.warning(r.waarschuwing, { duration: 15000 })
+      toast.success('Werkblok verwijderd.'); onKlaar()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const naarClickup = async () => {
     setBezig(true)

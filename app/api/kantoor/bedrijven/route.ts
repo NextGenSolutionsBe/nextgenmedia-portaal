@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { sendEmail, baseUrl } from '@/lib/email'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -289,7 +290,10 @@ export async function POST(req: NextRequest) {
         })
         if (zetErr) return NextResponse.json({ error: `Wachtwoord instellen mislukt: ${zetErr.message}` }, { status: 400 })
         // Ook een oude koppeling (login verwijderd en later opnieuw gemaakt) wijst nu naar deze login.
-        if (l.auth_user_id !== bestaand.id) await admin.from('kantoor_leden').update({ auth_user_id: bestaand.id }).eq('id', l.id)
+        if (l.auth_user_id !== bestaand.id) {
+          const { error: koppelFout } = await admin.from('kantoor_leden').update({ auth_user_id: bestaand.id }).eq('id', l.id)
+          if (koppelFout) throw new Error(koppelFout.message)
+        }
       } else {
         const { data: gemaakt, error: maakErr } = await admin.auth.admin.createUser({
           email: l.email, password: wachtwoord, email_confirm: true,
@@ -297,7 +301,9 @@ export async function POST(req: NextRequest) {
         if (maakErr || !gemaakt?.user) {
           return NextResponse.json({ error: `Account aanmaken mislukt: ${maakErr?.message ?? 'onbekend'}` }, { status: 400 })
         }
-        await admin.from('kantoor_leden').update({ auth_user_id: gemaakt.user.id }).eq('id', l.id)
+        // Hangt het lid nog aan een oude login, dan komt de partner zonder deze koppeling niet binnen.
+        const { error: koppelFout } = await admin.from('kantoor_leden').update({ auth_user_id: gemaakt.user.id }).eq('id', l.id)
+        if (koppelFout) throw new Error(koppelFout.message)
       }
 
       const meta = requestMeta(req)
@@ -348,7 +354,8 @@ export async function PATCH(req: NextRequest) {
     if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Geen wijzigingen' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: bestaand } = await admin.from('kantoor_bedrijven').select('id, naam').eq('id', id).maybeSingle()
+    const { data: bestaand, error: bestaandFout } = await admin.from('kantoor_bedrijven').select('id, naam').eq('id', id).maybeSingle()
+    nietTeLezen(bestaandFout)
     if (!bestaand) return NextResponse.json({ error: 'Bedrijf niet gevonden' }, { status: 404 })
 
     const { error } = await admin.from('kantoor_bedrijven').update(patch).eq('id', id)
@@ -397,9 +404,10 @@ export async function DELETE(req: NextRequest) {
        * bedrijf weghalen zou die cijfers stilletjes veranderen. In dat geval
        * is "op non-actief zetten" het juiste antwoord — dat zeggen we ook.
        */
-      const { count } = await admin.from('kantoor_opdrachten')
+      const { count, error: telFout } = await admin.from('kantoor_opdrachten')
         .select('id', { count: 'exact', head: true })
         .or(`factureert_id.eq.${bedrijfId},ontvangt_id.eq.${bedrijfId}`)
+      if (telFout) throw new Error(telFout.message) // niet te tellen = niet verwijderen
       if ((count ?? 0) > 0) {
         return NextResponse.json({
           error: `Dit bedrijf staat bij ${count} opdracht${count === 1 ? '' : 'en'}. Die tellen mee in de cijfers, dus verwijderen kan niet — zet het bedrijf op non-actief.`,

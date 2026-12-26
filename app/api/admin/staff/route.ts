@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { sanitizeModules } from '@/lib/staff'
 import { revalidatePath } from 'next/cache'
+import { haalLoginWeg } from '@/lib/login-weg'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -56,8 +57,8 @@ export async function POST(req: NextRequest) {
       .insert({ auth_user_id: authUserId, name, email, active: true, permissions, created_by: actor.id })
       .select('id').single()
     if (rowErr || !row) {
-      await admin.auth.admin.deleteUser(authUserId).catch(() => {})
-      return NextResponse.json({ error: `Werknemer aanmaken mislukt: ${rowErr?.message}` }, { status: 400 })
+      const bleef = await haalLoginWeg(admin, authUserId)
+      return NextResponse.json({ error: `Werknemer aanmaken mislukt: ${rowErr?.message}.${bleef}` }, { status: 400 })
     }
 
     const meta = requestMeta(req)

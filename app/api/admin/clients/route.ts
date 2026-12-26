@@ -5,6 +5,8 @@ import { revalidatePath } from 'next/cache'
 import { validateBtw } from '@/lib/btw'
 import { encryptSecret } from '@/lib/crypto'
 import { bewaarDienstContracten, dienstContract } from '@/lib/klanten/dienst-contracten'
+import { haalLoginWeg } from '@/lib/login-weg'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -66,8 +68,7 @@ export async function POST(req: NextRequest) {
     if (!btw.ok) return NextResponse.json({ error: btw.error }, { status: 400 })
 
     // Helper: get per-service config with fallback
-    const today = new Date()
-    const defaultMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`
+    const defaultMonth = dagBrussel(new Date()).slice(0, 7)
     const getServiceCfg = (slug: string) =>
       data.service_configs[slug] ?? { start_month: defaultMonth, contract_months: 12 }
 
@@ -83,7 +84,12 @@ export async function POST(req: NextRequest) {
     }
     const newUserId = created.user.id
 
-    await admin.from('user_roles').insert({ user_id: newUserId, role: 'client' })
+    // Zonder rol opent de klantapp niet: dan geen half account laten staan.
+    const { error: rolFout } = await admin.from('user_roles').insert({ user_id: newUserId, role: 'client' })
+    if (rolFout) {
+      const bleef = await haalLoginWeg(admin, newUserId)
+      throw new Error(bleef ? `Klant aanmaken mislukt.${bleef}` : `Account aanmaken mislukt: ${rolFout.message}`)
+    }
 
     // Create client — veerkrachtig: als de migratie met de nieuwe website-/
     // onderhoudskolommen nog niet gedraaid is, worden die kolommen automatisch
@@ -97,6 +103,7 @@ export async function POST(req: NextRequest) {
         company_name: data.company_name,
         contact_name: data.contact_name || null,
         email: data.email,
+        btw_nummer: btw.value || null,
         niche: data.niche || null,
         website_url: data.website_url || null,
         adres_straat: data.adres_straat?.trim() || null,
@@ -120,8 +127,8 @@ export async function POST(req: NextRequest) {
     )
 
     if (clientErr || !clientRow) {
-      await admin.auth.admin.deleteUser(newUserId)
-      throw new Error(`Klant aanmaken mislukt: ${clientErr?.message}`)
+      const bleef = await haalLoginWeg(admin, newUserId)
+      throw new Error(bleef ? `Klant aanmaken mislukt.${bleef}` : `Klant aanmaken mislukt: ${clientErr?.message}`)
     }
     const client = { id: String(clientRow.id) }
 
@@ -129,9 +136,6 @@ export async function POST(req: NextRequest) {
     // gehasht. Een leesbare kopie zou bij een datalek alle klantwachtwoorden
     // prijsgeven (die mensen vaak hergebruiken). Admin kan altijd een nieuw
     // wachtwoord instellen via de credentials-kaart.
-
-    // BTW-nummer (best effort — kolom kan nog ontbreken vóór migratie).
-    if (btw.value) { try { await admin.from('clients').update({ btw_nummer: btw.value }).eq('id', client.id) } catch { } }
 
     // Klantmap voor uploads: de map zelf is virtueel (alles hangt aan client_id),
     // maar een standaard submap "Algemeen" maakt dat de klant en wij meteen
@@ -156,9 +160,9 @@ export async function POST(req: NextRequest) {
         : {},
       active: false,
     }))
-    if (serviceRows.length > 0) {
-      await admin.from('client_services').insert(serviceRows)
-    }
+    // Ook hier: een fout maakt niets ongedaan, ze komt in het antwoord.
+    const { error: dienstenFout } = serviceRows.length > 0 ? await admin.from('client_services').insert(serviceRows) : { error: null }
+    if (dienstenFout) console.error('[clients.POST] diensten niet bewaard', dienstenFout.message)
 
     // Create service_contracts — per service with its own start date and duration
     const contractRows = data.services.flatMap((slug) => {
@@ -196,7 +200,11 @@ export async function POST(req: NextRequest) {
       revalidatePath('/admin')
     } catch { }
 
-    return NextResponse.json({ ok: true, clientId: client.id, ...(looptijdFout ? { waarschuwing: 'De startdatum en looptijd per dienst zijn niet bewaard. Vul ze aan op de klantfiche.' } : {}) })
+    const waarschuwing = [
+      dienstenFout && 'De diensten zijn niet bewaard. Duid ze aan op de klantfiche.',
+      looptijdFout && 'De startdatum en looptijd per dienst zijn niet bewaard. Vul ze aan op de klantfiche.',
+    ].filter(Boolean).join(' ')
+    return NextResponse.json({ ok: true, clientId: client.id, ...(waarschuwing ? { waarschuwing } : {}) })
   } catch (err) {
     const message = err instanceof z.ZodError
       ? err.errors.map((e) => e.message).join(', ')

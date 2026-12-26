@@ -6,7 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { laadSjablonen } from '@/lib/team/rollen-server'
 import { controleerInstructie, nieuweVersieNodig, geldtVoor, leesbaarVoor, type Werkinstructie } from '@/lib/team/werkinstructies'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 // soort (fase 7): 'afspraken' = de vaste pagina met gedragsafspraken en rolverdeling.
@@ -150,12 +150,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, id: nieuwId })
     }
     if (!id) return NextResponse.json({ error: 'Onbekende instructie' }, { status: 400 })
-    const { data: oud } = await admin.from('werkinstructies').select(VELDEN).eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await admin.from('werkinstructies').select(VELDEN).eq('id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Deze instructie bestaat niet (meer).' }, { status: 404 })
     const o = oud as Werkinstructie
 
     if (b.actie === 'wijzig') {
-      const c = controleerInstructie(b)
+      // Enkel wat je aanpaste komt mee; de rest (bv. een label van een collega) blijft zoals het nu bewaard staat.
+      const c = controleerInstructie({ ...o, ...b })
       if (!c.ok) return NextResponse.json({ error: c.fout }, { status: 400 })
       // Twee mensen tegelijk: wie op een oudere versie bewaart, krijgt een melding.
       if (typeof b.versie === 'number' && b.versie !== o.versie) return NextResponse.json({ error: INTUSSEN }, { status: 409 })
@@ -175,7 +177,7 @@ export async function POST(req: NextRequest) {
     // Publiceren (versie 3, fase 4): enkel een zaakvoerder. Pas dan vraagt de app iedereen te lezen of te bevestigen.
     if (b.actie === 'publiceer') {
       if (!p.isAdmin) return NextResponse.json({ error: 'Een zaakvoerder publiceert.' }, { status: 403 })
-      const { data: rij } = await admin.from('werkinstructies').select('concept').eq('id', id).maybeSingle()
+      const rij = rijOfFout(await admin.from('werkinstructies').select('concept').eq('id', id).maybeSingle())
       if (!(rij as { concept?: boolean } | null)?.concept) return NextResponse.json({ ok: true, al: true })
       const { error } = await admin.from('werkinstructies').update({ concept: false, gearchiveerd_op: null, gepubliceerd_op: new Date().toISOString(), gepubliceerd_door: naam, gewijzigd_door: naam }).eq('id', id).eq('concept', true)
       if (error) throw new Error(error.message)

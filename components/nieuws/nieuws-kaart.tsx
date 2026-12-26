@@ -18,7 +18,7 @@ const GELEZEN = 'nieuws-gelezen'
 export function gelezenIds(): Set<string> { try { return new Set(JSON.parse(localStorage.getItem(GELEZEN) ?? '[]')) } catch { return new Set() } }
 export function markeerGelezen(id: string) { try { const s = gelezenIds(); s.add(id); localStorage.setItem(GELEZEN, JSON.stringify([...s].slice(-500))) } catch { /* privémodus */ } }
 const isNieuw = (iso: string | null) => !!iso && Date.now() - Date.parse(iso) < 14 * 86400000
-export const datumKort = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' }) : '')
+export const datumKort = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' }) : '')
 
 /** YouTube-id van de cover: een covervideo of een ingesloten YouTube-post. */
 const coverYt = (i: FeedItem) => i.cover_youtube_id ?? (i.cover_embed?.provider === 'youtube' ? youtubeId(i.cover_embed.url) : null)

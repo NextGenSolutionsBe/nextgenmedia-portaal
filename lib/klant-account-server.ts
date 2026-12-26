@@ -2,6 +2,8 @@ import 'server-only'
 import { createHash, randomBytes } from 'crypto'
 import { baseUrl } from '@/lib/email'
 import { ACTIVATIE_DAGEN, activatieStatus, geldigEmail } from './klant-account'
+import { rijOfFout } from './leesfout'
+import { haalLoginWeg } from '@/lib/login-weg'
 
 /**
  * Klantaccounts aanmaken en activeren.
@@ -23,16 +25,19 @@ export class AccountFout extends Error { constructor(m: string, public status = 
 
 const hash = (t: string) => createHash('sha256').update(t).digest('hex')
 
+/** Het adres van een login, of null als ze niet (meer) bestaat. Niet te lezen is een fout, nooit "bestaat niet meer". */
+async function loginAdres(admin: Admin, userId: string): Promise<string | null> {
+  const { data, error } = await admin.auth.admin.getUserById(userId)
+  if (error && error.status !== 404) throw new Error(error.message)
+  return data?.user?.email ?? null
+}
+
 export type KlantAccount = { clientId: string; klant: string; contact: string | null; userId: string | null; email: string | null }
 
 export async function klantAccount(admin: Admin, clientId: string): Promise<KlantAccount> {
-  const { data: c } = await admin.from('clients').select('id, company_name, contact_name, email, owner_user_id').eq('id', clientId).maybeSingle()
+  const c = rijOfFout<{ id: string; company_name: string; contact_name: string | null; owner_user_id: string | null } | null>(await admin.from('clients').select('id, company_name, contact_name, email, owner_user_id').eq('id', clientId).maybeSingle())
   if (!c) throw new AccountFout('Klant niet gevonden.', 404)
-  let email: string | null = null
-  if (c.owner_user_id) {
-    const { data } = await admin.auth.admin.getUserById(c.owner_user_id)
-    email = data?.user?.email ?? null
-  }
+  const email = c.owner_user_id ? await loginAdres(admin, c.owner_user_id) : null
   return { clientId: c.id, klant: c.company_name, contact: c.contact_name ?? null, userId: c.owner_user_id ?? null, email }
 }
 
@@ -50,11 +55,12 @@ export async function maakKlantAccount(admin: Admin, clientId: string, emailIn: 
     throw new Error(`Account aanmaken mislukt: ${error?.message ?? 'onbekend'}`)
   }
   const userId = created.user.id as string
-  await admin.from('user_roles').insert({ user_id: userId, role: 'client' })
-  const { error: e2 } = await admin.from('clients').update({ owner_user_id: userId, email }).eq('id', clientId).is('owner_user_id', null)
+  // Zonder rol opent de klantapp niet: lukt de rol of de koppeling niet, dan blijft er geen half account staan.
+  const { error: rolFout } = await admin.from('user_roles').insert({ user_id: userId, role: 'client' })
+  const { error: e2 } = rolFout ? { error: rolFout } : await admin.from('clients').update({ owner_user_id: userId, email }).eq('id', clientId).is('owner_user_id', null)
   if (e2) {
-    await admin.auth.admin.deleteUser(userId).catch(() => {})
-    throw new Error(e2.message)
+    const bleef = await haalLoginWeg(admin, userId)
+    throw bleef ? new AccountFout(`Account aanmaken mislukt.${bleef}`, 500) : new Error(e2.message)
   }
   return { ...nu, userId, email }
 }
@@ -70,16 +76,15 @@ export async function maakActivatie(admin: Admin, a: { clientId: string; userId:
 
 /** De link inwisselen: een eenmalige Supabase-token om het wachtwoord te zetten. Enkel voor een klantaccount. */
 export async function wisselActivatie(admin: Admin, token: string): Promise<{ tokenHash: string; email: string }> {
-  const { data: rij } = await admin.from('klant_activaties').select('id, user_id, email, verloopt_op, gebruikt_op').eq('token_hash', hash(token)).maybeSingle()
+  const rij = rijOfFout<{ id: string; user_id: string; email: string | null; verloopt_op: string; gebruikt_op: string | null } | null>(await admin.from('klant_activaties').select('id, user_id, email, verloopt_op, gebruikt_op').eq('token_hash', hash(token)).maybeSingle())
   const status = activatieStatus(rij)
-  if (status === 'onbekend') throw new AccountFout('Deze link klopt niet. Vraag ons een nieuwe.', 404)
+  if (!rij || status === 'onbekend') throw new AccountFout('Deze link klopt niet. Vraag ons een nieuwe.', 404)
   if (status === 'gebruikt') throw new AccountFout('Je koos al een wachtwoord met deze link. Log gewoon in; wachtwoord vergeten? Laat het ons weten.', 410)
   if (status === 'verlopen') throw new AccountFout('Deze link is verlopen. Laat het ons weten en we sturen een nieuwe.', 410)
   // Enkel klantaccounts: een link kan nooit een medewerker of beheerder ontgrendelen.
-  const { data: rol } = await admin.from('user_roles').select('role').eq('user_id', rij.user_id).maybeSingle()
+  const rol = rijOfFout<{ role: string } | null>(await admin.from('user_roles').select('role').eq('user_id', rij.user_id).maybeSingle())
   if (rol?.role !== 'client') throw new AccountFout('Deze link hoort niet bij een klantaccount.', 403)
-  const { data: user } = await admin.auth.admin.getUserById(rij.user_id)
-  const email = user?.user?.email as string | undefined
+  const email = await loginAdres(admin, rij.user_id)
   if (!email) throw new AccountFout('Dit account bestaat niet meer. Neem contact met ons op.', 404)
   // De link hoort bij het adres waar hij naartoe ging. Kreeg het account intussen een ander adres (bv. omdat
   // de eerste mail bij de verkeerde persoon belandde), dan opent de oude link niets meer.
@@ -93,12 +98,14 @@ export async function wisselActivatie(admin: Admin, token: string): Promise<{ to
 
 /**
  * Na het kiezen van het wachtwoord: geen enkele link van dit account werkt nog, ook geen eerdere mail die
- * nog openstond. Enkel voor de eigenaar van de link (anders false).
+ * nog openstond. Enkel voor de eigenaar van de link (anders false). Lukt het niet, dan een fout: het scherm
+ * vraagt het dan nog een keer.
  */
 export async function rondActivatieAf(admin: Admin, token: string, userId: string): Promise<boolean> {
-  const { data: rij } = await admin.from('klant_activaties').select('id').eq('token_hash', hash(token)).eq('user_id', userId).maybeSingle()
+  const rij = rijOfFout(await admin.from('klant_activaties').select('id').eq('token_hash', hash(token)).eq('user_id', userId).maybeSingle())
   if (!rij) return false
-  await admin.from('klant_activaties').update({ gebruikt_op: new Date().toISOString() }).eq('user_id', userId).is('gebruikt_op', null)
+  const { error } = await admin.from('klant_activaties').update({ gebruikt_op: new Date().toISOString() }).eq('user_id', userId).is('gebruikt_op', null)
+  if (error) throw new Error(error.message)
   return true
 }
 

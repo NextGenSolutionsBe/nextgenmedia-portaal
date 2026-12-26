@@ -4,6 +4,7 @@ import { safeMessage } from '@/lib/api-error'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { formulierGuard, migratieAntwoord, nieuwToken, isUuid } from '@/lib/formulieren/server'
 import { dag, zoneNaarIso } from '@/lib/meetings/model'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,7 +32,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     let klantNaam: string | null = null
     if (b.client_id) {
       if (!isUuid(b.client_id)) return NextResponse.json({ error: 'Ongeldige klant' }, { status: 400 })
-      const { data: c } = await admin.from('clients').select('id, company_name').eq('id', b.client_id).maybeSingle()
+      const { data: c, error: cFout } = await admin.from('clients').select('id, company_name').eq('id', b.client_id).maybeSingle()
+      nietTeLezen(cFout)
       if (!c) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
       clientId = c.id; klantNaam = c.company_name ?? null
     }
@@ -98,7 +100,8 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
         if (!b.client_id) { patch.client_id = null; klantNaam = null }
         else {
           if (!isUuid(b.client_id)) return NextResponse.json({ error: 'Ongeldige klant' }, { status: 400 })
-          const { data: c } = await admin.from('clients').select('id, company_name').eq('id', b.client_id).maybeSingle()
+          const { data: c, error: cFout } = await admin.from('clients').select('id, company_name').eq('id', b.client_id).maybeSingle()
+          nietTeLezen(cFout)
           if (!c) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
           patch.client_id = c.id; klantNaam = c.company_name ?? null
         }

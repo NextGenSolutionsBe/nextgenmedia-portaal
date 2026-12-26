@@ -42,8 +42,10 @@ function nepAdmin(t: Record<string, any[]>) {
           if (tabel === 'invoices' && t.invoices.some((x) => x.voorstel_sleutel === rij.voorstel_sleutel)) {
             return { select: () => ({ single: async () => ({ data: null, error: { code: '23505', message: 'duplicate key' } }) }) }
           }
-          const nieuw = { id: `${tabel}-${t[tabel].length + 1}`, ...rij }
-          t[tabel].push(nieuw); rijen = [nieuw]
+          // Eén rij of een lijst, zoals de echte databank.
+          rijen = (Array.isArray(rij) ? rij : [rij]).map((r) => ({ id: `${tabel}-${t[tabel].length + 1}`, ...r }))
+          const nieuw = rijen[0]
+          t[tabel].push(...rijen)
           return { select: () => ({ single: async () => ({ data: nieuw, error: null }) }), then: (ok: any) => Promise.resolve({ error: null }).then(ok) }
         },
         update: (p: any) => { patch = p; return q },

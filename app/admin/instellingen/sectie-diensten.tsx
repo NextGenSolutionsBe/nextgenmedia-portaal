@@ -6,6 +6,7 @@ import { Loader2, Pencil, Plus, Repeat } from 'lucide-react'
 import { Kop, INP, Veld, Dialoog, Schakelaar, Badge, Laden } from './ui'
 import { boom, EENHEDEN, dienstenLijst, type Catalogus, type DienstRij, type Eenheid, type BedrijfRij } from '@/lib/bedrijven/model'
 import { deliverablesTekst, deliverableTekst, type Deliverable } from '@/lib/bedrijven/deliverables'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Concept = {
   naam: string; bedrijf: string; parent_slug: string; omschrijving: string
@@ -27,6 +28,16 @@ const conceptVan = (x: DienstRij, d: Deliverable[] = []): Concept => ({
   deliverables: deliverablesTekst(d),
 })
 
+/** Wat Bewaren verstuurt. Een leeg volgnummer = achteraan. */
+const invoerVan = (c: Concept) => ({
+  naam: c.naam, bedrijf: c.bedrijf, parent_slug: c.parent_slug || null, omschrijving: c.omschrijving,
+  inbegrepen: c.inbegrepen, niet_inbegrepen: c.niet_inbegrepen, eenheid: c.eenheid, terugkerend: c.terugkerend, actief: c.actief,
+  volgorde: c.volgorde === '' ? 999 : Number(c.volgorde), min_prijs: c.min_prijs, min_marge_pct: c.min_marge_pct, kleur: c.kleur,
+})
+type Invoer = ReturnType<typeof invoerVan>
+/** Zoals de dienst bewaard staat toen het venster openging; de kleur is dan nog leeg als er geen gekozen is. */
+const beginVan = (x: DienstRij) => ({ ...invoerVan(conceptVan(x)), kleur: x.kleur })
+
 const euro = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 
 /**
@@ -37,19 +48,20 @@ const euro = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', curre
  */
 export function SectieDiensten() {
   const [cat, setCat] = useState<Catalogus | null>(null)
-  const [bewerk, setBewerk] = useState<{ slug: string | null; c: Concept } | null>(null)
+  const [bewerk, setBewerk] = useState<{ slug: string | null; c: Concept; begin?: ReturnType<typeof beginVan> } | null>(null)
   const [bezig, setBezig] = useState(false)
   const [inactief, setInactief] = useState(false)
-  const [merk, setMerk] = useState<{ slug: string; v: Record<string, string> } | null>(null)
+  const [merk, setMerk] = useState<{ slug: string; v: Record<string, string>; begin: Record<string, string | null> } | null>(null)
   const [deliv, setDeliv] = useState<Record<string, Deliverable[]>>({})
 
   const bewaarMerk = async () => {
     if (!merk) return
     setBezig(true)
     try {
-      const r = await fetch('/api/admin/bedrijven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'bedrijf', slug: merk.slug, invoer: merk.v }) })
+      const r = await fetch('/api/admin/bedrijven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'bedrijf', slug: merk.slug, invoer: enkelGewijzigd(merk.v, merk.begin) }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
-      setCat(j.catalogus); setMerk(null)
+      if (j.catalogus) setCat(j.catalogus); else void laad()
+      setMerk(null)
       toast.success('Merkgegevens bewaard.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
     finally { setBezig(false) }
@@ -73,15 +85,13 @@ export function SectieDiensten() {
     if (!bewerk) return
     setBezig(true)
     try {
-      const c = bewerk.c
-      const invoer = {
-        naam: c.naam, bedrijf: c.bedrijf, parent_slug: c.parent_slug || null, omschrijving: c.omschrijving,
-        inbegrepen: c.inbegrepen, niet_inbegrepen: c.niet_inbegrepen, eenheid: c.eenheid, terugkerend: c.terugkerend, actief: c.actief,
-        volgorde: c.volgorde === '' ? undefined : Number(c.volgorde), min_prijs: c.min_prijs, min_marge_pct: c.min_marge_pct, kleur: c.kleur,
-      }
+      const c = bewerk.c, alles = invoerVan(c)
+      const invoer: Partial<Invoer> = bewerk.begin ? enkelGewijzigd<Invoer>(alles, bewerk.begin) : alles
+      // Een subdienst hoort bij het bedrijf van zijn hoofddienst: die twee gaan samen mee.
+      if ('bedrijf' in invoer || 'parent_slug' in invoer) Object.assign(invoer, { bedrijf: alles.bedrijf, parent_slug: alles.parent_slug })
       const r = await fetch('/api/admin/bedrijven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'dienst', bestaand: bewerk.slug, invoer }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
-      setCat(j.catalogus)
+      if (j.catalogus) setCat(j.catalogus); else void laad()
       const slug: string | undefined = j.dienst?.slug ?? bewerk.slug ?? undefined
       if (slug && c.deliverables.trim() !== deliverablesTekst(deliv[bewerk.slug ?? ''] ?? []).trim()) {
         const d = await fetch('/api/admin/bedrijven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'deliverables', slug, tekst: c.deliverables }) })
@@ -116,7 +126,7 @@ export function SectieDiensten() {
         {EENHEDEN.find((e) => e.key === x.eenheid)?.label}
         {x.min_prijs !== null && <div>min. {euro(x.min_prijs)}</div>}
       </div>
-      <button type="button" onClick={() => setBewerk({ slug: x.slug, c: conceptVan(x, deliv[x.slug]) })} className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center shrink-0" aria-label={`${x.naam} aanpassen`}>
+      <button type="button" onClick={() => setBewerk({ slug: x.slug, c: conceptVan(x, deliv[x.slug]), begin: beginVan(x) })} className="h-8 w-8 rounded-lg hover:bg-gray-100 flex items-center justify-center shrink-0" aria-label={`${x.naam} aanpassen`}>
         <Pencil className="h-4 w-4 text-gray-500" />
       </button>
     </div>
@@ -132,7 +142,7 @@ export function SectieDiensten() {
             <div className="flex items-center gap-2">
               <span className="h-3 w-3 rounded-full" style={{ background: b.kleur ?? '#111' }} />
               <span className="font-medium text-gray-900 text-sm flex-1 truncate">{b.naam}</span>
-              <button type="button" onClick={() => setMerk({ slug: b.slug, v: merkVan(b) })} className="h-7 w-7 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label={`${b.naam} aanpassen`}><Pencil className="h-3.5 w-3.5 text-gray-500" /></button>
+              <button type="button" onClick={() => setMerk({ slug: b.slug, v: merkVan(b), begin: { ...merkVan(b), kleur: b.kleur } })} className="h-7 w-7 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label={`${b.naam} aanpassen`}><Pencil className="h-3.5 w-3.5 text-gray-500" /></button>
             </div>
             <div className="text-xs text-gray-500 mt-1.5 space-y-0.5">
               {b.handelsnaam && <div>Handelsnaam {b.handelsnaam}</div>}

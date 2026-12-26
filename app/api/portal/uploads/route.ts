@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, insertResilient, signedUrlMap } from '@/lib/supabase/server'
 import { requirePortalPermission, logPortalAction } from '@/lib/portal-auth'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import {
   BUCKET, MAX_BYTES, mimeToegestaan, isUploadPad, schooneNaam, typeVanBestand,
 } from '@/lib/client-uploads'
+import { metVanTeam, vanOnsTeam } from '@/lib/client-uploads-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,21 +15,21 @@ const HINT = 'De tabel voor klantuploads bestaat nog niet. Draai supabase/migrat
 
 /** Wat de klant zelf van zijn uploads te zien krijgt. `admin_notitie` zit hier
  *  bewust NIET bij: dat is een interne aantekening. */
-const KOLOMMEN = 'id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, grootte, status, door_naam, created_at, map_id'
+const KOLOMMEN = 'id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, grootte, status, door_naam, auth_user_id, created_at, map_id'
 
 /** Zonder de kolom map_id (nog geen migratie) valt de selectie terug, zodat de
  *  pagina blijft werken in plaats van leeg te blijven met een stille fout. */
 const KOLOMMEN_ZONDER_MAP = KOLOMMEN.replace(', map_id', '')
 
 /** Hoort deze map bij deze klant? Een meegestuurd id van een andere klant zou
- *  anders bestanden in andermans map laten belanden. */
+ *  anders bestanden in andermans map laten belanden. Niet te lezen is een fout,
+ *  nooit "bestaat niet": dan zou het net opgeladen bestand weggaan. */
 async function mapVanKlant(
   admin: ReturnType<typeof createAdminSupabaseClient>, mapId: string, clientId: string,
 ): Promise<boolean> {
-  const { data } = await admin
+  return !!rijOfFout(await admin
     .from('client_upload_folders').select('id')
-    .eq('id', mapId).eq('client_id', clientId).maybeSingle()
-  return !!data
+    .eq('id', mapId).eq('client_id', clientId).maybeSingle())
 }
 
 /** Eigen uploads bekijken. Optioneel gefilterd op map (?map=<id> of ?map=los). */
@@ -53,7 +55,7 @@ export async function GET(req: NextRequest) {
       return vraag
     }
 
-    let { data, error } = await haal(KOLOMMEN)
+    let { data, error } = await metVanTeam((extra) => haal(KOLOMMEN + extra))
     if (error && /map_id/i.test(error.message)) {
       ;({ data, error } = await haal(KOLOMMEN_ZONDER_MAP))
     }
@@ -66,11 +68,14 @@ export async function GET(req: NextRequest) {
     // Privébucket: een tijdelijke link per bestand, nooit een vast adres.
     // Alle links in één oproep — anders is het één HTTP-verzoek per foto.
     const rijen = (data ?? []) as unknown as Record<string, unknown>[]
-    const urls = await signedUrlMap(admin, BUCKET, rijen.map((r) => String(r.bestandspad)), 60 * 60)
+    const [urls, vanOns] = await Promise.all([
+      signedUrlMap(admin, BUCKET, rijen.map((r) => String(r.bestandspad)), 60 * 60),
+      vanOnsTeam(admin, rijen),
+    ])
     const uploads = rijen.map((rij) => {
-      const { bestandspad: _weg, ...rest } = rij
-      void _weg
-      return { ...rest, url: urls.get(String(rij.bestandspad)) ?? null }
+      const { bestandspad: _weg, auth_user_id: _door, van_team: _team, ...rest } = rij
+      void _weg; void _door; void _team
+      return { ...rest, van_ons: vanOns(rij), url: urls.get(String(rij.bestandspad)) ?? null }
     })
 
     return NextResponse.json({ uploads })
@@ -248,7 +253,8 @@ export async function PATCH(req: NextRequest) {
  *
  * Alleen zolang wij er nog niets mee gedaan hebben: staat de status op
  * 'verwerkt', dan hangt het materiaal ergens aan vast en is weggooien geen
- * opruimen meer maar iets stukmaken.
+ * opruimen meer maar iets stukmaken. En enkel wat van de klant is: wat ons
+ * team in de map zette, zou ook bij ons weg zijn.
  */
 export async function DELETE(req: NextRequest) {
   try {
@@ -259,11 +265,11 @@ export async function DELETE(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'Geen upload opgegeven' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: rij } = await admin
+    const rij = rijOfFout(await metVanTeam((extra) => admin
       .from('client_uploads')
-      .select('id, client_id, bestandspad, status, titel')
+      .select(`id, client_id, bestandspad, status, titel, auth_user_id${extra}` as 'id, client_id, bestandspad, status, titel, auth_user_id, van_team')
       .eq('id', id)
-      .maybeSingle()
+      .maybeSingle()))
 
     // Bestaat niet óf van een andere klant: hetzelfde antwoord. Het verschil zou
     // verklappen dat er elders een upload met dit id bestaat.
@@ -276,8 +282,16 @@ export async function DELETE(req: NextRequest) {
         { status: 400 },
       )
     }
+    if ((await vanOnsTeam(admin, [rij]))(rij)) {
+      return NextResponse.json({ error: 'Dit bestand zetten wij erbij. Vraag ons om het te verwijderen.' }, { status: 400 })
+    }
 
-    await admin.storage.from(BUCKET).remove([rij.bestandspad])
+    // De opslag gooit zelf geen fout. Bleef het bestand staan, dan blijft de rij ook: anders vindt niemand het nog terug.
+    const { error: opslagFout } = await admin.storage.from(BUCKET).remove([rij.bestandspad])
+    if (opslagFout) {
+      console.error('[portal.uploads.DELETE] opslag', opslagFout.message)
+      return NextResponse.json({ error: 'Het bestand kon even niet verwijderd worden. Probeer het zo opnieuw.' }, { status: 500 })
+    }
     const { error } = await admin.from('client_uploads').delete().eq('id', id)
     if (error) throw new Error(error.message)
 

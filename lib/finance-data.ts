@@ -9,6 +9,7 @@ import { normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice }
 import { kantoorPerMaand } from '@/lib/kantoor/finance'
 import { directeKostenPerJaar } from '@/lib/facturen/kosten-data'
 import { alleRijen } from '@/lib/alle-rijen'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 /**
  * Eén kost die bij een factuur gelogd is (onderaanneming, freelancer,
@@ -249,10 +250,7 @@ export async function loadCore(year: number): Promise<FinanceCore> {
   // het hele dashboard te laten stuklopen.
   let setterPerMonth: number[] = []
   try { setterPerMonth = await setterCostByMonth(year) } catch { setterPerMonth = [] }
-  // Zelfde principe: haperen de kantoortabellen, dan tonen we de financiën
-  // gewoon zonder die bijdrage.
-  let kantoor = { omzet: [] as number[], kosten: [] as number[] }
-  try { kantoor = await kantoorPerMaand(year) } catch { /* laat leeg */ }
+  const kantoor = await kantoorPerMaand(year)
   // Kosten die bij facturen gelogd zijn. Haperen die tabellen, dan tonen we de
   // financiën zonder die post in plaats van het dashboard te laten stuklopen.
   const factuurKostRegels: FactuurKostRegel[] = []
@@ -285,7 +283,7 @@ export function periodRange(period: 'month' | 'quarter' | 'fy', quarter: number,
 }
 
 export function readPeriodParams(sp: Record<string, string>) {
-  const now = new Date()
+  const now = vandaagAlsDatum() // de Belgische dag, zoals de filterbalk erboven
   const year = Number(sp.fy) || now.getFullYear()
   const period = (['month', 'quarter', 'fy'].includes(sp.period) ? sp.period : 'fy') as 'month' | 'quarter' | 'fy'
   const quarter = Math.min(4, Math.max(1, Number(sp.q) || (Math.floor(now.getMonth() / 3) + 1)))

@@ -5,6 +5,7 @@ import { leesPersoon, magIk } from '@/lib/instellingen/laden'
 import { klantenVoor, magKlantKoppelen, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { magFinancieel, laadTarieven } from '@/lib/personeel/server'
 import { safeMessage } from '@/lib/api-error'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { tariefOp } from '@/lib/personeel/kost'
 import { berekenVideoKost, berekeningTekst, leesUren, videoTarief, type VideoBerekening, type VideoTarief } from '@/lib/kosten/video-editing'
 
@@ -86,7 +87,8 @@ export async function POST(req: NextRequest) {
     if (al) return NextResponse.json({ ok: true, id: al.id, al_opgeslagen: true })   // dubbelklik: zelfde actie, geen tweede boeking
 
     if (clientId && !(await magKlantKoppelen(t.p!.userId, clientId))) return NextResponse.json({ error: 'Deze klant hoort niet bij jouw bedrijf.' }, { status: 403 })
-    const { data: m } = await admin.from('personeel').select('id, voornaam, achternaam').eq('id', pid).maybeSingle()
+    const { data: m, error: mFout } = await admin.from('personeel').select('id, voornaam, achternaam').eq('id', pid).maybeSingle()
+    nietTeLezen(mFout)
     if (!m) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
     const naam = naamVan(m as { voornaam: string; achternaam: string | null })
     const tar = tariefOp(await laadTarieven(admin, pid), datum)
@@ -96,8 +98,9 @@ export async function POST(req: NextRequest) {
 
     // Mogelijke dubbele boeking: zelfde student, datum en uren.
     if (b.bevestig_dubbel !== true) {
-      const { data: zelfde } = await admin.from('cost_entries').select('id, berekening').eq('bron', 'video_editing').eq('personeel_id', pid).eq('cost_date', datum)
-      if (((zelfde ?? []) as { berekening: { uren?: number } | null }[]).some((x) => Number(x.berekening?.uren) === uren)) return NextResponse.json({ error: `Er staat al ${uren} u video editing voor ${naam} op deze datum. Toch nog een keer boeken?`, code: 'mogelijk_dubbel' }, { status: 409 })
+      const zelfde = await admin.from('cost_entries').select('id, berekening').eq('bron', 'video_editing').eq('personeel_id', pid).eq('cost_date', datum)
+      stopBijLeesfout(zelfde) // niet nagekeken is niet "staat er nog niet"
+      if (((zelfde.data ?? []) as { berekening: { uren?: number } | null }[]).some((x) => Number(x.berekening?.uren) === uren)) return NextResponse.json({ error: `Er staat al ${uren} u video editing voor ${naam} op deze datum. Toch nog een keer boeken?`, code: 'mogelijk_dubbel' }, { status: 409 })
     }
     const { data, error } = await admin.from('cost_entries').insert({ ...rij(ber, naam, omschrijving, datum, clientId), personeel_id: pid, bron: 'video_editing', bron_sleutel: bronSleutel, created_by: t.p!.userId }).select('id').single()
     if (error) {

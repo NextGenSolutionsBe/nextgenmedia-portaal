@@ -6,6 +6,7 @@
 // het scherm een voorbeeld kan tonen vóór er iets wordt aangemaakt.
 
 import type { FactuurRegel } from '@/lib/facturen/regels'
+import { normalizeInvoiceStatus } from '@/lib/invoices'
 import { heeftMaand, verschuifMaanden } from './maanden'
 
 export type ReeksType = 'eenmalig' | 'meerdere' | 'maandelijks'
@@ -125,6 +126,18 @@ export function heeftEigenBedrag(rij: { amount_excl?: Getal; vat_pct?: Getal } |
  * factureren een andere prijs of een interne lijn bij de reeks, dan telt het bedrag van de maand zelf.
  */
 export const lijnenDragenBedrag = (somExcl: number, bedrag: Getal): boolean => !anders(somExcl, n0(bedrag))
+
+/** Wat er op de factuur van één maand staat, los van de reeks (`recurring_invoice_months.factuur_inhoud`). */
+export type MaandInhoud = { titel: string | null; regels: FactuurRegel[]; klant_referentie: string | null; betaaltermijn: number; mededeling: string | null }
+
+/**
+ * Veranderde de reeks nadat deze maand gefactureerd werd, dan heeft de maand een eigen kopie van wat de klant kreeg.
+ * null = geen kopie (of terug te factureren): dan geldt de reeks.
+ */
+export function maandInhoud(rij: { status?: string | null; factuur_inhoud?: unknown } | null | undefined): MaandInhoud | null {
+  const i = rij?.factuur_inhoud
+  return i && typeof i === 'object' && normalizeInvoiceStatus(rij?.status) === 'verstuurd' ? (i as MaandInhoud) : null
+}
 
 export type ReeksLijnPatch = { aantal?: number; prijs_excl?: number; korting_pct?: number; korting_eur?: number; btw_pct?: number }
 

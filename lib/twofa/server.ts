@@ -7,6 +7,8 @@ import { createAdminSupabaseClient, createClient } from '@/lib/supabase/server'
 import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
 import { rateLimit, rateLimitKijk, telPoging, reserveerPoging, geefPogingVrij } from '@/lib/rate-limit'
 import { twoFactorRequired } from '@/lib/two-factor'
+import { trekConnectorsIn } from '@/lib/mcp/intrekken'
+import { rijOfFout } from '@/lib/leesfout'
 import { leesSleutel } from './geheimen'
 import type { Kern, TotpRij, TwofaOpslag } from './kern'
 import { SESSIE_TTL_MS, sessieIdUitToken, sessieStatus, type SessieRij } from './sessie'
@@ -81,12 +83,15 @@ export function supabaseOpslag(): TwofaOpslag {
       if (error) throw new Error(error.message)
     },
     async vervangHerstelcodes(userId, hashes) {
-      const { error } = await db.from('user_herstelcodes').delete().eq('user_id', userId)
-      if (error) throw new Error(error.message)
+      // Eerst de nieuwe erbij, dan de vorige weg: mislukt er iets, dan werken de codes die iemand bewaarde nog.
       if (hashes.length) {
-        const { error: e2 } = await db.from('user_herstelcodes').insert(hashes.map((code_hash) => ({ user_id: userId, code_hash })))
-        if (e2) throw new Error(e2.message)
+        const { error } = await db.from('user_herstelcodes').insert(hashes.map((code_hash) => ({ user_id: userId, code_hash })))
+        if (error) throw new Error(error.message)
       }
+      let vorige = db.from('user_herstelcodes').delete().eq('user_id', userId)
+      if (hashes.length) vorige = vorige.not('code_hash', 'in', `(${hashes.join(',')})`)
+      const { error: e2 } = await vorige
+      if (e2) throw new Error(e2.message)
     },
     async gebruikHerstelcode(userId, hash, op) {
       const { data, error } = await db.from('user_herstelcodes')
@@ -193,9 +198,11 @@ export async function trekAndereSessiesIn(sessie: Sessie): Promise<boolean> {
   return !fout
 }
 
-/** Alle 2FA-markeringen van een gebruiker wissen (admin-reset). */
-export async function wisAlleSessies(userId: string): Promise<void> {
-  await createAdminSupabaseClient().from('twofa_sessies').delete().eq('user_id', userId)
+/** Alle 2FA-markeringen van een gebruiker wissen (een admin koppelt een app voor hem): elk toestel vraagt dan een code. false = niet gelukt. */
+export async function wisAlleSessies(userId: string): Promise<boolean> {
+  const { error } = await createAdminSupabaseClient().from('twofa_sessies').delete().eq('user_id', userId)
+  if (error) console.error('[sessies] markeringen wissen mislukt:', error.message)
+  return !error
 }
 
 /**
@@ -215,19 +222,19 @@ export async function wachtwoordKlopt(email: string | null | undefined, wachtwoo
   return true
 }
 
-/** Intern account? (admin of actieve werknemer) */
+/** Intern account? (admin of actieve werknemer) Niet te lezen is een fout, nooit "geen intern account". */
 export async function interneRol(userId: string): Promise<'admin' | 'employee' | null> {
   const db = createAdminSupabaseClient()
-  const { data } = await db.from('user_roles').select('role').eq('user_id', userId).maybeSingle()
-  if ((data as { role?: string } | null)?.role === 'admin') return 'admin'
-  const { data: s } = await db.from('staff_members').select('active').eq('auth_user_id', userId).maybeSingle()
-  return s && (s as { active?: boolean }).active !== false ? 'employee' : null
+  const rol = rijOfFout<{ role?: string } | null>(await db.from('user_roles').select('role').eq('user_id', userId).maybeSingle())
+  if (rol?.role === 'admin') return 'admin'
+  const s = rijOfFout<{ active?: boolean } | null>(await db.from('staff_members').select('active').eq('auth_user_id', userId).maybeSingle())
+  return s && s.active !== false ? 'employee' : null
 }
 
-/** Heeft deze gebruiker een actieve authenticator-app? */
+/** Heeft deze gebruiker een actieve authenticator-app? Lukt het lezen niet, dan een fout: nooit "nog geen app". */
 export async function appActief(userId: string): Promise<boolean> {
-  const { data } = await createAdminSupabaseClient().from('user_totp').select('actief').eq('user_id', userId).maybeSingle()
-  return !!(data as { actief?: boolean } | null)?.actief
+  const rij = rijOfFout(await createAdminSupabaseClient().from('user_totp').select('actief').eq('user_id', userId).maybeSingle())
+  return !!(rij as { actief?: boolean } | null)?.actief
 }
 
 // ── Klantportaal (vrijwillige 2FA) ──────────────────────────────────────────
@@ -291,7 +298,7 @@ export async function wachtwoordMetLimiet(userId: string, email: string | null |
  */
 export async function uitloggenNaNieuwAdres(userId: string): Promise<string | undefined> {
   const [sessies, connectors, remote] = await Promise.all(
-    [trekAlleSessiesIn(userId), trekConnectorsIn(userId), stopRemoteVan(userId)].map((p) => p.catch(() => false)))
+    [trekAlleSessiesIn(userId), trekConnectorsIn(createAdminSupabaseClient(), userId), stopRemoteVan(userId)].map((p) => p.catch(() => false)))
   const mis = [
     sessies ? null : 'wie nog ingelogd is kon niet uitgelogd worden. Stel ook een nieuw wachtwoord in, dat logt iedereen uit.',
     // Een nieuw wachtwoord raakt een connector niet, de tweestapsverificatie resetten wel. Enkel een hoofdbeheerder kan er een hebben.
@@ -299,13 +306,6 @@ export async function uitloggenNaNieuwAdres(userId: string): Promise<string | un
     remote ? null : 'een lopende Remote control stoppen lukte niet. Loopt er nog een, zet Remote control dan uit op die laptop.',
   ].filter(Boolean)
   return mis.length ? `Het e-mailadres is aangepast, maar ${mis.join(' En ')}` : undefined
-}
-
-/** De Claude-connectors van een gebruiker intrekken. false = niet gelukt. */
-async function trekConnectorsIn(userId: string): Promise<boolean> {
-  const { error } = await createAdminSupabaseClient().from('mcp_oauth_tokens').update({ revoked_at: new Date().toISOString() }).eq('user_id', userId).is('revoked_at', null)
-  if (error) console.error('[sessies] connectors intrekken mislukt:', error.message)
-  return !error
 }
 
 /** Remote control pas hier laden: deze module zit in elke guard. */

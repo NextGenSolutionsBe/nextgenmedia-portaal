@@ -77,9 +77,9 @@ test('dit item en de volgende verwijderen: een latere factuur die al vertrok, bl
   assert.match(r.body.waarschuwingen[0], /blijft staan\. Deze factuur vertrok al als 2027-0020/)
   await weigert(db, 'de factuur zelf weg', () => roep(db, '/[id]', 'DELETE', { id: F }))
   await weigert(db, 'de factuur annuleren', () => planner(db, { actie: 'annuleer', id: `inv:${F}` }))
-  // Staat ze op gefactureerd, dan mag wie dat recht heeft ze nog altijd weghalen.
+  // Staat ze op gefactureerd, dan mag wie dat recht heeft ze nog altijd weghalen (het venster zegt dat het dat toonde).
   Object.assign(db.tabellen.invoices[0], { status: 'verstuurd' })
-  assert.equal((await roep(db, '/[id]', 'DELETE', { id: F })).status, 200)
+  assert.equal((await roep(db, '/[id]', 'DELETE', { id: F, qs: '?gezien=verstuurd' })).status, 200)
 })
 
 test('de inhoud van een factuur die al vertrok, verandert enkel vanuit een venster dat dat zegt', async () => {
@@ -140,7 +140,8 @@ test('een andere klant op een reeks: niet als er al maanden gefactureerd zijn', 
     const db = wereld(o), r = await reeks(db, { client_id: K2 })
     assert.equal(r.status, 409); assert.match(r.body.error, /al maanden gefactureerd/)
     assert.equal(db.tabellen.recurring_invoices[0].client_id, K)
-    assert.equal((await reeks(db, { client_id: K, description: 'Hosting en onderhoud' })).status, 200)
+    // Dezelfde klant meesturen (zoals het venster altijd doet) houdt niets tegen.
+    assert.equal((await reeks(db, { client_id: K, verantwoordelijke: 'Marco Castermans' })).status, 200)
   }
   const db = wereld()
   assert.equal((await reeks(db, { client_id: K2 })).status, 200)

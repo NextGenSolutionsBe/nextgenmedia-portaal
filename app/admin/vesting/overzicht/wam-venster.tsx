@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Loader2, Pencil, Plus, RotateCcw } from 'lucide-react'
 import { leesGetal } from '@/lib/getal'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { maandTekst, type Vennoot } from '@/lib/vesting-akkoord'
 import type { WamWeergave } from '@/lib/vesting-weergave'
 import { Akkoord, Paneel, Rekensom, VerwijderBlok, api, datumKort, eur } from './delen'
@@ -140,6 +141,8 @@ function Rij({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 export function Gegevens({ w, onKlaar, onAnnuleer }: { w: WamWeergave; onKlaar: () => void; onAnnuleer: () => void }) {
+  // Zoals het openging: enkel wat je zelf veranderde gaat mee.
+  const [begin] = useState(w)
   const [klant, setKlant] = useState(w.klant)
   const [omschrijving, setOmschrijving] = useState(w.omschrijving ?? '')
   const [waarde, setWaarde] = useState(String(w.contractwaarde).replace('.', ','))
@@ -153,7 +156,7 @@ export function Gegevens({ w, onKlaar, onAnnuleer }: { w: WamWeergave; onKlaar: 
     if (x === null || x < 0) { setFout('Vul de contractwaarde in (excl. btw).'); return }
     setFout(null); setBezig(true)
     try {
-      await api('/api/admin/vesting', { method: 'PATCH', body: JSON.stringify({ resource: 'wam', id: w.id, klant: klant.trim(), omschrijving: omschrijving.trim() || null, contractwaarde: x, status, notitie: notitie.trim() || null }) })
+      await api('/api/admin/vesting', { method: 'PATCH', body: JSON.stringify({ resource: 'wam', id: w.id, ...enkelGewijzigd({ klant: klant.trim(), omschrijving: omschrijving.trim() || null, contractwaarde: x, status, notitie: notitie.trim() || null }, begin) }) })
       toast.success('Aangepast. Iedereen tekent opnieuw als de cijfers veranderden.')
       onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }

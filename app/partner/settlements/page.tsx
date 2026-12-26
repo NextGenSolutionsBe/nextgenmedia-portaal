@@ -7,6 +7,7 @@ import { formatEuro, formatDate, normalizeDirection } from '@/lib/utils'
 import { computePartnerFinance, type LedgerRow, type PaymentRow } from '@/lib/partner-finance'
 import { ArrowLeftRight, TrendingUp, TrendingDown, Wallet } from 'lucide-react'
 import { PartnerPaymentForm } from './payment-form'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 const KIND_LABEL: Record<string, string> = {
   payout_owed: 'Onderaanneming', commission_owed: 'Commissie', service_billed: 'Onderaanneming',
@@ -23,20 +24,21 @@ export default async function PartnerSettlementsPage() {
   const user = await getSessionUser()
   if (!user) redirect('/login')
 
-  const { data: partner } = await supabase.from('freelancers').select('id, name, hourly_rate, active').eq('user_id', user.id).maybeSingle()
+  const partner = rijOfFout(await supabase.from('freelancers').select('id, name, hourly_rate, active').eq('user_id', user.id).maybeSingle())
   if (!partner) redirect('/login?reden=geen_toegang')
   if (partner.active === false) redirect('/login?reden=geen_toegang')
 
   const admin = createAdminSupabaseClient()
-  const [{ data: ledgerRows }, { data: paymentRows }] = await Promise.all([
+  const [posten, betalingen] = await Promise.all([
     admin.from('partner_ledger_entries').select('*').eq('freelancer_id', partner.id).order('occurred_on', { ascending: false }),
     admin.from('partner_payments').select('*').eq('freelancer_id', partner.id).order('created_at', { ascending: false }),
   ])
+  stopBijLeesfout(posten, betalingen)
 
   type Ledger = { id: string; kind: string; status: string; amount: number; direction?: string | null; description: string | null; occurred_on: string }
   type PaymentT = { id: string; direction: string; amount: number; status: string; paid_on: string; note: string | null; created_by_role: string | null }
-  const ledger = (ledgerRows ?? []) as Ledger[]
-  const payments = (paymentRows ?? []) as PaymentT[]
+  const ledger = (posten.data ?? []) as Ledger[]
+  const payments = (betalingen.data ?? []) as PaymentT[]
 
   const live = ledger.filter((l) => l.status !== 'cancelled')
   // KPI's via DE centrale bron (zelfde cijfers als admin + partnerdashboard).

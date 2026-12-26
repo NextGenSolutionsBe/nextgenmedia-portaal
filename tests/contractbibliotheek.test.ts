@@ -8,6 +8,7 @@ import { createElement as h, useState, type ReactElement } from 'react'
 import { PDFDocument } from 'pdf-lib'
 import { nepDatabank } from './hulp-databank'
 import { handtekening } from './hulp-handtekening'
+import { antwoordWeg } from './hulp-antwoord-weg'
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
@@ -145,6 +146,24 @@ test('wij tekenen na de andere partij: wat zij invulde, blijft altijd staan', as
   assert.deepEqual(contract().veld_waarden, { ons: { Datum: '24/12/2026' }, partij: { Naam: 'Jan Voorbeeld' } })
 })
 
+test('tekenen terwijl enkel het antwoord van de databank wegvalt: het telt, met de regel in de tijdlijn; staat het er echt niet, dan een fout', async () => {
+  const tijdlijn = () => t.algemene_contract_events.map((e) => e.actie).filter((s) => /_getekend$/.test(s))
+  const token = (await maakLink(db, C, null, null)).split('/').pop()!
+  const zij = () => post(tekenPartij, { naam: 'Jan Voorbeeld', handtekening: handtekening(), akkoord: true }, { token })
+  const wij = () => stuur('/tekenen', 'POST', { handtekening: handtekening() })
+  for (const [teken, veldnaam, wat] of [[zij, 'partij_getekend_op', 'partij_getekend'], [wij, 'ons_getekend_op', 'ons_getekend']] as const) {
+    const vorige = tijdlijn()
+    fout = (tabel, soort) => (tabel === 'algemene_contracten' && soort === 'update' ? 'TypeError: fetch failed' : null)
+    assert.equal((await teken()).status, 500, wat)
+    assert.deepEqual([contract()[veldnaam], tijdlijn()], [null, vorige], wat)
+    fout = () => null
+    antwoordWeg(db, 'algemene_contracten', (r) => !!r[veldnaam])
+    assert.equal((await teken()).status, 200, wat)
+    assert.ok(contract()[veldnaam] && opslag.has(contract().huidig_pad), wat)
+    assert.deepEqual(tijdlijn(), [...vorige, wat])
+  }
+})
+
 test('velden niet te lezen: het tekenscherm geeft een fout en zoekt of bewaart niets; vóór de migratie is het gewoon leeg', async () => {
   Object.assign(contract(), { velden: [veld('Naam')], velden_gezocht_op: VROEGER })
   veldenHaperen()
@@ -253,6 +272,27 @@ test('niets gevonden: de standaardplek op de laatste pagina, zoals altijd', asyn
   await s.klik('Zet je handtekening')
   await s.klik('Ondertekenen')
   assert.deepEqual([contract().ons_zone, contract().partij_zone], [standaardZone('ons', 2), standaardZone('partij', 2)])
+})
+
+test('een collega koos intussen de plaats voor de andere partij: jouw plaats bewaren of tekenen laat die staan', async () => {
+  const plaats = { page: 1, x: 12, y: 40, w: 200, h: 70 }, mijn = { page: 2, x: 20, y: 60, w: 200, h: 70 }, blauw = { page: 2, x: 30, y: 50, w: 200, h: 70 }
+  for (const knop of ['Enkel de plaats en velden bewaren', 'Ondertekenen']) {
+    t.algemene_contracten = [rij({ velden_gezocht_op: VROEGER })]
+    const versleep = async (wie: 'ons' | 'partij', naar: object) => { opPdf.onZone(wie, naar); await s.rust() }
+    let s = await openPagina(Tekenen)
+    contract().partij_zone = plaats
+    await versleep('ons', mijn)
+    if (knop === 'Ondertekenen') await s.klik('Zet je handtekening')
+    await s.klik(knop)
+    assert.deepEqual([contract().ons_zones, contract().partij_zone], [{ Marco: mijn }, plaats], knop)
+    if (knop === 'Ondertekenen') continue
+    // Verzet je ze zelf, dan geldt dat.
+    s = await openPagina(Tekenen)
+    await versleep('partij', blauw)
+    await s.klik(knop)
+    assert.deepEqual(contract().partij_zone, blauw)
+  }
+  assert.deepEqual(meldingen.filter((m) => m.startsWith('fout')), [])
 })
 
 // ── Dezelfde PDF twee keer, en verwijderen ───────────────────────────────────

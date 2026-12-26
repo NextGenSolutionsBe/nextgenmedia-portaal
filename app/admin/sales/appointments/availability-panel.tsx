@@ -1,8 +1,11 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Plus, Trash2, Save, Settings2, CalendarOff, BellRing } from 'lucide-react'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Rule = { weekday: number; start_time: string; end_time: string }
 type Exception = { date: string; closed: boolean; start_time?: string | null; end_time?: string | null; note?: string | null }
@@ -28,6 +31,8 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
   onClose: () => void; onSaved: () => void
 }) {
   const [loading, setLoading] = useState(true)
+  // Enkel bewaren wat echt geladen is: een venster dat niet laadde, mag geen uren wissen.
+  const [geladen, setGeladen] = useState(false)
   const [owners, setOwners] = useState<{ id: string; name: string | null; account_email: string | null }[]>([])
   // Voor wie gelden deze uren? '' = voor de hele klant (elke agenda zonder
   // eigen uren). Anders alleen voor die persoon.
@@ -42,11 +47,13 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
     reminder_days_before: [], reminder_sender_name: null,
   })
 
+  const vraag = useLaatsteVraag()
   const load = useCallback(async () => {
-    setLoading(true)
+    const geldt = vraag()
+    setLoading(true); setGeladen(false)
     try {
       const res = await fetch('/api/admin/sales/availability')
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
+      const j = await res.json(); if (!geldt()) return; if (!res.ok) throw new Error(j.error)
       setOwners(j.owners ?? [])
       // Alleen de regels van het gekozen bereik tonen — anders lijkt het alsof
       // iemand uren heeft die eigenlijk van een ander zijn.
@@ -59,19 +66,26 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
         start_time: hm(e.start_time ?? ''), end_time: hm(e.end_time ?? ''), note: e.note ?? '',
       })))
       if (j.client) setS((p) => ({ ...p, ...j.client, reminder_days_before: j.client.reminder_days_before ?? [] }))
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLoading(false) }
-  }, [scope])
+      setGeladen(true)
+    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (geldt()) setLoading(false) }
+  }, [scope, vraag])
   useEffect(() => { load() }, [load])
 
+  // Blokken zonder geldige tijden zijn onbruikbaar; die gooien we er stil uit
+  // in plaats van de gebruiker met een foutmelding op te zadelen.
+  const velden = { rules: rules.filter((r) => r.start_time && r.end_time && r.end_time > r.start_time), exceptions, ...s }
+  // Zoals het geladen is: enkel de uren, uitzonderingen of regels die je hier veranderde gaan mee.
+  const begin = useRef(velden)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (geladen) begin.current = velden }, [geladen])
+
   const save = async () => {
-    // Blokken zonder geldige tijden zijn onbruikbaar; die gooien we er stil uit
-    // in plaats van de gebruiker met een foutmelding op te zadelen.
-    const clean = rules.filter((r) => r.start_time && r.end_time && r.end_time > r.start_time)
     setSaving(true)
     try {
       const res = await fetch('/api/admin/sales/availability', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ calendarId: scope || null, rules: clean, exceptions, ...s }),
+        // `gezien` = de uren en uitzonderingen zoals ze geladen zijn: wat een collega intussen op een andere dag zette, blijft.
+        body: JSON.stringify({ calendarId: scope || null, ...enkelGewijzigd(velden, begin.current), gezien: { rules: begin.current.rules, exceptions: begin.current.exceptions } }),
       })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       toast.success('Beschikbaarheid opgeslagen.')
@@ -241,7 +255,7 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
                     </button>
                   </div>
                 ))}
-                <button onClick={() => setExceptions((p) => [...p, { date: new Date().toISOString().slice(0, 10), closed: true }])}
+                <button onClick={() => setExceptions((p) => [...p, { date: dagBrussel(new Date()), closed: true }])}
                   className="text-xs text-gray-500 hover:text-black flex items-center gap-1">
                   <Plus className="h-3 w-3" />uitzondering toevoegen
                 </button>
@@ -251,7 +265,7 @@ export function AvailabilityPanel({ initialOwnerId, onClose, onSaved }: {
         )}
 
         <div className="p-4 border-t border-gray-100 flex gap-2">
-          <button onClick={save} disabled={saving || loading} className="btn-primary flex-1">
+          <button onClick={save} disabled={saving || loading || !geladen} title={!loading && !geladen ? 'Niet geladen. Sluit dit venster en open het opnieuw.' : undefined} className="btn-primary flex-1">
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Opslaan
           </button>
           <button onClick={onClose} className="btn-secondary">Sluiten</button>

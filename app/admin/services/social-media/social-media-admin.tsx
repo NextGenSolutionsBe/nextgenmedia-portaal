@@ -18,6 +18,7 @@ import { KanaalKeuze, TypeKeuze } from '@/components/calendar/kalender-keuzes'
 import { toast } from 'sonner'
 import { ROL_INFO, type KalenderRol } from '@/lib/content/kalender-rol'
 import { maandVerder, maandSleutel } from '@/lib/maand-verder'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Client = { id: string; company_name: string }
 
@@ -41,7 +42,7 @@ function CreateDialog({
     title: '',
     platforms: ['meta'] as string[],
     content_type: 'post',
-    planned_date: defaultDate || new Date().toISOString().slice(0, 10),
+    planned_date: defaultDate || dagBrussel(new Date()),
     caption: '',
     script: '',
     media_notes: '',

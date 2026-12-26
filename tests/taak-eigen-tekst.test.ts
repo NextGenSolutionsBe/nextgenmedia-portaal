@@ -229,7 +229,8 @@ const UIT = 'Niet meer actief in Boekhouding & Fiscaal (instelling aangepast).',
 test('Boekhouding & Fiscaal: een reeks stoppen en weer aanzetten, dan leest een lopende deadline niet als niet actief', async () => {
   const db = fiscaal()
   await synchroniseer(db as never)
-  const rij = db.tabellen.fiscale_taken.find((t) => t.serie === 'btw:bv')!
+  // De verste van de reeks: een aangifte waarvan de deadline al voorbij is, blijft ook na het stoppen staan.
+  const rij = db.tabellen.fiscale_taken.filter((t) => t.serie === 'btw:bv').sort((a, b) => a.sleutel.localeCompare(b.sleutel)).at(-1)!
   const item = db.tabellen.ag_items.find((t) => t.id === rij.ag_item_id)!
   item.beschrijving += `\n\n${NOTITIE}`
   await zetHerhaling(db as never, 'btw:bv', false)
@@ -244,6 +245,15 @@ test('Boekhouding & Fiscaal: een reeks stoppen en weer aanzetten, dan leest een 
   await zetHerhaling(db as never, 'btw:bv', true)
   assert.deepEqual(aanUit(item), [UIT, AAN, UIT, AAN])
   assert.equal(item.beschrijving.split(NOTITIE).length, 2)
+})
+
+test('Boekhouding & Fiscaal: onderaan de taak staat waarom ze dicht ging', async () => {
+  for (const [aangepast, reden] of [[[], 'factuur niet meer vervallen'], [['actief'], 'instelling aangepast']] as const) {
+    const { rij, item, ronde } = await metOpvolging()
+    Object.assign(rij, { actief: false, aangepast })
+    assert.equal(await ronde(), 1)
+    assert.deepEqual([item.status, aanUit(item)], ['klaar', [`Niet meer actief in Boekhouding & Fiscaal (${reden}).`]])
+  }
 })
 
 test('Boekhouding & Fiscaal: één taak uit en weer aan, ook als de regel de eerste keer niet bewaard raakt', async () => {
@@ -373,6 +383,14 @@ test('werkblok: verzet en opnieuw bevestigd, dan staat de notitie van de medewer
     assert.equal(t.beschrijving, `${eerst.replace('12/01/2027', nl)}\n\n${NOTITIE}`)
     assert.deepEqual([t.beschrijving_json, t.velden.nodig, t.start_op.slice(0, 10)], [null, { tekst: 'De login' }, datum])
   }
+  // Zette iemand er in de agenda een collega bij, dan blijft die staan als het blok weer verandert.
+  const erop = () => db.tabellen.ag_toegewezen.filter((r) => r.item_id === t.id).map((r) => r.persoon_id)
+  const [medewerker] = erop()
+  assert.ok(medewerker)
+  db.tabellen.ag_toegewezen.push({ item_id: t.id, persoon_id: U(77) })
+  blok.briefing = 'Vier reels'
+  assert.equal((await syncWerkblokNaarClickup(db as never, blok.id)).fout, null)
+  assert.deepEqual(erop(), [medewerker, U(77)])
   // Kan de taak even niet gelezen worden, dan zegt het werkblok dat en blijft alles staan.
   const vooraf = structuredClone(t)
   blok.datum = '2027-01-15'

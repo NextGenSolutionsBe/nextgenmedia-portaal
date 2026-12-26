@@ -5,6 +5,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { plannerRechten, magMeeting } from '@/lib/meetings/rechten'
 import { bevestigingOpnieuw } from '@/lib/meetings/klantboeking-server'
 import { safeMessage } from '@/lib/api-error'
+import { samenLijst } from '@/lib/samen-wijzigen'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { clickupTaakIdUit } from '@/lib/clickup'
 import { haalMeetingEvent, zetGsmMelding } from '@/lib/sales/google-calendar'
@@ -21,6 +22,7 @@ import type { PipelineKaart } from '@/lib/agenda/pipeline'
 import { magIk } from '@/lib/instellingen/laden'
 import { magKaartZien, magKlantKoppelen, magMeetingZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { leadVoorMeeting, type MeetingLead } from '@/lib/bellijsten/server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -78,10 +80,11 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         .eq('related_id', m.id).eq('kind', 'meeting_mail').order('created_at', { ascending: false }).limit(20),
       // De lijst in de agenda als pad ("Metaalwerken Bartels › Taken"), voor in het detail.
       lijstPad(admin, m.ag_lijst_id ?? null).catch(() => null),
-      // De kaart in de Pipeline (naam en fase), als de meeting eraan hangt.
-      kaartVanId(admin, m.project_id ?? null).catch(() => null),
+      // De kaart in de Pipeline (naam en fase), als de meeting eraan hangt. Niet gelezen = het veld blijft weg:
+      // anders biedt het venster een nieuwe kaart aan voor een meeting die er al een heeft.
+      kaartVanId(admin, m.project_id ?? null).catch(() => undefined),
       leadVanBellijst().catch(() => null),
-    ]) as [{ data: { id: string; company_name: string | null } | null }, { data: { id: string; titel: string } | null }, { data: unknown[] | null }, { id: string; pad: string[] } | null, PipelineKaart | null, MeetingLead | null]
+    ]) as [{ data: { id: string; company_name: string | null } | null }, { data: { id: string; titel: string } | null }, { data: unknown[] | null }, { id: string; pad: string[] } | null, PipelineKaart | null | undefined, MeetingLead | null]
 
     return NextResponse.json({
       meeting: { ...m, herinnering: laatste }, herinneringen: lijst, mail: { onderwerp: mail.onderwerp, tekst: mail.tekst },
@@ -149,18 +152,24 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         } catch { /* de meeting hangt eraan; de regel op de kaart is bijzaak */ }
         await audit('meeting.pipeline', { opdracht_id: opdrachtId, vorige })
       }
-      return antwoord({ kaart: await kaartVanId(admin, opdrachtId) })
+      return antwoord({ kaart: await kaartVanId(admin, opdrachtId).catch(() => null) })
     }
 
     if (actie === 'wijzig') {
       if (m.status !== 'ingepland') return NextResponse.json({ error: 'Een geannuleerde meeting kan je niet meer aanpassen.' }, { status: 400 })
       if (new Date(m.starts_at).getTime() <= Date.now()) return NextResponse.json({ error: 'Deze meeting is al begonnen of voorbij.' }, { status: 400 })
       const tz = String(b.tijdzone ?? m.tijdzone ?? 'Europe/Brussels')
+      // `gezien` = de mensen die het venster toonde: wie een collega intussen toevoegde of weghaalde, blijft zo.
+      const gezien = (b.gezien && typeof b.gezien === 'object' ? b.gezien : {}) as Record<string, unknown>
+      const personen = (veld: 'klant_ontvangers' | 'deelnemers') => {
+        const nu = m![veld] ?? [], nieuw = b[veld], toonde = gezien[veld]
+        return Array.isArray(nieuw) && Array.isArray(toonde) ? samenLijst(nu, toonde as typeof nu, nieuw as typeof nu, (p) => String(p?.email ?? '').trim().toLowerCase()) : nieuw ?? nu
+      }
       const invoer = {
         titel: b.titel ?? m.titel, beschrijving: b.beschrijving !== undefined ? b.beschrijving : m.beschrijving, tijdzone: tz,
         dag: b.dag ?? dag(m.starts_at, m.tijdzone), uur: b.uur ?? uur(m.starts_at, m.tijdzone),
         duur_minuten: b.duur_minuten ?? duurMinuten(m.starts_at, m.ends_at), eind_uur: b.eind_uur,
-        klant_ontvangers: b.klant_ontvangers ?? m.klant_ontvangers, deelnemers: b.deelnemers ?? m.deelnemers,
+        klant_ontvangers: personen('klant_ontvangers'), deelnemers: personen('deelnemers'),
         herinnering_aan: b.herinnering_aan !== undefined ? b.herinnering_aan : m.herinnering_aan,
         vorm: b.vorm !== undefined ? b.vorm : m.vorm ?? 'online',
         locatie: b.locatie !== undefined ? b.locatie : m.locatie,
@@ -175,11 +184,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       if (b.client_id !== undefined) {
         clientId = b.client_id ? String(b.client_id) : null
         if (clientId && !UUID.test(clientId)) return NextResponse.json({ error: 'Ongeldige klant.' }, { status: 400 })
-        // Enkel bij een andere klant: het venster stuurt de huidige altijd mee.
+        // Enkel bij een andere klant: de huidige mag altijd meekomen.
         if (clientId && clientId !== (m.client_id ?? null) && !(await magKlantKoppelen(user.id, clientId))) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
       }
       if (clientId) {
-        const { data: klant } = await admin.from('clients').select('company_name, contact_name').eq('id', clientId).maybeSingle()
+        const { data: klant, error: klantFout } = await admin.from('clients').select('company_name, contact_name').eq('id', clientId).maybeSingle()
+        nietTeLezen(klantFout)
         if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
         klantNaam = klant.company_name || klant.contact_name || null
       }

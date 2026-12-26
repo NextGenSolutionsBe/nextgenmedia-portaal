@@ -6,6 +6,8 @@ import { eisBeheer } from '@/lib/instellingen/api'
 import { listClickupMembers } from '@/lib/clickup'
 import { EXPERTISES } from '@/lib/aanvragen/model'
 import { TEAM_KLANTAPP_SLEUTEL, teamKlantappUit } from '@/lib/aanvragen/model'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { opNieuwste } from '@/lib/op-nieuwste'
 
 export const dynamic = 'force-dynamic'
 
@@ -70,13 +72,18 @@ export async function PATCH(req: NextRequest) {
     const patch: Record<string, unknown> = {}
     if (typeof b.expert_zichtbaar === 'boolean') patch.expert_zichtbaar = b.expert_zichtbaar
     if (typeof b.meeting_zichtbaar === 'boolean') patch.meeting_zichtbaar = b.meeting_zichtbaar
-    // Bij welk bedrijf in Meeting boeken (leeg = beide; verbeterplan K89).
-    if (Array.isArray(b.klantapp_bedrijven)) patch.klantapp_bedrijven = [...new Set((b.klantapp_bedrijven as unknown[]).map(String).filter((x) => x === 'nextgenmedia' || x === 'nextgensolutions'))]
+    // Bij welk bedrijf in Meeting boeken (leeg = beide; verbeterplan K89). Enkel wat je aan- of uitzette tegenover wat
+    // het scherm toonde (`klantapp_bedrijven_gezien`): wat een collega intussen koos, blijft.
+    if (Array.isArray(b.klantapp_bedrijven)) {
+      const nu = rijOfFout(await admin.from('personeel').select('klantapp_bedrijven').eq('id', lid).maybeSingle()) as { klantapp_bedrijven: string[] | null } | null
+      patch.klantapp_bedrijven = opNieuwste([...new Set((b.klantapp_bedrijven as unknown[]).map(String).filter((x) => x === 'nextgenmedia' || x === 'nextgensolutions'))], b.klantapp_bedrijven_gezien, nu?.klantapp_bedrijven ?? [])
+    }
     if ('meeting_agenda_id' in b) {
       const a = b.meeting_agenda_id ? String(b.meeting_agenda_id) : null
       if (a) {
         if (!UUID.test(a)) return NextResponse.json({ error: 'Onbekende agenda' }, { status: 400 })
-        const { data: k } = await admin.from('sales_calendar_connections').select('id, active, status').eq('id', a).maybeSingle()
+        const { data: k, error: kFout } = await admin.from('sales_calendar_connections').select('id, active, status').eq('id', a).maybeSingle()
+        nietTeLezen(kFout)
         if (!k || k.active === false) return NextResponse.json({ error: 'Deze agenda bestaat niet (meer).' }, { status: 400 })
         if (k.status !== 'connected') return NextResponse.json({ error: 'De Google-koppeling van deze agenda is verlopen. Koppel ze eerst opnieuw.' }, { status: 400 })
       }
@@ -97,6 +104,6 @@ export async function PATCH(req: NextRequest) {
     if (error) throw new Error(error.message)
     if (!data) return NextResponse.json({ error: 'Teamlid niet gevonden' }, { status: 404 })
     await logAudit({ action: 'instellingen.team_lid', entityType: 'personeel', entityId: lid, actorUserId: g.persoon.userId, actorEmail: g.persoon.email, summary: `${data.voornaam}: ${Object.keys(patch).join(', ')}`, ...requestMeta(req) }).catch(() => null)
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, klantapp_bedrijven: patch.klantapp_bedrijven })
   } catch (err) { return NextResponse.json({ error: safeMessage(err) }, { status: 400 }) }
 }

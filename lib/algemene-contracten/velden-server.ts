@@ -1,6 +1,7 @@
 import 'server-only'
 import { vormenVanPdf } from '@/lib/contracten/velden-uitlijnen-server'
 import { lijnVeldenUit, lijnZoneUit } from '@/lib/contracten/velden-uitlijnen'
+import { zelfdeVelden } from '@/lib/contracten/ons-velden'
 import { stopBijLeesfout } from '@/lib/leesfout'
 import { handtekeningenOns, zoneOfNull, type AlgemeenContract, type Zone } from './model'
 import { leesAcVeldenAntwoord, leesVeldWaarden, naarZone, veldenNaAanpassing, type AcVeld, type VeldWaarden } from './velden'
@@ -126,9 +127,23 @@ export async function zoekVelden(admin: Admin, c: AlgemeenContract & { bestand_p
   return { velden, ons: onsVrij ? ons : null, partij: partijVrij ? partij : null }
 }
 
+/** De plaats voor de andere partij die niemand verzette (de standaardplaats): enkel als er nog geen gekozen is. */
+export async function bewaarStandaardplaats(admin: Admin, id: string, plaats: unknown) {
+  const zone = zoneOfNull(plaats)
+  if (!zone) return
+  const { error } = await admin.from('algemene_contracten').update({ partij_zone: zone }).eq('id', id).is('partij_zone', null)
+  if (error) throw new VeldFout(error.message, 500)
+}
+
+/** `gezien` = de velden zoals het scherm ze toonde: paste een collega ze intussen aan, dan blijven die staan. */
+export function bewaakVelden(huidig: AcVeld[], gezien: unknown) {
+  if (gezien !== undefined && !zelfdeVelden(huidig, gezien)) throw new VeldFout('Dit werd intussen aangepast. Herlaad de pagina.', 409)
+}
+
 /** Velden zoals iemand ze verplaatste, toevoegde of weghaalde (wat al op de pdf staat, blijft). */
-export async function bewaarVelden(admin: Admin, id: string, paginas: number, nieuw: unknown): Promise<AcVeld[]> {
+export async function bewaarVelden(admin: Admin, id: string, paginas: number, nieuw: unknown, gezien?: unknown): Promise<AcVeld[]> {
   const huidig = await laadVelden(admin, id)
+  bewaakVelden(huidig.velden, gezien)
   const velden = veldenNaAanpassing(huidig.velden, nieuw, huidig.waarden, paginas)
   const { error } = await admin.from('algemene_contracten').update({ velden }).eq('id', id)
   if (error) throw new VeldFout(error.message, 500)

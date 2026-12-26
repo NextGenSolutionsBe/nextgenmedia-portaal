@@ -39,7 +39,7 @@ export function KlantSolutionsKaart({ clientId }: { clientId: string }) {
     setBezig(key)
     setA({ ...a, diensten: nieuw })
     try {
-      const r = await fetch(`/api/admin/clients/${clientId}/solutions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ diensten: nieuw }) })
+      const r = await fetch(`/api/admin/clients/${clientId}/solutions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dienst: key, aan: nieuw.includes(key) }) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
       setA((x) => (x ? { ...x, diensten: j.diensten } : x))

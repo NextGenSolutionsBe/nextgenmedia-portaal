@@ -1,3 +1,5 @@
+import { dagBrussel } from '@/lib/personeel/tijd'
+
 // Datum-helpers voor de blogscheduler. Puur (client-safe).
 //
 // Maand-randgevallen: "31 januari + 1 maand" bestaat niet als 31 februari.
@@ -31,6 +33,5 @@ export function nextGenerationDate(currentISO: string, frequencyMonths: number):
   return addMonths(currentISO, Math.max(1, frequencyMonths))
 }
 
-export function todayISO(d = new Date()): string {
-  return d.toISOString().slice(0, 10)
-}
+/** De Belgische dag van vandaag. */
+export const todayISO = (d = new Date()): string => dagBrussel(d)

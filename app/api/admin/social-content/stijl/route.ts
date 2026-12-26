@@ -4,6 +4,7 @@ import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { StijlFout, leesKalenderStijl, stijlActie } from '@/lib/content/kalender-stijl-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,7 +30,8 @@ export async function POST(req: NextRequest) {
     const clientId = typeof b.client_id === 'string' && UUID.test(b.client_id) ? b.client_id : null
     if (!clientId) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: klant } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    const { data: klant, error: klantFout } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    nietTeLezen(klantFout)
     if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
     const uit = await stijlActie(admin, clientId, b, ik.email ?? null)
     if (b.actie !== 'item_labels') {

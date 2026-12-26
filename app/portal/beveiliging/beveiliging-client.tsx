@@ -18,7 +18,7 @@ type Status = { actief: boolean; geactiveerdOp: string | null; herstelcodesOver:
 type Setup = { qrSvg: string; geheim: string; opnieuw: boolean }
 type Actie = 'aan' | 'uit' | 'herstel' | 'opnieuw'
 
-const datum = (s: string | null) => (s ? new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' }) : '')
+const datum = (s: string | null) => (s ? new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' }) : '')
 
 async function post<T>(url: string, body?: unknown): Promise<T> {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
@@ -47,7 +47,8 @@ export function PortaalBeveiliging({ instellen = false }: { instellen?: boolean 
   const [autoOpen, setAutoOpen] = useState(instellen)
   useEffect(() => { if (autoOpen && status && !status.actief && status.beschikbaar !== false) { setDialoog('aan'); setAutoOpen(false) } }, [autoOpen, status])
 
-  if (fout) return <div className="card-base text-sm text-red-600">{fout}</div>
+  // Staan er net nieuwe herstelcodes, dan blijven die in beeld, ook als het herladen van de status mislukt.
+  if (fout && !codes) return <div className="card-base text-sm text-red-600">{fout}</div>
   if (!status) return <div className="card-base py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
 
   return (
@@ -127,8 +128,11 @@ function Instellen({ setup, email, onAnnuleer, onKlaar }: { setup: Setup; email:
     e?.preventDefault()
     if (bezig || code.length !== 6) return
     setBezig(true); setFout(null)
-    try { onKlaar((await post<{ herstelcodes: string[] }>('/api/auth/2fa/totp/bevestig', { code })).herstelcodes) }
-    catch (e) { setFout(e instanceof Error ? e.message : 'De code is ongeldig of verlopen.'); setCode('') }
+    try {
+      const j = await post<{ herstelcodes: string[]; waarschuwing?: string }>('/api/auth/2fa/totp/bevestig', { code })
+      onKlaar(j.herstelcodes)
+      if (j.waarschuwing) toast.warning(j.waarschuwing, { duration: 12000 })
+    } catch (e) { setFout(e instanceof Error ? e.message : 'De code is ongeldig of verlopen.'); setCode('') }
     finally { setBezig(false) }
   }
   useEffect(() => {
@@ -215,11 +219,10 @@ function Herbevestig({ soort, onSluit, onKlaar }: { soort: Actie; onSluit: () =>
       } else if (soort === 'opnieuw') {
         const s = await post<{ qrSvg: string; geheim: string }>('/api/auth/2fa/totp/opnieuw', { wachtwoord, ...factor })
         onKlaar({ setup: { ...s, opnieuw: true } })
-      } else if (soort === 'herstel') {
-        onKlaar({ codes: (await post<{ herstelcodes: string[] }>('/api/auth/2fa/herstelcodes', { wachtwoord, ...factor })).herstelcodes })
       } else {
-        await post('/api/auth/2fa/totp/uitschakelen', { wachtwoord, ...factor })
-        onKlaar({})
+        const j = await post<{ herstelcodes?: string[]; waarschuwing?: string }>(soort === 'herstel' ? '/api/auth/2fa/herstelcodes' : '/api/auth/2fa/totp/uitschakelen', { wachtwoord, ...factor })
+        onKlaar({ codes: j.herstelcodes })
+        if (j.waarschuwing) toast.warning(j.waarschuwing, { duration: 12000 })
       }
     } catch (e) {
       setFout(e instanceof Error ? e.message : 'Het wachtwoord of de code is ongeldig.')

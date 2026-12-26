@@ -5,7 +5,8 @@ import { laadMomenten } from './planner'
 import { vandaagBrussel } from './planner-model'
 import { appPersonen, kiesPersoon, maakAppTaak, notitieBijAppTaak, deadlineVan } from '@/lib/agenda/app-taken-server'
 import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
-import { BRON_PREFIX, SLOT, venster, groepeer, beslis, taakTitel, taakBeschrijving, afdrukVan, leesRef, type Bestaand, type Groep } from './factuur-taken'
+import { alleRijen } from '@/lib/alle-rijen'
+import { BRON_PREFIX, SLOT, venster, groepeer, beslis, vasteId, taakTitel, taakBeschrijving, afdrukVan, leesRef, type Bestaand, type Groep } from './factuur-taken'
 
 /**
  * Facturen → Agenda: per dag waarop iets te factureren staat één taak voor wie
@@ -21,27 +22,29 @@ const DOOR = 'De app'
 /** Hoogstens zoveel taken aanmaken of bijwerken per ronde (de rest volgt de volgende keer). */
 const MAX_PER_RONDE = 60
 
-type Rij = Bestaand & { bron_ref: string; titel: string; beschrijving: string | null; deadline_op: string | null; updated_at: string }
+type Rij = Bestaand & { bron_ref: string; titel: string; beschrijving: string | null; deadline_op: string | null; updated_at: string; verwijderd_op: string | null }
 
 export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number; bijgewerkt: number; afgevinkt: number; heropend: number }> {
   const telling = { gemaakt: 0, bijgewerkt: 0, afgevinkt: 0, heropend: 0 }
   const vandaag = vandaagBrussel()
 
-  const { data: bestaandeRijen, error } = await admin.from('ag_items')
-    .select('id, bron_ref, status, afgerond_door, velden, titel, beschrijving, deadline_op, updated_at')
-    .like('bron_ref', `${BRON_PREFIX}%`).is('verwijderd_op', null)
-  if (error) throw new Error(error.message)
+  const rijen = await alleRijen<Rij>((a, b) => admin.from('ag_items')
+    .select('id, bron_ref, status, afgerond_door, velden, titel, beschrijving, deadline_op, updated_at, verwijderd_op')
+    .like('bron_ref', `${BRON_PREFIX}%`).order('id').range(a, b))
   const bestaand = new Map<string, Rij>()
+  /** Wat er in een taak stond die iemand naar de prullenbak deed. */
+  const weggehaald = new Map<string, Set<string>>()
   let oudsteOpen: string | null = null
-  for (const r of (bestaandeRijen ?? []) as Rij[]) {
+  for (const r of rijen) {
     const ref = leesRef(r.bron_ref)
     if (!ref) continue
+    if (r.verwijderd_op) { weggehaald.set(r.bron_ref, new Set([...(weggehaald.get(r.bron_ref) ?? []), ...(r.velden?.facturen?.open ?? [])])); continue }
     bestaand.set(r.bron_ref, r)
     if (r.status !== 'klaar' && (!oudsteOpen || ref.datum < oudsteOpen)) oudsteOpen = ref.datum
   }
 
   const { van, tot } = venster(vandaag, oudsteOpen)
-  const [{ momenten }, personen] = await Promise.all([laadMomenten(admin, van, tot, vandaag, { streng: true }), appPersonen(admin)])
+  const [{ momenten }, personen] = await Promise.all([laadMomenten(admin, van, tot, vandaag, { streng: true }), appPersonen(admin).catch(() => [])])
   // Zonder personen hoort elke factuur bij niemand, en dan zou de app de taken van nu afvinken. De volgende ronde leest opnieuw.
   if (!personen.length) return telling
   const perNaam = new Map<string, string | null>()
@@ -61,18 +64,19 @@ export async function syncFactuurTaken(admin: Admin): Promise<{ gemaakt: number;
     if (werk >= MAX_PER_RONDE) break
     const g: Groep | null = groepen.get(ref) ?? null
     const b = bestaand.get(ref) ?? null
-    const actie = beslis(g, b)
+    const actie = beslis(g, b, weggehaald.get(ref))
     if (actie.soort === 'niets') continue
     werk++
     const vorige = b?.velden?.facturen?.tekst ?? ''
     const tekst = g ? taakBeschrijving(g) : vorige
-    const velden = (extra: Record<string, unknown> | null) => ({ ...(extra ?? {}), facturen: { open: g?.open.map((m) => m.id) ?? [], afdruk: g ? afdrukVan(g) : '', tekst } })
+    const velden = (extra: Record<string, unknown> | null) => ({ ...(extra ?? {}), facturen: { open: g?.open.map(vasteId) ?? [], afdruk: g ? afdrukVan(g) : '', tekst } })
 
     if (actie.soort === 'maak' && g) {
       const id = await maakAppTaak(admin, {
         bron_ref: ref, titel: taakTitel(g), beschrijving: tekst, deadline: g.datum,
         lijst: 'algemeen', toegewezen: g.persoonId ? [g.persoonId] : [], gemaakt_door: DOOR,
-      })
+      }).catch((e) => { console.warn('[factuur-taken]', ref, e instanceof Error ? e.message : e); return null })
+      if (!id) continue // de volgende ronde maakt ze, de andere dagen gaan door
       await admin.from('ag_items').update({ velden: velden(null) }).eq('id', id)
       telling.gemaakt++
       continue

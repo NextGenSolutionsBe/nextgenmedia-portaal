@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback } from 'react'
 import Link from 'next/link'
 import { Camera, Plus, Pencil, Trash2, Loader2, Check, X, Calendar, Clock, MapPin, MessageSquare, Lightbulb, Paperclip, Aperture } from 'lucide-react'
 import { formatDate } from '@/lib/utils'
 import { ShootDocumentKnop } from '@/components/shoot-document-knop'
 import { toast } from 'sonner'
 import { Bevestig } from '@/app/admin/instellingen/ui'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Feedback = { id: string; author_role: string; message: string; resolved: boolean; created_at: string }
 type Idea = { id: string; title: string | null; description: string | null; attachment_url: string | null; status: string; admin_note: string | null; created_at: string }
@@ -264,6 +265,7 @@ function ShootForm({ base, shootId, initial, onClose, onSaved }: {
   base: string; shootId?: string; initial: FormState; onClose: () => void; onSaved: () => void
 }) {
   const [form, setForm] = useState<FormState>(initial)
+  const begin = useRef(initial)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -271,12 +273,15 @@ function ShootForm({ base, shootId, initial, onClose, onSaved }: {
   const lbl = 'block text-xs font-medium text-gray-600 mb-1'
 
   const save = async () => {
+    // Een bestaande shoot: enkel wat je hier veranderde gaat mee.
+    const deel = shootId ? enkelGewijzigd(form, begin.current) : form
+    if (!Object.keys(deel).length) { onSaved(); return }
     setError(null); setLoading(true)
     try {
       const res = await fetch(base, {
         method: shootId ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(shootId ? { shoot_id: shootId, ...form } : form),
+        body: JSON.stringify(shootId ? { shoot_id: shootId, ...deel } : deel),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)

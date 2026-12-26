@@ -55,6 +55,8 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
   const [ons, setOns] = useState<Zone>(beginOns)
   const [partij, setPartij] = useState<Zone>(beginPartij)
   const geraakt = useRef({ ons: false, partij: false })
+  /** De plaats voor de andere partij. Verzette je ze niet, dan bewaart de server ze enkel als er nog geen gekozen is: wat een collega koos, blijft. */
+  const partijMee = () => (partijPlaatsen ? { [geraakt.current.partij ? 'partij_zone' : 'partij_standaard']: partij } : {})
   const [actief, setActief] = useState<'ons' | 'partij'>(onsKan ? 'ons' : 'partij')
   const [pagina, setPagina] = useState(onsKan ? beginOns.page : beginPartij.page)
   const [png, setPng] = useState<string | null>(null)
@@ -69,6 +71,8 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
   const bewerkbaar = onsKan || partijPlaatsen
   const [velden, setVelden] = useState<AcVeld[]>(beginVelden)
   const [aangepast, setAangepast] = useState(false)
+  /** De velden zoals ze bewaard staan, voor zover dit scherm weet. */
+  const bewaardeVelden = useRef(beginVelden)
   const voorstel = (l: { label: string; type: string }) => voorstelOnsWaarde(l, { naam, email, op: new Date(), vennootschap: VENNOOTSCHAP })
   const [waarden, setWaarden] = useState<Record<string, string>>(() => {
     const uit: Record<string, string> = {}
@@ -82,6 +86,7 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
   // Nieuwe velden van de AI: een voorstel voor onze waarden, wat je al typte blijft. Begon het zoeken vanzelf,
   // dan blijven ook de velden die je intussen zelf toevoegde, op hun plaats in de lijst: zo versleep je altijd hetzelfde veld.
   const naZoeken = (nieuw: AcVeld[], vanzelf: boolean) => {
+    bewaardeVelden.current = nieuw
     const zelfde = (a: AcVeld, b: AcVeld) => a.label === b.label && isOnsVeld(a) === isOnsVeld(b)
     setVelden((v) => (vanzelf ? [...v, ...nieuw.filter((n) => !v.some((f) => zelfde(f, n)))] : nieuw))
     setWaarden((w) => {
@@ -168,7 +173,7 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
       for (const l of onsLijst) ingevuld[l.label] = waarden[l.label] ?? ''
       const r = await fetch(`/api/admin/algemene-contracten/${contractId}/tekenen`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ handtekening: png, zone: ons, ...(partijPlaatsen ? { partij_zone: partij } : {}), velden: ingevuld, ...(aangepast ? { veld_defs: velden } : {}) }),
+        body: JSON.stringify({ handtekening: png, zone: ons, ...partijMee(), velden: ingevuld, ...(aangepast ? { veld_defs: velden, gezien: bewaardeVelden.current } : {}) }),
       })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Tekenen mislukt')
@@ -183,13 +188,14 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
     setBezig(true)
     try {
       if (aangepast) {
-        const v = await fetch(`/api/admin/algemene-contracten/${contractId}/velden`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ velden }) })
+        const v = await fetch(`/api/admin/algemene-contracten/${contractId}/velden`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ velden, gezien: bewaardeVelden.current }) })
         const jv = await v.json().catch(() => ({}))
         if (!v.ok) throw new Error(jv.error || 'Velden bewaren mislukt')
+        bewaardeVelden.current = Array.isArray(jv.velden) ? jv.velden : velden
       }
       const r = await fetch(`/api/admin/algemene-contracten/${contractId}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...(onsKan ? { mijn_zone: ons } : {}), ...(partijPlaatsen ? { partij_zone: partij } : {}) }),
+        body: JSON.stringify({ ...(onsKan ? { mijn_zone: ons } : {}), ...partijMee() }),
       })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
@@ -203,7 +209,7 @@ export function AcTekenScherm({ contractId, pdfUrl, naam, email, tegenpartij, on
     return (
       <div className="card-base text-sm text-gray-700 flex items-start gap-2">
         <CheckCircle2 className="h-4 w-4 text-green-600 mt-0.5 shrink-0" />
-        <span>{onsGetekend ? `Je tekende dit op ${new Date(onsGetekend.op).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' })}.` : reden ?? 'Hier moet niemand meer tekenen.'} <Link href={`/admin/algemene-contracten/${contractId}`} className="underline">Terug naar het contract</Link></span>
+        <span>{onsGetekend ? `Je tekende dit op ${new Date(onsGetekend.op).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' })}.` : reden ?? 'Hier moet niemand meer tekenen.'} <Link href={`/admin/algemene-contracten/${contractId}`} className="underline">Terug naar het contract</Link></span>
       </div>
     )
   }

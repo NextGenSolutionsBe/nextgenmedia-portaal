@@ -2,6 +2,7 @@ import 'server-only'
 import { maakOpdrachtTaak, maakTeamTaak, LeadTaakFout } from '@/lib/sales/lead-taken-server'
 import { taakIsAf } from '@/lib/sales/lead-taken'
 import { filterVan, standaardDeadline, type MailTaakFilter, type MailTaakStatus } from './taken'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -57,7 +58,8 @@ export async function mailTakenLijst(admin: Admin): Promise<MailTaak[]> {
  * van de taak uit de mail is de sleutel: twee keer klikken maakt één taak.
  */
 export async function planMailTaak(admin: Admin, id: string, b: { omschrijving?: unknown; deadline?: unknown; assignee_id?: unknown; merk?: unknown }, door: { userId: string | null; email: string | null; naam: string | null }): Promise<void> {
-  const { data } = await admin.from('mail_taken').select('*').eq('id', id).maybeSingle()
+  const { data, error: dataLeesfout } = await admin.from('mail_taken').select('*').eq('id', id).maybeSingle()
+  nietTeLezen(dataLeesfout)
   const t = data as { id: string; wat: string; deadline: string | null; citaat: string | null; status: string; client_id: string | null; opdracht_id: string | null; mail_id: string | null } | null
   if (!t) throw new LeadTaakFout('Taak niet gevonden.', 404)
   if (t.status === 'ingepland') return
@@ -83,7 +85,8 @@ export async function planMailTaak(admin: Admin, id: string, b: { omschrijving?:
 
 /** Verwijder (niets te doen) of terugzetten naar Te beslissen. */
 export async function zetMailTaak(admin: Admin, id: string, status: 'verwijderd' | 'voorstel', door: string | null): Promise<void> {
-  const { data } = await admin.from('mail_taken').select('status').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('mail_taken').select('status').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new LeadTaakFout('Taak niet gevonden.', 404)
   if ((data as { status: string }).status === 'ingepland') throw new LeadTaakFout('Deze taak staat al in ClickUp. Vink ze daar of in Taken af.', 409)
   await admin.from('mail_taken').update({ status, beslist_door: door, beslist_op: new Date().toISOString(), updated_at: new Date().toISOString(), ...(status === 'voorstel' ? { clickup_task_id: null, clickup_url: null, clickup_naam: null, clickup_status_type: null, reden: null } : {}) }).eq('id', id)

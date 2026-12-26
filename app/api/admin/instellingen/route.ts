@@ -7,7 +7,8 @@ import { leesInstellingenStrikt, bewaarInstelling } from '@/lib/instellingen/lad
 import { eisBeheer } from '@/lib/instellingen/api'
 import { vergeetInstellingenCache } from '@/lib/instellingen/edge'
 import { leesWerking } from '@/lib/werking/instellingen'
-import { INSTELLINGEN_SLEUTELS, MODULES, type InstellingenSleutel, type AlleInstellingen } from '@/lib/instellingen/model'
+import { opNieuwste } from '@/lib/op-nieuwste'
+import { INSTELLINGEN_SLEUTELS, MODULES, type InstellingenSleutel, type AlleInstellingen, type RechtenInstellingen } from '@/lib/instellingen/model'
 import { valideerOrganisatie, valideerFacturatie, valideerDocumenten, valideerModules, valideerRechten, valideerVerkoop, redenNietVoorBeheerder, verschillen, uittreksel } from '@/lib/instellingen/valideer'
 
 export const dynamic = 'force-dynamic'
@@ -42,32 +43,36 @@ export async function GET() {
 export async function PUT(req: NextRequest) {
   try {
     const g = await eisBeheer(); if (!g.ok) return g.response
-    const b = (await req.json().catch(() => null)) as { sleutel?: string; waarde?: unknown; bevestigingen?: unknown } | null
+    const b = (await req.json().catch(() => null)) as { sleutel?: string; waarde?: unknown; gezien?: unknown; bevestigingen?: unknown } | null
     const sleutel = b?.sleutel as InstellingenSleutel
     if (!b || !INSTELLINGEN_SLEUTELS.includes(sleutel)) return NextResponse.json({ error: 'Onbekende instelling.' }, { status: 400 })
     const bevestigingen = Array.isArray(b.bevestigingen) ? b.bevestigingen.filter((x): x is string => typeof x === 'string') : []
     // Nooit bewaren op basis van de beginwaarden: na een leesfout zou dat het logo, de modules … wissen.
     const huidig = await leesInstellingenStrikt()
     if (!huidig) return NIET_GELEZEN()
+    // Het scherm stuurt het hele onderdeel: enkel wat daarin veranderde tegenover wat het toonde, komt op wat er nu staat.
+    const waarde = opNieuwste(b.waarde, b.gezien, huidig[sleutel])
+    // Zonder bekijken geen enkele actie: wat iemand introk, komt niet half terug door wat een ander er intussen bij zette.
+    if (sleutel === 'rechten' && b.gezien) for (const perModule of Object.values(waarde as RechtenInstellingen)) for (const k of Object.keys(perModule)) if (!perModule[k].includes('bekijken')) perModule[k] = []
 
     let nieuw: AlleInstellingen[InstellingenSleutel]
     let extra: Record<string, unknown> = {}
     switch (sleutel) {
-      case 'organisatie': { const v = valideerOrganisatie(b.waarde); if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 }); nieuw = v.waarde; break }
-      case 'modules': { const v = valideerModules(b.waarde, huidig.modules, bevestigingen); if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 }); nieuw = v.waarde; break }
-      case 'rechten': { const v = valideerRechten(b.waarde); if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 }); nieuw = v.waarde; break }
-      case 'verkoop': { const v = valideerVerkoop(b.waarde); if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 }); nieuw = v.waarde; break }
-      case 'documenten': { const v = valideerDocumenten(b.waarde, huidig.documenten); if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 }); nieuw = v.waarde; break }
+      case 'organisatie': { const v = valideerOrganisatie(waarde); if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 }); nieuw = v.waarde; break }
+      case 'modules': { const v = valideerModules(waarde, huidig.modules, bevestigingen); if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 }); nieuw = v.waarde; break }
+      case 'rechten': { const v = valideerRechten(waarde); if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 }); nieuw = v.waarde; break }
+      case 'verkoop': { const v = valideerVerkoop(waarde); if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 }); nieuw = v.waarde; break }
+      case 'documenten': { const v = valideerDocumenten(waarde, huidig.documenten); if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 }); nieuw = v.waarde; break }
       case 'werking': {
         // Bedragen, termijnen en eigenaars van de nieuwe werking: enkel de zaakvoerders.
         if (!g.persoon.isAdmin) return NextResponse.json({ error: 'Enkel de zaakvoerders passen de werking aan.' }, { status: 403 })
-        const w = leesWerking(b.waarde)
+        const w = leesWerking(waarde)
         // Het vaste blok van het weekoverleg zet de app zelf (Ritme → Vast moment instellen).
         nieuw = { ...w, weekoverleg: { ...w.weekoverleg, reeks_id: huidig.werking.weekoverleg.reeks_id } }
         break
       }
       case 'facturatie': {
-        const v = valideerFacturatie(b.waarde); if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 })
+        const v = valideerFacturatie(waarde); if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 })
         // Facturen gaan niet meer naar ClickUp; de oude lijstvelden blijven bewaard maar sturen niets meer aan.
         const w = { ...v.waarde, clickup_sync_aan: false, clickup_lijst_pad: huidig.facturatie.clickup_lijst_pad }
         nieuw = w

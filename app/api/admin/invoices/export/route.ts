@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
         .select('id, client_id, invoice_date, sent_at, description, status, kind, amount_excl, vat_pct, service_slug, extern_factuurnummer, reference, klant_referentie, bedrijf, dienst, created_by')
         .in('status', UITGEREIKT).order('id').range(a, b)),
       alleRijen<ExportMaand>((a, b) => admin.from('recurring_invoice_months')
-        .select('id, recurring_id, month, billing_date, sent_at, amount_excl, vat_pct, extern_factuurnummer, verwijderd_op, cancelled_at')
+        .select('*')
         .in('status', UITGEREIKT).is('invoice_id', null).order('id').range(a, b)),
     ])
     // De periode kijkt naar de datum op de factuur zelf: vertrok ze in januari, dan hoort ze bij januari, ook als ze voor december gepland stond.
@@ -88,7 +88,7 @@ export async function GET(req: NextRequest) {
     }
     for (const m of vanReeks) {
       const k = m.reeks.client_id ? klanten.get(m.reeks.client_id) : undefined, b = bedrijf(m.reeks.bedrijf)
-      uit.push({ factuurnummer: m.nummer, datum: m.datum, klant: k?.naam ?? '', btw_nummer: k?.btw ?? '', referentie: m.reeks.klant_referentie ?? '', handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(m.reeks.dienst ?? m.reeks.service_slug), omschrijving: m.omschrijving, aantal: 1, eenheidsprijs: m.excl, btw_pct: m.pct, excl: m.excl, btw: Math.round(m.excl * m.pct) / 100, incl: Math.round(m.excl * (100 + m.pct)) / 100 })
+      uit.push({ factuurnummer: m.nummer, datum: m.datum, klant: k?.naam ?? '', btw_nummer: k?.btw ?? '', referentie: m.referentie, handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(m.reeks.dienst ?? m.reeks.service_slug), omschrijving: m.omschrijving, aantal: 1, eenheidsprijs: m.excl, btw_pct: m.pct, excl: m.excl, btw: Math.round(m.excl * m.pct) / 100, incl: Math.round(m.excl * (100 + m.pct)) / 100 })
     }
     // Op factuurdatum; de regels van één factuur blijven bij elkaar.
     uit.sort((a, b) => a.datum.localeCompare(b.datum))

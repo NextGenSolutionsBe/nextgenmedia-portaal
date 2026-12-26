@@ -7,6 +7,7 @@ import { MONTH_CLIENT_TYPES, MONTH_FLOW_STEPS, type MonthClientType } from '@/li
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { EntryEditDialog } from './entry-edit-dialog'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 
 type ClientOpt = { id: string; name: string }
 type Entry = { id: string; client_id: string; planning_type: string | null; note: string | null }
@@ -33,16 +34,20 @@ export function MonthClients({ clients }: { clients: ClientOpt[] }) {
   const [bezig, setBezig] = useState(false)
   const clientById = new Map(clients.map((c) => [c.id, c]))
 
-  const load = useCallback(async () => {
+  const vraag = useLaatsteVraag()
+  const loadKeuze = useCallback(async () => {
+    const geldt = vraag()
     setLoading(true)
     try {
       const res = await fetch(`/api/admin/month-planning-clients?month=${month}`)
       const j = await res.json()
+      if (!geldt()) return
       setMislukt(!res.ok); setEntries(res.ok ? (j.entries ?? []) as Entry[] : [])
-    } catch { setMislukt(true); setEntries([]) } finally { setLoading(false) }
-  }, [month])
+    } catch { if (geldt()) { setMislukt(true); setEntries([]) } } finally { if (geldt()) setLoading(false) }
+  }, [month, vraag])
+  const load = useNieuwste(loadKeuze)
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => { loadKeuze() }, [loadKeuze])
 
   const remove = async (id: string) => {
     setBezig(true)

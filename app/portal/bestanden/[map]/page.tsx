@@ -6,6 +6,7 @@ import { ChevronLeft, Files, Folder } from 'lucide-react'
 import { createAdminSupabaseClient, signedUrlMap } from '@/lib/supabase/server'
 import { requirePortalView, sessionCan } from '@/lib/portal-auth'
 import { BUCKET, LOSSE_BESTANDEN } from '@/lib/client-uploads'
+import { metVanTeam, vanOnsTeam } from '@/lib/client-uploads-server'
 import { Uploader, type Bestaand } from '../uploader'
 import { laadMapKeuzes } from '../data'
 import { rijOfFout } from '@/lib/leesfout'
@@ -39,29 +40,30 @@ export default async function PortalMapPage({ params }: { params: Promise<{ map:
     beschrijving = data.beschrijving
   }
 
-  let vraag = admin
-    .from('client_uploads')
-    .select('id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, grootte, status, created_at, map_id')
-    .eq('client_id', session.clientId)
-    .order('created_at', { ascending: false })
-    .limit(500)
-  vraag = isLos ? vraag.is('map_id', null) : vraag.eq('map_id', map)
-
-  const { data, error } = await vraag
+  const { data, error } = await metVanTeam((extra) => {
+    const vraag = admin
+      .from('client_uploads')
+      .select(`id, titel, beschrijving, bestandspad, bestandsnaam, mimetype, grootte, status, auth_user_id, created_at, map_id${extra}`)
+      .eq('client_id', session.clientId)
+      .order('created_at', { ascending: false })
+      .limit(500)
+    return isLos ? vraag.is('map_id', null) : vraag.eq('map_id', map)
+  })
   if (error && !/map_id|does not exist|could not find/i.test(error.message)) throw new Error(error.message)
 
-  const rijen = (data ?? []) as Record<string, unknown>[]
+  const rijen = (data ?? []) as unknown as Record<string, unknown>[]
   // Eén oproep voor alle links; per foto tekenen betekende één HTTP-verzoek per
   // foto, en een map met honderden foto's is precies waar dit voor bedoeld is.
-  const [urls, mappen] = await Promise.all([
+  const [urls, mappen, vanOns] = await Promise.all([
     signedUrlMap(admin, BUCKET, rijen.map((r) => String(r.bestandspad)), 60 * 60),
     laadMapKeuzes(session.clientId),
+    vanOnsTeam(admin, rijen),
   ])
 
   const uploads: Bestaand[] = rijen.map((rij) => {
-    const { bestandspad: _weg, ...rest } = rij
-    void _weg
-    return { ...rest, url: urls.get(String(rij.bestandspad)) ?? null } as Bestaand
+    const { bestandspad: _weg, auth_user_id: _door, van_team: _team, ...rest } = rij
+    void _weg; void _door; void _team
+    return { ...rest, van_ons: vanOns(rij), url: urls.get(String(rij.bestandspad)) ?? null } as Bestaand
   })
 
   return (

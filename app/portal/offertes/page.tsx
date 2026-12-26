@@ -2,9 +2,10 @@ export const dynamic = 'force-dynamic'
 
 import Link from 'next/link'
 import { FileSignature, Download, CheckCircle2, Clock, ArrowRight } from 'lucide-react'
-import { requirePortalView, sessionCan } from '@/lib/portal-auth'
+import { magOfferteAanvaarden, requirePortalView, sessionCan } from '@/lib/portal-auth'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { MERK_STIJL, mailMerkVan } from '@/lib/merk-mail'
+import { lijstOfFout } from '@/lib/leesfout'
 
 type Rij = {
   id: string; titel: string; token: string; status: string; merk: string; bedrag_excl: number | null; geldig_tot: string | null
@@ -22,19 +23,16 @@ const euro = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', curre
 export default async function PortalOffertesPage() {
   const session = await requirePortalView('offertes')
   const magDownloaden = sessionCan(session, 'offertes', 'download')
+  const magAanvaarden = magOfferteAanvaarden(session, { client_id: session.clientId })
   const admin = createAdminSupabaseClient()
-  let rijen: Rij[] = []
-  try {
-    const { data } = await admin.from('offertes').select('*').eq('client_id', session.clientId).in('status', ['verstuurd', 'geaccepteerd']).order('verstuurd_op', { ascending: false, nullsFirst: false }).limit(100)
-    rijen = (data ?? []) as Rij[]
-  } catch { rijen = [] }
+  const rijen = await lijstOfFout<Rij>(admin.from('offertes').select('*').eq('client_id', session.clientId).in('status', ['verstuurd', 'geaccepteerd']).order('verstuurd_op', { ascending: false, nullsFirst: false }).limit(100))
   const vandaag = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 
   return (
     <div className="space-y-5 animate-fade-in">
       <div>
         <h1 className="text-2xl font-semibold flex items-center gap-2"><FileSignature className="h-6 w-6" />Offertes</h1>
-        <p className="text-sm text-gray-600 mt-1">Open een offerte om ze te lezen en te aanvaarden.</p>
+        <p className="text-sm text-gray-600 mt-1">{magAanvaarden ? 'Open een offerte om ze te lezen en te aanvaarden.' : 'Open een offerte om ze te lezen.'}</p>
       </div>
       {rijen.length === 0 ? <div className="card-base text-sm text-gray-500">Er staan nog geen offertes voor je klaar.</div> : (
         <ul className="space-y-3">
@@ -44,7 +42,7 @@ export default async function PortalOffertesPage() {
             const status = o.status === 'geaccepteerd'
               ? { tekst: `Aanvaard${o.geaccepteerd_op ? ` op ${datum(o.geaccepteerd_op)}` : ''}`, kleur: 'bg-green-50 text-green-800 border-green-200', icoon: CheckCircle2 }
               : verlopen ? { tekst: 'Verlopen', kleur: 'bg-gray-100 text-gray-600 border-gray-200', icoon: Clock }
-              : { tekst: 'Wacht op jouw akkoord', kleur: 'bg-amber-50 text-amber-900 border-amber-200', icoon: Clock }
+              : { tekst: magAanvaarden ? 'Wacht op jouw akkoord' : 'Wacht op akkoord', kleur: 'bg-amber-50 text-amber-900 border-amber-200', icoon: Clock }
             const Icoon = status.icoon
             return (
               <li key={o.id} className="card-base !p-0 overflow-hidden">
@@ -62,7 +60,7 @@ export default async function PortalOffertesPage() {
                     </div>
                     <div className="flex gap-2 shrink-0">
                       {magDownloaden && <a href={`/offerte/${o.token}/document?download=1`} className="btn-secondary text-sm"><Download className="h-4 w-4" />Pdf</a>}
-                      <Link href={`/offerte/${o.token}`} className="btn-primary text-sm">{o.status === 'verstuurd' && !verlopen ? 'Bekijken en aanvaarden' : 'Bekijken'}<ArrowRight className="h-4 w-4" /></Link>
+                      <Link href={`/offerte/${o.token}`} className="btn-primary text-sm">{o.status === 'verstuurd' && !verlopen && magAanvaarden ? 'Bekijken en aanvaarden' : 'Bekijken'}<ArrowRight className="h-4 w-4" /></Link>
                     </div>
                   </div>
                 </div>

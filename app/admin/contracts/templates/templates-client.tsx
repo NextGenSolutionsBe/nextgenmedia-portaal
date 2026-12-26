@@ -19,6 +19,8 @@ import type { NgsSoort } from '@/lib/uitvoering/model'
 import { SERVICE_SLUG_NAAR_DIENST, STANDAARD_DIENSTEN } from '@/lib/bedrijven/model'
 import type { ContractVerantwoordelijke } from '@/lib/contracten/verantwoordelijke'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Template = {
   id: string; name: string; category: string | null; active: boolean
@@ -249,12 +251,15 @@ function EditDialog({ template, onClose, onDone }: { template: Template; onClose
     if (!name.trim()) { toast.error('Naam is verplicht'); return }
     setLoading(true)
     try {
-      const res = await fetch(`/api/admin/contract-templates/${template.id}`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), category: category || null, bedrijf }),
-      })
-      const j = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(j.error || 'Opslaan mislukt')
+      // Enkel wat je veranderde: wat een collega intussen aanpaste, blijft staan.
+      const anders = enkelGewijzigd({ name: name.trim(), category: category || null, bedrijf }, { name: template.name, category: template.category || null, bedrijf: template.bedrijf ?? null })
+      if (Object.keys(anders).length) {
+        const res = await fetch(`/api/admin/contract-templates/${template.id}`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(anders),
+        })
+        const j = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(j.error || 'Opslaan mislukt')
+      }
       toast.success('Template bijgewerkt')
       onDone()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt'); setLoading(false) }
@@ -324,13 +329,15 @@ function FromTemplateDialog({ template, clients, onClose }: { template: Template
   const vanKaart = !!opdrachtId || !!dealId
   const [pipeline, setPipeline] = useState<PipelineWaarde>({ soort: 'nieuw', opdrachtId: null })
   const [klantOk, setKlantOk] = useState(false)
+  const vraagVoorstel = useLaatsteVraag()
   useEffect(() => {
+    const geldt = vraagVoorstel()
     if (zelfGekozen) return
     const q = new URLSearchParams({ ...(clientId ? { client: clientId } : {}), ...(opdrachtId ? { opdracht: opdrachtId } : {}) })
     if (!q.toString()) return
     fetch(`/api/admin/contracts/verantwoordelijke?${q}`, { cache: 'no-store' })
-      .then((r) => r.json()).then((j) => { if (j.voorstel) setVerantwoordelijke(j.voorstel); if (j.bedrijf) setBedrijf((b) => b ?? j.bedrijf) }).catch(() => null)
-  }, [clientId, opdrachtId, zelfGekozen])
+      .then((r) => r.json()).then((j) => { if (!geldt()) return; if (j.voorstel) setVerantwoordelijke(j.voorstel); if (j.bedrijf) setBedrijf((b) => b ?? j.bedrijf) }).catch(() => null)
+  }, [clientId, opdrachtId, zelfGekozen, vraagVoorstel])
 
   const submit = useEenTegelijk(async () => {
     if (!verantwoordelijke) { setError('Kies wie verantwoordelijk is voor dit contract.'); return }

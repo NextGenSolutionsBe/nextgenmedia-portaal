@@ -3,6 +3,7 @@ import { vastVoor, klantenVoor, magKlantZien } from '@/lib/bedrijven/afscherming
 import { createAdminSupabaseClient, insertResilient, requireStaff, signedUrlMap } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import {
   BUCKET, LOSSE_BESTANDEN, MAX_BYTES, STATUSSEN, mimeToegestaan, isUploadPad, schooneNaam, typeVanBestand, type Status,
 } from '@/lib/client-uploads'
@@ -133,7 +134,8 @@ export async function POST(req: NextRequest) {
     }
 
     const admin = createAdminSupabaseClient()
-    const { data: klant } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    const { data: klant, error: klantFout } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    nietTeLezen(klantFout)
     if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
 
     // Eén bestand = één rij. Staat dit pad er al (bij welke klant ook: een upload kan verhuisd
@@ -161,10 +163,11 @@ export async function POST(req: NextRequest) {
     }
 
     // Submap: moet van déze klant zijn, anders weigeren i.p.v. stil negeren.
+    // Even niet te lezen is een fout, en dan gaat het bestand ook niet weg.
     const mapId = String(b.map_id ?? '').trim()
     if (mapId) {
-      const { data: mapRij } = await admin
-        .from('client_upload_folders').select('id').eq('id', mapId).eq('client_id', clientId).maybeSingle()
+      const mapRij = rijOfFout(await admin
+        .from('client_upload_folders').select('id').eq('id', mapId).eq('client_id', clientId).maybeSingle())
       if (!mapRij) {
         await admin.storage.from(BUCKET).remove([pad])
         return NextResponse.json({ error: 'Die map bestaat niet bij deze klant.' }, { status: 400 })
@@ -182,6 +185,7 @@ export async function POST(req: NextRequest) {
       door_email: actor.email ?? null,
       door_naam: staffNaam(actor),
       auth_user_id: actor.id,
+      van_team: true,
       status: 'gezien',
       map_id: mapId || null,
     }, { required: ['client_id', 'titel', 'bestandspad'] })
@@ -252,7 +256,8 @@ export async function PATCH(req: NextRequest) {
     if (b.map_id !== undefined && b.client_id === undefined) {
       const mapId = String(b.map_id ?? '').trim()
       if (mapId) {
-        const { data: huidig } = await admin.from('client_uploads').select('client_id').eq('id', id).maybeSingle()
+        const { data: huidig, error: huidigFout } = await admin.from('client_uploads').select('client_id').eq('id', id).maybeSingle()
+        nietTeLezen(huidigFout)
         if (!huidig) return NextResponse.json({ error: 'Upload niet gevonden' }, { status: 404 })
         const { data: mapRij } = await admin
           .from('client_upload_folders').select('id').eq('id', mapId).eq('client_id', huidig.client_id).maybeSingle()
@@ -265,7 +270,8 @@ export async function PATCH(req: NextRequest) {
       if (!/^[0-9a-f-]{36}$/i.test(clientId)) {
         return NextResponse.json({ error: 'Geen geldige klant opgegeven.' }, { status: 400 })
       }
-      const { data: klant } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+      const { data: klant, error: klantFout } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+      nietTeLezen(klantFout)
       if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
       wijziging.client_id = clientId
       // Een submap hoort bij één klant; bij het overzetten vervalt ze dus.
@@ -325,7 +331,12 @@ export async function DELETE(req: NextRequest) {
     if (rij && !(await magKlantZien(actor.id, (rij as { client_id?: string }).client_id))) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!rij) return NextResponse.json({ error: 'Upload niet gevonden' }, { status: 404 })
 
-    await admin.storage.from(BUCKET).remove([rij.bestandspad])
+    // De opslag gooit zelf geen fout. Bleef het bestand staan, dan blijft de rij ook: anders vindt niemand het nog terug.
+    const { error: opslagFout } = await admin.storage.from(BUCKET).remove([rij.bestandspad])
+    if (opslagFout) {
+      console.error('[uploads.DELETE] opslag', opslagFout.message)
+      return NextResponse.json({ error: 'Het bestand kon even niet verwijderd worden. Probeer het zo opnieuw.' }, { status: 500 })
+    }
     const { error } = await admin.from('client_uploads').delete().eq('id', id)
     if (error) throw new Error(error.message)
 

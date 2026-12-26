@@ -1,3 +1,5 @@
+import { dagBrussel } from '@/lib/personeel/tijd'
+
 export const dynamic = 'force-dynamic'
 
 import { notFound } from 'next/navigation'
@@ -37,14 +39,14 @@ import { RecordBedrijfKaart } from '@/components/admin/record-bedrijf-kaart'
 import { isTegentekenaar } from '@/lib/contracten/verantwoordelijke'
 import { isEnkelOns } from '@/lib/contracten/tegenhandtekening'
 import { VeldenZoeken } from '@/components/admin/velden-zoeken'
-import { rijOfFout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 async function getContract(id: string) {
   const admin = createAdminSupabaseClient()
 
   // All independent reads in one round-trip. Client lookup chains off the
   // contract result below; everything else parallelizes.
-  const [rij, { data: signatures }, { data: events }, { data: bijlagen }] = await Promise.all([
+  const [rij, signatures, events, bijlagenLezing] = await Promise.all([
     admin.from('contracts').select('*').eq('id', id).maybeSingle(),
     admin.from('contract_signatures').select('*').eq('contract_id', id).order('signed_at', { ascending: false }),
     admin.from('contract_events').select('*').eq('contract_id', id).order('created_at', { ascending: false }),
@@ -54,6 +56,9 @@ async function getContract(id: string) {
 
   const contract = rijOfFout(rij)
   if (!contract) return null
+  // Zonder deze twee lijkt het contract niet in de app getekend en nog nooit gelezen: dan zegt de pagina dat wij niet
+  // moeten tegentekenen, en zoekt ze de velden vanzelf opnieuw.
+  stopBijLeesfout(signatures, events)
 
   // Parallelize the remaining I/O: client lookup + both signed URLs.
   // For signed PDFs we speculatively request both the stored path AND the
@@ -62,7 +67,7 @@ async function getContract(id: string) {
   const [clientRowResult, pdfUrl, signedPdfStored, signedPdfFallback, archief] = await Promise.all([
     contract.client_id
       ? admin.from('clients').select('id, company_name, btw_nummer').eq('id', contract.client_id).maybeSingle()
-      : Promise.resolve({ data: null }),
+      : Promise.resolve({ data: null, error: null }),
     trySignedUrl(admin, 'contracts', contract.pdf_path),
     // Enkel wij tekenen en we deden het al: onze getekende versie bestaat ook vóór de andere partij tekent.
     isSigned || (contract.enkel_ons === true && !!contract.tegengetekend_op) ? trySignedUrl(admin, 'contracts', contract.signed_pdf_path) : Promise.resolve(null),
@@ -70,11 +75,13 @@ async function getContract(id: string) {
     // Nieuwste archiefversie (certificaatnummer, datum) — enkel relevant als getekend.
     isSigned ? laatsteArchief(admin, contract.id).catch(() => null) : Promise.resolve(null),
   ])
-  const [{ data: klantenLijst }, { data: kaart }] = await Promise.all([
+  const [{ data: klantenLijst }, kaart] = await Promise.all([
     admin.from('clients').select('id, company_name, contact_name, email, archived_at').order('company_name').limit(2000),
     // De verantwoordelijke van het contract = die van zijn projectkaart.
     admin.from('opdrachten').select('verantwoordelijke').eq('contract_id', id).maybeSingle(),
   ])
+  // Anders vraagt de pagina om een klant of een verantwoordelijke te kiezen terwijl die er al is.
+  stopBijLeesfout(clientRowResult, kaart)
   const aangemaaktDoor = contract.created_by ? (await leesActorNamen(admin, [contract.created_by]))[contract.created_by]?.naam ?? null : null
 
   return {
@@ -84,9 +91,10 @@ async function getContract(id: string) {
     clientName: clientRowResult.data?.company_name ?? null,
     clientId: clientRowResult.data?.id ?? null,
     clientBtw: (clientRowResult.data as { btw_nummer?: string | null } | null)?.btw_nummer ?? null,
-    signatures: signatures ?? [],
-    events: events ?? [],
-    bijlagen: (bijlagen ?? []) as ContractBijlage[],
+    signatures: signatures.data ?? [],
+    events: events.data ?? [],
+    // Niet te lezen = null: de pagina blijft open en de kaart zegt het, in plaats van "Nog geen bijlage".
+    bijlagen: bijlagenLezing.error ? null : (bijlagenLezing.data ?? []) as ContractBijlage[],
     // Nooit de tijdelijke Supabase-link zelf doorgeven: die verloopt na een uur
     // en dan toont het voorbeeld "InvalidJWT / exp claim". Onze eigen route
     // streamt het bestand met de sessie van de gebruiker en verloopt niet.
@@ -94,7 +102,7 @@ async function getContract(id: string) {
     pdfUrl: pdfUrl ? `/api/admin/contracts/${contract.id}/download?type=original&weergave=inline&voorbeeld=1` : null,
     signedPdfUrl: (signedPdfStored ?? signedPdfFallback) ? `/api/admin/contracts/${contract.id}/download?type=signed&weergave=inline&voorbeeld=1` : null,
     archief,
-    verantwoordelijke: contractVerantwoordelijke((kaart as { verantwoordelijke?: string | null } | null)?.verantwoordelijke),
+    verantwoordelijke: contractVerantwoordelijke((kaart.data as { verantwoordelijke?: string | null } | null)?.verantwoordelijke),
   }
 }
 
@@ -126,7 +134,7 @@ export default async function ContractDetailPage({ params }: { params: { id: str
     ? (events as { event_type: string; created_at: string; meta?: Record<string, unknown> | null }[]).find((e) => e.event_type === 'cancelled' || e.event_type === 'niet_geaccepteerd') ?? null
     : null
   const stopReden = stopEvent && typeof stopEvent.meta?.reden === 'string' ? stopEvent.meta.reden : null
-  const linkVerlopen = !!c.expires_at && String(c.expires_at).slice(0, 10) < new Date().toISOString().slice(0, 10)
+  const linkVerlopen = !!c.expires_at && String(c.expires_at).slice(0, 10) < dagBrussel(new Date())
   const kanHerinneren = !!c.sent_at && ['verzonden', 'geopend', 'ingevuld'].includes(statusKey) && !linkVerlopen
   const signLink = `${baseUrl()}/sign/${c.access_token}`
   const meldingEvents = (events as { event_type: string; created_at: string; meta?: Record<string, unknown> | null }[])
@@ -282,7 +290,7 @@ export default async function ContractDetailPage({ params }: { params: { id: str
           <ContractPdfPreview originalUrl={pdfUrl} signedUrl={signedPdfUrl} />
           {/* Getekende documenten: contract + certificaat uit het archief, met downloads/afdrukken en de Legal-melding. */}
           {/* Buiten de app getekend (bv. per mail): notitie + bijlagen i.p.v. archief/certificaat. */}
-          {(manueel || data.bijlagen.length > 0) && (
+          {(manueel || !!data.bijlagen?.length) && (
             <GetekendBuitenApp
               contractId={c.id}
               getekend={manueel}

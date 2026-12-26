@@ -2,14 +2,17 @@ import 'server-only'
 import { revalidatePath } from 'next/cache'
 import { factuurBestaat, inclFromExcl } from '@/lib/invoices'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
+import { STANDAARD_FACTURATIE } from '@/lib/instellingen/model'
 import { leesInhoud } from '@/lib/offerte-fiche'
 import { brandingUitInhoud, type VorigeBranding } from '@/lib/offerte-presets'
-import { leesWerking } from '@/lib/werking/instellingen'
+import { leesWerking, STANDAARD_WERKING } from '@/lib/werking/instellingen'
 import { doorlooptijdTekst, schemaTekst, type BrandingInstellingen, type BrandingKey, type BrandingMoment, type SchemaStap } from '@/lib/werking/presets'
 import { opleveringStatus, type Versie } from '@/lib/opleveringen'
 import { SJABLONEN } from '@/lib/formulieren/model'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { rijenBijIds } from '@/lib/alle-rijen'
+import { bewaarMetRegels } from '@/lib/facturatie/factuur-bewaren'
+import { eigenFacturatie, uitContract } from '@/lib/facturatie/contract-facturen-server'
 import {
   brandingFacturen, brandingSleutel, feedbackVertraging, isIntakeHuisstijl, momentVanSleutel, opleveringKlaar, starttoestand, verwachteOplevering, wachtOpVan,
   type StartStap, type Vertraging, type WachtOp,
@@ -34,12 +37,11 @@ const plusDagen = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z
 const UUID = /^[0-9a-f-]{36}$/i
 
 export async function leesBranding(admin: Admin): Promise<BrandingInstellingen> {
-  const { data } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
-  return leesWerking((data as { value?: unknown } | null)?.value).presets.branding
+  return leesWerking(rijOfFout<{ value: unknown }>(await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle())?.value).presets.branding
 }
 
-type OfferteRij = { id: string; client_id: string | null; merk: string; status: string; inhoud: unknown; bron: string | null; offertenummer: string | null; titel: string; geaccepteerd_op: string | null; klant_naam: string | null }
-const OFFERTE_VELDEN = 'id, client_id, merk, status, inhoud, bron, offertenummer, titel, geaccepteerd_op, klant_naam'
+type OfferteRij = { id: string; client_id: string | null; opdracht_id: string | null; merk: string; status: string; inhoud: unknown; bron: string | null; offertenummer: string | null; titel: string; geaccepteerd_op: string | null; klant_naam: string | null }
+const OFFERTE_VELDEN = 'id, client_id, opdracht_id, merk, status, inhoud, bron, offertenummer, titel, geaccepteerd_op, klant_naam'
 
 /** Het brandingpakket van een offerte (pakket uit de instellingen, schema van de offerte zelf). */
 function pakketVan(o: OfferteRij, b: BrandingInstellingen): { key: BrandingKey; naam: string; bedrag: number; schema: SchemaStap[]; upgradeVan: string | null } | null {
@@ -68,35 +70,52 @@ async function invoeg(admin: Admin, rij: Record<string, unknown>): Promise<strin
   throw new Error('Opslaan mislukt')
 }
 
+const leesKaart = (admin: Admin, o: OfferteRij) => (o.opdracht_id ? admin.from('opdrachten').select('contract_id').eq('id', o.opdracht_id).maybeSingle() : { data: null })
+/** Plande het contract op deze kaart zijn facturen al? Enkel wat uit het contract zelf komt telt: een half klaargezet betaalschema wordt nog aangevuld. */
+async function contractPlandeAl(admin: Admin, kaart: { data: unknown; error?: { message: string } | null }): Promise<boolean> {
+  const contractId = (rijOfFout(kaart) as { contract_id: string | null } | null)?.contract_id
+  if (!contractId) return false
+  const { facturen, reeksen } = await eigenFacturatie(admin, [contractId])
+  return facturen.some(uitContract) || reeksen.length > 0
+}
+
 /**
  * Na het akkoord op een offerte van NextGenMedia met een brandingpakket: de
  * facturen van het betaalschema bij Te factureren. De eerste (bij de start)
- * staat meteen klaar, de rest wacht op Opleveringen.
+ * staat meteen klaar, de rest wacht op Opleveringen. Plande het contract van
+ * dit project zijn facturen al, dan komt er niets naast (`contractHeeftAl`).
  */
-export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: string | null = null): Promise<{ aantal: number }> {
-  const [offerte, b] = await Promise.all([admin.from('offertes').select(OFFERTE_VELDEN).eq('id', offerteId).maybeSingle(), leesBranding(admin)])
+export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: string | null = null): Promise<{ aantal: number; contractHeeftAl?: boolean }> {
+  const [offerte, b] = await Promise.all([admin.from('offertes').select(OFFERTE_VELDEN).eq('id', offerteId).maybeSingle(), leesBranding(admin).catch((e: Error) => e)])
   const o = rijOfFout(offerte) as OfferteRij | null
   if (!o || o.status !== 'geaccepteerd' || !o.client_id) return { aantal: 0 }
-  const p = pakketVan(o, b)
+  const p = pakketVan(o, b instanceof Error ? STANDAARD_WERKING.presets.branding : b)
   if (!p) return { aantal: 0 }
   const inhoud = leesInhoud(o.inhoud)
+  // De instellingen even niet te lezen: staat het schema op de offerte zelf (dat aanvaardde de klant), dan komen de facturen er gewoon.
+  if (b instanceof Error && !brandingUitInhoud(inhoud)?.schema) throw b
   const btwRuw = Number(String(inhoud.prijs.btw ?? '21').replace(',', '.'))
   const btw = Number.isFinite(btwRuw) && btwRuw >= 0 && btwRuw <= 100 ? btwRuw : 21
   // Eén keer per offerte: een factuur die het team intussen annuleerde of samenvoegde, komt niet opnieuw bij Te factureren.
-  const [termijn, { data: al, error: alFout }, { data: bestaand, error: bestaandFout }] = await Promise.all([
-    betaaltermijnVan(admin, 'nextgenmedia'),
+  const [termijn, { data: al, error: alFout }, { data: bestaand, error: bestaandFout }, kaart] = await Promise.all([
+    // Even niet te lezen: dan de gewone 30 dagen. Dat deze facturen er niet staan, zou niemand merken.
+    betaaltermijnVan(admin, 'nextgenmedia').catch(() => STANDAARD_FACTURATIE.betalingstermijn_dagen),
     admin.from('offerte_events').select('id').eq('offerte_id', o.id).eq('soort', 'branding_facturen').limit(1),
     admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', `branding:${o.id}:%`),
+    leesKaart(admin, o),
   ])
   if (alFout || bestaandFout) throw new Error((alFout ?? bestaandFout).message)
   if (al?.length) return { aantal: 0 }
+  if (await contractPlandeAl(admin, kaart)) return { aantal: 0, contractHeeftAl: true }
   // Brak een eerste keer halverwege af, dan maken we enkel wat nog ontbreekt.
   const gehad = new Set(((bestaand ?? []) as { voorstel_sleutel: string }[]).map((x) => x.voorstel_sleutel))
   const dag = vandaag()
   const ids: string[] = []
+  let mislukt: unknown = null
   for (const f of brandingFacturen({ naam: p.naam, bedrag: p.bedrag, schema: p.schema })) {
     if (gehad.has(brandingSleutel(o.id, f.sleutel))) continue
-    const id = await invoeg(admin, {
+    // Lukt er één niet, dan komen de andere er wel; de fout volgt op het einde.
+    const id = await bewaarMetRegels(admin, {
       client_id: o.client_id, invoice_date: dag, invoice_month: dag.slice(0, 7), description: f.titel,
       amount_excl: f.bedrag, vat_pct: btw, amount_incl: inclFromExcl(f.bedrag, btw), contract_bedrag_excl: f.bedrag,
       status: 'te_versturen', source: 'offerte', kind: 'client', factuur_type: f.type, currency: 'EUR',
@@ -104,12 +123,13 @@ export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: s
       service_slug: 'grafisch-ontwerp', bedrijf: 'nextgenmedia', dienst: 'branding', wacht_op: f.wacht,
       note: `Uit de aanvaarde offerte ${o.offertenummer ?? ''} (branding ${p.naam}). Kijk titel en bedrag na voor je factureert.`.replace('  ', ' '),
       voorstel_sleutel: brandingSleutel(o.id, f.sleutel),
-    })
-    if (id === 'dubbel') continue
+    }, [{ volgnr: 1, artikel: f.titel, omschrijving: f.omschrijving, aantal: 1, eenheid: 'forfait', prijs_excl: f.bedrag, btw_pct: btw, korting_pct: 0, is_extra: false, classificatie: 'dienst', bedrijf: 'nextgenmedia' }], invoeg)
+      .catch((e) => { mislukt = e; return null })
+    if (!id || id === 'dubbel') continue
     ids.push(id)
-    try { await admin.from('invoice_lines').insert({ invoice_id: id, volgnr: 1, artikel: f.titel, omschrijving: f.omschrijving, aantal: 1, eenheid: 'forfait', prijs_excl: f.bedrag, btw_pct: btw, korting_pct: 0, is_extra: false, classificatie: 'dienst', bedrijf: 'nextgenmedia' }) } catch { /* het bedrag staat ook op de factuur */ }
     try { await admin.from('invoice_wijzigingen').insert({ invoice_id: id, actie: 'aangemaakt', veld: 'offerte', oud: null, nieuw: `Betaalschema branding ${p.naam} (${o.offertenummer ?? o.id})`, actor_email: door }) } catch { /* */ }
   }
+  if (mislukt) throw mislukt
   if (ids.length) {
     try { await admin.from('offerte_events').insert({ offerte_id: o.id, soort: 'branding_facturen', meta: { invoice_ids: ids, pakket: p.key, schema: schemaTekst(p.schema) } }) } catch { /* logboek is een extra */ }
     try { revalidatePath('/admin/invoices'); revalidatePath('/admin') } catch { /* buiten een request */ }
@@ -169,15 +189,21 @@ export async function brandingNaOplevering(admin: Admin, opleveringId: string, d
   return zetBrandingKlaar(admin, o.branding_offerte_id, o.branding_fase, door)
 }
 
-/** Vangnet, elk uur: ging het vrijgeven na een goedkeuring mis (een storing, een afgebroken verzoek), dan bleef de factuur wachten. */
-export async function brandingVangnet(admin: Admin): Promise<{ vrijgegeven: number }> {
-  const wachtend = await admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', 'branding:%').not('wacht_op', 'is', null).eq('status', 'te_versturen')
-  stopBijLeesfout(wachtend)
-  const offertes = [...new Set(((wachtend.data ?? []) as { voorstel_sleutel: string }[]).map((f) => f.voorstel_sleutel.split(':')[1]))]
+/**
+ * Vangnet in de planner: lukte het vrijgeven niet toen de klant goedkeurde of de finale versie gedeeld werd, dan komt
+ * de factuur van die fase hier alsnog vrij. Wat nog niet goedgekeurd is, blijft wachten.
+ */
+export async function geefGoedgekeurdeBrandingVrij(admin: Admin): Promise<{ vrij: number; fout: number }> {
+  const wacht = await admin.from('invoices').select('voorstel_sleutel').like('voorstel_sleutel', 'branding:%').not('wacht_op', 'is', null).eq('status', 'te_versturen')
+  stopBijLeesfout(wacht)
+  const offertes = [...new Set(((wacht.data ?? []) as { voorstel_sleutel: string }[]).map((f) => f.voorstel_sleutel.split(':')[1]))]
   const opleveringen = await rijenBijIds<{ id: string }>(offertes, (blok, van, tot) => admin.from('opleveringen').select('id').in('branding_offerte_id', blok).order('id').range(van, tot))
-  let vrijgegeven = 0
-  for (const o of opleveringen) vrijgegeven += await brandingNaOplevering(admin, o.id)
-  return { vrijgegeven }
+  let vrij = 0, fout = 0
+  for (const { id } of opleveringen) {
+    // Eén oplevering die niet lukt, houdt de andere niet tegen.
+    try { vrij += await brandingNaOplevering(admin, id) } catch (e) { fout++; console.error('[branding] alsnog vrijgeven:', e instanceof Error ? e.message : e) }
+  }
+  return { vrij, fout }
 }
 
 // ── Trajecten per klant ─────────────────────────────────────────────────────
@@ -216,8 +242,11 @@ export async function vorigeBranding(admin: Admin, clientId: string): Promise<Vo
 }
 
 export type BrandingRij = { id: string; description: string | null; amount_excl: number | string | null; status: string; gebundeld_in: string | null }
-/** `aanvaard` = wat de klant op de offertes van het project samen aanvaardde (excl. btw), null als een bedrag ontbreekt. */
-export type BrandingBijContract = { facturen: BrandingRij[]; aanvaard: number | null }
+/**
+ * `aanvaard` = wat de klant op de offertes van het project samen aanvaardde (excl. btw), null als een bedrag ontbreekt.
+ * `verrekend` = wat van de audit op een workflow verrekend werd (de facturen van een deal, dealFacturenVan).
+ */
+export type BrandingBijContract = { facturen: BrandingRij[]; aanvaard: number | null; verrekend?: number }
 
 /**
  * Per contract de facturen die de aanvaarde brandingofferte van zijn project al klaarzette (geannuleerde tellen niet,
@@ -307,13 +336,15 @@ export async function laadTraject(admin: Admin, offerteId: string): Promise<Bran
     }
   }).filter((f) => !['geannuleerd', 'gecrediteerd'].includes(f.status))
   const voorschot = facturen.find((f) => f.moment === 'start') ?? null
+  // Geen betaalschema omdat het contract zijn facturen al plande (brandingNaAkkoord)? Dan zit het voorschot daarin.
+  const viaContract = !facturen.length && await contractPlandeAl(admin, await leesKaart(admin, o))
 
   type Inz = { created_at: string; formulieren?: { titel?: string | null; doel?: string | null } | null }
   const intakeInz = ((inz ?? []) as Inz[]).filter((x) => x.formulieren && isIntakeHuisstijl(x.formulieren))
   const verstuurd = ((links ?? []) as Inz[]).some((x) => x.formulieren && isIntakeHuisstijl(x.formulieren))
   const sjabloon = SJABLONEN.some((s) => isIntakeHuisstijl({ doel: s.doel, titel: s.titel }))
   const st = starttoestand({
-    aanvaardOp: o.geaccepteerd_op, voorschotBestaat: !!voorschot,
+    aanvaardOp: o.geaccepteerd_op, voorschotBestaat: !!voorschot, viaContract,
     // Betaald zonder datum (zo gezet in Facturen): dan telt vandaag, de dag dat we het zien.
     voorschotBetaaldOp: voorschot?.betaald ? (voorschot.betaald_op ?? vandaag()) : null,
     vragenlijstOp: intakeInz[0]?.created_at ?? null, sjabloon, verstuurd: verstuurd || intakeInz.length > 0,

@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true })
     }
     if (actie === 'instellingen') {
-      const instellingen = await bewaarInstellingen(admin, b.instellingen)
+      const instellingen = await bewaarInstellingen(admin, b.instellingen, b.gezien)
       await logAudit({ action: 'fiscaal.instellingen', entityType: 'app_settings', entityId: 'fiscaal', actorUserId: ik.id, actorEmail: ik.email ?? null, actorRole: 'admin', ...meta }).catch(() => null)
       return NextResponse.json({ ok: true, instellingen })
     }

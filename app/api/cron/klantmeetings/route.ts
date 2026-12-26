@@ -43,6 +43,10 @@ export async function POST(req: NextRequest) {
     })
     // Opleveringen: bestanden die langer dan 3 dagen gedeeld zijn uit de opslag halen.
     const opleveringen = await ruimOpleveringenOp(admin).catch((e) => { console.error('[cron:klantmeetings:opleveringen]', e); return { fout: 1 } })
+    // Branding: een goedgekeurde fase waarvan de factuur toen niet vrijkwam, alsnog bij Te factureren (vangnet).
+    const branding = await import('@/lib/branding/server').then((m) => m.geefGoedgekeurdeBrandingVrij(admin)).catch((e) => { console.error('[cron:klantmeetings:branding]', e); return { fout: 1 } })
+    // Facturen uit een getekend contract: wat bij het tekenen niet bewaard raakte, alsnog bij Te factureren (vangnet).
+    const contractFacturen = await import('@/lib/facturatie/contract-plan-server').then((m) => m.planNietGelukteFacturen(admin)).catch((e) => { console.error('[cron:klantmeetings:contractfacturen]', e); return { fout: 1 } })
     // Algemene contracten: bestanden zonder contract opruimen, één keer per uur.
     const algemeneContracten = new Date().getUTCMinutes() < 5
       ? await ruimAlgemeneContractenOp(admin).catch((e) => { console.error('[cron:klantmeetings:algemene-contracten]', e); return { fout: 1 } })
@@ -66,10 +70,6 @@ export async function POST(req: NextRequest) {
     // Koppelingen en gevoelige gegevens die nog leesbaar in de databank staan alsnog versleutelen, één keer per uur.
     const versleuteld = new Date().getUTCMinutes() < 5
       ? await import('@/lib/versleutel-rest-server').then((m) => m.versleutelRest(admin)).catch(() => { console.error('[cron:klantmeetings:versleutelen] mislukt'); return { fout: 1 } })
-      : null
-    // Branding: een goedgekeurde oplevering geeft haar wachtende factuur vrij (vangnet naast de goedkeuring zelf), één keer per uur.
-    const branding = new Date().getUTCMinutes() < 5
-      ? await import('@/lib/branding/server').then((m) => m.brandingVangnet(admin)).catch((e) => { console.error('[cron:klantmeetings:branding]', e); return { fout: 1 } })
       : null
     // Facturen → Agenda: per factuurdatum een taak "Factuur sturen" (vangnet naast de ronde na elke wijziging), om het kwartier.
     const factuurTaken = new Date().getUTCMinutes() % 15 < 5
@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
       if (r.some((x) => x.ok)) revalidatePath('/portal/founders')
       return { opgehaald: r.filter((x) => x.ok).length, mislukt: r.filter((x) => !x.ok).length }
     })().catch((e) => { console.error('[cron:klantmeetings:founders]', e); return { fout: 1 } })
-    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, versleuteld, branding, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
+    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, branding, contractFacturen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, versleuteld, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
   } catch (e) {
     console.error('[cron:klantmeetings]', e)
     return NextResponse.json({ ok: false, error: 'Herinneringen niet verwerkt' }, { status: 500 })

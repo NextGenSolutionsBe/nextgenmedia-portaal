@@ -14,13 +14,14 @@ import { stopBijLeesfout } from '@/lib/leesfout'
 
 export type DeadlineMet = Deadline & { klant: string | null; tellingen: Tellingen; laatsteMail: string | null }
 
-/** Statussen van de content in de maanden van een deadline. */
+/** Statussen van de content in de maanden van een deadline. Op deze aantallen kiest het team wat er naar de klant gaat: niet te lezen is een fout, geen nul. */
 async function statussenVoor(admin: SupabaseClient, d: Pick<Deadline, 'client_id' | 'maanden'>): Promise<string[]> {
   const uit: string[] = []
   for (const m of d.maanden) {
     const b = maandBereik(m)
-    const { data } = await admin.from('social_content_items').select('status')
+    const { data, error } = await admin.from('social_content_items').select('status')
       .eq('client_id', d.client_id).gte('planned_date', b.van).lt('planned_date', b.tot)
+    if (error) throw new Error(error.message)
     for (const r of (data ?? []) as { status: string }[]) uit.push(r.status)
   }
   return uit
@@ -30,26 +31,33 @@ async function statussenVoor(admin: SupabaseClient, d: Pick<Deadline, 'client_id
  * "Alles goedkeuren" (manueel, door ons): wat in de maanden van de deadline nog
  * "bij klant" staat (ready_for_review) wordt goedgekeurd en de deadline wordt
  * afgerond. Feedback (changes_requested) en concepten blijven zoals ze zijn.
- * Dubbel klikken kan geen kwaad: enkel wie de status van open naar afgerond zet,
- * keurt goed.
+ * De deadline gaat pas dicht als alles goedgekeurd is: mislukt er onderweg iets,
+ * dan staat ze nog open en maakt een nieuwe klik het af. Dubbel klikken kan geen
+ * kwaad: wat al goedgekeurd is, verandert niet meer.
  */
 export async function keurAllesGoed(admin: SupabaseClient, id: string, actor: { id: string; email: string | null }): Promise<{ ok: true; aantal: number; client_id: string } | { ok: false; fout: string }> {
   const nu = new Date().toISOString()
-  const { data: geclaimd } = await admin.from('content_goedkeuring_deadlines')
-    .update({ status: 'afgerond', afgerond_op: nu, updated_at: nu }).eq('id', id).eq('status', 'open')
+  // Enkel een open deadline, en enkel als de databank er iets aan kan wijzigen: anders lukt afronden straks ook niet.
+  const { data: open, error: openFout } = await admin.from('content_goedkeuring_deadlines')
+    .update({ updated_at: nu }).eq('id', id).eq('status', 'open')
     .select('id, client_id, maanden, deadline')
-  const d = (geclaimd ?? [])[0] as Pick<Deadline, 'id' | 'client_id' | 'maanden' | 'deadline'> | undefined
+  if (openFout) throw new Error(openFout.message)
+  const d = (open ?? [])[0] as Pick<Deadline, 'id' | 'client_id' | 'maanden' | 'deadline'> | undefined
   if (!d) return { ok: false, fout: 'Deze deadline is al afgerond.' }
   let aantal = 0
   for (const m of d.maanden) {
     const b = maandBereik(m)
-    const { data: rijen } = await admin.from('social_content_items')
+    const { data: rijen, error } = await admin.from('social_content_items')
       .update({ status: 'approved', reviewed_at: nu, client_feedback: null })
       .eq('client_id', d.client_id).eq('status', 'ready_for_review').gte('planned_date', b.van).lt('planned_date', b.tot)
       .select('id')
+    if (error) throw new Error(error.message)
     aantal += rijen?.length ?? 0
   }
-  await admin.from('content_goedkeuring_deadlines').update({ auto_goedgekeurd: aantal }).eq('id', d.id)
+  const { data: dicht, error: dichtFout } = await admin.from('content_goedkeuring_deadlines')
+    .update({ status: 'afgerond', afgerond_op: nu, auto_goedgekeurd: aantal, updated_at: nu }).eq('id', d.id).eq('status', 'open').select('id')
+  if (dichtFout) throw new Error(dichtFout.message)
+  if (!dicht?.length) return { ok: false, fout: 'Deze deadline is al afgerond.' }
   await logAudit({
     action: 'content.deadline_alles_goedgekeurd', entityType: 'client', entityId: d.client_id,
     summary: `Alles goedgekeurd voor ${maandenTekst(d.maanden)} (deadline ${d.deadline.split('-').reverse().join('/')}): ${aantal} item(s)`,
@@ -98,8 +106,9 @@ export async function conceptenNaarKlant(admin: SupabaseClient, clientId: string
   let aantal = 0
   for (const m of maanden) {
     const b = maandBereik(m)
-    const { data } = await admin.from('social_content_items').update({ status: 'ready_for_review', updated_at: new Date().toISOString() })
+    const { data, error } = await admin.from('social_content_items').update({ status: 'ready_for_review', updated_at: new Date().toISOString() })
       .eq('client_id', clientId).eq('status', 'draft').gte('planned_date', b.van).lt('planned_date', b.tot).select('id')
+    if (error) throw new Error(error.message)
     for (const r of (data ?? []) as { id: string }[]) {
       aantal++
       await logContentActiviteit(admin, { item_id: r.id, client_id: clientId, door, rol: 'nextgenmedia', actie: 'naar de klant gestuurd', details: { van: 'draft', naar: 'ready_for_review' } })

@@ -20,6 +20,7 @@ import type { OpleveringVolledig } from '@/lib/opleveringen-server'
 import { BrandingKoppelen, BrandingTraject, ExtraRondeKnop } from '@/components/admin/branding-traject'
 import { naControle } from '@/components/admin/ter-controle'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { useNieuwste } from '@/lib/laatste-vraag'
 
 type Klant = { id: string; company_name: string; contact_name?: string | null; email?: string | null }
 type Opdracht = { id: string; titel: string; client_id: string | null; status: string }
@@ -33,7 +34,7 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 }
 /** De volgende stap voor het team (zie lib/opleveringen.ts). */
 const stapVan = (o: OpleveringVolledig) => volgendeStap({ status: o.status, versies: o.versies.map((v) => ({ ...v, bestanden_aantal: v.bestanden.length })), revisies: o.revisies })
-const datumTijd = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
+const datumTijd = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }) : ''
 const SoortIcoon = ({ mime, naam, className = 'h-4 w-4' }: { mime: string | null; naam?: string | null; className?: string }) => {
   const s = bestandSoort(mime, naam)
   return s === 'video' ? <Film className={className} /> : s === 'foto' ? <ImageIcon className={className} /> : s === 'pdf' ? <FileText className={className} /> : <Paperclip className={className} />
@@ -64,7 +65,7 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, 
   const [mislukt, setMislukt] = useState(false)
 
   const beurt = useRef(0)
-  const laad = useCallback(async () => {
+  const laadKeuze = useCallback(async () => {
     const nr = ++beurt.current
     try {
       const j = await api<{ opleveringen: OpleveringVolledig[]; klanten: Klant[]; opdrachten: Opdracht[]; hint?: string }>(`/api/admin/opleveringen${archief ? '?archief=1' : ''}`)
@@ -72,7 +73,8 @@ export function OpleveringenAdmin({ magToevoegen, magAanpassen, magVerwijderen, 
       setLijst(j.opleveringen); setKlanten(j.klanten); setOpdrachten(j.opdrachten); setHint(j.hint ?? null); setMislukt(false)
     } catch (e) { if (nr !== beurt.current) return; toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
   }, [archief])
-  useEffect(() => { void laad() }, [laad])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { void laadKeuze() }, [laadKeuze])
   useEffect(() => {
     try { const id = new URLSearchParams(window.location.search).get('oplevering'); if (id) setOpen(id) } catch { /* niets */ }
   }, [])

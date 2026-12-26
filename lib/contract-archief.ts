@@ -12,7 +12,8 @@ import { logContractEvent } from '@/lib/contract-audit'
 import { MANUEEL, GEEN_CERTIFICAAT } from '@/lib/contracten/manueel-getekend'
 import { passendeTekens } from '@/lib/pdf-knip'
 import { tekstWinAnsi } from '@/lib/pdf-tekst'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
+import { isBeveiligdePdf } from '@/lib/contracten/pdf-opgeladen-server'
 import {
   referentie, contractnummer, archiefPaden, certificaatBlokken, documentBestandsnaam, meldingTekst, tijdstipBrussel,
   legalOntvangers, meldingAlVerstuurd, INTEGRITEITSZIN, STATUS_ONDERTEKEND, TIJDZONE_LABEL,
@@ -77,13 +78,14 @@ async function reserveerCertificaatnummer(admin: Admin, contractId: string, vers
  * een volgende poging het opnieuw.
  */
 async function laadDossier(admin: Admin, contractId: string, bron: string, versie: number, sha256Contract: string, certificaatNr: string): Promise<Dossier> {
-  const { data: c } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  const { data: c, error: cFout } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  nietTeLezen(cFout)
   if (!c) throw new Error('Contract niet gevonden.')
   const [klantR, sigR, eventsR, instellingen, merkR] = await Promise.all([
     c.client_id ? admin.from('clients').select('company_name, contact_name').eq('id', c.client_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
     admin.from('contract_signatures').select('*').eq('contract_id', contractId).order('signed_at', { ascending: false }).limit(1).maybeSingle(),
     admin.from('contract_events').select('event_type, created_at, actor, ip_address, user_agent').eq('contract_id', contractId).order('created_at', { ascending: true }).limit(200),
-    leesInstellingen().catch(() => null),
+    leesInstellingen(true),
     c.bedrijf === 'nextgensolutions' ? admin.from('bedrijven').select('handelsnaam').eq('slug', 'nextgensolutions').maybeSingle() : Promise.resolve({ data: null, error: null }),
   ])
   stopBijLeesfout(klantR, sigR, eventsR, merkR)
@@ -378,7 +380,8 @@ const naarResultaat = (contractId: string, r: ArchiefRij, bestaandAl: boolean): 
  */
 export async function archiveerContract(admin: Admin, contractId: string, bron: string, door?: string | null): Promise<ArchiefResultaat> {
   // select('*'): ondertekening_wijze bestaat pas na migratie.
-  const { data: c } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  const { data: c, error: cFout } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
+  nietTeLezen(cFout)
   if (!c) throw new Error('Contract niet gevonden.')
   // Buiten de app ondertekend ("op getekend zetten"): geen certificaat en dus ook geen melding.
   if (c.ondertekening_wijze === MANUEEL) throw new Error(GEEN_CERTIFICAAT)
@@ -398,7 +401,7 @@ export async function archiveerContract(admin: Admin, contractId: string, bron: 
   const certificaatNr = await reserveerCertificaatnummer(admin, contractId, versie)
   const dossier = await laadDossier(admin, contractId, bron, versie, hashContract, certificaatNr)
 
-  const instellingen = await leesInstellingen().catch(() => null)
+  const instellingen = await leesInstellingen(true)
   const doc = instellingen?.documenten
   // Contracten van NextGenMedia (alles behalve NextGenSolutions): logo en woud van NextGenMedia (lib/ngm-merk.ts).
   // Contracten van NextGenSolutions: logo, inkt en NextGen-blauw van NextGenSolutions (lib/ngs-merk.ts).
@@ -493,7 +496,8 @@ export async function combineerPdfs(contract: Uint8Array, certificaat: Uint8Arra
   uit.setTitle(titel)
   uit.setCreator('NextGen Agency')
   for (const bron of [contract, certificaat]) {
-    const doc = await PDFDocument.load(bron, { ignoreEncryption: true })
+    // De pagina's van een beveiligde PDF zouden leeg meekomen.
+    const doc = await PDFDocument.load(bron).catch((e) => { throw isBeveiligdePdf(e) ? new Error('Dit contract is een beveiligde PDF en kan niet in één bestand met het certificaat. Download beide documenten en druk ze apart af.') : e })
     const paginas = await uit.copyPages(doc, doc.getPageIndices())
     for (const p of paginas) uit.addPage(p)
   }
@@ -502,9 +506,10 @@ export async function combineerPdfs(contract: Uint8Array, certificaat: Uint8Arra
 
 // ── Melding naar Legal ───────────────────────────────────────────────────────
 
-/** De meldingsgebeurtenissen van een contract (voor de idempotentiecontrole). */
+/** De meldingsgebeurtenissen van een contract (voor de idempotentiecontrole). Niet te lezen is niet "nog niet verstuurd". */
 async function meldingGebeurtenissen(admin: Admin, contractId: string): Promise<MeldingGebeurtenis[]> {
-  const { data } = await admin.from('contract_events').select('event_type, created_at, meta').eq('contract_id', contractId).in('event_type', ['melding_verstuurd', 'melding_mislukt']).order('created_at', { ascending: false }).limit(50)
+  const { data, error } = await admin.from('contract_events').select('event_type, created_at, meta').eq('contract_id', contractId).in('event_type', ['melding_verstuurd', 'melding_mislukt']).order('created_at', { ascending: false }).limit(50)
+  stopBijLeesfout({ error })
   return ((data ?? []) as MeldingGebeurtenis[])
 }
 

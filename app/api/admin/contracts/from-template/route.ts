@@ -12,6 +12,7 @@ import { controleerPipelineKeuze } from '@/lib/opdrachten-keuze-server'
 import { idOf } from '@/lib/contracten/koppeling'
 import { controleerKoppeling } from '@/lib/contracten/koppeling-server'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -58,7 +59,8 @@ export async function POST(req: NextRequest) {
     const koppelFout = await controleerKoppeling(admin, user.id, { clientId: client_id, opdrachtId, dealId })
     if (koppelFout) return NextResponse.json({ error: koppelFout.error, ...(koppelFout.code ? { code: koppelFout.code } : {}) }, { status: koppelFout.status })
 
-    const { data: tpl } = await admin.from('contract_templates').select('*').eq('id', templateId).maybeSingle()
+    const { data: tpl, error: tplFout } = await admin.from('contract_templates').select('*').eq('id', templateId).maybeSingle()
+    nietTeLezen(tplFout)
     if (!tpl) return NextResponse.json({ error: 'Template niet gevonden' }, { status: 404 })
     if (!tpl.pdf_path) return NextResponse.json({ error: 'Template heeft geen PDF' }, { status: 400 })
 
@@ -113,7 +115,11 @@ export async function POST(req: NextRequest) {
       await admin.from('contracts').delete().eq('id', contractId)
       throw new Error(`PDF kopiëren mislukt: ${upErr.message}`)
     }
-    await admin.from('contracts').update({ pdf_path: pdfPath }).eq('id', contractId)
+    const { error: padErr } = await admin.from('contracts').update({ pdf_path: pdfPath }).eq('id', contractId)
+    if (padErr) {
+      await admin.from('contracts').delete().eq('id', contractId)
+      throw new Error('De PDF kon niet bij het contract bewaard worden. Er is niets aangemaakt, probeer het opnieuw.')
+    }
 
     await logContractEvent(admin, contractId, 'created_from_template', {
       actor: user.email ?? user.id, meta: { template_id: templateId, template_name: tpl.name },
@@ -130,7 +136,9 @@ export async function POST(req: NextRequest) {
       // Voorstel voor een deal van NextGenSolutions: een regel in de tijdlijn van de deal.
       await admin.from('ngs_deal_notities').insert({ deal_id: dealId, tekst: `Voorstel opgemaakt: ${finalTitle}`, soort: 'systeem', door: user.email ?? null }).then(() => null, () => null)
     }
-    await kaartVoorContract(admin, contractId, { opdrachtId, verantwoordelijke: typeof b.verantwoordelijke === 'string' ? b.verantwoordelijke : null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
+    // Mislukt dat, dan één nieuwe poging: het vangnet maakt later wel een kaart, maar kent de gekozen kaart en persoon niet.
+    const kaart = () => kaartVoorContract(admin, contractId, { opdrachtId, verantwoordelijke: typeof b.verantwoordelijke === 'string' ? b.verantwoordelijke : null, nieuweKaart: pipelineKeuze?.soort === 'nieuw' })
+    await kaart().catch(async () => { await new Promise((r) => setTimeout(r, 1500)); return kaart() }).catch((e) => console.warn('[contracts] kaart voor contract:', e instanceof Error ? e.message : e))
     return NextResponse.json({ id: contractId })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

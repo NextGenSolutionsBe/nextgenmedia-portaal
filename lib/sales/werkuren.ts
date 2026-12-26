@@ -43,6 +43,15 @@ export function leesUitzonderingen(ruw: unknown[]): Uit<UitzonderingRij> {
   return { ok: true, rijen }
 }
 
+/**
+ * Is er voor deze weekdag of datum iets veranderd in het venster, tegenover wat het toonde (`toen`)? Enkel die dagen worden
+ * bewaard, de rest blijft zoals een collega ze intussen zette. Zonder `toen` telt elke dag.
+ */
+export function dagVeranderd<T>(toen: Uit<T> | null, nieuw: T[], dagVan: (rij: T) => number | string): (dag: number | string) => boolean {
+  const op = (rijen: T[], dag: number | string) => JSON.stringify(rijen.filter((r) => dagVan(r) === dag))
+  return (dag) => !toen?.ok || op(toen.rijen, dag) !== op(nieuw, dag)
+}
+
 export function isTijdzone(v: string): boolean {
   try { new Intl.DateTimeFormat('nl', { timeZone: v }); return true } catch { return false }
 }

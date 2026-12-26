@@ -5,6 +5,8 @@ import { ChevronDown, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { kwartalen, maandNaam } from '@/lib/contentplanning/kwartaal'
 import type { MediaPakket } from '@/lib/werking/instellingen'
+import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Klant = { media_pakket: string | null; media_opties: string[]; media_start: string | null; media_start_bron: string | null; stil_akkoord: boolean; stil_akkoord_sinds: string | null }
 type Antwoord = {
@@ -13,7 +15,7 @@ type Antwoord = {
 }
 
 const EUR = (n: number) => n.toLocaleString('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
-const vandaag = () => new Date().toISOString().slice(0, 10)
+const vandaag = () => dagBrussel(new Date())
 const jaarMaand = (m: string) => `${maandNaam(m)} ${m.slice(0, 4)}`
 
 /**
@@ -46,7 +48,10 @@ export function MediaKlantKaart({ clientId }: { clientId: string }) {
 
   const I = a.instellingen
   const pakket = I.pakketten.find((p) => p.key === k.media_pakket)
-  const gewijzigd = form.pakket !== (k.media_pakket ?? '') || form.community !== k.media_opties.includes('community_management') || form.start !== (k.media_start ?? '')
+  const velden = { media_pakket: form.pakket || null, media_opties: form.community ? ['community_management'] : [], media_start: form.start || null }
+  /** Enkel wat je hier zelf veranderde: vulde het contract intussen de start in, dan blijft die. */
+  const anders = enkelGewijzigd(velden, { media_pakket: k.media_pakket, media_opties: k.media_opties.filter((o) => o === 'community_management'), media_start: k.media_start })
+  const gewijzigd = Object.keys(anders).length > 0
   const shoots = k.media_start ? kwartalen(k.media_start, `${new Date().getUTCFullYear() + 1}-12-31`).filter((q) => `${q.shootMaand}-31` >= vandaag()).slice(0, 3) : []
 
   const post = async (body: Record<string, unknown>) => {
@@ -59,7 +64,7 @@ export function MediaKlantKaart({ clientId }: { clientId: string }) {
   }
   const bewaar = async () => {
     try {
-      await post({ actie: 'gegevens', media_pakket: form.pakket || null, media_opties: form.community ? ['community_management'] : [], media_start: form.start || null })
+      await post({ actie: 'gegevens', ...anders })
       toast.success('Bewaard.'); laad()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
   }
@@ -122,7 +127,7 @@ export function MediaKlantKaart({ clientId }: { clientId: string }) {
             <div className="font-medium">Stil akkoord {k.stil_akkoord ? 'staat aan' : 'staat uit'}</div>
             <p className="text-xs text-gray-500 mt-0.5">
               {k.stil_akkoord
-                ? `Geen reactie binnen ${I.goedkeuring_dagen} dagen = goedgekeurd en ingepland zoals voorgesteld. Sinds ${new Date(k.stil_akkoord_sinds ?? Date.now()).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' })}.`
+                ? `Geen reactie binnen ${I.goedkeuring_dagen} dagen = goedgekeurd en ingepland zoals voorgesteld. Sinds ${new Date(k.stil_akkoord_sinds ?? Date.now()).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' })}.`
                 : 'Wat de klant niet goedkeurt, blijft wachten tot jullie het zelf goedkeuren.'}
             </p>
           </div>

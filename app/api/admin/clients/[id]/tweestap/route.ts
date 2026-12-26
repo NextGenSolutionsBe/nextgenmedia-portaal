@@ -98,7 +98,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const actiefVoor = !!(await g.kern!.opslag.lees(doel))?.actief
     await g.kern!.opslag.verwijder(doel)
     await g.kern!.opslag.vervangHerstelcodes(doel, [])
-    await trekAlleSessiesIn(doel)
+    const uitgelogd = await trekAlleSessiesIn(doel)
 
     const db = createAdminSupabaseClient()
     const { data: au } = await db.auth.admin.getUserById(doel)
@@ -112,7 +112,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       ip: meta.ip, userAgent: meta.userAgent,
     })
     void stuurBeveiligingsmelding(doelEmail, 'admin_reset')
-    return NextResponse.json({ ok: true })
+    // De reset staat er dan al: geen fout, wel een duidelijke waarschuwing in het scherm.
+    return NextResponse.json({ ok: true, ...(uitgelogd ? {} : { waarschuwing: 'De tweestapsverificatie is gereset, maar wie nog ingelogd is kon niet uitgelogd worden. Stel ook een nieuw wachtwoord in, dat logt iedereen uit.' }) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

@@ -7,7 +7,7 @@ import {
   vandaagBrussel, isDatum, ymVan, plusDagen, maandStart, maandEind, maandRooster, roosterBereik, weekBereik, shiftYM,
   maandNaam, datumKort, datumLang, DAGEN_KORT, euro, euro2, kort, pasFiltersToe, dagTotalen, sorteer, filtersActief,
   LEEG_FILTERS, PLANNER_STATUSSEN, STATUS_INFO, isMaandloos, FASEN, FASE_INFO, faseKpi, resultaat, maandKpi,
-  TABS, tabVan, inTab, sorteerWerklijst, tabTellingen, rondeItems, maandOverzicht, omzetMeter, maandPerBedrijf, urenTekst,
+  TABS, tabVan, inTab, sorteerWerklijst, tabTellingen, rondeItems, maandOverzicht, omzetMeter, maandPerBedrijf, urenTekst, teltNiet,
   type Moment, type Filters, type Sortering, type Tab,
 } from '@/lib/facturatie/planner-model'
 import { PlannerDetail, DagPaneel, StatusBadge, type Actie } from './planner-detail'
@@ -259,7 +259,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
     setData((d) => (d ? { ...d, momenten: d.momenten.filter((x) => !weg(x)) } : d))
     setTeVerwijderen(null)
     try {
-      const r = await fetch('/api/admin/invoices/planner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'verwijder', id: m.id, bereik }) })
+      const r = await fetch('/api/admin/invoices/planner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'verwijder', id: m.id, bereik, gezien: m.status }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Verwijderen mislukt')
       toast.success(bereik === 'toekomst' ? 'Item en toekomstige herhalingen verwijderd.' : 'Facturatie-item verwijderd.')
       for (const w of (j.waarschuwingen ?? []) as string[]) toast.info(w)
@@ -287,7 +287,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
     kind: m.bron === 'recurring' ? 'recurring' : 'eenmalig', sourceId: m.bronId, client_id: m.client_id, service_slug: null,
     description: [m.project ?? m.dienst, m.omschrijving].filter(Boolean).join(' — ') || null,
     amount_excl: m.bedrag_excl, vat_pct: m.btw_pct, amount_incl: m.bedrag_incl,
-    status: m.status === 'verstuurd' || m.status === 'betaald' ? 'verstuurd' : m.status === 'geannuleerd' || m.status === 'gecrediteerd' ? 'geannuleerd' : 'te_versturen',
+    status: m.status === 'verstuurd' || m.status === 'betaald' ? 'verstuurd' : m.status === 'geannuleerd' || m.status === 'gecrediteerd' ? 'geannuleerd' : teltNiet(m.status) ? m.status : 'te_versturen',
     billing_date: m.datum, contract_title: m.contract_titel,
   })
   const exportWerkmap = () => {

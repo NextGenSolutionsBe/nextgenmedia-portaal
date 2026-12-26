@@ -1,10 +1,11 @@
 import { naContentWijziging } from '@/lib/content/agenda-sync-server'
 import { safeMessage } from '@/lib/api-error'
+import { rijOfFout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { logContentActiviteit } from '@/lib/content/kalender-beheer-server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
-import { leesMedia } from '@/lib/content/stil-akkoord-server'
+import { mediaOfFout } from '@/lib/content/stil-akkoord-server'
 import { extraRondeOpen } from '@/lib/contentplanning/kwartaal'
 import { waitUntil } from '@vercel/functions'
 import { planRonde } from '@/lib/content/metricool-plannen-server'
@@ -37,8 +38,8 @@ export async function POST(req: NextRequest) {
 
     // Terug naar de klant met een ronde die nog niet bevestigd is: eerst bevestigen.
     if (status === 'ready_for_review') {
-      const { data: oud } = await admin.from('social_content_items').select('status, rondes, reviewed_at, extra_ronde_bevestigd_op').eq('id', String(id ?? '')).maybeSingle()
-      const max = (await leesMedia(admin)).rondes
+      const oud = rijOfFout(await admin.from('social_content_items').select('status, rondes, reviewed_at, extra_ronde_bevestigd_op').eq('id', String(id ?? '')).maybeSingle())
+      const max = (await mediaOfFout(admin)).rondes
       if (oud && extraRondeOpen(oud, max)) return NextResponse.json({ error: `Dit is aanpassingsronde ${oud.rondes}. Er zitten er ${max} in per post: bevestig eerst dat we deze ronde doen.`, bevestigen: true }, { status: 409 })
       // De eerste keren nakijken (versie 3, fase 4): per klant en maand ter controle.
       const controle = await contentControle(admin, user.id, String(id ?? ''))
@@ -61,8 +62,9 @@ export async function POST(req: NextRequest) {
     if (status === 'published') patch.published_at = new Date().toISOString()
     const { data: rij, error } = await admin.from('social_content_items').update(patch).eq('id', id).select('id, client_id, status, goedkeuring_deadline, stil_goedgekeurd_op, rondes').maybeSingle()
     if (error) throw new Error(error.message)
+    if (!rij) return NextResponse.json({ error: 'Item niet gevonden.' }, { status: 404 })
     const LABEL: Record<string, string> = { draft: 'Concept', ready_for_review: 'naar de klant gestuurd', approved: 'Goedgekeurd', changes_requested: 'Aanpassing gevraagd', scheduled: 'ingepland', published: 'als gepubliceerd gemarkeerd' }
-    if (rij) await logContentActiviteit(admin, { item_id: rij.id, client_id: rij.client_id, door: user.email ?? null, rol: 'nextgenmedia', actie: status === 'published' || status === 'scheduled' || status === 'ready_for_review' ? String(LABEL[status]) : `status: ${LABEL[status] ?? status}`, details: { naar: status } })
+    await logContentActiviteit(admin, { item_id: rij.id, client_id: rij.client_id, door: user.email ?? null, rol: 'nextgenmedia', actie: status === 'published' || status === 'scheduled' || status === 'ready_for_review' ? String(LABEL[status]) : `status: ${LABEL[status] ?? status}`, details: { naar: status } })
 
     try {
       revalidatePath('/admin/services/social-media')
@@ -71,9 +73,9 @@ export async function POST(req: NextRequest) {
     } catch { }
 
     // De stand in Metricool volgt de status (goedgekeurd = inplannen, terug naar concept = terugzetten).
-    if (rij) waitUntil(planRonde(admin, { itemIds: [String(id)], vanzelf: true }).catch((e) => console.error('[metricool:plannen]', e)))
-    if (rij) naContentWijziging(admin, rij.client_id)
-    return NextResponse.json({ ok: true, item: rij ? { status: rij.status, goedkeuring_deadline: rij.goedkeuring_deadline, stil_goedgekeurd_op: rij.stil_goedgekeurd_op, rondes: rij.rondes } : null })
+    waitUntil(planRonde(admin, { itemIds: [String(id)], vanzelf: true }).catch((e) => console.error('[metricool:plannen]', e)))
+    naContentWijziging(admin, rij.client_id)
+    return NextResponse.json({ ok: true, item: { status: rij.status, goedkeuring_deadline: rij.goedkeuring_deadline, stil_goedgekeurd_op: rij.stil_goedgekeurd_op, rondes: rij.rondes } })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

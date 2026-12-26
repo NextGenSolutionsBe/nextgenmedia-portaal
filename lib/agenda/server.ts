@@ -254,7 +254,8 @@ export async function metToegewezen(admin: Admin, ruw: RuwItem[], z: Zicht, opts
   // Bestanden, links en docs bij een taak: enkel geteld, voor het paperclipje (samen met de subtaken).
   const telBij = (tabel: 'ag_bijlagen' | 'ag_docs') => Promise.all(stukken.map((s) => admin.from(tabel).select('item_id').in('item_id', s).is('verwijderd_op', null).then((r) => (r.data ?? []) as { item_id: string }[])))
   const [twRijen, subRijen, bijRijen] = await Promise.all([
-    Promise.all(stukken.map((s) => admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', s).then((r) => (r.data ?? []) as { item_id: string; persoon_id: string }[]))),
+    // Niet gelezen is niet "niemand": wie erop staat bepaalt wat je ziet, en het taakvenster bewaart de hele lijst mensen.
+    Promise.all(stukken.map((s) => admin.from('ag_toegewezen').select('item_id, persoon_id').in('item_id', s).then((r) => { if (r.error) throw new Error(NIET_GELEZEN); return (r.data ?? []) as { item_id: string; persoon_id: string }[] }))),
     opts.subtaken ? Promise.all(stukken.map((s) => admin.from('ag_items').select('parent_id').in('parent_id', s).is('verwijderd_op', null).then((r) => (r.data ?? []) as { parent_id: string }[]))) : Promise.resolve([]),
     opts.bijlagen ? Promise.all([telBij('ag_bijlagen'), telBij('ag_docs')]).then((x) => x.flat(2)).catch(() => [] as { item_id: string }[]) : Promise.resolve([] as { item_id: string }[]),
   ])

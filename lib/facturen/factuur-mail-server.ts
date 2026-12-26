@@ -26,7 +26,6 @@ import { maakFactuurPdf } from './factuur-pdf'
 import { laatsteVerzending, recommandXml } from './peppol-server'
 import { FACTUUR_BCC, LINK_DAGEN, VERKOOPFACTUUR_KOP, betaalBlokHtml, betaalTekst, clearfactsNaMail, factuurBlokHtml, factuurMailVoorstel, mailInfo, type FactuurMailInfo } from './factuur-mail'
 import { naarClearfacts } from './clearfacts-verkoop-server'
-import { waitUntil } from '@vercel/functions'
 import { VOORWAARDEN_URL } from './voorwaarden'
 import { rijOfFout } from '@/lib/leesfout'
 
@@ -261,13 +260,19 @@ async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorber
   // Zonder Peppol (bv. een buitenlandse klant): dezelfde pdf ook naar Clearfacts, één keer per factuurnummer.
   // Via Peppol staat ze er al; een tweede kopie gaf een dubbel (2027-0018).
   const naarCf = clearfactsNaMail({ viaPeppol: !!peppol, gefactureerd: v.gefactureerd })
+  let clearfactsMislukt = false
   if (naarCf) {
-    waitUntil(naarClearfacts(admin, {
-      nummer: v.nummer, itemId: v.item.id, invoiceId: v.item.invoice_id, recurringId: v.item.recurring_id, maand: v.item.maand, kanaal: 'pdf',
-      pdf, door: o.door.email ?? 'de app',
-    }).then((u) => { if (!u.ok) console.error('[factuurmail:clearfacts]', v.nummer, u.fout) }).catch((e) => console.error('[factuurmail:clearfacts]', e)))
+    try {
+      const u = await naarClearfacts(admin, {
+        nummer: v.nummer, itemId: v.item.id, invoiceId: v.item.invoice_id, recurringId: v.item.recurring_id, maand: v.item.maand, kanaal: 'pdf',
+        pdf, door: o.door.email ?? 'de app',
+      })
+      if (!u.ok) console.error('[factuurmail:clearfacts]', v.nummer, u.fout)
+      // Staat de kopie klaar, dan probeert de planner ze opnieuw en toont Factuur maken de stand. Anders weet niemand het, tenzij dit antwoord het zegt.
+      clearfactsMislukt = !u.ok && u.rij === null
+    } catch (e) { clearfactsMislukt = true; console.error('[factuurmail:clearfacts]', e) }
   }
-  return { status: 200, body: { ok: true, id: logId, nummer: v.nummer, xml: !!xmlPad, clearfacts: naarCf, verstuurd_op: t() } }
+  return { status: 200, body: { ok: true, id: logId, nummer: v.nummer, xml: !!xmlPad, clearfacts: naarCf, clearfacts_mislukt: clearfactsMislukt, verstuurd_op: t() } }
 }
 
 /** De link van de klant (publieke pagina en downloads). null = onbekend, verlopen of een mail die niet vertrok. */

@@ -4,7 +4,8 @@ import { schoonDocJson, markdownVanDoc, type DocNode } from '@/lib/agenda/doc-op
 import { leesLink, linkTitel, VERBODEN_BESTAND, MAX_BIJLAGE_MB } from '@/lib/agenda/bijlagen'
 import { appPersonen, kiesPersoon, maakAppTaak, sluitAppTaak, heropenAppTaak, heropenKoppeling, zetAppToegewezen, deadlineVan } from '@/lib/agenda/app-taken-server'
 import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { TEKST_BOTSING, tekstGekend } from '@/lib/op-nieuwste'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { BEDRIJF_NAAM, beginFase, isUitvoeringBedrijf, leesDeadline, leesWie, soortInfo, KIEZEN, type UitvoeringBedrijf } from './model'
 import { UitvoeringFout, leesFaseInstellingen } from './server'
@@ -67,17 +68,19 @@ export async function openTakenPerKaart(admin: Admin): Promise<Map<string, numbe
 // ── Briefing ────────────────────────────────────────────────────────────────
 
 /** De briefing van een projectkaart: opgemaakt (json) met de gewone tekst ernaast. */
-export async function bewaarBriefing(admin: Admin, kaartId: string, json: unknown, tekst: unknown): Promise<void> {
+export async function bewaarBriefing(admin: Admin, kaartId: string, json: unknown, tekst: unknown, gezien?: unknown): Promise<void> {
   const schoon = json && typeof json === 'object' ? schoonDocJson(json) : null
   const briefing = schoon ? markdownVanDoc(schoon).slice(0, 40_000) || null : typeof tekst === 'string' ? tekst.trim().slice(0, 40_000) || null : null
+  // Ze bewaart vanzelf tijdens het typen: schreef een collega er intussen in, dan blijft zijn tekst staan.
+  if (gezien !== undefined && !tekstGekend(gezien, briefing, (await leesBriefing(admin, kaartId)).briefing)) throw new UitvoeringFout(TEKST_BOTSING, 409)
   const { error } = await admin.from('uitvoering_kaarten').update({ briefing, briefing_json: schoon, updated_at: nu() }).eq('id', kaartId)
   if (error) throw new UitvoeringFout(/briefing/.test(error.message) ? 'De briefing is nog niet klaar in de databank.' : error.message, 500)
 }
 
+/** De briefing op de kaart. Kon ze niet gelezen worden, dan een fout: anders lijkt ze leeg en schrijf je eroverheen (zoals leesVoorstel). */
 export async function leesBriefing(admin: Admin, kaartId: string): Promise<{ briefing: string | null; briefing_json: unknown }> {
-  const { data, error } = await admin.from('uitvoering_kaarten').select('briefing, briefing_json').eq('id', kaartId).maybeSingle()
-  if (error || !data) return { briefing: null, briefing_json: null }
-  return data as { briefing: string | null; briefing_json: unknown }
+  const data = rijOfFout(await admin.from('uitvoering_kaarten').select('briefing, briefing_json').eq('id', kaartId).maybeSingle())
+  return (data as { briefing: string | null; briefing_json: unknown } | null) ?? { briefing: null, briefing_json: null }
 }
 
 // ── Bestanden en links ──────────────────────────────────────────────────────
@@ -125,7 +128,8 @@ export async function bewaarLink(admin: Admin, d: WerkDoel, url: unknown, naam: 
 /** Weghalen uit de kaart; het bestand blijft in de opslag. */
 export async function haalBijlageWeg(admin: Admin, d: WerkDoel, id: unknown): Promise<void> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new UitvoeringFout('Onbekend bestand.')
-  await admin.from('werk_bijlagen').update({ verwijderd_op: nu() }).eq('id', id).eq(doelKolom(d), d.id)
+  const { error } = await admin.from('werk_bijlagen').update({ verwijderd_op: nu() }).eq('id', id).eq(doelKolom(d), d.id)
+  if (error) throw new Error(error.message)
 }
 
 /** Waar een bijlage staat (na de toegangscontrole van de route): een link van 2 minuten of de website. */
@@ -153,7 +157,10 @@ export async function nieuweTaak(admin: Admin, d: WerkDoel, b: Record<string, un
   const deadline = leesDeadline(b.deadline)
   if (deadline === undefined) throw new UitvoeringFout('Ongeldige datum.')
   const personen = await appPersonen(admin)
-  const toegewezen = leesWie(b.wie).map((naam) => kiesPersoon(personen, { naam })).filter((x): x is string => !!x)
+  const wie = leesWie(b.wie)
+  // Niemand gelezen: de taak zou van niemand zijn, terwijl er staat dat ze in iemands agenda komt.
+  if (wie.length && !personen.length) throw new UitvoeringFout('De personen konden niet gelezen worden. Probeer het opnieuw.', 500)
+  const toegewezen = wie.map((naam) => kiesPersoon(personen, { naam })).filter((x): x is string => !!x)
   const beschrijving = [typeof b.beschrijving === 'string' ? b.beschrijving.trim().slice(0, 4000) : '', ctx.klant ? `Project: ${ctx.klant}` : ''].filter(Boolean).join('\n\n')
   return maakAppTaak(admin, {
     titel, beschrijving: beschrijving || null, lijst: ctx.bedrijf, client_id: ctx.client_id,
@@ -163,7 +170,8 @@ export async function nieuweTaak(admin: Admin, d: WerkDoel, b: Record<string, un
 
 export async function taakKlaar(admin: Admin, d: WerkDoel, id: unknown, klaar: boolean, door: string | null): Promise<void> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new UitvoeringFout('Onbekende taak.')
-  const { data } = await admin.from('ag_items').select('id, bron_ref').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ag_items').select('id, bron_ref').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data || !String((data as { bron_ref: string | null }).bron_ref ?? '').startsWith(taakRef(d))) throw new UitvoeringFout('Deze taak hoort niet bij deze kaart.', 404)
   if (klaar) await sluitAppTaak(admin, id, door); else await heropenAppTaak(admin, id)
 }
@@ -185,7 +193,8 @@ export async function nieuwProject(admin: Admin, b: Record<string, unknown>, doo
   let client_id: string | null = typeof b.client_id === 'string' && UUID.test(b.client_id) ? b.client_id : null
   let klant_naam = typeof b.klant_naam === 'string' ? b.klant_naam.trim().slice(0, 200) || null : null
   if (client_id) {
-    const { data: c } = await admin.from('clients').select('id, company_name').eq('id', client_id).maybeSingle()
+    // Niet te lezen is niet "bestaat niet": anders staat het project zonder klant op het bord.
+    const c = rijOfFout(await admin.from('clients').select('id, company_name').eq('id', client_id).maybeSingle())
     if (!c) client_id = null; else klant_naam = (c as { company_name: string | null }).company_name ?? klant_naam
   }
   const inst = await leesFaseInstellingen(admin)
@@ -219,13 +228,15 @@ export async function leesVoorstel(admin: Admin, opdrachtId: string): Promise<Vo
  * één taak in de agenda ("Voorstel maken voor …"); een andere persoon of datum
  * past die taak aan. Alles behalve wie is optioneel.
  */
-export async function zetVoorstel(admin: Admin, opdrachtId: string, b: Record<string, unknown>, ctx: { bedrijf: UitvoeringBedrijf; klant: string; client_id: string | null; door: string | null }): Promise<VoorstelStand> {
+export async function zetVoorstel(admin: Admin, opdrachtId: string, invoer: Record<string, unknown>, ctx: { bedrijf: UitvoeringBedrijf; klant: string; client_id: string | null; door: string | null }): Promise<VoorstelStand> {
+  // Wat niet meekomt, paste je niet aan: dat blijft zoals het nu op de kaart staat.
+  const oud = await leesVoorstel(admin, opdrachtId)
+  const b: Record<string, unknown> = { ...oud, ...invoer }
   const wie = typeof b.door === 'string' ? b.door.trim().slice(0, 120) : ''
   if (!wie) throw new UitvoeringFout('Kies wie het voorstel maakt.')
   const deadline = leesDeadline(b.deadline)
   if (deadline === undefined) throw new UitvoeringFout('Ongeldige datum.')
   const briefing = typeof b.briefing === 'string' ? b.briefing.trim().slice(0, 8000) || null : null
-  const oud = await leesVoorstel(admin, opdrachtId)
   const personen = await appPersonen(admin)
   // Niemand gelezen is niet hetzelfde als "heeft geen account": anders ging wie het voorstel maakt van zijn taak.
   if (!personen.length) throw new UitvoeringFout('De personen konden niet gelezen worden. Probeer het opnieuw.', 500)
@@ -272,7 +283,9 @@ export async function zetVoorstel(admin: Admin, opdrachtId: string, b: Record<st
 export async function voorstelKlaar(admin: Admin, opdrachtId: string, klaar: boolean, door: string | null): Promise<void> {
   const oud = await leesVoorstel(admin, opdrachtId)
   if (!oud) throw new UitvoeringFout('Er is nog niemand aangeduid voor het voorstel.')
-  await admin.from('opdrachten').update({ voorstel_klaar_op: klaar ? nu() : null }).eq('id', opdrachtId)
+  // Eerst de kaart: staat het daar niet op klaar, dan blijft de taak ook open.
+  const { error } = await admin.from('opdrachten').update({ voorstel_klaar_op: klaar ? nu() : null }).eq('id', opdrachtId)
+  if (error) throw new Error(error.message)
   if (oud.taak_id) { if (klaar) await sluitAppTaak(admin, oud.taak_id, door); else await heropenAppTaak(admin, oud.taak_id) }
   await voegNotitieToe(admin as never, opdrachtId, klaar ? `Voorstel klaar${door ? ` (${door})` : ''}. Klaar om te versturen.` : 'Voorstel terug open gezet.', 'systeem', door ? { id: null, email: null, naam: door } as never : null).catch(() => undefined)
 }

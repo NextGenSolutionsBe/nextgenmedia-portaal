@@ -1,6 +1,8 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff, requireAdmin } from '@/lib/supabase/server'
+import { stopBijLeesfout } from '@/lib/leesfout'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { getOrCreateSetter, listSetters, monthPeriod } from '@/lib/sales/setters'
 import { valideerPeriode, type Blok } from '@/lib/sales/tijd-invoer'
 import { logAudit, requestMeta } from '@/lib/audit'
@@ -108,19 +110,21 @@ export async function POST(req: NextRequest) {
      * van twee dagen rondom de invoer volstaat — en dat blijft klein.
      *
      * De lopende timer (ended_at is null) kan ouder zijn dan dat venster, dus
-     * die halen we er apart bij.
+     * die halen we er apart bij. Kunnen we niet lezen wat er al staat, dan
+     * boeken we niets: de overlaptoets zou niets zien.
      */
     const ruwStart = new Date(String(b.startIso ?? '')).getTime()
     const vanaf = new Date((Number.isFinite(ruwStart) ? ruwStart : Date.now()) - 36 * 3600_000).toISOString()
     const tot = new Date((Number.isFinite(ruwStart) ? ruwStart : Date.now()) + 36 * 3600_000).toISOString()
 
-    const [{ data: rond }, { data: lopend }] = await Promise.all([
+    const [rond, lopend] = await Promise.all([
       admin.from('sales_time_entries').select('started_at, ended_at')
         .eq('setter_id', setterId).gte('started_at', vanaf).lt('started_at', tot).limit(200),
       admin.from('sales_time_entries').select('started_at, ended_at')
         .eq('setter_id', setterId).is('ended_at', null).limit(5),
     ])
-    const bestaande = [...((rond ?? []) as Blok[]), ...((lopend ?? []) as Blok[])]
+    stopBijLeesfout(rond, lopend)
+    const bestaande = [...((rond.data ?? []) as Blok[]), ...((lopend.data ?? []) as Blok[])]
 
     const check = valideerPeriode(String(b.startIso ?? ''), String(b.eindIso ?? ''), bestaande)
     if (!check.ok) return NextResponse.json({ error: check.fout }, { status: 400 })
@@ -152,7 +156,7 @@ export async function POST(req: NextRequest) {
 }
 
 /**
- * PATCH { id, startIso?, eindIso?, note? } — een periode rechtzetten.
+ * PATCH { id, startIso?, eindIso?, note?, gezien? } — een periode rechtzetten.
  *
  * Zelfde regels als bijboeken (valideerPeriode): geen toekomst, geen blok
  * boven MAX_UREN en vooral GEEN OVERLAP met een ander blok van dezelfde setter
@@ -163,7 +167,9 @@ export async function PATCH(req: NextRequest) {
   try {
     const s = await scope()
     if (!s) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
-    const b = await req.json().catch(() => ({}))
+    const { gezien, ...invoer } = await req.json().catch(() => ({}))
+    // `gezien` = wat het formulier toonde: een uur of notitie waar je niets aan deed, blijft zoals het nu bewaard staat.
+    const b = gezien ? enkelGewijzigd(invoer, gezien) : invoer
     const id = String(b.id ?? '')
     if (!id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
 
@@ -189,7 +195,7 @@ export async function PATCH(req: NextRequest) {
       const eindIso = String(b.eindIso ?? entry.ended_at)
       const ruwStart = new Date(startIso).getTime()
       const basis = Number.isFinite(ruwStart) ? ruwStart : Date.now()
-      const [{ data: rond }, { data: lopend }] = await Promise.all([
+      const [rond, lopend] = await Promise.all([
         admin.from('sales_time_entries').select('id, started_at, ended_at')
           .eq('setter_id', entry.setter_id)
           .gte('started_at', new Date(basis - 36 * 3600_000).toISOString())
@@ -197,7 +203,8 @@ export async function PATCH(req: NextRequest) {
         admin.from('sales_time_entries').select('id, started_at, ended_at')
           .eq('setter_id', entry.setter_id).is('ended_at', null).limit(5),
       ])
-      const bestaande = [...((rond ?? []) as (Blok & { id: string })[]), ...((lopend ?? []) as (Blok & { id: string })[])]
+      stopBijLeesfout(rond, lopend)
+      const bestaande = [...((rond.data ?? []) as (Blok & { id: string })[]), ...((lopend.data ?? []) as (Blok & { id: string })[])]
         .filter((x) => x.id !== id)
       const uit = valideerPeriode(startIso, eindIso, bestaande)
       if (!uit.ok) return NextResponse.json({ error: uit.fout }, { status: 400 })

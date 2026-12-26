@@ -2,6 +2,8 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient, insertResilient , isActiveStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
+import { dagBrussel } from '@/lib/personeel/tijd'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -38,7 +40,8 @@ export async function POST(
     const admin = createAdminSupabaseClient()
 
     // Verify partner exists
-    const { data: partner } = await admin.from('freelancers').select('id').eq('id', id).maybeSingle()
+    const { data: partner, error: partnerFout } = await admin.from('freelancers').select('id').eq('id', id).maybeSingle()
+    nietTeLezen(partnerFout)
     if (!partner) return NextResponse.json({ error: 'Partner niet gevonden' }, { status: 404 })
 
     // Direction is explicit: positive amount = we pay the partner,
@@ -58,7 +61,7 @@ export async function POST(
         direction,
         client_id: client_id || null,
         description: description || null,
-        occurred_on: occurred_on || new Date().toISOString().slice(0, 10),
+        occurred_on: occurred_on || dagBrussel(new Date()),
         status: 'pending',
         created_by: user.id,
       },

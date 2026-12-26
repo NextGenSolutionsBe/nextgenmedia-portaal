@@ -6,6 +6,7 @@ import {
   type Catalogus, type BedrijfRij, type DienstRij, type DienstInvoer, type KlassificatieRij, type KlassificatieVeld,
 } from './model'
 import { leesDeliverables, netteDeliverables, type Deliverable } from './deliverables'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -43,13 +44,18 @@ export async function laadCatalogus(admin: Admin = createAdminSupabaseClient()):
   }
 }
 
+/** De standaardlijst uit de code vult nooit iets aan: dan zou ze over de echte gegevens komen. */
+const NIET_GELADEN = 'De diensten konden niet geladen worden. Herlaad de pagina.'
+
 export async function bewaarDienst(admin: Admin, invoer: DienstInvoer, bestaand: string | null, actor: Actor): Promise<{ ok: true; dienst: DienstRij } | { ok: false; fout: string }> {
   vergeetCatalogus()
   const cat = await laadCatalogus(admin)
-  if (bestaand && !vindDienst(cat, bestaand)) return { ok: false, fout: 'Die dienst bestaat niet meer.' }
-  const c = controleerDienst(invoer, cat, bestaand)
-  if (!c.ok) return c
+  if (bestaand && cat === STANDAARD_CATALOGUS) return { ok: false, fout: NIET_GELADEN }
   const oud = bestaand ? vindDienst(cat, bestaand) : null
+  if (bestaand && !oud) return { ok: false, fout: 'Die dienst bestaat niet meer.' }
+  // Het venster stuurt enkel wat er veranderde: de rest blijft zoals het nu bewaard staat.
+  const c = controleerDienst({ ...(oud ?? {}), ...invoer }, cat, bestaand)
+  if (!c.ok) return c
   const rij = { ...c.waarde, updated_at: new Date().toISOString() }
   const { error } = bestaand
     ? await admin.from('diensten_catalogus').update(rij).eq('slug', bestaand)
@@ -69,9 +75,10 @@ export async function bewaarDienst(admin: Admin, invoer: DienstInvoer, bestaand:
 export async function bewaarBedrijf(admin: Admin, slug: string, invoer: BedrijfInvoer, actor: Actor): Promise<{ ok: true } | { ok: false; fout: string }> {
   vergeetCatalogus()
   const cat = await laadCatalogus(admin)
+  if (cat === STANDAARD_CATALOGUS) return { ok: false, fout: NIET_GELADEN }
   const oud = vindBedrijf(cat, slug)
   if (!oud) return { ok: false, fout: 'Dat bedrijf bestaat niet.' }
-  const c = controleerBedrijf(invoer)
+  const c = controleerBedrijf({ ...oud, ...invoer })
   if (!c.ok) return c
   const { error } = await admin.from('bedrijven').update({ ...c.waarde, updated_at: new Date().toISOString() }).eq('slug', slug)
   if (error) return { ok: false, fout: error.message }
@@ -178,21 +185,22 @@ export async function zetBedrijfOfDienst(admin: Admin, tabel: string, id: string
     wijziging.dienst = keuze
     if (!oud.bedrijf) wijziging.bedrijf = vindDienst(cat, keuze)?.bedrijf ?? null
   }
-  const { error } = await admin.from(tabel).update(wijziging).eq('id', id)
-  if (error) return { ok: false, fout: error.message }
-
+  // Eerst wat ervan afhangt, dan het record zelf: dat sluit de open vraag. Lukt er iets niet, dan kies je gewoon opnieuw.
   const nieuwBedrijf = (wijziging.bedrijf as string | undefined) ?? null
   if (nieuwBedrijf) {
-    if (tabel === 'contracts') {
-      await admin.from('invoices').update({ bedrijf: nieuwBedrijf }).eq('contract_id', id).is('bedrijf', null)
-      await admin.from('recurring_invoices').update({ bedrijf: nieuwBedrijf }).eq('contract_id', id).is('bedrijf', null)
-      await admin.from('invoice_lines').update({ bedrijf: nieuwBedrijf }).eq('contract_id', id).is('bedrijf', null)
-    }
-    if (tabel === 'invoices') {
-      await admin.from('invoice_lines').update({ bedrijf: nieuwBedrijf }).eq('invoice_id', id).is('bedrijf', null)
-      await admin.from('invoice_costs').update({ bedrijf: nieuwBedrijf }).eq('invoice_id', id).is('bedrijf', null)
+    const mee = tabel === 'contracts' ? ['invoices', 'recurring_invoices', 'invoice_lines'] : tabel === 'invoices' ? ['invoice_lines', 'invoice_costs'] : []
+    const kolom = tabel === 'contracts' ? 'contract_id' : 'invoice_id'
+    for (const t of mee) {
+      const leeg = (wat: Record<string, string>) => admin.from(t).update(wat).eq(kolom, id).is('bedrijf', null)
+      // Een gekozen dienst gaat mee naar wat er nog geen heeft (kosten kennen geen dienst): de databank neemt ze over
+      // van het contract of de factuur, en daar staat ze nu nog niet.
+      const metDienst = veld === 'dienst' && t !== 'invoice_costs' ? await leeg({ bedrijf: nieuwBedrijf, dienst: keuze }).is('dienst', null) : null
+      const { error } = metDienst?.error ? metDienst : await leeg({ bedrijf: nieuwBedrijf })
+      if (error) { console.error('[bedrijf doorgeven]', t, error.message); return { ok: false, fout: 'Het bedrijf kon niet overal bewaard worden. Probeer het opnieuw.' } }
     }
   }
+  const { error } = await admin.from(tabel).update(wijziging).eq('id', id)
+  if (error) return { ok: false, fout: error.message }
 
   // De open vraag zelf afsluiten (de trigger doet dat ook voor bedrijf en enkelvoudige dienst).
   const nu = new Date().toISOString()
@@ -216,7 +224,8 @@ export async function zetBedrijfOfDienst(admin: Admin, tabel: string, id: string
 
 /** Eén vraag uit de wachtrij beantwoorden. */
 export async function klassificeer(admin: Admin, vraagId: string, keuze: string, actor: Actor): Promise<{ ok: true } | { ok: false; fout: string }> {
-  const { data: v } = await admin.from('te_classificeren').select('id, tabel, rij_id, veld, opgelost_op').eq('id', vraagId).maybeSingle()
+  const { data: v, error: vFout } = await admin.from('te_classificeren').select('id, tabel, rij_id, veld, opgelost_op').eq('id', vraagId).maybeSingle()
+  nietTeLezen(vFout)
   if (!v) return { ok: false, fout: 'Die vraag bestaat niet meer.' }
   if (v.opgelost_op) return { ok: true }
   return zetBedrijfOfDienst(admin, v.tabel, v.rij_id, v.veld, keuze, actor)

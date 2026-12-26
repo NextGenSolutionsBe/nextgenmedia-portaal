@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { resolveKantoorSessie, magHandelenAls, actiefBedrijf } from '@/lib/kantoor/auth'
 import {
-  voorBedrijf, samenvatting, standaardZichtbaar, pctNaarCents,
+  voorBedrijf, samenvatting, standaardZichtbaar, pctNaarCents, enkelWijRondenAf,
   type KantoorOpdracht, type Soort,
 } from '@/lib/kantoor/model'
 import { logAudit, requestMeta } from '@/lib/audit'
@@ -71,6 +71,7 @@ export async function GET(req: NextRequest) {
     }
 
     const naamVan = new Map(((bedrijven ?? []) as { id: string; naam: string }[]).map((b) => [b.id, b.naam]))
+    const eigen = new Set(((bedrijven ?? []) as { id: string; is_eigen: boolean }[]).filter((b) => b.is_eigen).map((b) => b.id))
     // aangemaakt_door (een user-id) gaat NIET naar de browser; enkel het
     // afgeleide recht "mag verwijderen".
     const verwijderbaar = new Set<string>()
@@ -87,7 +88,7 @@ export async function GET(req: NextRequest) {
     const zichtbaar = compleet
       .map((o) => voorBedrijf(o, bedrijf.id, sessie.isAdmin))
       .filter((o): o is NonNullable<typeof o> => o !== null)
-      .map((o) => ({ ...o, mag_verwijderen: verwijderbaar.has(o.id) }))
+      .map((o) => ({ ...o, mag_verwijderen: verwijderbaar.has(o.id), enkel_wij_ronden_af: enkelWijRondenAf(o, eigen, sessie.isAdmin) }))
 
     return NextResponse.json({
       opdrachten: zichtbaar,
@@ -195,8 +196,9 @@ export async function PATCH(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'id ontbreekt' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: bestaand } = await admin.from('kantoor_opdrachten')
+    const { data: bestaand, error: leesFout } = await admin.from('kantoor_opdrachten')
       .select('id, factureert_id, ontvangt_id, totaal_cents, vergoeding_cents, vergoeding_pct, status, titel').eq('id', id).maybeSingle()
+    if (leesFout) throw new Error(leesFout.message)
     if (!bestaand) return NextResponse.json({ error: 'Opdracht niet gevonden' }, { status: 404 })
 
     const rij = bestaand as {
@@ -205,6 +207,17 @@ export async function PATCH(req: NextRequest) {
     }
     const magErbij = magHandelenAls(sessie, rij.factureert_id) || magHandelenAls(sessie, rij.ontvangt_id)
     if (!magErbij) return NextResponse.json({ error: 'Geen toegang tot deze opdracht' }, { status: 403 })
+
+    // Een afgeronde opdracht met een van onze bedrijven telt in onze omzet en kosten: van of naar afgerond, en de bedragen
+    // daarna, doet enkel ons team. Lukt het nakijken niet, dan verandert er niets.
+    const vanOfNaarAfgerond = rij.status === 'afgerond' || String(b.status) === 'afgerond'
+    if (!sessie.isAdmin && vanOfNaarAfgerond && ['status', 'totaal', 'vergoeding', 'vergoeding_pct'].some((k) => k in b)) {
+      const { data: eigen, error: eigenFout } = await admin.from('kantoor_bedrijven').select('id').eq('is_eigen', true)
+      if (eigenFout) throw new Error(eigenFout.message)
+      if (enkelWijRondenAf(rij, new Set(((eigen ?? []) as { id: string }[]).map((e) => e.id)), sessie.isAdmin)) {
+        return NextResponse.json({ error: rij.status === 'afgerond' ? 'Deze opdracht is afgerond. Vraag ons om ze aan te passen.' : 'Afronden doen wij. Laat ons weten dat het klaar is.' }, { status: 403 })
+      }
+    }
 
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
 
@@ -215,8 +228,9 @@ export async function PATCH(req: NextRequest) {
       }
       patch.status = s
       // Afrondmoment bepaalt in welke maand omzet én kosten boeken. Bij
-      // heropenen weer leeg, anders blijft een oude maand meetellen.
-      patch.afgerond_op = s === 'afgerond' ? new Date().toISOString() : null
+      // heropenen weer leeg, anders blijft een oude maand meetellen. Al
+      // afgerond en nog eens gestuurd: de maand blijft die van toen.
+      if (s !== rij.status) patch.afgerond_op = s === 'afgerond' ? new Date().toISOString() : null
     }
 
     // Bedragen wijzigen mag ALLEEN wie factureert: die stuurt de factuur en
@@ -270,8 +284,10 @@ export async function PATCH(req: NextRequest) {
       patch.bedragen_zichtbaar = !!b.bedragen_zichtbaar
     }
 
-    const { error } = await admin.from('kantoor_opdrachten').update(patch).eq('id', id)
+    // Enkel als de status nog is wat we net nakeken: rondde iemand ze intussen af, dan verandert er niets.
+    const { data: gewijzigd, error } = await admin.from('kantoor_opdrachten').update(patch).eq('id', id).eq('status', rij.status).select('id')
     if (error) throw new Error(error.message)
+    if (!(gewijzigd as unknown[] | null)?.length) return NextResponse.json({ error: 'Deze opdracht werd net aangepast. Herlaad de pagina.' }, { status: 409 })
 
     const velden = Object.keys(patch).filter((k) => k !== 'updated_at')
     const alleenStatus = velden.every((k) => k === 'status' || k === 'afgerond_op')
@@ -328,8 +344,10 @@ export async function DELETE(req: NextRequest) {
       }, { status: 409 })
     }
 
-    const { error } = await admin.from('kantoor_opdrachten').delete().eq('id', id)
+    // Rondde iemand ze intussen af, dan telt ze mee en gaat ze niet weg.
+    const { data: weg, error } = await admin.from('kantoor_opdrachten').delete().eq('id', id).eq('status', rij.status).select('id')
     if (error) throw new Error(error.message)
+    if (!(weg as unknown[] | null)?.length) return NextResponse.json({ error: 'Deze opdracht werd net aangepast. Herlaad de pagina.' }, { status: 409 })
 
     const meta = requestMeta(req)
     await logAudit({

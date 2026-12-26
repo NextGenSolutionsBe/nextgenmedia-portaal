@@ -7,6 +7,7 @@ import { normEmail, nieuwDeel } from '@/lib/mail-opvolging/regels'
 import { leesKoppen, massamail } from '@/lib/mail-opvolging/projecten'
 import { leesIcs, reeksSleutel, vergaderLink, kuisBeschrijving, type IcsEvent } from '@/lib/agenda/ics'
 import { zoneNaarIso } from '@/lib/meetings/model'
+import { inBlokken } from '@/lib/alle-rijen'
 import { ilikeExact } from '@/lib/ilike'
 import { schoneJson } from '@/lib/schone-json'
 import { isWeigering } from '@/lib/rij-per-rij'
@@ -153,10 +154,12 @@ export async function bewaar(admin: Admin, mb: string, mail: { message_id: strin
     uid = reeksSleutel(ev, ((eerder ?? []) as { start_op: string | null }[]).map((r) => r.start_op))
   }
   if (uid) {
-    const { data: vorige, error: leesFout } = await admin.from('ag_mail_voorstellen').select('id, status, item_id, start_op, eind_op, geannuleerd').eq('ics_uid', uid).order('ontvangen_op', { ascending: false }).limit(1)
+    const { data: vorige, error: leesFout } = await admin.from('ag_mail_voorstellen').select('id, status, item_id, start_op, eind_op, geannuleerd, ontvangen_op').eq('ics_uid', uid).order('ontvangen_op', { ascending: false }).limit(1)
     if (leesFout) throw new Error(leesFout.message) // anders lijkt een verplaatste of geannuleerde meeting nieuw
-    const v = (vorige ?? [])[0] as { id: string; status: string; item_id: string | null; start_op: string | null; eind_op: string | null; geannuleerd: boolean } | undefined
+    const v = (vorige ?? [])[0] as { id: string; status: string; item_id: string | null; start_op: string | null; eind_op: string | null; geannuleerd: boolean; ontvangen_op: string | null } | undefined
     if (v) {
+      // Een oudere mail dan die van het voorstel (opnieuw gelezen, of ze kwam ook in een andere mailbox toe): de nieuwere geldt.
+      if (v.ontvangen_op && Date.parse(mail.ontvangen) < Date.parse(v.ontvangen_op)) return false
       const ms = (x: string | null) => (x ? Date.parse(x) : null)
       const zelfde = ms(v.start_op) === ms(ev.start_op) && ms(v.eind_op) === ms(ev.eind_op) && v.geannuleerd === ev.geannuleerd
       if (zelfde) return false
@@ -229,9 +232,13 @@ async function scanMailbox(admin: Admin, mb: Mailbox, ctx: Context, tot: number,
           ontvangen: (isNaN(datum.getTime()) ? new Date() : datum).toISOString(),
         })
       }
-      const { data: al, error: alFout } = kandidaten.length ? await admin.from('ag_mail_voorstellen').select('message_id').in('message_id', kandidaten.map((k) => k.message_id)) : { data: [], error: null }
-      if (alFout) throw new Error(alFout.message)
-      const bekend = new Set(((al ?? []) as { message_id: string }[]).map((x) => x.message_id))
+      // Per 25: na een tijd zonder lezen zijn het er honderden, en zo'n lijst past niet in één vraag.
+      const bekend = new Set<string>()
+      for (const blok of inBlokken(kandidaten.map((k) => k.message_id), 25)) {
+        const { data: al, error } = await admin.from('ag_mail_voorstellen').select('message_id').in('message_id', blok)
+        if (error) throw new Error(error.message)
+        for (const x of (al ?? []) as { message_id: string }[]) bekend.add(x.message_id)
+      }
 
       let klaar = true
       let tot_uid = vorige

@@ -8,6 +8,7 @@ import {
   opdrachtLink, opdrachtTaakMarker, opdrachtTaakOmschrijving, teamTaakMarker, teamTaakOmschrijving, taakIsAf,
   ngsLink, ngsTaakMarker, ngsTaakOmschrijving,
 } from '@/lib/sales/lead-taken'
+import { nietTeLezen } from '@/lib/leesfout'
 
 /**
  * Taken bij een lead, een project (opdracht), een deal van NextGenSolutions en
@@ -221,8 +222,10 @@ const NGS: Bron = {
 async function maakTaak(admin: Admin, bron: Bron, bronId: string, b: LeadTaakInvoer & { aanvraag_sleutel?: unknown }, door: { userId: string | null; email: string | null }, extra: Record<string, unknown> = {}): Promise<{ taak: TaakRij; herhaald: boolean }> {
   const sleutel = String(b.aanvraag_sleutel ?? '')
   if (!UUID.test(sleutel)) throw new LeadTaakFout('Ongeldige aanvraag. Open het venster opnieuw.')
+  // Zelfde aanvraag = zelfde taak. Raakte ze de vorige keer niet in de agenda, dan nu alsnog (vaste ref, dus nooit dubbel).
+  const herhaal = async (r: TaakRij) => ({ taak: r.sync_status === 'ok' ? r : await taakOpnieuw(admin, bron, bronId, r.id), herhaald: true })
   const { data: al } = await admin.from(bron.tabel).select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
-  if (al) return { taak: al as TaakRij, herhaald: true }
+  if (al) return herhaal(al as TaakRij)
 
   const v = valideerLeadTaak(b, vandaagBrussel())
   if (!v.ok) throw new LeadTaakFout(v.fout)
@@ -243,7 +246,7 @@ async function maakTaak(admin: Admin, bron: Bron, bronId: string, b: LeadTaakInv
   if (error) {
     if (/duplicate|unique|23505/i.test(error.message)) {
       const { data: dubbel } = await admin.from(bron.tabel).select('*').eq('aanvraag_sleutel', sleutel).maybeSingle()
-      if (dubbel) return { taak: dubbel as TaakRij, herhaald: true }
+      if (dubbel) return herhaal(dubbel as TaakRij)
     }
     if (/_taken|relation|does not exist|could not find|persoon_id|ag_item_id/i.test(error.message)) {
       throw new LeadTaakFout('Deze taken zijn nog niet klaar in de databank (migratie ontbreekt). Er is niets aangemaakt.', 503)
@@ -256,7 +259,8 @@ async function maakTaak(admin: Admin, bron: Bron, bronId: string, b: LeadTaakInv
 
 async function taakOpnieuw(admin: Admin, bron: Bron, bronId: string, taakId: string): Promise<TaakRij> {
   if (!UUID.test(taakId)) throw new LeadTaakFout('Taak niet gevonden.', 404)
-  const { data } = await admin.from(bron.tabel).select('*').eq('id', taakId).eq(bron.kolom, bronId).maybeSingle()
+  const { data, error: leesFout } = await admin.from(bron.tabel).select('*').eq('id', taakId).eq(bron.kolom, bronId).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new LeadTaakFout('Taak niet gevonden.', 404)
   const t = data as TaakRij
   if (t.sync_status === 'ok' && (t.ag_item_id || t.clickup_task_id)) return t
@@ -281,7 +285,8 @@ async function takenVan(admin: Admin, bron: Bron, bronId: string): Promise<{ tak
 /** Andere verantwoordelijke: in de agenda en bij ons. */
 async function wijzigVerantwoordelijke(admin: Admin, bron: Bron, bronId: string, taakId: string, persoonId: unknown): Promise<TaakRij> {
   if (!UUID.test(taakId)) throw new LeadTaakFout('Taak niet gevonden.', 404)
-  const { data } = await admin.from(bron.tabel).select('*').eq('id', taakId).eq(bron.kolom, bronId).maybeSingle()
+  const { data, error: leesFout } = await admin.from(bron.tabel).select('*').eq('id', taakId).eq(bron.kolom, bronId).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new LeadTaakFout('Taak niet gevonden.', 404)
   const t = data as TaakRij
   const personen = await appPersonen(admin)
@@ -365,7 +370,8 @@ const TEAM: Bron = {
 export async function maakTeamTaak(admin: Admin, b: LeadTaakInvoer & { aanvraag_sleutel?: unknown; client_id?: unknown; opvolg_ref?: unknown; beloofd_aan?: unknown }, door: { userId: string | null; email: string | null }): Promise<{ taak: TaakRij; herhaald: boolean }> {
   const extra: Record<string, unknown> = {}
   if (typeof b.client_id === 'string' && UUID.test(b.client_id)) {
-    const { data: k } = await admin.from('clients').select('id, company_name').eq('id', b.client_id).maybeSingle()
+    const { data: k, error: kFout } = await admin.from('clients').select('id, company_name').eq('id', b.client_id).maybeSingle()
+    nietTeLezen(kFout)
     if (!k) throw new LeadTaakFout('Die klant bestaat niet.')
     extra.client_id = (k as { id: string }).id
     extra.klant_naam = (k as { company_name: string | null }).company_name ?? null
@@ -396,7 +402,8 @@ export const teamTaakVerantwoordelijke = (admin: Admin, taakId: string, assignee
 export async function taakAfvinken(admin: Admin, soort: 'team' | 'opdracht', taakId: string, door: string | null = null): Promise<TaakRij> {
   if (!UUID.test(taakId)) throw new LeadTaakFout('Taak niet gevonden.', 404)
   const tabel = soort === 'team' ? 'team_taken' : 'opdracht_taken'
-  const { data } = await admin.from(tabel).select('*').eq('id', taakId).maybeSingle()
+  const { data, error: leesFout } = await admin.from(tabel).select('*').eq('id', taakId).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new LeadTaakFout('Taak niet gevonden.', 404)
   const [t] = await koppelOudeTaken(admin, tabel, [data as TaakRij])
   if (t.ag_item_id) await sluitAppTaak(admin, t.ag_item_id, door)

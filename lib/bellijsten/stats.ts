@@ -3,6 +3,7 @@
 // Alles komt uit de belnotities (abm_notities met een uitkomst) en de kaarten
 // in de Pipeline waar een afspraak op landde. Niets wordt apart bijgehouden.
 
+import { maandIsGefactureerd, normalizeInvoiceStatus } from '@/lib/invoices'
 import { kolomVan } from '@/lib/opdrachten-kanban'
 import { isGesprek } from './model'
 
@@ -170,7 +171,8 @@ export function verkoopStats(input: {
 // ── Klantwaarde over de hele looptijd ───────────────────────────────────────
 
 export type LtvFactuur = { client_id: string | null; amount_excl: number | null; status: string | null; kind: string | null }
-export type LtvReeks = { id: string; client_id: string | null; start_month: string | null; end_month: string | null; amount_excl: number | null; active: boolean | null; deleted_at: string | null }
+/** `wacht`: het contract van de reeks is niet getekend of ging niet door, dus wat nog open staat telt niet. */
+export type LtvReeks = { id: string; client_id: string | null; start_month: string | null; end_month: string | null; amount_excl: number | null; active: boolean | null; deleted_at: string | null; wacht?: boolean }
 export type LtvMaand = { recurring_id: string; month: string; status: string | null; amount_excl: number | null; invoice_id: string | null; verwijderd_op: string | null }
 export type Ltv = { gefactureerd: number; teFactureren: number; totaal: number }
 
@@ -209,9 +211,12 @@ export function lifetimeWaarden(input: { facturen: LtvFactuur[]; reeksen: LtvRee
     perReeks.set(m.recurring_id, k)
   }
   for (const r of input.reeksen) {
-    if (r.deleted_at || !r.start_month || !/^\d{4}-\d{2}/.test(r.start_month)) continue
-    const einde = r.end_month && /^\d{4}-\d{2}/.test(r.end_month) ? r.end_month.slice(0, 7) : (r.active === false ? null : input.huidigeMaand)
     const maanden = perReeks.get(r.id) ?? new Map<string, LtvMaand>()
+    const bedragVan = (rij?: LtvMaand) => (rij && rij.amount_excl !== null ? Number(rij.amount_excl) : Number(r.amount_excl) || 0)
+    // Wat al gefactureerd is, blijft tellen, ook als de reeks intussen stopte of korter werd.
+    for (const rij of maanden.values()) if (maandIsGefactureerd(rij)) tel(r.client_id, bedragVan(rij), true)
+    if (r.wacht || r.deleted_at || !r.start_month || !/^\d{4}-\d{2}/.test(r.start_month)) continue
+    const einde = r.end_month && /^\d{4}-\d{2}/.test(r.end_month) ? r.end_month.slice(0, 7) : (r.active === false ? null : input.huidigeMaand)
     // Zonder einde en niet meer actief: enkel de maanden die er al zijn.
     const laatste = einde ?? [...maanden.keys()].sort().pop() ?? null
     if (!laatste) continue
@@ -219,8 +224,7 @@ export function lifetimeWaarden(input: { facturen: LtvFactuur[]; reeksen: LtvRee
     for (let i = 0; i < 240 && m <= laatste; i++, m = volgendeMaand(m)) {
       const rij = maanden.get(m)
       if (rij && (rij.verwijderd_op || rij.invoice_id)) continue // weggehaald, of een eigen factuur (die telt hierboven)
-      const bedrag = rij && rij.amount_excl !== null ? Number(rij.amount_excl) : Number(r.amount_excl) || 0
-      tel(r.client_id, bedrag, rij?.status === 'verstuurd')
+      if (normalizeInvoiceStatus(rij?.status) === 'te_versturen') tel(r.client_id, bedragVan(rij), false)
     }
   }
   for (const w of uit.values()) { w.gefactureerd = rond2(w.gefactureerd); w.teFactureren = rond2(w.teFactureren); w.totaal = rond2(w.totaal) }

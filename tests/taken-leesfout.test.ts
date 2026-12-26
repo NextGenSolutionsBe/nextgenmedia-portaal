@@ -19,7 +19,8 @@ const M = Module as any
 const vorige = M._load
 M._load = function (req: string, parent: unknown, isMain: boolean) {
   const m = vorige.call(this, req, parent, isMain)
-  return /instellingen\/laden(\.ts)?$/.test(req) ? { ...m, leesInstellingen: async () => ({ ...(await m.leesInstellingen()), werking: STANDAARD_WERKING }) } : m
+  const lees = async () => ({ ...(await m.leesInstellingen()), werking: STANDAARD_WERKING })
+  return /instellingen\/laden(\.ts)?$/.test(req) ? { ...m, leesInstellingen: lees, leesInstellingenStrikt: lees } : m
 }
 const { syncAkkoordTaken } = require('../lib/agenda/akkoord-taken-server') as typeof import('../lib/agenda/akkoord-taken-server')
 const { syncFactuurTaken } = require('../lib/facturatie/factuur-taken-server') as typeof import('../lib/facturatie/factuur-taken-server')
@@ -127,6 +128,19 @@ test('akkoorden: enkel de contracten waar alleen wij tekenen niet gelezen, of ni
   assert.equal(t.status, 'klaar')
 })
 
+test('akkoorden: kan de schakelaar niet gelezen worden, dan gebeurt er deze ronde niets (ze kan uit staan)', async () => {
+  const db = await volleWereld()
+  db.tabellen.app_settings.push({ key: 'akkoord_taken', value: { aan: false } })
+  let n = 0
+  db.fout = (t, s) => (t === 'app_settings' && s === 'select' && ++n === 1 ? FOUTEN[0] : undefined)
+  assert.deepEqual((await syncAkkoordTaken(db as never, ['bibliotheek'])).mislukt, ['bibliotheek'])
+  assert.deepEqual([n, db.tabellen.ag_items], [1, []])
+  db.fout = null
+  assert.deepEqual([(await syncAkkoordTaken(db as never, ['bibliotheek'])).mislukt, db.tabellen.ag_items], [[], []])
+  db.tabellen.app_settings.pop()
+  assert.equal((await syncAkkoordTaken(db as never, ['bibliotheek'])).gemaakt, 1)
+})
+
 test('een tabel die nog niet bestaat (vóór een migratie) telt als leeg, een andere fout nooit', async () => {
   assert.doesNotThrow(() => stopBijLeesfout({ error: null }, {}, { error: { message: 'relation "public.x" does not exist' } }, { error: { message: "Could not find the table 'public.x' in the schema cache" } }, { error: { message: "Could not find the 'y' column of 'x' in the schema cache" } }))
   for (const message of FOUTEN) assert.throws(() => stopBijLeesfout({ error: null }, { error: { message } }), { message })
@@ -136,12 +150,14 @@ test('een tabel die nog niet bestaat (vóór een migratie) telt als leeg, een an
   assert.deepEqual([r.mislukt, r.gemaakt], [[], 2])
 })
 
-test('schermen: één kleine lezing die mislukt, haalt de pagina niet onderuit', async () => {
+test('schermen: één kleine lezing die mislukt, haalt de pagina niet onderuit; wat een bedrag of aandeel bepaalt wel', async () => {
   const db = await volleWereld()
   const met = async <T>(tabel: string, doe: () => Promise<T>) => { db.fout = (t, s) => (t === tabel && s === 'select' ? FOUTEN[0] : undefined); try { return await stil(doe) } finally { db.fout = null } }
   assert.equal((await met('vennoot_regels_handtekeningen', () => laadVennotenData(db as never, null))).uitgaven.length, 1)
   assert.equal((await met('vesting_regels_handtekeningen', () => laadVestingRegels(db as never, null))).versie?.versie, 1)
-  assert.equal((await met('vesting_kosten', () => laadVestingData(db as never))).akkoordContract.size, 1)
+  assert.equal((await met('vesting_certificaten', () => laadVestingData(db as never))).akkoordContract.size, 1)
+  for (const tabel of ['vesting_kosten', 'vesting_contracten', 'vesting_wam_termijnen']) await assert.rejects(met(tabel, () => laadVestingData(db as never)), tabel)
+  await assert.rejects(met('vennoot_regels', () => laadVennotenData(db as never, null)))
   // Command Center: enkel de contracten om tegen te tekenen ontbreken even, de rest staat er.
   const alles = (await teTekenenOverzicht(db as never)).map((t) => t.soort)
   assert.ok(alles.includes('tegentekenen'))
@@ -172,6 +188,21 @@ test('facturen: niemand uit het team of geen facturen gelezen, dan blijven de ta
   db.fout = null
   assert.deepEqual(await syncFactuurTaken(db as never), nul)
   assert.deepEqual([BRAM, MARCO, CHIARA].map((p) => db.tabellen.ag_toegewezen.filter((r) => r.persoon_id === p).length), [2, 0, 0])
+})
+
+test('facturen: lukt de taak van één dag niet, dan komen de andere dagen er wel, en de volgende ronde maakt ze volledig', async () => {
+  const db = wereld({
+    invoices: [30, 31].map((n) => ({ id: U(n), client_id: KLANT, invoice_date: dag(n - 25), status: 'te_versturen', amount_excl: 100, vat_pct: 21, amount_incl: 121, description: 'Dienst', kind: 'client' })),
+    recurring_invoices: [], recurring_invoice_months: [], contracts: [],
+  })
+  const staan = () => db.tabellen.ag_items.filter((t) => !t.verwijderd_op).map((t) => `${t.bron_ref.split(':')[1]} ${wieOp(db, t.id).join()}`).sort()
+  // De eerste taak krijgt haar persoon niet, ook niet bij de tweede poging.
+  let keer = 0
+  db.fout = (t, s) => (t === 'ag_toegewezen' && s === 'insert' && keer++ < 2 ? FOUTEN[0] : undefined)
+  assert.equal((await stil(() => syncFactuurTaken(db as never))).gemaakt, 1)
+  assert.deepEqual(staan(), [`${dag(6)} Bram`])
+  assert.equal((await syncFactuurTaken(db as never)).gemaakt, 1)
+  assert.deepEqual(staan(), [`${dag(5)} Bram`, `${dag(6)} Bram`])
 })
 
 test('aankopen: kon de app even niet lezen wie goedkeurt, dan krijgt niemand een taak die hem niet gevraagd is', async () => {

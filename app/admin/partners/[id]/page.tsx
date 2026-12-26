@@ -15,7 +15,7 @@ import { SettlementHistory } from './settlement-history'
 import { PartnerPayments, type Payment } from './partner-payments'
 import { PartnerEdit } from './partner-edit'
 import { LedgerRowActions } from './ledger-row-actions'
-import { rijOfFout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 
 const STATUS_STYLE: Record<string, string> = {
@@ -61,17 +61,8 @@ export default async function PartnerDetailPage({ params }: { params: Promise<{ 
 
   if (!partner) notFound()
 
-  // Secondary data — Supabase queries resolve with { data, error } instead of
-  // throwing, so a missing table just yields null data (never crashes the page).
-  const [
-    { data: assignmentRows },
-    { data: clientRows },
-    { data: ledgerRows },
-    { data: settlementRows },
-    { data: commissionRows },
-    { data: salesRows },
-    { data: paymentRows },
-  ] = await Promise.all([
+  // Lukt het lezen niet, dan zegt de pagina dat (error.tsx): nooit een saldo van € 0.
+  const [opdrachten, klanten, posten, afrekeningen, deals, verkopen, betalingen] = await Promise.all([
     admin.from('freelancer_assignments')
       .select('*')
       .eq('freelancer_id', id)
@@ -101,8 +92,11 @@ export default async function PartnerDetailPage({ params }: { params: Promise<{ 
       .order('created_at', { ascending: false }),
   ])
 
+  stopBijLeesfout(opdrachten, klanten, posten, afrekeningen, deals, verkopen, betalingen)
+  const clientRows = klanten.data
+
   const clientMap = new Map((clientRows ?? []).map((c) => [c.id, c]))
-  const all = (assignmentRows ?? []).map((a) => ({
+  const all = (opdrachten.data ?? []).map((a) => ({
     ...a,
     client: a.client_id ? (clientMap.get(a.client_id) ?? null) : null,
   }))
@@ -110,23 +104,23 @@ export default async function PartnerDetailPage({ params }: { params: Promise<{ 
   const active = all.filter((a) => a.status === 'in_progress')
   const totalEarned = completed.reduce((s, a) => s + (a.payout ?? 0), 0)
 
-  const ledger = (ledgerRows ?? []) as Array<{
+  const ledger = (posten.data ?? []) as Array<{
     id: string; kind: string; status: string; amount: number; description: string | null;
     client_id: string | null; occurred_on: string; created_at: string; settlement_id: string | null;
     direction?: string | null; commission_deal_id?: string | null; commission_year?: number | null;
     assignment_id?: string | null;
   }>
-  const commissionDeals = (commissionRows ?? []) as Array<{
+  const commissionDeals = (deals.data ?? []) as Array<{
     id: string; client_id: string | null; label: string | null; service_slug: string | null;
     contract_value: number; direction?: string | null; start_date: string; pct_year_1: number; pct_year_2: number; pct_year_3: number;
     status: string; notes: string | null; created_at: string;
   }>
-  const commissionSales = (salesRows ?? []) as Array<{
+  const commissionSales = (verkopen.data ?? []) as Array<{
     id: string; deal_id: string; service_slug: string | null; description: string | null;
     sale_amount: number; sale_date: string; commission_year: number; commission_pct: number;
     commission_amount: number; ledger_id: string | null;
   }>
-  const settlements = (settlementRows ?? []) as Array<{
+  const settlements = (afrekeningen.data ?? []) as Array<{
     id: string; period_start: string; period_end: string; net_amount: number; status: string; notes: string | null; finalized_at: string | null; paid_at: string | null;
   }>
 
@@ -136,7 +130,7 @@ export default async function PartnerDetailPage({ params }: { params: Promise<{ 
       ? l.direction
       : (l.amount >= 0 ? 'we_pay_partner' : 'partner_pays_us')
 
-  const payments = (paymentRows ?? []) as Payment[]
+  const payments = (betalingen.data ?? []) as Payment[]
   const fin = computePartnerFinance({ ledger, payments, deals: commissionDeals, sales: commissionSales })
 
   // Group sales per referral deal

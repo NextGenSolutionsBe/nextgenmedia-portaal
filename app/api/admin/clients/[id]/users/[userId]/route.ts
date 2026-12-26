@@ -1,9 +1,11 @@
 import { safeMessage } from '@/lib/api-error'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { sanitizePermissions, presetPermissions, type PresetKey } from '@/lib/portal-permissions'
+import { metStandaard, sanitizePermissions, presetPermissions, type PresetKey } from '@/lib/portal-permissions'
 import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
+import { ruimLoginsOp } from '@/lib/klanten/logins-opruimen'
 import { revalidatePath } from 'next/cache'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
@@ -18,7 +20,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const b = await req.json()
     const admin = createAdminSupabaseClient()
 
-    const { data: cu } = await admin.from('client_users').select('*').eq('id', userId).eq('client_id', clientId).maybeSingle()
+    const cu = rijOfFout(await admin.from('client_users').select('*').eq('id', userId).eq('client_id', clientId).maybeSingle())
     if (!cu) return NextResponse.json({ error: 'Subaccount niet gevonden' }, { status: 404 })
 
     const patch: Record<string, unknown> = {}
@@ -28,6 +30,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (typeof b.active === 'boolean') patch.active = b.active
     if (b.preset) patch.permissions = presetPermissions(b.preset as PresetKey)
     if (b.permissions) patch.permissions = sanitizePermissions(b.permissions)
+    // Enkel de acties die in het venster aan- of uitgevinkt werden ("contracts.sign"), op de rechten van nu.
+    if (b.rechten && typeof b.rechten === 'object') {
+      const nu = metStandaard(cu.permissions) as Record<string, Record<string, boolean>>
+      for (const [sleutel, aan] of Object.entries(b.rechten)) { const [m, a] = sleutel.split('.'); nu[m] = { ...nu[m], [a]: aan === true } }
+      patch.permissions = sanitizePermissions(nu)
+    }
 
     // Wachtwoord / e-mail van het auth-account.
     const authPatch: { email?: string; password?: string } = {}
@@ -46,13 +54,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const { error } = await admin.from('client_users').update(patch).eq('id', userId)
       if (error) throw new Error(error.message)
     }
-    // Het venster stuurt het adres bij elke bewaring mee: enkel bij een ander adres iedereen uitloggen.
+    // Een venster van vroeger stuurt het adres bij elke bewaring mee: enkel bij een ander adres iedereen uitloggen.
     const nieuwAdres = !!cu.auth_user_id && !!authPatch.email && authPatch.email !== String(cu.email ?? '').trim().toLowerCase()
     const waarschuwing = nieuwAdres ? await uitloggenNaNieuwAdres(cu.auth_user_id) : undefined
 
     const meta = requestMeta(req)
     const changed = [
-      b.permissions || b.preset ? 'rechten' : null,
+      b.permissions || b.preset || b.rechten ? 'rechten' : null,
       typeof b.active === 'boolean' ? (b.active ? 'geactiveerd' : 'gedeactiveerd') : null,
       b.password ? 'wachtwoord' : null,
     ].filter(Boolean).join(', ')
@@ -78,17 +86,15 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { id: clientId, userId } = await params
     const admin = createAdminSupabaseClient()
 
-    const { data: cu } = await admin.from('client_users').select('id, auth_user_id, email').eq('id', userId).eq('client_id', clientId).maybeSingle()
+    const { data: cu, error: cuFout } = await admin.from('client_users').select('id, auth_user_id, email').eq('id', userId).eq('client_id', clientId).maybeSingle()
+    nietTeLezen(cuFout)
     if (!cu) return NextResponse.json({ error: 'Subaccount niet gevonden' }, { status: 404 })
 
     const { error } = await admin.from('client_users').delete().eq('id', userId)
     if (error) throw new Error(error.message)
 
-    // Auth-account + rol opruimen (best effort).
-    if (cu.auth_user_id) {
-      try { await admin.from('user_roles').delete().eq('user_id', cu.auth_user_id) } catch { }
-      try { await admin.auth.admin.deleteUser(cu.auth_user_id) } catch { }
-    }
+    // De login zelf (met haar rol), enkel als ze nergens anders voor dient. Bleef ze staan, dan houdt ze het e-mailadres bezet.
+    const loginWeg = !cu.auth_user_id || (await ruimLoginsOp(admin, [cu.auth_user_id])) > 0
 
     const meta = requestMeta(req)
     await logAudit({
@@ -99,7 +105,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     })
 
     try { revalidatePath(`/admin/clients/${clientId}`) } catch { }
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, ...(loginWeg ? {} : { waarschuwing: 'Het subaccount is weg, maar de login bleef staan. Dit e-mailadres is daardoor nog bezet.' }) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

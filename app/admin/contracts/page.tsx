@@ -13,32 +13,29 @@ import { leesActorNamen } from '@/lib/actor-namen'
 import { laadAflettering } from '@/lib/contracten/aflettering-server'
 import { mailStatusVan } from '@/lib/contracten/mailstatus'
 import { contractVerantwoordelijke } from '@/lib/contracten/verantwoordelijke'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 async function getContracts() {
   const admin = createAdminSupabaseClient()
 
   // Alles wat niet van elkaar afhangt tegelijk; daarna enkel nog wat de lijst van
   // contracten nodig heeft (aflettering en namen). Vroeger waren dat negen rondes na elkaar.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const veilig = async <T,>(vraag: () => PromiseLike<{ data: any }>): Promise<T[]> => { try { return ((await vraag()).data ?? []) as T[] } catch { return [] } }
-  const [gelezen, { data: clients }, { data: templates }, invoiceRows, mails, kaarten, sigs, contracttypes] = await Promise.all([
+  const [gelezen, klanten, sjablonen, invoiceRows, mails, kaarten, sigs, contracttypes] = await Promise.all([
     // select('*') zodat ontbrekende kolommen (template_id vóór migratie) nooit breken.
     admin.from('contracts').select('*').order('created_at', { ascending: false }).limit(1000),
     admin.from('clients').select('id, company_name').order('company_name'),
     admin.from('contract_templates').select('id, name').order('name'),
-    // Facturen apart ophalen (resilient: contract_id kan ontbreken vóór migratie).
-    veilig<{ contract_id: string | null; status: string }>(() => admin.from('invoices').select('contract_id, status').not('contract_id', 'is', null).limit(5000)),
-    veilig<{ contract_id: string; status: string | null; created_at: string; provider_status: string | null }>(() => admin.from('email_messages').select('contract_id, status, created_at, provider_status').not('contract_id', 'is', null).order('created_at', { ascending: false }).limit(5000)),
+    lijstOfFout<{ contract_id: string | null; status: string }>(admin.from('invoices').select('contract_id, status').not('contract_id', 'is', null).limit(5000)),
+    lijstOfFout<{ contract_id: string; status: string | null; created_at: string; provider_status: string | null }>(admin.from('email_messages').select('contract_id, status, created_at, provider_status').not('contract_id', 'is', null).order('created_at', { ascending: false }).limit(5000)),
     // Verantwoordelijke per contract = die van zijn projectkaart.
-    veilig<{ contract_id: string; verantwoordelijke: string | null }>(() => admin.from('opdrachten').select('contract_id, verantwoordelijke').not('contract_id', 'is', null).limit(5000)),
+    lijstOfFout<{ contract_id: string; verantwoordelijke: string | null }>(admin.from('opdrachten').select('contract_id, verantwoordelijke').not('contract_id', 'is', null).limit(5000)),
     // Welke contracten tekende de klant zelf in de app? Enkel die wachten op onze handtekening.
-    veilig<{ contract_id: string | null }>(() => admin.from('contract_signatures').select('contract_id').limit(5000)),
+    lijstOfFout<{ contract_id: string | null }>(admin.from('contract_signatures').select('contract_id').limit(5000)),
     // Keuzelijst voor het contracttype-filter (valt vóór de migratie terug op de startlijst).
     typeNamen(admin),
   ])
-  stopBijLeesfout(gelezen)
-  const contracts = gelezen.data
+  stopBijLeesfout(gelezen, klanten, sjablonen)
+  const contracts = gelezen.data, clients = klanten.data, templates = sjablonen.data
 
   // Aflettering (contractwaarde ↔ facturen) en mailstatus: berekend uit de actuele gegevens, nooit opgeslagen.
   const echte = (contracts ?? []).filter((c) => c.status !== 'template').map((c) => c.id as string)

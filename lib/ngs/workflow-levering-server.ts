@@ -1,8 +1,9 @@
 import 'server-only'
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
-import { rijOfFout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import type { ProjectFase } from './levering'
+import { AlViaContract } from './facturatie'
 import {
   isWfFase, wfFaseLabel, waaromNietNaarWf, faseWissel, wachtStart, wachtStop, leesLink, leesZelfCalls, projectFaseUitWorkflows,
   bouwTeLaat, bouwDeadline, nazorgStand, klantWfLevering, videoMail, type WfLevering, type WfFase, type KlantWfLevering, type ZelfCall,
@@ -86,22 +87,26 @@ export async function workflowsVanProject(admin: Admin, projectIdIn: unknown): P
   }
 }
 
-/** De fase van het project volgt de workflows (de vroegste die nog loopt). */
-async function volgProject(admin: Admin, projectId: string, door: string | null) {
-  const [{ data: p }, { data: w }] = await Promise.all([
+/** De fase van het project volgt de workflows (de vroegste die nog loopt). Lukt dat niet, dan een waarschuwing: de workflow zelf staat al goed. */
+async function volgProject(admin: Admin, projectId: string, door: string | null): Promise<{ waarschuwing?: string }> {
+  const mislukt = (fout: { message: string }) => { console.error('[ngs:projectfase]', fout.message); return { waarschuwing: 'De fase van het project kon niet mee aangepast worden. Zet ze bovenaan zelf goed, of ze volgt bij de volgende stap van een workflow.' } }
+  const [{ data: p, error: pf }, { data: w, error: wf }] = await Promise.all([
     admin.from('ngs_projecten').select('id, fase, deal_id').eq('id', projectId).maybeSingle(),
     admin.from('ngs_workflows').select('fase, volgorde').eq('project_id', projectId).is('verwijderd_op', null),
   ])
-  if (!p) return
+  if (pf || wf) return mislukt((pf ?? wf)!)
+  if (!p) return {}
   const pr = p as { id: string; fase: ProjectFase; deal_id: string | null }
   const fase = projectFaseUitWorkflows(((w ?? []) as { fase: string; volgorde: number }[]).map((x) => ({ fase: isWfFase(x.fase) ? x.fase : 'gepland', volgorde: Number(x.volgorde) })), pr.fase)
-  if (!fase) return
-  await admin.from('ngs_projecten').update({ fase, fase_sinds: nu(), updated_at: nu() }).eq('id', pr.id)
+  if (!fase) return {}
+  const { error } = await admin.from('ngs_projecten').update({ fase, fase_sinds: nu(), updated_at: nu() }).eq('id', pr.id)
   void door
+  return error ? mislukt(error) : {}
 }
 
 async function leesWf(admin: Admin, idIn: unknown): Promise<WfLevering> {
-  const { data } = await admin.from('ngs_workflows').select('*').eq('id', moetId(idIn)).is('verwijderd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ngs_workflows').select('*').eq('id', moetId(idIn)).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new WfFout('Workflow niet gevonden.', 404)
   const w = naarWf(data as Record<string, unknown>)
   if (!w.project_id) throw new WfFout('Deze workflow hangt nog aan geen leveringsproject.')
@@ -119,11 +124,17 @@ async function zetWf(admin: Admin, id: string, patch: Partial<WfLevering> | Reco
  */
 export async function overnemenUitRapport(admin: Admin, projectIdIn: unknown, door: string | null): Promise<number> {
   const projectId = moetId(projectIdIn, 'Project')
-  const { data: p } = await admin.from('ngs_projecten').select('id, deal_id').eq('id', projectId).is('gearchiveerd_op', null).maybeSingle()
+  const p = rijOfFout(await admin.from('ngs_projecten').select('id, deal_id').eq('id', projectId).is('gearchiveerd_op', null).maybeSingle())
   const dealId = (p as { deal_id: string | null } | null)?.deal_id
   if (!p || !dealId) throw new WfFout('Dit project hangt aan geen deal met een auditrapport.')
-  const { data: d } = await admin.from('ngs_deals').select('rapport_afgerond_op').eq('id', dealId).maybeSingle()
-  if (!(d as { rapport_afgerond_op: string | null } | null)?.rapport_afgerond_op) throw new WfFout('Het auditrapport is nog niet afgerond.')
+  const d = rijOfFout(await admin.from('ngs_deals').select('rapport_afgerond_op, rapport_akkoord_details').eq('id', dealId).maybeSingle()) as { rapport_afgerond_op: string | null; rapport_akkoord_details: { workflows?: { id: string }[] } | null } | null
+  if (!d?.rapport_afgerond_op) throw new WfFout('Het auditrapport is nog niet afgerond.')
+  // Wat de klant volgens zijn akkoord niet nam, eerst zo aanduiden: lukte dat bij het tekenen niet, dan bouwen en factureren we het anders mee.
+  const gekozen = (d.rapport_akkoord_details?.workflows ?? []).map((w) => w.id)
+  if (gekozen.length) {
+    const { error } = await admin.from('ngs_workflows').update({ klant_gekozen: false, updated_at: nu() }).eq('deal_id', dealId).is('project_id', null).is('klant_gekozen', null).not('id', 'in', `(${gekozen.join(',')})`)
+    if (error) throw new Error(error.message)
+  }
   const inst = await leesInstellingen()
   const { data, error } = await admin.from('ngs_workflows')
     .update({ project_id: projectId, fase: 'gepland', fase_sinds: nu(), verantwoordelijke: inst.werking.levering.verantwoordelijke, updated_at: nu() })
@@ -139,7 +150,8 @@ export async function nieuweWorkflow(admin: Admin, projectIdIn: unknown, naamIn:
   const projectId = moetId(projectIdIn, 'Project')
   const naam = String(naamIn ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)
   if (naam.length < 2) throw new WfFout('Geef de workflow een naam.')
-  const { data: p } = await admin.from('ngs_projecten').select('id, deal_id').eq('id', projectId).is('gearchiveerd_op', null).maybeSingle()
+  const { data: p, error: pFout } = await admin.from('ngs_projecten').select('id, deal_id').eq('id', projectId).is('gearchiveerd_op', null).maybeSingle()
+  nietTeLezen(pFout)
   if (!p) throw new WfFout('Project niet gevonden.', 404)
   const [{ data: max }, inst] = await Promise.all([
     admin.from('ngs_workflows').select('volgorde').eq('project_id', projectId).order('volgorde', { ascending: false }).limit(1),
@@ -165,24 +177,27 @@ export async function workflowActie(admin: Admin, b: Record<string, unknown>, do
     if (!isWfFase(b.naar)) throw new WfFout('Onbekende fase.')
     const naar: WfFase = b.naar
     if (naar === w.fase) return { ok: true }
-    const { data: s } = await admin.from('ngs_user_stories').select('status').eq('workflow_id', w.id).is('verwijderd_op', null)
+    const { data: s, error: sf } = await admin.from('ngs_user_stories').select('status').eq('workflow_id', w.id).is('verwijderd_op', null)
+    // Zonder de stories lijkt de definitie van klaar in orde.
+    if (naar === 'klaar') stopBijLeesfout({ error: sf })
     const fout = waaromNietNaarWf(w, naar, (s ?? []) as { status: string }[])
     if (fout) throw new WfFout(fout)
     await zetWf(admin, w.id, faseWissel(w, naar, t))
     await tijdlijn(admin, w.deal_id, `${w.naam}: ${wfFaseLabel(w.fase)} → ${wfFaseLabel(naar)}`, door)
-    await volgProject(admin, w.project_id!, door)
+    const project = await volgProject(admin, w.project_id!, door)
     // Bij de oplevering komt de factuur van de workflow klaar (fase 5), één keer.
     if (['oplevering', 'nazorg', 'klaar'].includes(naar)) {
+      const { maakWorkflowFactuur, GeenKlant } = await import('./facturatie-server')
       try {
-        const { maakWorkflowFactuur } = await import('./facturatie-server')
         const f = await maakWorkflowFactuur(admin, w.id, door)
-        if (f) return { ok: true, factuur: f }
+        if (f) return { ok: true, factuur: f, ...project }
       } catch (e) {
+        if (e instanceof AlViaContract) return { ok: true, waarschuwing: [e.message, project.waarschuwing].filter(Boolean).join(' ') }
         console.error('[ngs:workflowfactuur]', e)
-        return { ok: true, waarschuwing: `De factuur kon niet klaargezet worden. ${naar === 'klaar' ? 'Zet de workflow terug op Nazorg, dan probeert de app het opnieuw.' : 'De app probeert het opnieuw bij de volgende stap van deze workflow.'}` }
+        return { ok: true, waarschuwing: [`${e instanceof GeenKlant ? 'Er is nog geen factuur: dit project hangt aan geen klant. Koppel eerst een klant.' : 'De factuur kon niet klaargezet worden.'} ${naar === 'klaar' ? 'Zet de workflow terug op Nazorg, dan probeert de app het opnieuw.' : 'De app probeert het opnieuw bij de volgende stap van deze workflow.'}`, project.waarschuwing].filter(Boolean).join(' ') }
       }
     }
-    return { ok: true }
+    return { ok: true, ...project }
   }
   if (actie === 'wf.wacht') {
     const r = wachtStart(w, b.reden, t)
@@ -228,8 +243,10 @@ export async function workflowActie(admin: Admin, b: Record<string, unknown>, do
     return { ok: true }
   }
   if (actie === 'wf.call_weg') {
-    const i = Number(b.index)
-    if (!Number.isInteger(i) || i < 0 || i >= w.nazorg_calls.length) throw new WfFout('Call niet gevonden.', 404)
+    // Uit een ouder venster schoof de plek misschien op: dan de call met dezelfde datum en notitie.
+    const deze = (c?: ZelfCall) => !!c && (b.op === undefined || (c.op === b.op && (c.notitie ?? null) === (b.notitie ?? null)))
+    const plek = Number(b.index), i = deze(w.nazorg_calls[plek]) ? plek : w.nazorg_calls.findIndex((c) => b.op !== undefined && deze(c))
+    if (i < 0) throw new WfFout('Call niet gevonden.', 404)
     await zetWf(admin, w.id, { nazorg_calls: w.nazorg_calls.filter((_, j) => j !== i) })
     return { ok: true }
   }
@@ -255,8 +272,7 @@ export async function workflowActie(admin: Admin, b: Record<string, unknown>, do
     if (w.fase !== 'gepland') throw new WfFout('Enkel een workflow die nog op Gepland staat, kan weg.')
     await zetWf(admin, w.id, { verwijderd_op: t })
     await tijdlijn(admin, w.deal_id, `${w.naam}: workflow weggehaald uit de levering`, door)
-    await volgProject(admin, w.project_id!, door)
-    return { ok: true }
+    return { ok: true, ...(await volgProject(admin, w.project_id!, door)) }
   }
   throw new WfFout('Onbekende actie.')
 }

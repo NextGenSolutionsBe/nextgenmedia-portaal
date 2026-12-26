@@ -30,16 +30,18 @@ export async function mirrorSyncedItems(
   const gone = rows.filter((r) => r.status === 'synced' && r.framer_item_id && !liveIds.has(r.framer_item_id))
   if (gone.length) await admin.from('cms_items').delete().in('id', gone.map((r) => r.id)).eq('status', 'synced')
 
+  let fout: string | null = null
   for (let i = 0; i < items.length; i++) {
     const it = items[i]
     const existing = byFid.get(it.framerItemId)
     if (existing) {
       // Lokale wijziging (new/dirty/deleted) niet overschrijven.
       if (existing.status === 'synced') {
-        await admin.from('cms_items')
+        const { error } = await admin.from('cms_items')
           .update({ slug: it.slug, field_data: it.values, position: i })
           .eq('id', existing.id)
           .eq('status', 'synced')
+        if (error) fout = error.message
       }
     } else {
       await admin.from('cms_items').insert({
@@ -52,5 +54,7 @@ export async function mirrorSyncedItems(
       })
     }
   }
+  // Een oude kopie zou bij het volgende publiceren over de nieuwere inhoud van de website gaan: dan is dit niet ververst.
+  if (fout) throw new Error(fout)
   return items.length
 }

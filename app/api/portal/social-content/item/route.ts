@@ -9,6 +9,7 @@ import { magBewerken, magIngeplandMarkeren, magOvergang, magVerwijderen } from '
 import { kalenderPoort, geenRecht, logContentActiviteit, leesContentActiviteit } from '@/lib/content/kalender-beheer-server'
 import { clickupConfigured, deleteTask } from '@/lib/clickup'
 import { haalTerugVoorVerwijderen } from '@/lib/content/metricool-plannen-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -35,7 +36,8 @@ export async function GET(req: NextRequest) {
     const p = await kalenderPoort(); if (p.fout) return p.fout
     const { session, admin } = p
     const id = req.nextUrl.searchParams.get('activiteit') ?? ''
-    const { data: item } = await admin.from('social_content_items').select('id').eq('id', id).eq('client_id', session.clientId).maybeSingle()
+    const { data: item, error: itemFout } = await admin.from('social_content_items').select('id').eq('id', id).eq('client_id', session.clientId).maybeSingle()
+    nietTeLezen(itemFout)
     if (!item) return NextResponse.json({ error: 'Item niet gevonden.' }, { status: 404 })
     return NextResponse.json({ activiteit: await leesContentActiviteit(admin, id) })
   } catch (err) {
@@ -147,7 +149,8 @@ export async function DELETE(req: NextRequest) {
     const p = await kalenderPoort(); if (p.fout) return p.fout
     const { session, admin, door, rechten } = p
     const id = req.nextUrl.searchParams.get('id') ?? ''
-    const { data: item } = await admin.from('social_content_items').select('id, title, status, planned_date, clickup_task_id, klant_aangemaakt_op').eq('id', id).eq('client_id', session.clientId).maybeSingle()
+    const { data: item, error: itemFout } = await admin.from('social_content_items').select('id, title, status, planned_date, clickup_task_id, klant_aangemaakt_op').eq('id', id).eq('client_id', session.clientId).maybeSingle()
+    nietTeLezen(itemFout)
     if (!item) return NextResponse.json({ error: 'Item niet gevonden.' }, { status: 404 })
     if (!magVerwijderen(rechten, item)) return geenRecht(rechten.verwijderen === 'eigen_concepten' ? 'Je kan enkel een concept verwijderen dat je zelf aanmaakte.' : 'Je kan geen items verwijderen.')
     // Al ingepland in Metricool: eerst terug naar concept, anders verschijnt de post toch.

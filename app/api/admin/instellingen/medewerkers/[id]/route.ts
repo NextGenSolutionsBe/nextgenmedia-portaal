@@ -13,6 +13,8 @@ import { zonderDealwaarden } from '@/lib/werking/medewerkers'
 import { blokkeerLogin, laatLoginToe } from '@/lib/team/login-server'
 import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
 import { stopSessiesVan } from '@/lib/remote/server'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
+import { opNieuwste } from '@/lib/op-nieuwste'
 
 export const dynamic = 'force-dynamic'
 
@@ -33,6 +35,7 @@ async function actieveHoofdbeheerders(admin: Admin): Promise<number> {
 const BLOK_FOUT = 'Het account is aangepast, maar de login blokkeren lukte niet. Maak het account weer actief en probeer het opnieuw.'
 const SESSIE_FOUT = 'Het account is aangepast en de login geblokkeerd, maar wie nog ingelogd is kon niet uitgelogd worden. Maak het account weer actief en probeer het opnieuw.'
 const VRIJ_FOUT = 'Het account is aangepast, maar de login weer openzetten lukte niet. Deactiveer het account en maak het opnieuw actief.'
+const REMOTE_FOUT = 'De rechten zijn aangepast, maar een lopende Remote control stoppen lukte niet. Bewaar nog eens, of zet Remote control uit op die laptop.'
 
 /** Wat er misging bij het blokkeren: de waarschuwing voor het scherm en de korte versie voor het logboek. */
 async function blokkeer(admin: Admin, uid: string): Promise<{ waarschuwing: string; log: string } | null> {
@@ -63,7 +66,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // ── Hoofdbeheerder (admin-account): naam en actief/inactief ────────────
     if (isAdminId(id)) {
       const uid = adminUid(id)
-      const { data: rol } = await admin.from('user_roles').select('user_id').eq('user_id', uid).eq('role', 'admin').maybeSingle()
+      const { data: rol, error: rolFout } = await admin.from('user_roles').select('user_id').eq('user_id', uid).eq('role', 'admin').maybeSingle()
+      nietTeLezen(rolFout)
       if (!rol) return NextResponse.json({ error: 'Hoofdbeheerder niet gevonden.' }, { status: 404 })
       const wijzigingen: string[] = []
       let waarschuwing: string | undefined
@@ -97,7 +101,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         const { data: huidig } = await admin.auth.admin.getUserById(uid)
         if (nieuw !== (huidig?.user?.email ?? '').toLowerCase()) {
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(nieuw)) return NextResponse.json({ error: 'Dat is geen geldig e-mailadres.' }, { status: 400 })
-          const { data: bezet } = await admin.from('staff_members').select('id').eq('email', nieuw).maybeSingle()
+          const bezet = rijOfFout(await admin.from('staff_members').select('id').eq('email', nieuw).maybeSingle())
           if (bezet) return NextResponse.json({ error: 'Dat adres is al van een werknemer.' }, { status: 409 })
           login.email = nieuw; wijzigingen.push(`e-mail → ${nieuw}`)
         }
@@ -124,7 +128,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
 
     // ── Werknemer ──────────────────────────────────────────────────────────
-    const { data: staff } = await admin.from('staff_members').select('id, auth_user_id, email, name, active, rol, verwijderd_at').eq('id', id).maybeSingle()
+    const { data: staff, error: staffFout } = await admin.from('staff_members').select('id, auth_user_id, email, name, active, rol, verwijderd_at, start_datum, eind_datum').eq('id', id).maybeSingle()
+    nietTeLezen(staffFout)
     if (!staff) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
 
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
@@ -146,9 +151,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if ('rol_sjabloon' in b) { patch.rol_sjabloon = typeof b.rol_sjabloon === 'string' && /^[a-z][a-z0-9_]{1,40}$/.test(b.rol_sjabloon) ? b.rol_sjabloon : null; wijzigingen.push(`sjabloon → ${patch.rol_sjabloon ?? 'geen'}`) }
     // Uitvoerder Solutions ziet nooit dealwaarden of cijfers (versie 3, fase 4): de pipeline gaat er altijd af.
     if ('permissions' in patch || 'rol_sjabloon' in patch) {
-      const { data: huidig } = await admin.from('staff_members').select('permissions, rol_sjabloon').eq('id', id).maybeSingle()
+      const huidig = rijOfFout(await admin.from('staff_members').select('permissions, rol_sjabloon').eq('id', id).maybeSingle())
       const h = huidig as { permissions?: string[] | null; rol_sjabloon?: string | null } | null
       const sjabloonNa = 'rol_sjabloon' in patch ? (patch.rol_sjabloon as string | null) : h?.rol_sjabloon ?? null
+      // Modules die een collega intussen aan- of uitzette, blijven zoals ze nu staan.
+      if (patch.permissions) patch.permissions = opNieuwste(patch.permissions as string[], b.permissions_gezien, h?.permissions ?? [])
       const perms = (patch.permissions as string[] | undefined) ?? h?.permissions ?? []
       const zonder = zonderDealwaarden(perms, sjabloonNa)
       if (zonder.length !== perms.length) { patch.permissions = zonder; wijzigingen.push('zonder pipeline en cijfers (Uitvoerder Solutions)') }
@@ -159,7 +166,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (v !== null && v !== '' && !(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v))) return NextResponse.json({ error: 'Kies een geldige datum.' }, { status: 400 })
       patch[veld] = v || null; wijzigingen.push(`${veld === 'start_datum' ? 'start' : 'einde'} → ${v || 'geen'}`)
     }
-    if (patch.start_datum && patch.eind_datum && String(patch.eind_datum) < String(patch.start_datum)) return NextResponse.json({ error: 'De einddatum ligt na de startdatum.' }, { status: 400 })
+    // Komt maar één van de twee mee, dan tegenover de datum die er al staat.
+    const van = 'start_datum' in patch ? patch.start_datum : staff.start_datum, tot = 'eind_datum' in patch ? patch.eind_datum : staff.eind_datum
+    if (('start_datum' in patch || 'eind_datum' in patch) && van && tot && String(tot) < String(van)) return NextResponse.json({ error: 'De einddatum ligt na de startdatum.' }, { status: 400 })
     if (typeof b.actief === 'boolean') {
       if (!b.actief && staff.auth_user_id === g.persoon.userId) return NextResponse.json({ error: 'Je kunt je eigen account niet deactiveren.' }, { status: 400 })
       patch.active = b.actief
@@ -173,7 +182,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     let oudEmail: string | null = null
     if (nieuwEmail && nieuwEmail !== (staff.email ?? '').toLowerCase()) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(nieuwEmail)) return NextResponse.json({ error: 'Dat is geen geldig e-mailadres.' }, { status: 400 })
-      const { data: bezet } = await admin.from('staff_members').select('id').eq('email', nieuwEmail).neq('id', id).maybeSingle()
+      const bezet = rijOfFout(await admin.from('staff_members').select('id').eq('email', nieuwEmail).neq('id', id).maybeSingle())
       if (bezet) return NextResponse.json({ error: 'Dat adres is al van een andere medewerker.' }, { status: 409 })
       login.email = nieuwEmail; patch.email = nieuwEmail; wijzigingen.push(`e-mail → ${nieuwEmail}`)
     }
@@ -194,7 +203,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ;({ error } = await admin.from('staff_members').update(patch).eq('id', id))
     }
     if (error) {
-      if (oudEmail && staff.auth_user_id) await admin.auth.admin.updateUserById(staff.auth_user_id, { email: oudEmail, email_confirm: true }).catch(() => {})
+      const terug = oudEmail && staff.auth_user_id ? await admin.auth.admin.updateUserById(staff.auth_user_id, { email: oudEmail, email_confirm: true }) : null
+      if (terug?.error) return NextResponse.json({ error: `De login is nu ${nieuwEmail}, maar de medewerker heeft nog het oude adres en terugzetten lukte niet. Bewaar opnieuw.` }, { status: 500 })
       throw new Error(error.message)
     }
     // Inloggen fysiek blokkeren of weer toelaten — de middleware weigert een
@@ -212,8 +222,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
 
     // Wie Remote control niet meer mag, houdt ook geen lopende sessie op een laptop over.
-    if (staff.auth_user_id && Array.isArray(patch.permissions) && !patch.permissions.includes('remote')) {
-      await stopSessiesVan(admin, staff.auth_user_id)
+    if (staff.auth_user_id && Array.isArray(patch.permissions) && !patch.permissions.includes('remote') && !(await stopSessiesVan(admin, staff.auth_user_id))) {
+      waarschuwing ??= REMOTE_FOUT; wijzigingen.push('Remote control stoppen mislukt')
     }
 
     await logAudit({
@@ -239,7 +249,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { id } = await params
     if (isAdminId(id)) return NextResponse.json({ error: 'Een hoofdbeheerder kan niet verwijderd worden. Deactiveer het account als het niet meer mag inloggen.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: staff } = await admin.from('staff_members').select('id, auth_user_id, email, name, active, verwijderd_at').eq('id', id).maybeSingle()
+    const { data: staff, error: staffFout } = await admin.from('staff_members').select('id, auth_user_id, email, name, active, verwijderd_at').eq('id', id).maybeSingle()
+    nietTeLezen(staffFout)
     if (!staff) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
     if (staff.auth_user_id === g.persoon.userId) return NextResponse.json({ error: 'Je kunt je eigen account niet verwijderen.' }, { status: 400 })
 
@@ -248,7 +259,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       // Hangt aan dezelfde login nog iets anders dan de werknemerstoegang?
       const ookAnders = uid ? await loginOokVoor(admin, uid) : []
       // Vóór het verwijderen: met het account verdwijnen ook de sessierijen die het stopbericht nodig heeft.
-      if (uid) await stopSessiesVan(admin, uid)
+      const remoteGestopt = uid ? await stopSessiesVan(admin, uid) : true
       const { error: dErr } = await admin.from('staff_members').delete().eq('id', id)
       if (dErr) throw new Error(dErr.message)
       let loginVerwijderd = false
@@ -272,6 +283,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
           waarschuwing = `De werknemer is verwijderd, maar de login van ${staff.email ?? 'deze persoon'} staat nog geblokkeerd, ook als ${ookAnders.join(', ')}.`
         }
       }
+      // Is de login ook weg, dan stopt een laptop vanzelf (de sessie bestaat niet meer). Blijft ze bestaan, dan niet.
+      if (!remoteGestopt && ookAnders.length) waarschuwing ??= 'De werknemer is verwijderd, maar een lopende Remote control stoppen lukte niet. Loopt er nog een, zet Remote control dan uit op die laptop.'
       const meta = requestMeta(req)
       await logAudit({
         action: 'staff.deleted', entityType: 'staff_member', entityId: id,
@@ -303,7 +316,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { id } = await params
     if (isAdminId(id)) return NextResponse.json({ error: 'Niet van toepassing op een hoofdbeheerder.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: staff } = await admin.from('staff_members').select('id, auth_user_id, email, verwijderd_at').eq('id', id).maybeSingle()
+    const { data: staff, error: staffFout } = await admin.from('staff_members').select('id, auth_user_id, email, verwijderd_at').eq('id', id).maybeSingle()
+    nietTeLezen(staffFout)
     if (!staff) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
     const { error } = await admin.from('staff_members').update({ active: true, verwijderd_at: null, updated_at: new Date().toISOString() }).eq('id', id)
     if (error) throw new Error(error.message)

@@ -5,6 +5,7 @@ import { andersBedrijfFout, magKlantZien } from '@/lib/bedrijven/afscherming-ser
 import { MEDIA } from '@/lib/bedrijven/model'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { importFramerCms } from '@/lib/cms-import'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -20,7 +21,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await magKlantZien(actor.id, id))) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
 
     const admin = createAdminSupabaseClient()
-    const { data: client } = await admin.from('clients').select('company_name').eq('id', id).maybeSingle()
+    const { data: client, error: clientFout } = await admin.from('clients').select('company_name').eq('id', id).maybeSingle()
+    nietTeLezen(clientFout)
     if (!client) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
 
     const summary = await importFramerCms(id)

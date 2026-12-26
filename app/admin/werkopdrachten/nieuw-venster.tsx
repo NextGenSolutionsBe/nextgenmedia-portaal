@@ -11,6 +11,8 @@ import { LinkInvoer, LinkLijst } from '@/components/werkopdrachten/links'
 import type { InspraakVoorstel } from '@/lib/werkopdrachten/inspreken'
 import type { Voortgang } from '@/lib/grote-upload'
 import { haalKlanten } from '@/lib/klanten-lijst'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { brusselNaarIso } from '@/lib/personeel/tijd'
 
 const API = maakApi('/api/admin/werkopdrachten')
 
@@ -59,10 +61,12 @@ export function NieuwVenster({ onDicht, begin }: { onDicht: () => void; begin?: 
     void haalKlanten().then(setKlanten)
     API.get<{ medewerkers: Mens[] }>('?medewerkers=1').then((j) => setMedewerkers(j.medewerkers)).catch(() => setMedewerkers([]))
   }, [])
+  const vraag = useLaatsteVraag()
   useEffect(() => {
+    const geldt = vraag()
     if (!f.klant) { setKaarten([]); setContracten([]); return }
-    API.get<{ kaarten: typeof kaarten; contracten: typeof contracten }>(`?koppelen=${f.klant}`).then((j) => { setKaarten(j.kaarten); setContracten(j.contracten) }).catch(() => undefined)
-  }, [f.klant])
+    API.get<{ kaarten: typeof kaarten; contracten: typeof contracten }>(`?koppelen=${f.klant}`).then((j) => { if (geldt()) { setKaarten(j.kaarten); setContracten(j.contracten) } }).catch(() => undefined)
+  }, [f.klant, vraag])
 
   const leesInspraak = async () => {
     setLeest(true)
@@ -100,7 +104,7 @@ export function NieuwVenster({ onDicht, begin }: { onDicht: () => void; begin?: 
   const bewaar = async (aanbieden: boolean) => {
     setBezig(true)
     try {
-      const deadline = f.deadlineDag ? new Date(`${f.deadlineDag}T${f.deadlineUur || '17:00'}:00`).toISOString() : null
+      const deadline = f.deadlineDag ? brusselNaarIso(f.deadlineDag, f.deadlineUur || '17:00') : null
       const fases = f.fases.filter((p) => p.naam.trim())
       // Taken verwijzen naar de fase op haar plaats in de lijst zonder lege fases.
       const faseIndex = (i: number | null) => (i === null || !f.fases[i]?.naam.trim() ? null : fases.indexOf(f.fases[i]))

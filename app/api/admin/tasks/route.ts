@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { magKlantZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { revalidatePath } from 'next/cache'
 import { randomUUID } from 'crypto'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -65,7 +66,8 @@ export async function POST(req: NextRequest) {
     const description = (fd.get('description') as string)?.trim() || null
 
     const admin = createAdminSupabaseClient()
-    const { data: klant } = await admin.from('clients').select('id').eq('id', client_id).maybeSingle()
+    const { data: klant, error: klantFout } = await admin.from('clients').select('id').eq('id', client_id).maybeSingle()
+    nietTeLezen(klantFout)
     if (!klant) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     let attachmentPath: string | null = null
     let attachmentName: string | null = null
@@ -175,9 +177,10 @@ export async function DELETE(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     if (!(await magTaak(admin, actor.id, id))) return NextResponse.json({ error: 'Taak niet gevonden' }, { status: 404 })
     const { data: task } = await admin.from('client_tasks').select('attachment_path').eq('id', id).maybeSingle()
-    if (task?.attachment_path) { try { await admin.storage.from(BUCKET).remove([task.attachment_path]) } catch { } }
     const { error } = await admin.from('client_tasks').delete().eq('id', id)
     if (error) throw new Error(error.message)
+    // De bijlage pas als de taak weg is: lukt het weghalen niet, dan staat ze er nog met haar bestand.
+    if (task?.attachment_path) { try { await admin.storage.from(BUCKET).remove([task.attachment_path]) } catch { } }
     try { revalidatePath('/admin') } catch { }
     return NextResponse.json({ ok: true })
   } catch (err) {

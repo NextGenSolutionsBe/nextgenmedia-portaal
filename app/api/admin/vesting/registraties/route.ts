@@ -6,6 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { controleerBewijsInvoer, controleerRegistratie, naarRegistratie } from '@/lib/vesting-akkoord'
 import { BewijsFout, bewijsKolommen, verwerkBewijs } from '@/lib/vesting-bewijs-server'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -51,7 +52,7 @@ async function postMetAkkoord(req: NextRequest) {
   }
 }
 
-/** PATCH { id, ...velden } of { id, actie: 'schrappen' | 'herstellen' }. */
+/** PATCH { id, updated_at, ...velden } of { id, actie: 'schrappen' | 'herstellen' }. */
 async function patchMetAkkoord(req: NextRequest) {
   const actor = await requireAdmin()
   if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
@@ -60,12 +61,13 @@ async function patchMetAkkoord(req: NextRequest) {
     const id = typeof b.id === 'string' && UUID.test(b.id) ? b.id : null
     if (!id) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('vesting_registraties').select('*').eq('id', id).maybeSingle()
+    const { data: oud, error: oudFout } = await admin.from('vesting_registraties').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(oudFout)
     if (!oud) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
     const voor = naarRegistratie(oud as Record<string, unknown>)
     const nu = new Date().toISOString()
 
-    let wijziging: Record<string, unknown>
+    let wijziging: Record<string, unknown>, metCijfers = false
     if (b.actie === 'schrappen') wijziging = { geschrapt_op: nu, geschrapt_door: actor.email ?? null }
     else if (b.actie === 'herstellen') wijziging = { geschrapt_op: null, geschrapt_door: null }
     else {
@@ -74,6 +76,7 @@ async function patchMetAkkoord(req: NextRequest) {
       const c = controleerRegistratie(rest, false)
       if ('fout' in c) return NextResponse.json({ error: c.fout }, { status: 400 })
       wijziging = c.rij
+      metCijfers = Object.keys(c.rij).length > 0
       if (nieuwBewijs !== undefined) {
         const invoer = controleerBewijsInvoer(nieuwBewijs)
         if (!invoer) return NextResponse.json({ error: 'Ongeldig document.' }, { status: 400 })
@@ -81,8 +84,14 @@ async function patchMetAkkoord(req: NextRequest) {
       }
       if (!Object.keys(wijziging).length) return NextResponse.json({ ok: true })
     }
-    const { data, error } = await admin.from('vesting_registraties').update({ ...wijziging, updated_at: nu, updated_by_email: actor.email ?? null }).eq('id', id).select('*').single()
+    // Het venster stuurt alle velden mee: enkel bewaren als het toonde wat er nu staat (updated_at). Factuur toevoegen stuurt
+    // geen cijfers mee: dat kan zolang er nog geen document bij staat.
+    let zet = admin.from('vesting_registraties').update({ ...wijziging, updated_at: nu, updated_by_email: actor.email ?? null }).eq('id', id)
+    if (metCijfers) zet = typeof b.updated_at === 'string' ? zet.eq('updated_at', b.updated_at) : zet.is('updated_at', null)
+    else if (wijziging.bewijs_pad) zet = zet.is('bewijs_pad', null)
+    const { data, error } = await zet.select('*').maybeSingle()
     if (error) throw new Error(error.message)
+    if (!data) return NextResponse.json({ error: 'Dit werd intussen aangepast. Herlaad de pagina.' }, { status: 409 })
     const na = naarRegistratie(data as Record<string, unknown>)
     const meta = requestMeta(req)
     const wat = b.actie === 'schrappen' ? 'geschrapt' : b.actie === 'herstellen' ? 'teruggezet' : `aangepast${voor.bedrag !== na.bedrag ? ` (${eur(voor.bedrag)} → ${eur(na.bedrag)})` : ''}${voor.bewijs?.sha256 !== na.bewijs?.sha256 ? ' (nieuw document)' : ''}`

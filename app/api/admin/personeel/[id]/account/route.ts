@@ -6,7 +6,9 @@ import { eisPersoneel, audit } from '@/lib/personeel/server'
 import { isUuid, tekst } from '@/lib/personeel/invoer'
 import { internAccount } from '@/lib/personeel/koppeling'
 import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { blokkeerLogin, laatLoginToe } from '@/lib/team/login-server'
+import { haalLoginWeg } from '@/lib/login-weg'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,7 +29,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const g = await eisPersoneel('instellingen'); if (!g.ok) return g.response
     const { admin, persoon } = g
     const b = (await req.json().catch(() => ({}))) as { actie?: string; email?: string }
-    const { data: p } = await admin.from('personeel').select('*').eq('id', id).maybeSingle()
+    const { data: p, error: pFout } = await admin.from('personeel').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 })
     const log = (actie: string, nieuw?: unknown) => audit(admin, { personeel_id: id, entiteit: 'account', entiteit_id: id, actie, nieuw: nieuw ?? null, actor_email: persoon.email, actor_id: persoon.userId })
 
@@ -49,10 +52,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const email = (tekst(b.email, 200) ?? p.email ?? '').toLowerCase()
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return NextResponse.json({ error: 'Vul eerst een geldig e-mailadres in.' }, { status: 400 })
       // Een login die al voor iets anders dient (admin, interne medewerker, klant) koppelen we niet.
-      const [{ data: staffRijen }, { data: andereRijen }] = await Promise.all([
+      const [{ data: staffRijen, error: staffFout }, { data: andereRijen, error: andereFout }] = await Promise.all([
         admin.from('staff_members').select('id, email').ilike('email', ilikeExact(email)).limit(20),
         admin.from('personeel').select('id, email').ilike('email', ilikeExact(email)).neq('id', id).limit(20),
       ])
+      stopBijLeesfout({ error: staffFout }, { error: andereFout })
       const zelfdeAdres = (r: { email?: string | null }) => zelfdeTekst(r.email, email)
       const staff = (staffRijen ?? []).some(zelfdeAdres), ander = (andereRijen ?? []).some(zelfdeAdres)
       if (staff) return NextResponse.json({ error: 'Dit e-mailadres is al een interne login (Werknemers). Gebruik een ander adres.' }, { status: 409 })
@@ -63,7 +67,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       })
       if (error || !created.user) return NextResponse.json({ error: /already|exists|registered/i.test(error?.message ?? '') ? 'Dit e-mailadres is al in gebruik als login.' : `Login aanmaken mislukt: ${error?.message ?? 'onbekend'}` }, { status: 400 })
       const { error: upd } = await admin.from('personeel').update({ auth_user_id: created.user.id, email, account_status: 'uitgenodigd', updated_at: new Date().toISOString() }).eq('id', id)
-      if (upd) { await admin.auth.admin.deleteUser(created.user.id).catch(() => {}); throw new Error(upd.message) }
+      if (upd) {
+        const bleef = await haalLoginWeg(admin, created.user.id)
+        throw new Error(bleef ? `Login aanmaken mislukt.${bleef}` : upd.message)
+      }
       await log('login_aangemaakt', { email })
       return NextResponse.json({ ok: true })
     }

@@ -29,18 +29,19 @@ export async function PATCH(req: NextRequest) {
       .select('id').eq('id', id).eq('sales_client_id', org.id).maybeSingle()
     if (!own) return NextResponse.json({ error: 'Agenda niet gevonden' }, { status: 404 })
 
-    const name = String(b.name ?? '').trim().slice(0, 60)
-    if (!name) return NextResponse.json({ error: 'Vul een naam in' }, { status: 400 })
+    // Enkel wat meekomt verandert.
+    const payload: Record<string, unknown> = {}
+    if ('name' in b) {
+      payload.name = String(b.name ?? '').trim().slice(0, 60)
+      if (!payload.name) return NextResponse.json({ error: 'Vul een naam in' }, { status: 400 })
+    }
 
     // Handtekening: ofwel een sleutel uit onze eigen lijst, ofwel niets. Een
     // vrije URL laten we bewust niet toe — die zou zomaar in klantmails komen.
     // Ook telefoon en e-mail komen enkel uit die lijst: het adres wordt afzender.
-    const sig = SIGNATURES.find((s) => s.key === String(b.signature ?? ''))
-    const payload: Record<string, unknown> = {
-      name,
-      signature_image_url: sig?.url ?? null,
-      signature_phone: sig?.phone ?? null,
-      signature_email: sig?.email ?? null,
+    if ('signature' in b) {
+      const sig = SIGNATURES.find((s) => s.key === String(b.signature ?? ''))
+      Object.assign(payload, { signature_image_url: sig?.url ?? null, signature_phone: sig?.phone ?? null, signature_email: sig?.email ?? null })
     }
 
     // Merk van deze agenda: enkel een pipeline van onszelf, of leeg (= beide).
@@ -54,6 +55,7 @@ export async function PATCH(req: NextRequest) {
       payload.clickup_assignee_id = Number.isFinite(n) && n > 0 ? Math.round(n) : null
     }
 
+    if (!Object.keys(payload).length) return NextResponse.json({ ok: true })
     let { error } = await admin.from('sales_calendar_connections').update(payload).eq('id', id)
     // Zelfde Google-agenda + zelfde merk bestaat al als aparte koppeling.
     if (error && /duplicate|unique|23505/i.test(error.message)) {
@@ -61,9 +63,9 @@ export async function PATCH(req: NextRequest) {
         error: 'Er bestaat al een koppeling van deze Google-agenda voor dat merk. Pas die aan, of kies hier een ander merk.',
       }, { status: 409 })
     }
-    if (error && /signature_|pipeline_id|clickup_|PGRST204|could not find/i.test(error.message)) {
+    if (error && payload.name && /signature_|pipeline_id|clickup_|PGRST204|could not find/i.test(error.message)) {
       // Kolommen bestaan nog niet → op zijn minst de naam bewaren.
-      ;({ error } = await admin.from('sales_calendar_connections').update({ name }).eq('id', id))
+      ;({ error } = await admin.from('sales_calendar_connections').update({ name: payload.name }).eq('id', id))
       if (!error) {
         return NextResponse.json({
           ok: true,

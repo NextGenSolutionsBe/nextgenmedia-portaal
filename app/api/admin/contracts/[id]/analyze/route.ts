@@ -5,6 +5,7 @@ import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { canonicalStatus } from '@/lib/contract-status'
 import { analyseerVelden } from '@/lib/contracten/velden-analyse-server'
 import { logContractEvent } from '@/lib/contract-audit'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -23,7 +24,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const admin = createAdminSupabaseClient()
-    const { data: contract } = await admin.from('contracts').select('*').eq('id', id).maybeSingle()
+    const { data: contract, error: contractFout } = await admin.from('contracts').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(contractFout)
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (canonicalStatus(contract.status) === 'getekend') return NextResponse.json({ error: 'Dit contract is al getekend. De velden en handtekeningzones kunnen niet meer veranderen.' }, { status: 409 })
     if (!contract.pdf_path) return NextResponse.json({ error: 'Geen PDF gekoppeld aan dit contract.' }, { status: 400 })

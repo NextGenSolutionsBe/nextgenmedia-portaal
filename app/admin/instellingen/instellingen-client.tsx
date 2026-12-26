@@ -31,8 +31,8 @@ export type Ctx = {
   omgeving: { clickupLijstEnv: string | null; clickupAssigneeEnv: string | null }
   bijgewerkt: Bijgewerkt
   bezig: boolean
-  /** Eén sleutel opslaan; geeft true als het gelukt is. Toont zelf de meldingen. */
-  opslaan: (sleutel: InstellingenSleutel, waarde: unknown, bevestigingen?: string[]) => Promise<boolean>
+  /** Eén sleutel opslaan; geeft true als het gelukt is. Toont zelf de meldingen. De server past enkel toe wat anders is dan `gezien` (wat het scherm toonde). */
+  opslaan: (sleutel: InstellingenSleutel, waarde: unknown, bevestigingen?: string[], gezien?: unknown) => Promise<boolean>
   /** Meld of er niet-opgeslagen wijzigingen zijn (voor de waarschuwing bij verlaten). */
   zetVuil: (vuil: boolean) => void
   herlaad: () => Promise<void>
@@ -67,6 +67,8 @@ export function InstellingenClient({ tab, verborgen, isAdmin }: { tab: string; v
   const [wilNaar, setWilNaar] = useState<TabKey | null>(null)
   // Dubbel opslaan voorkomen: een ref, want state loopt één klik achter.
   const slot = useRef(false)
+  const getoond = useRef<AlleInstellingen | null>(null)
+  getoond.current = data?.inst ?? null
 
   const herlaad = useCallback(async () => {
     try {
@@ -87,11 +89,11 @@ export function InstellingenClient({ tab, verborgen, isAdmin }: { tab: string; v
   }, [vuil])
   useEffect(() => { setVuil(false) }, [actief])
 
-  const opslaan = useCallback<Ctx['opslaan']>(async (sleutel, waarde, bevestigingen = []) => {
+  const opslaan = useCallback<Ctx['opslaan']>(async (sleutel, waarde, bevestigingen = [], gezien = getoond.current?.[sleutel]) => {
     if (slot.current) return false
     slot.current = true; setBezig(true)
     try {
-      const r = await fetch('/api/admin/instellingen', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sleutel, waarde, bevestigingen }) })
+      const r = await fetch('/api/admin/instellingen', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sleutel, waarde, gezien, bevestigingen }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Opslaan mislukt')
       setData((d) => (d ? { ...d, inst: j.instellingen, bijgewerkt: { ...d.bijgewerkt, [sleutel]: { op: new Date().toISOString(), door: null } } } : d))
       setVuil(false)
@@ -110,8 +112,9 @@ export function InstellingenClient({ tab, verborgen, isAdmin }: { tab: string; v
     router.push(`/admin/instellingen?tab=${key}`)
   }
 
-  if (fout) return <div className="card-base text-sm text-red-700 bg-red-50 border-red-100">Instellingen laden mislukt: {fout}</div>
-  if (!data) return <Laden />
+  const foutregel = fout && <div className="card-base text-sm text-red-700 bg-red-50 border-red-100">Instellingen laden mislukt: {fout}</div>
+  // Lukt opnieuw laden niet (na een ander logo), dan blijft het scherm staan met wat je typte.
+  if (!data) return foutregel || <Laden />
 
   const ctx: Ctx = { ...data, isAdmin: data.isAdmin && isAdmin, bezig, opslaan, zetVuil: setVuil, herlaad }
   const verborgenLabel = verborgen ? data.modules.find((m) => m.key === verborgen)?.label ?? verborgen : null
@@ -134,6 +137,7 @@ export function InstellingenClient({ tab, verborgen, isAdmin }: { tab: string; v
       </nav>
 
       <div className="min-w-0 space-y-4">
+        {foutregel}
         {verborgenLabel && actief === 'modules' && (
           <div className="flex items-start gap-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
             <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />

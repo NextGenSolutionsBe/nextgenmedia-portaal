@@ -7,6 +7,8 @@ import { useRouter } from 'next/navigation'
 import { Plus, X, Loader2, Repeat2, ArrowDownRight, Clapperboard } from 'lucide-react'
 import type { Cost } from './cost-table'
 import { VideoEditingDialog } from './video-editing-dialog'
+import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type CostType = 'one_time' | 'recurring'
 type Freq = 'monthly' | 'quarterly' | 'annual'
@@ -45,7 +47,7 @@ export function CostDialog({ cost, onClose, voorstel, zonderVideo }: { cost?: Co
   // Video editing door een student: eigen venster met berekening uit Personeel.
   const [video, setVideo] = useState(cost?.bron === 'video_editing')
 
-  const today = new Date().toISOString().slice(0, 10)
+  const today = dagBrussel(new Date())
   const dag = (v: string | null | undefined) => (v ? String(v).slice(0, 10) : '')
   const [form, setForm] = useState({
     name: cost?.name ?? voorstel?.name ?? '',
@@ -76,23 +78,28 @@ export function CostDialog({ cost, onClose, voorstel, zonderVideo }: { cost?: Co
     if (isGeenBedrag(form.vat_pct)) { setError(GEEN_PCT); return }
     setLoading(true); setError(null)
     try {
-      const res = await fetch('/api/admin/costs', {
-        method: isEdit ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...(isEdit ? { id: cost!.id } : {}),
-          name: form.name, category: form.category || null, type,
-          amount_excl: excl, vat_pct: vat,
-          cost_date: type === 'one_time' ? form.cost_date : undefined,
-          start_date: type === 'recurring' ? form.start_date : undefined,
-          end_date: type === 'recurring' ? (form.end_date || null) : undefined,
-          billing_frequency: type === 'recurring' ? form.billing_frequency : undefined,
-          notes: form.notes,
-          client_id: koppeling.client_id, opdracht_id: koppeling.opdracht_id,
-        }),
-      })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error)
+      const velden = {
+        name: form.name, category: form.category || null, type,
+        amount_excl: excl, vat_pct: vat,
+        ...(type === 'one_time' ? { cost_date: form.cost_date } : { start_date: form.start_date, end_date: form.end_date || null, billing_frequency: form.billing_frequency }),
+        notes: form.notes,
+        koppeling,
+      }
+      // Bij wijzigen enkel wat anders is dan wat er stond: zette een collega het abonnement intussen stop, dan blijft het gestopt. Klant en project horen samen.
+      const { koppeling: samen, ...rest } = cost ? enkelGewijzigd(velden, {
+        ...cost, name: cost.name ?? '', category: cost.category || null, amount_excl: leesGetal(String(cost.amount_excl)) ?? 0, vat_pct: leesGetal(String(cost.vat_pct)) ?? 0,
+        cost_date: dag(cost.cost_date) || null, start_date: dag(cost.start_date) || null, end_date: dag(cost.end_date) || null, notes: cost.notes ?? '',
+        koppeling: { client_id: cost.client_id ?? null, opdracht_id: cost.opdracht_id ?? null },
+      }) : velden
+      if (!cost || samen || Object.keys(rest).length > 0) {
+        const res = await fetch('/api/admin/costs', {
+          method: isEdit ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...(isEdit ? { id: cost!.id } : {}), ...rest, ...samen }),
+        })
+        const json = await res.json()
+        if (!res.ok) throw new Error(json.error)
+      }
       onClose(); router.refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Fout')

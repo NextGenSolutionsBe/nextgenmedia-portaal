@@ -97,7 +97,7 @@ export async function cadeauNaTekenen(admin: Admin, o: { contractId?: string | n
   if (!lopend.length) return 0
   const [{ data: inst }, personen] = await Promise.all([
     admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle(),
-    appPersonen(admin),
+    appPersonen(admin).catch(() => []), // deze ronde komt maar één keer: dan liever een taak zonder iemand erop dan geen
   ])
   const dagen = leesWerking((inst as { value?: unknown } | null)?.value).klantcontact.cadeau_dagen
   let n = 0

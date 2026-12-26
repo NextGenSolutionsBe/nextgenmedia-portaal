@@ -7,10 +7,11 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { billingDateFor, btwOfStandaard, normalizeInvoiceStatus, termijnOfStandaard } from '@/lib/invoices'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { berekenTotalen, normaliseerRegels, regelUitBedrag, type FactuurRegel } from '@/lib/facturen/regels'
+import { isUrenItem } from '@/lib/facturen/contract-stand'
 import { bepaalStatus, dagBrussel as dag, ontleedSleutel, vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { aandachtspunten, ontbrekendeGegevens, type ItemDetail, type KlantInfo } from '@/lib/facturatie/item-model'
 import { verschuifMaanden, maandenTussen } from '@/lib/facturatie/maanden'
-import { heeftEigenBedrag, lijnenDragenBedrag } from '@/lib/facturatie/reeks'
+import { heeftEigenBedrag, lijnenDragenBedrag, maandInhoud } from '@/lib/facturatie/reeks'
 import { uitgegevenNummer } from '@/lib/facturatie/factuurnummer-server'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
@@ -62,7 +63,8 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
     ])
     stopBijLeesfout(klantVan, contractVan)
     const klant = klantVan.data, contract = contractVan.data
-    const contractStatus = (contract as { status?: string | null } | null)?.status ?? null
+    // Gewerkte uren zijn te factureren, ook als het contract nog niet getekend is.
+    const contractStatus = isUrenItem(inv.voorstel_sleutel) ? null : (contract as { status?: string | null } | null)?.status ?? null
     // Samengevoegd over contracten heen: ook de bestelbonnen van de andere contracten op de regels (eigen contract eerst).
     const andereContracten = [...new Set(((lijnen ?? []) as { contract_id?: string | null }[]).map((l) => l.contract_id).filter((x): x is string => !!x && x !== contractId))]
     const bonnen = [(contract as { bestelbon_nummer?: string | null } | null)?.bestelbon_nummer?.trim() || null]
@@ -138,13 +140,16 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
   const stap = maandenTussen(String(rec.start_month ?? maand).slice(0, 7), maand)
   const schuif = (t: string | null | undefined) => (t ? verschuifMaanden(t, stap) : t ?? null)
   regels = regels.map((r) => ({ ...r, artikel: schuif(r.artikel) ?? r.artikel, omschrijving: schuif(r.omschrijving) ?? r.omschrijving }))
+  // Veranderde de reeks na het factureren, dan toont deze maand nog altijd wat de klant kreeg.
+  const vast = maandInhoud(rij)
+  if (vast) regels = normaliseerRegels(vast.regels, btw)
   const datum = String(rij?.billing_date ?? billingDateFor(maand, rec.invoice_day)).slice(0, 10)
   const detail: ItemDetail = {
     klant: naarKlant(klant as KlantRij | null),
-    project: (contract as { title?: string } | null)?.title ?? svc(rec.service_slug), titel: schuif(rec.description), type: 'terugkerend', datum,
+    project: (contract as { title?: string } | null)?.title ?? svc(rec.service_slug), titel: vast ? vast.titel : schuif(rec.description), type: 'terugkerend', datum,
     prestatie_van: null, prestatie_tot: null, periode: maand,
-    betaaltermijn: termijnOfStandaard(rec.payment_term_days),
-    klant_referentie: rec.klant_referentie ?? null, bestelbon: (contract as { bestelbon_nummer?: string | null } | null)?.bestelbon_nummer?.trim() || null, regels, mededeling: schuif(rec.mededeling), notitie: rij?.note ?? null, extern_factuurnummer: rij?.extern_factuurnummer ?? vertrokken,
+    betaaltermijn: vast?.betaaltermijn ?? termijnOfStandaard(rec.payment_term_days),
+    klant_referentie: (vast ? vast.klant_referentie : rec.klant_referentie) ?? null, bestelbon: (contract as { bestelbon_nummer?: string | null } | null)?.bestelbon_nummer?.trim() || null, regels, mededeling: vast ? vast.mededeling : schuif(rec.mededeling), notitie: rij?.note ?? null, extern_factuurnummer: rij?.extern_factuurnummer ?? vertrokken,
   }
   let ruwe: string = rij?.status ? normalizeInvoiceStatus(rij.status) : 'te_versturen'
   if (ruwe === 'verstuurd' && (rij?.betaald_op || rij?.status === 'betaald')) ruwe = 'betaald'

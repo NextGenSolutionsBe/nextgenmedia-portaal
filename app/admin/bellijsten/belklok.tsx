@@ -18,8 +18,13 @@ let stand: { geladen: boolean; klok: Klok } = { geladen: false, klok: null }
 const luisteraars = new Set<() => void>()
 const zet = (k: Klok) => { stand = { geladen: true, klok: k }; luisteraars.forEach((f) => f()) }
 let laden: Promise<void> | null = null
+let straks: ReturnType<typeof setTimeout> | undefined
 function laadKlok() {
-  laden ??= api<{ klok: Klok }>('/api/admin/bellijsten?klok=1').then((r) => zet(r.klok)).catch(() => zet(null)).finally(() => { laden = null })
+  // Lukt het lezen niet, dan blijft staan wat er stond: een klok die loopt, toont zich nooit als gestopt.
+  // Wisten we nog niets, dan blijft de knop laden en vragen we het zo opnieuw, zolang hij op het scherm staat.
+  laden ??= api<{ klok: Klok }>('/api/admin/bellijsten?klok=1').then((r) => zet(r.klok))
+    .catch(() => { clearTimeout(straks); straks = setTimeout(() => { if (!stand.geladen && luisteraars.size) void laadKlok() }, 10_000) })
+    .finally(() => { laden = null })
   return laden
 }
 const abonneer = (f: () => void) => { luisteraars.add(f); return () => { luisteraars.delete(f) } }

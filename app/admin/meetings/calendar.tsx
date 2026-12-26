@@ -16,6 +16,7 @@ import { EditAppointment } from '@/app/admin/sales/appointments/edit-appointment
 import { AgendaDialog } from '@/app/admin/sales/appointments/agenda-dialog'
 import { BusyCalendarsPanel } from '@/app/admin/sales/appointments/busy-calendars'
 import { AvailabilityPanel } from '@/app/admin/sales/appointments/availability-panel'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 
 // Items met bron 'clickup' komen sinds werking v3 uit de agenda van de app.
 const BRON_LABEL: Record<KalenderBron, string> = { ...BRON_LABEL_LIB, clickup: 'Agenda' }
@@ -175,17 +176,21 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
     return { van: Math.max(Date.now() - 3600_000, Date.parse(zoneNaarIso(start, '00:00'))), tot: Date.parse(zoneNaarIso(plusDagen(start, 42), '00:00')), vrij: false }
   }, [weergave, datum, maandag])
 
-  const laad = useCallback(async () => {
+  const vraag = useLaatsteVraag()
+  const laadKeuze = useCallback(async () => {
+    const geldt = vraag()
     setLaden(true)
     try {
       const p = new URLSearchParams({ van: String(venstr.van), tot: String(venstr.tot), vrij: venstr.vrij ? '1' : '0' })
       if (agendaId) p.set('agenda', agendaId)
       const j = await api<Data>(`/api/admin/meetings/kalender?${p}`)
+      if (!geldt()) return
       setData(j); setFout(null)
       if (j.agendaId && j.agendaId !== agendaId) setAgendaId(j.agendaId)
-    } catch (e) { setFout(e instanceof Error ? e.message : 'Calendar laden mislukt') } finally { setLaden(false) }
-  }, [venstr, agendaId])
-  useEffect(() => { laad() }, [laad])
+    } catch (e) { if (geldt()) setFout(e instanceof Error ? e.message : 'Calendar laden mislukt') } finally { if (geldt()) setLaden(false) }
+  }, [venstr, agendaId, vraag])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { laadKeuze() }, [laadKeuze])
 
   const agenda = data?.agendas.find((a) => a.id === (data?.agendaId ?? agendaId)) ?? null
   const slot = data?.regels.slotMin ?? client.slot_interval_min ?? 30
@@ -746,7 +751,7 @@ function InfoVenster({ item, onSluit }: { item: KalenderItem; onSluit: () => voi
 
 // ── Verplaatsen na slepen: bevestigen, dan dezelfde afspraak bijwerken ──────
 
-function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, items, onSluit, onKlaar }: {
+export function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, items, onSluit, onKlaar }: {
   item: KalenderItem; start: number; eind: number; segmenten: Interval[]; beschikbaar: boolean; items: KalenderItem[]; onSluit: () => void; onKlaar: () => void
 }) {
   const [bezig, setBezig] = useState(false)
@@ -764,20 +769,27 @@ function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, items, on
   async function bevestig() {
     setBezig(true); setFout(null)
     try {
+      // Verplaatst in de app, maar lukte Google, de mail of de herinnering niet: dat zeggen in plaats van dat alles bijgewerkt is.
+      let probleem: string | null | undefined
       if (verkoop) {
-        await api('/api/admin/sales/appointments', { method: 'PATCH', body: JSON.stringify({ id: item.id, startsAt: start, endsAt: eind }) })
+        probleem = (await api<{ waarschuwing?: string | null }>('/api/admin/sales/appointments', { method: 'PATCH', body: JSON.stringify({ id: item.id, startsAt: start, endsAt: eind }) })).waarschuwing
       } else {
         const tz = item.tijdzone || STANDAARD_TIJDZONE
-        await api(`/api/admin/meetings/${item.id}`, {
+        const { meeting: m, googleFout, herinneringFout } = await api<{ meeting: Meeting; googleFout?: string | null; herinneringFout?: string | null }>(`/api/admin/meetings/${item.id}`, {
           method: 'PATCH',
           body: JSON.stringify({
             actie: 'wijzig', dag: dag(nieuw, tz), uur: uur(nieuw, tz), duur_minuten: Math.round((eind - start) / MIN), tijdzone: tz,
-            // Gezien en toch bevestigd = bewust; anders kijkt de server vlak voor het opslaan nog eens.
-            controleer_vrij: true, toch_conflict: conflicten.length > 0,
+            // Gezien en toch bevestigd = bewust; anders kijkt de server vlak voor het opslaan nog eens. Kon hij niet nakijken
+            // of het vrij is (serverConflict zonder lijst), dan zegt het venster dat en telt de volgende klik ook als bewust.
+            controleer_vrij: true, toch_conflict: serverConflict !== null || conflicten.length > 0,
           }),
         })
+        probleem = googleFout ? googleFout
+          : m.uitnodiging_via === 'app' && m.uitnodiging_fout ? `Verplaatst, maar de mail naar de genodigden is niet vertrokken: ${m.uitnodiging_fout}`
+            : herinneringFout ? `Verplaatst, maar de herinnering is niet opnieuw gepland: ${herinneringFout}` : null
       }
-      toast.success('Verplaatst. Google Agenda, de agenda van de app, de uitnodiging en de herinneringen zijn bijgewerkt.')
+      if (probleem) toast.warning(probleem, { duration: 12000 })
+      else toast.success('Verplaatst. Google Agenda, de agenda van de app, de uitnodiging en de herinneringen zijn bijgewerkt.')
       onKlaar()
     } catch (e) {
       const data = (e as { data?: { conflict?: boolean; conflicten?: { titel: string; start: string; eind: string }[] } }).data
@@ -789,7 +801,7 @@ function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, items, on
     <Modal titel="Meeting verplaatsen?" sub={item.titel} onSluit={onSluit}
       voet={<>
         <button type="button" onClick={onSluit} className={`btn-secondary ${focusRing}`}><X className="h-4 w-4" />Niet verplaatsen</button>
-        <button type="button" onClick={bevestig} disabled={bezig || !kan} className={`btn-primary ${focusRing}`}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{!verkoop && conflicten.length ? 'Toch verplaatsen' : 'Verplaatsen'}</button>
+        <button type="button" onClick={bevestig} disabled={bezig || !kan} className={`btn-primary ${focusRing}`}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{!verkoop && (conflicten.length || serverConflict) ? 'Toch verplaatsen' : 'Verplaatsen'}</button>
       </>}>
       <div className="flex items-center gap-2 text-sm flex-wrap">
         <span className="line-through text-gray-500">{datumKort(item.start)} {uur(item.start)}–{uur(item.eind)}</span>
@@ -806,7 +818,7 @@ function VerplaatsVenster({ item, start, eind, segmenten, beschikbaar, items, on
           <p className="text-xs">Intern mag je op elk tijdstip plannen. Bevestig om toch te verplaatsen.</p>
         </div>
       )}
-      {fout && !serverConflict && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">{fout} Er is niets gewijzigd.</p>}
+      {fout && !serverConflict?.length && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">{fout} Er is niets gewijzigd.</p>}
     </Modal>
   )
 }

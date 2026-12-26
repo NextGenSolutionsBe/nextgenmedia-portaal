@@ -16,8 +16,10 @@ import { BrandingTraject } from '@/components/admin/branding-traject'
 import { brandingUitInhoud } from '@/lib/offerte-presets'
 import { leesInhoud } from '@/lib/offerte-fiche'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
-import { LaadFout } from '@/components/ui/laad-fout'
+import { LaadFout, Laden } from '@/components/ui/laad-fout'
 import { haalKlanten } from '@/lib/klanten-lijst'
+import { useNieuwste } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Rij = Offerte & { link: string }
 type Filter = 'alles' | 'opvolgen' | 'open' | 'geaccepteerd' | 'concept' | 'gesloten'
@@ -62,7 +64,7 @@ function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBed
 
   const beurt = useRef(0)
   const geladen = useRef<string | null>(null)
-  const laad = useCallback(async () => {
+  const laadKeuze = useCallback(async () => {
     const nr = ++beurt.current
     // Snel laden: meteen wat dit tabblad de vorige keer zag, daarna vers.
     const url = alleBedrijven ? '/api/admin/offertes?bedrijf=alle' : '/api/admin/offertes'
@@ -80,7 +82,8 @@ function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBed
       if (geladen.current !== url) setRijen(null)
     }
   }, [alleBedrijven])
-  useEffect(() => { void laad() }, [laad])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { void laadKeuze() }, [laadKeuze])
   useEffect(() => {
     if (focus && rijen?.length) document.getElementById(`offerte-${focus}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }, [focus, rijen])
@@ -293,6 +296,8 @@ function SjabloonForm({ s, onKlaar, onAnnuleer }: { s?: Sjabloon; onKlaar: () =>
   const [dienst, setDienst] = useState(s?.dienst ?? '')
   const [pdf, setPdf] = useState<{ pad: string; naam: string } | null>(null)
   const [bezig, setBezig] = useState<'pdf' | 'bewaar' | null>(null)
+  /** Het sjabloon zoals het formulier ermee openging: de lijst kan intussen opnieuw laden. */
+  const begin = useRef(s)
   const kiezer = useRef<HTMLInputElement>(null)
   const kies = async (f?: File) => {
     if (!f) return
@@ -302,7 +307,9 @@ function SjabloonForm({ s, onKlaar, onAnnuleer }: { s?: Sjabloon; onKlaar: () =>
   const bewaar = async () => {
     setBezig('bewaar')
     try {
-      await api('/api/admin/offertes/sjablonen', { method: 'POST', body: JSON.stringify({ id: s?.id, naam, merk, dienst, ...(pdf ? { pdf_pad: pdf.pad, pdf_naam: pdf.naam } : {}) }) })
+      // Bij wijzigen enkel wat je zelf veranderde; de rest laat de server zoals het bewaard staat.
+      const velden = { naam, merk, dienst }
+      await api('/api/admin/offertes/sjablonen', { method: 'POST', body: JSON.stringify({ id: s?.id, ...(begin.current ? enkelGewijzigd(velden, { ...begin.current, dienst: begin.current.dienst ?? '' }) : velden), ...(pdf ? { pdf_pad: pdf.pad, pdf_naam: pdf.naam } : {}) }) })
       toast.success('Sjabloon bewaard.'); onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
   }
@@ -340,7 +347,7 @@ function SjabloonRij({ s, onGewijzigd }: { s: Sjabloon; onGewijzigd: () => void 
   if (bewerk) return <li><SjabloonForm s={s} onKlaar={() => { setBewerk(false); onGewijzigd() }} onAnnuleer={() => setBewerk(false)} /></li>
   const wissel = async () => {
     setBezig(true)
-    try { await api('/api/admin/offertes/sjablonen', { method: 'POST', body: JSON.stringify({ id: s.id, naam: s.naam, merk: s.merk, dienst: s.dienst, actief: !s.actief }) }); onGewijzigd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
+    try { await api('/api/admin/offertes/sjablonen', { method: 'POST', body: JSON.stringify({ id: s.id, actief: !s.actief }) }); onGewijzigd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const weg = async () => {
     if (!confirm(`Sjabloon "${s.naam}" verwijderen? Al verstuurde offertes blijven gewoon bestaan.`)) return
@@ -354,7 +361,7 @@ function SjabloonRij({ s, onGewijzigd }: { s: Sjabloon; onGewijzigd: () => void 
         <FileText className="h-4 w-4 text-gray-400 mt-0.5 shrink-0" />
         <div className="min-w-0">
         <p className="text-sm font-semibold text-gray-900 truncate">{s.naam}{!s.actief && <span className="ml-2 text-xs font-normal text-gray-500">(uitgezet)</span>}</p>
-        <p className="text-xs text-gray-500 truncate">{[MERK_STIJL[s.merk].naam, s.dienst, s.pdf_naam, `bijgewerkt ${new Date(s.updated_at).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })}`].filter(Boolean).join(' · ')}</p>
+        <p className="text-xs text-gray-500 truncate">{[MERK_STIJL[s.merk].naam, s.dienst, s.pdf_naam, `bijgewerkt ${new Date(s.updated_at).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })}`].filter(Boolean).join(' · ')}</p>
         </div>
       </div>
       <button type="button" onClick={() => setBewerk(true)} className="btn-secondary text-xs h-8"><Pencil className="h-3.5 w-3.5" />Wijzigen of pdf vervangen</button>
@@ -372,12 +379,15 @@ function OfferteInstellingenTab() {
   const [contacten, setContacten] = useState<{ marco: C; bram: C } | null>(null)
   const [mag, setMag] = useState(false)
   const [bezig, setBezig] = useState(false)
-  useEffect(() => {
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => {
+    setMislukt(false)
     api<{ instellingen: { betalingstermijn: number }; contacten: { marco: C; bram: C }; termijnen?: { nextgenmedia: number; nextgensolutions: number }; mag_aanpassen: boolean }>('/api/admin/offertes/instellingen')
       .then((j) => { setTermijn(j.instellingen.betalingstermijn); setTermijnen(j.termijnen ?? null); setContacten(j.contacten); setMag(j.mag_aanpassen) })
-      .catch((e) => toast.error(e instanceof Error ? e.message : 'Laden mislukt'))
+      .catch((e) => { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') })
   }, [])
-  if (termijn === null || !contacten) return <div className="card-base flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  useEffect(() => { laad() }, [laad])
+  if (termijn === null || !contacten) return <Laden mislukt={mislukt} opnieuw={laad} />
   const bewaar = async () => {
     setBezig(true)
     try { await api('/api/admin/offertes/instellingen', { method: 'PUT', body: JSON.stringify({ betalingstermijn: termijn }) }); toast.success('Bewaard. Deze termijn geldt voor een bedrijf zonder eigen termijn.') }

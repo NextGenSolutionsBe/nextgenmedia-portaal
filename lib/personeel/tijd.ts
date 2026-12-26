@@ -11,10 +11,18 @@ export type Pauze = { start: string; eind: string | null }
 
 const ms = (iso: string) => new Date(iso).getTime()
 
+const DAG_BRUSSEL = new Intl.DateTimeFormat('en-CA', { timeZone: TIJDZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
+
 /** Kalenderdag in Brussel ('YYYY-MM-DD') van een tijdstip. */
 export function dagBrussel(iso: string | Date): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: TIJDZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(typeof iso === 'string' ? new Date(iso) : iso)
+  return DAG_BRUSSEL.format(typeof iso === 'string' ? new Date(iso) : iso)
 }
+
+/**
+ * Vandaag in Brussel, op de middag, als Date voor een kalender. De server rekent in UTC: met `new Date()` toonde hij
+ * net na middernacht nog de vorige dag (en de vorige maand), en sprong de pagina bij het openen.
+ */
+export const vandaagAlsDatum = (nu: Date = new Date()): Date => new Date(`${dagBrussel(nu)}T12:00:00`)
 
 /** Uur in Brussel ('HH:MM'). */
 export function uurBrussel(iso: string | Date): string {
@@ -40,6 +48,13 @@ export function brusselNaarIso(dag: string, uur: string): string {
   t = gok - offsetMinuten(t) * 60000
   return new Date(t).toISOString()
 }
+
+/** Een tijdstip als waarde voor <input type="datetime-local">, in Belgische tijd: het veld toont het uur dat ook in de lijst staat, waar de computer ook is. */
+export const naarInvoer = (op: string | number | null | undefined): string => (op ? `${dagBrussel(new Date(op))}T${uurBrussel(new Date(op))}` : '')
+/** `max` van zo'n veld: zonder laat Chrome een jaar van zes cijfers toe, en dat is geen tijdstip. */
+export const LAATSTE_MOMENT = '9999-12-31T23:59'
+/** De waarde van zo'n veld als tijdstip; null als ze niet volledig is. */
+export const vanInvoer = (waarde: string): string | null => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(waarde) ? brusselNaarIso(waarde.slice(0, 10), waarde.slice(11, 16)) : null)
 
 export const isDag = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)
 export const isUur = (s: unknown): s is string => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s)

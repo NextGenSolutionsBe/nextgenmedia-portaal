@@ -4,6 +4,8 @@ import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { sanitizePermissions, presetPermissions, type PresetKey } from '@/lib/portal-permissions'
 import { revalidatePath } from 'next/cache'
+import { haalLoginWeg } from '@/lib/login-weg'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -49,7 +51,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const admin = createAdminSupabaseClient()
 
     // Klant moet bestaan.
-    const { data: client } = await admin.from('clients').select('id, company_name').eq('id', clientId).maybeSingle()
+    const { data: client, error: clientFout } = await admin.from('clients').select('id, company_name').eq('id', clientId).maybeSingle()
+    nietTeLezen(clientFout)
     if (!client) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
 
     // Auth-user aanmaken.
@@ -60,17 +63,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const authUserId = created.user.id
 
     // Rol = client (zodat portaal toegankelijk is).
-    await admin.from('user_roles').insert({ user_id: authUserId, role: 'client' })
+    const { error: rolErr } = await admin.from('user_roles').insert({ user_id: authUserId, role: 'client' })
 
-    const { data: row, error: rowErr } = await admin
+    const { data: row, error: rowErr } = rolErr ? { data: null, error: rolErr } : await admin
       .from('client_users')
       .insert({ client_id: clientId, auth_user_id: authUserId, name, email, phone, role_label: roleLabel, active: true, permissions })
       .select('id')
       .single()
     if (rowErr || !row) {
-      // Rollback auth-user als de rij faalt.
-      await admin.auth.admin.deleteUser(authUserId).catch(() => {})
-      return NextResponse.json({ error: `Subaccount aanmaken mislukt: ${rowErr?.message}` }, { status: 400 })
+      // Rollback auth-user als de rol of de rij faalt.
+      const bleef = await haalLoginWeg(admin, authUserId)
+      return NextResponse.json({ error: `Subaccount aanmaken mislukt: ${rowErr?.message}.${bleef}` }, { status: 400 })
     }
 
     const meta = requestMeta(req)

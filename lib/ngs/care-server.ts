@@ -4,6 +4,7 @@ import { leesInstellingen } from '@/lib/instellingen/laden'
 import { inclFromExcl } from '@/lib/invoices'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { veiligOphalen } from '@/lib/veilig-ophalen'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { careReeksId } from './care-reeks'
 import {
   pakketVan, opslagStand, opslagMelding, urenDezeMaand, deadlineNaWerkuren, supportStatus, monitoringAlarm, leesOverdracht,
@@ -44,7 +45,8 @@ function naarVol(r: Record<string, unknown>): CareRijVol {
 }
 
 async function leesCare(admin: Admin, idIn: unknown): Promise<CareRijVol> {
-  const { data } = await admin.from('ngs_care').select('*').eq('id', moetId(idIn)).is('gearchiveerd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ngs_care').select('*').eq('id', moetId(idIn)).is('gearchiveerd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new CareFout('Care niet gevonden.', 404)
   return naarVol(data as Record<string, unknown>)
 }
@@ -52,7 +54,7 @@ async function zetCare(admin: Admin, id: string, patch: Record<string, unknown>)
   const { error } = await admin.from('ngs_care').update({ ...patch, updated_at: nu() }).eq('id', id)
   if (error) throw new Error(error.message)
 }
-const careInst = async (): Promise<CareInst> => (await leesInstellingen()).werking.care
+const careInst = async (ofFout = false): Promise<CareInst> => (await leesInstellingen(ofFout)).werking.care
 
 export type CareDetail = {
   care: CareRijVol; pakket: CarePakket | null; pakketten: CarePakket[]; bevestigd: boolean; migratie_vanaf: number
@@ -111,7 +113,8 @@ async function meetViaSupabase(ref: string): Promise<{ db_gb: number; bestanden_
 export async function careActie(admin: Admin, b: Record<string, unknown>, door: string | null): Promise<Record<string, unknown>> {
   const care = await leesCare(admin, b.id)
   const actie = String(b.actie)
-  const inst = await careInst()
+  // Deze drie bewaren de prijs of de reactietijd van het pakket.
+  const inst = await careInst(['care.pakket', 'care.support', 'care.factuur'].includes(actie))
 
   if (actie === 'care.pakket') {
     if (b.pakket !== null && !isPakketKey(b.pakket)) throw new CareFout('Kies Basis, Plus of Pro.')
@@ -128,7 +131,7 @@ export async function careActie(admin: Admin, b: Record<string, unknown>, door: 
   }
   if (actie === 'care.gebruik') {
     const g = (v: unknown) => { const t = String(v ?? '').trim().replace(',', '.'); if (!t) return null; const n = Number(t); if (!Number.isFinite(n) || n < 0 || n > 100_000) throw new CareFout('Het gebruik is een aantal GB.'); return Math.round(n * 1000) / 1000 }
-    await zetCare(admin, care.id, { db_gb: g(b.db_gb), bestanden_gb: g(b.bestanden_gb), gemeten_op: nu(), meetbron: 'hand' })
+    await zetCare(admin, care.id, { ...('db_gb' in b ? { db_gb: g(b.db_gb) } : {}), ...('bestanden_gb' in b ? { bestanden_gb: g(b.bestanden_gb) } : {}), gemeten_op: nu(), meetbron: 'hand' })
     return { ok: true }
   }
   if (actie === 'care.meten') {
@@ -185,7 +188,8 @@ export async function careActie(admin: Admin, b: Record<string, unknown>, door: 
  */
 async function careFactuurInstellen(admin: Admin, care: CareRijVol, inst: CareInst, startIn: unknown): Promise<string> {
   if (care.reeks_id) {
-    const { data: r } = await admin.from('recurring_invoices').select('id').eq('id', care.reeks_id).is('deleted_at', null).maybeSingle()
+    // Een mislukte lezing is geen weggehaalde reeks: anders kwam er een tweede maandreeks bij.
+    const r = rijOfFout(await admin.from('recurring_invoices').select('id').eq('id', care.reeks_id).is('deleted_at', null).maybeSingle())
     if (r) throw new CareFout('De Care-factuur staat al in Te factureren.')
   }
   const pakket = pakketVan(care.pakket, inst)
@@ -193,7 +197,7 @@ async function careFactuurInstellen(admin: Admin, care: CareRijVol, inst: CareIn
   if (!care.client_id) throw new CareFout('Koppel eerst de klant.')
   const vtg = vandaag()
   const start = typeof startIn === 'string' && /^\d{4}-\d{2}$/.test(startIn) ? startIn : vtg.slice(0, 7)
-  const settings = await leesInstellingen()
+  const settings = await leesInstellingen(true)
   const btw = settings.facturatie.standaard_btw_pct
   const termijn = await betaaltermijnVan(admin, 'nextgensolutions', settings.facturatie.betalingstermijn_dagen)
   const rij: Record<string, unknown> = {
@@ -205,7 +209,7 @@ async function careFactuurInstellen(admin: Admin, care: CareRijVol, inst: CareIn
   for (let i = 0; i < 8 && ins.error; i++) {
     if (ins.error.code === '23505') {
       // Deze reeks bestaat al: iemand klikte net ook, of de vorige keer viel de koppeling weg.
-      const { data: al } = await admin.from('recurring_invoices').select('deleted_at').eq('id', String(rij.id)).maybeSingle()
+      const al = rijOfFout(await admin.from('recurring_invoices').select('deleted_at').eq('id', String(rij.id)).maybeSingle())
       if (!(al as { deleted_at: string | null } | null)?.deleted_at) {
         const q = admin.from('ngs_care').update({ reeks_id: rij.id, updated_at: nu() }).eq('id', care.id)
         await (care.reeks_id ? q.eq('reeks_id', care.reeks_id) : q.is('reeks_id', null))

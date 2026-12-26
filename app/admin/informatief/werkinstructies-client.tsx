@@ -6,6 +6,8 @@ import { Loader2, Plus, Check, Pencil, Archive, RotateCcw, History, ChevronDown,
 import { zoekVeld } from '@/lib/zoekveld'
 import { leesStand, LEES_LABEL, sorteerInstructies, vraagtLezen, type Werkinstructie, type LeesStand } from '@/lib/team/werkinstructies'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { useNieuwste } from '@/lib/laatste-vraag'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Data = {
   instructies: Werkinstructie[]
@@ -20,7 +22,7 @@ type Data = {
 }
 
 const BEDRIJF: Record<string, string> = { nextgenmedia: 'NextGenMedia', nextgensolutions: 'NextGenSolutions' }
-const datum = (s: string) => new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
+const datum = (s: string) => new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })
 const STAND_KLEUR: Record<LeesStand, string> = { gelezen: 'bg-green-50 text-green-800 border-green-200', nieuwe_versie: 'bg-amber-50 text-amber-800 border-amber-200', ongelezen: 'bg-gray-100 text-gray-700 border-gray-200' }
 
 export function WerkinstructiesClient() {
@@ -35,13 +37,14 @@ export function WerkinstructiesClient() {
   const [bewerk, setBewerk] = useState<Werkinstructie | 'nieuw' | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
 
-  const laad = useCallback(() => {
+  const laadKeuze = useCallback(() => {
     const nr = ++beurt.current
     fetch(`/api/admin/werkinstructies${archief ? '?archief=1' : ''}`, { cache: 'no-store' })
       .then(async (r) => { const j = await r.json(); if (nr !== beurt.current) return; if (!r.ok) throw new Error(j.error); setD(j); setGeladen(archief); setMislukt(false) })
       .catch((e) => { if (nr !== beurt.current) return; toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) })
   }, [archief])
-  useEffect(() => { laad() }, [laad])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { laadKeuze() }, [laadKeuze])
 
   const post = async (body: Record<string, unknown>, sleutel: string, ok?: string) => {
     setBezig(sleutel)
@@ -158,6 +161,8 @@ function InstructieVenster({ i, d, onSluit, onBewaar, bezig }: { i: Werkinstruct
   const [rol, setRol] = useState(i?.rol_sjabloon ?? '')
   const [afspraken, setAfspraken] = useState(i?.soort === 'afspraken')
   const [concept, setConcept] = useState(false)
+  const velden = { titel, inhoud, bedrijf: bedrijf || null, dienst_slug: dienst || null, rol_sjabloon: rol || null, soort: afspraken ? 'afspraken' : 'instructie' }
+  const begin = useRef(velden)
   const INP = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/15'
   return (
     <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4" onClick={onSluit}>
@@ -175,7 +180,7 @@ function InstructieVenster({ i, d, onSluit, onBewaar, bezig }: { i: Werkinstruct
         {i && <p className="text-[11px] text-gray-500">Pas je de titel of de tekst aan, dan wordt het versie {i.versie + 1} en vraagt de app iedereen ze opnieuw te lezen. Enkel labels aanpassen doet dat niet.</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onSluit} className="btn-secondary" disabled={bezig}>Annuleren</button>
-          <button type="button" disabled={bezig} onClick={() => onBewaar({ actie: i ? 'wijzig' : 'nieuw', id: i?.id, versie: i?.versie, titel, inhoud, bedrijf: bedrijf || null, dienst_slug: dienst || null, rol_sjabloon: rol || null, soort: afspraken ? 'afspraken' : 'instructie', ...(!i && concept ? { concept: true } : {}) })} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
+          <button type="button" disabled={bezig} onClick={() => onBewaar(i ? { actie: 'wijzig', id: i.id, versie: i.versie, ...enkelGewijzigd(velden, begin.current) } : { actie: 'nieuw', ...velden, ...(concept ? { concept: true } : {}) })} className="btn-primary">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
         </div>
       </div>
     </div>

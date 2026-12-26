@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { archiveerContract, ARCHIEF_BUCKET } from '@/lib/contract-archief'
 import { veiligeNaam, referentie } from '@/lib/contract-archief-model'
@@ -30,13 +31,14 @@ export async function GET() {
     const user = await requireStaff()
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const admin = createAdminSupabaseClient()
-    const [{ data: rijen, error }, { data: getekend }, manueel, mijn] = await Promise.all([
+    const [{ data: rijen, error }, { data: getekend, error: getekendFout }, manueel, mijn] = await Promise.all([
       admin.from('contract_archief').select('contract_id, versie, titel, klant_naam, signer_name, signed_at, sha256_contract, pad_contract, pad_certificaat, pad_dossier, gearchiveerd_op').order('gearchiveerd_op', { ascending: false }).limit(2000),
       admin.from('contracts').select('id, title, signed_at').eq('status', 'signed'),
       manueelGetekend(admin),
       mijnContractIds(user.id),
     ])
     if (error) throw new Error(error.message)
+    stopBijLeesfout({ error: getekendFout }) // anders lijkt alles al gearchiveerd en is de ZIP stil onvolledig
     type R = { contract_id: string; versie: number; titel: string | null; klant_naam: string | null; signer_name: string | null; signed_at: string | null; sha256_contract: string; pad_contract: string; pad_certificaat: string; pad_dossier: string; gearchiveerd_op: string }
     // Enkel de hoogste versie per contract.
     const laatste = new Map<string, R>()
@@ -82,7 +84,8 @@ export async function POST(req: NextRequest) {
       const cid = String(b.id)
       if (!(await magRijZien(actor.id, 'contracts', cid))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
       // Een certificaat bewijst een ondertekening: zonder ondertekening komt er geen.
-      const { data: contract } = await admin.from('contracts').select('status').eq('id', cid).maybeSingle()
+      const { data: contract, error: contractFout } = await admin.from('contracts').select('status').eq('id', cid).maybeSingle()
+      nietTeLezen(contractFout)
       if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
       if (canonicalStatus(contract.status) !== 'getekend') return NextResponse.json({ error: 'Enkel een getekend contract kan gearchiveerd worden.' }, { status: 409 })
       const r = await archiveerContract(admin, cid, 'handmatig', actor.email ?? null)
@@ -90,12 +93,13 @@ export async function POST(req: NextRequest) {
     }
 
     if (b.action === 'inhalen') {
-      const [{ data: getekend }, { data: rijen }, manueel, mijn] = await Promise.all([
+      const [{ data: getekend, error: getekendFout }, { data: rijen, error: archiefFout }, manueel, mijn] = await Promise.all([
         admin.from('contracts').select('id, title').eq('status', 'signed').order('signed_at', { ascending: true }),
         admin.from('contract_archief').select('contract_id'),
         manueelGetekend(admin),
         mijnContractIds(actor.id),
       ])
+      stopBijLeesfout({ error: getekendFout }, { error: archiefFout })
       const al = new Set(((rijen ?? []) as { contract_id: string }[]).map((r) => r.contract_id))
       const todo = ((getekend ?? []) as { id: string; title: string | null }[]).filter((c) => !al.has(c.id) && !manueel.has(c.id) && (!mijn || mijn.has(c.id)))
       const gestart = Date.now()

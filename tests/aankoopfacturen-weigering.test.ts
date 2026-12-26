@@ -233,3 +233,86 @@ test('een mailbox: een mail met een datum die niet kan, wordt gewoon gelezen en 
   assert.ok(Math.abs(Date.parse(op('F1')) - Date.now()) < 60_000, op('F1'))
   assert.equal(op('F2'), '2026-12-20T09:30:00.000Z')
 })
+
+// ── Kan de app iets even niet lezen of bewaren: nooit een tweede factuur, een pdf die weg is of een mail die spoorloos verdwijnt ──
+const TIMEOUT = { code: '57014', message: 'canceling statement due to statement timeout', status: 500 }
+/** Enkel het verzoek dat `vang` tegenhoudt, loopt mis. */
+async function metNet(vang: (url: string, methode: string, gewoon: () => Promise<Response>) => Promise<Response> | null) {
+  const gewoon = globalThis.fetch
+  globalThis.fetch = (async (u: any, i: any = {}) => vang(String(u), i.method ?? 'GET', () => gewoon(u, i)) ?? gewoon(u, i)) as typeof fetch
+  try { await ronde() } finally { globalThis.fetch = gewoon }
+}
+
+for (const [bron, klaarzetten] of Object.entries(BRONNEN)) {
+  test(`${bron}: niet te zien of een factuur er al staat = geen tweede, de mail wacht op de volgende ronde`, async () => {
+    klaarzetten()
+    mails = [mail(100, 'F1'), mail(101, 'F2')]
+    // Dezelfde factuur kwam al binnen als een andere pdf.
+    rijen('aankoop_facturen').push({ sha256: 'andere pdf', sleutel: 'leverancier|f1', factuurnummer: 'F1', status: 'verwerkt', entiteit_gelezen_op: '2026-12-20' })
+    db.leesfout = (t) => (t === 'aankoop_facturen' ? TIMEOUT : null)
+    await rondes(2)
+    assert.deepEqual(facturen(), ['F1'])
+    db.leesfout = null
+    await ronde()
+    assert.deepEqual(facturen(), ['F1', 'F2'])
+  })
+
+  test(`${bron}: een mail die we overslaan, staat altijd bij Overgeslagen`, async () => {
+    klaarzetten()
+    mails = [mail(100, 'F1', { kapot: true }), mail(101, 'F2')]
+    db.weiger = (t) => (t === 'aankoop_overgeslagen' ? 'weg' : null)
+    await ronde()
+    assert.deepEqual(facturen(), [])
+    db.weiger = null
+    await ronde()
+    assert.deepEqual([facturen(), rijen('aankoop_overgeslagen').map((r) => r.onderwerp)], [['F2'], ['Factuur F1']])
+    // Weigert de databank enkel die ene regel, dan lezen we verder.
+    mails = [mail(102, 'F3', { kapot: true }), mail(103, 'F4')]
+    db.weiger = (t) => (t === 'aankoop_overgeslagen' ? WAARDE : null)
+    await ronde()
+    assert.deepEqual(facturen(), ['F2', 'F4'])
+  })
+}
+
+test('gaat het antwoord verloren nadat de factuur bewaard is, dan blijft haar pdf staan', async () => {
+  BRONNEN['een mailbox']()
+  mails = [mail(100, 'F1')]
+  const weg: string[] = []
+  const vang = (url: string, methode: string, gewoon: () => Promise<Response>) => {
+    if (methode === 'DELETE' && url.includes('/storage/')) weg.push(url)
+    return methode === 'POST' && url.includes('/rest/v1/aankoop_facturen') ? gewoon().then(() => { throw new TypeError('fetch failed') }) : null
+  }
+  await metNet(vang)
+  await ronde()
+  assert.deepEqual([facturen(), weg], [['F1'], []])
+})
+
+test('een mailbox: zijn de bladwijzers niet te lezen, dan begint geen enkele map opnieuw', async () => {
+  BRONNEN['een mailbox']()
+  mails = [mail(100, 'F1'), mail(200, 'F3', { map: 'INBOX.Junk' })]
+  const junk = { mailbox: `${BUS}#INBOX.Junk`, uidvalidity: 7, laatste_uid: 200 }
+  rijen('aankoop_factuur_scan').push({ mailbox: BUS, uidvalidity: 7, laatste_uid: 100 }, { ...junk })
+  await metNet((url, methode) => (methode === 'GET' && url.includes('mailbox=like.') ? Promise.resolve(new Response(JSON.stringify(TIMEOUT), { status: 500 })) : null))
+  assert.deepEqual([gelezen, facturen()], [[], []])
+  assert.deepEqual(rijen('aankoop_factuur_scan')[1], junk)
+})
+
+test('een mailbox: niet te lezen of het aanmelden geweigerd werd = deze ronde niet aanmelden', async () => {
+  BRONNEN['een mailbox']()
+  process.env.VERCEL_DEPLOYMENT_ID = 'v1'
+  mails = []
+  let aangemeld = 0
+  const connect = FakeImap.prototype.connect
+  FakeImap.prototype.connect = async () => { aangemeld++ }
+  try {
+    rijen('aankoop_factuur_scan').push({ mailbox: BUS, fout: 'Aanmelden geweigerd', laatst_gelezen_op: new Date().toISOString(), geweigerd_versie: 'v1' })
+    await ronde()
+    db.leesfout = (t) => (t === 'aankoop_factuur_scan' ? TIMEOUT : null)
+    await ronde()
+    assert.equal(aangemeld, 0)
+    db.leesfout = null
+    process.env.VERCEL_DEPLOYMENT_ID = 'v2'
+    await ronde()
+    assert.equal(aangemeld, 1)
+  } finally { FakeImap.prototype.connect = connect; delete process.env.VERCEL_DEPLOYMENT_ID }
+})

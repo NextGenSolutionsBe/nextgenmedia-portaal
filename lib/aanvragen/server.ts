@@ -11,6 +11,7 @@ import {
 } from '@/lib/aanvragen/model'
 import { BUCKET, MAX_BESTANDEN, mimeToegestaan, padVanKlant } from '@/lib/aanvragen/bestanden'
 import { padOnder } from '@/lib/veilig-pad'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 // Profielfoto's staan in dezelfde privébucket als het personeelsdossier (lib/personeel/server.ts).
 const PERSONEEL_BUCKET = 'personeel'
@@ -185,9 +186,12 @@ export async function maakAanvraag(
 async function persoonVan(admin: Admin, personeelId: string | null): Promise<string | null> {
   if (!personeelId) return null
   let { data, error } = await admin.from('personeel').select('voornaam, achternaam, email, auth_user_id').eq('id', personeelId).maybeSingle()
-  if (error) ({ data } = await admin.from('personeel').select('voornaam, achternaam, email').eq('id', personeelId).maybeSingle())
+  if (error) ({ data, error } = await admin.from('personeel').select('voornaam, achternaam, email').eq('id', personeelId).maybeSingle())
+  // Even niet te lezen is geen "niemand": dan blijft de taak staan bij wie ze stond.
+  stopBijLeesfout({ error })
   if (!data) return null
   const personen = await appPersonen(admin)
+  if (!personen.length) throw new Error('De personen in de agenda zijn even niet te lezen.')
   return kiesPersoon(personen, { userId: (data as { auth_user_id?: string | null }).auth_user_id ?? null, email: data.email ?? null, naam: volleNaam(data) })
 }
 
@@ -211,7 +215,8 @@ export async function stapClickup(admin: Admin, a: AanvraagRij): Promise<Aanvraa
   try {
     const klant = await klantNaam(admin, a.client_id)
     const { data: bs } = await admin.from('klant_aanvraag_bestanden').select('bestandsnaam').eq('aanvraag_id', a.id)
-    const wie = await persoonVan(admin, a.toegewezen_id ?? a.expert_id).catch(() => null)
+    // Niet te lezen voor wie ze is: dan geen taak op niemand, maar "fout" met de knop om opnieuw te proberen.
+    const wie = await persoonVan(admin, a.toegewezen_id ?? a.expert_id)
     const itemId = await maakAppTaak(admin, {
       bron_ref: `ngm-aanvraag:${a.id}`, lijst: 'aanvragen', titel: clickupNaam(a.soort, klant, a.type_label),
       beschrijving: clickupOmschrijving({
@@ -360,9 +365,9 @@ export async function klantTrektIn(admin: Admin, a: AanvraagRij, door: string, o
 
 export type TeamActie =
   | { actie: 'status'; status: unknown; reden_klant?: unknown }
-  | { actie: 'scope'; scope: unknown; notitie?: unknown }
+  | { actie: 'scope'; scope?: unknown; notitie?: unknown }
   | { actie: 'toewijzen'; personeel_id: unknown }
-  | { actie: 'planning'; datum: unknown; notitie?: unknown }
+  | { actie: 'planning'; datum?: unknown; notitie?: unknown }
   | { actie: 'notitie'; tekst: unknown }
   | { actie: 'offerte'; titel?: unknown; pad?: unknown; bestandsnaam?: unknown; url?: unknown; notitie?: unknown }
   | { actie: 'offerte_intrekken' }
@@ -382,9 +387,12 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
       return x
     }
     case 'scope': {
-      const scope = b.scope === 'binnen' || b.scope === 'buiten' ? b.scope : null
-      const x = await bewaar(admin, a.id, { scope, scope_notitie: String(b.notitie ?? '').trim().slice(0, 1000) || null })
-      await inClickup(o, () => meldInClickup(admin, x, `Scope: ${scope === 'binnen' ? 'binnen het bestaande contract' : scope === 'buiten' ? 'buiten het bestaande contract' : 'nog niet bepaald'} (door ${door}).`))
+      // Enkel wat meekomt: wie de notitie aanpast, zet de keuze van een collega niet terug.
+      const x = await bewaar(admin, a.id, {
+        ...(b.scope !== undefined ? { scope: b.scope === 'binnen' || b.scope === 'buiten' ? b.scope : null } : {}),
+        ...(b.notitie !== undefined ? { scope_notitie: String(b.notitie ?? '').trim().slice(0, 1000) || null } : {}),
+      })
+      await inClickup(o, () => meldInClickup(admin, x, `Scope: ${x.scope === 'binnen' ? 'binnen het bestaande contract' : x.scope === 'buiten' ? 'buiten het bestaande contract' : 'nog niet bepaald'} (door ${door}).`))
       return x
     }
     case 'toewijzen': {
@@ -395,7 +403,8 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
         return x
       }
       if (typeof b.personeel_id !== 'string' || !UUID.test(b.personeel_id)) throw new AanvraagFout('Ongeldig teamlid.')
-      const { data: p } = await admin.from('personeel').select('id, voornaam, achternaam, actief').eq('id', b.personeel_id).maybeSingle()
+      const { data: p, error: pFout } = await admin.from('personeel').select('id, voornaam, achternaam, actief').eq('id', b.personeel_id).maybeSingle()
+      nietTeLezen(pFout)
       if (!p || !p.actief) throw new AanvraagFout('Dit teamlid bestaat niet of is niet actief.')
       const x = await bewaar(admin, a.id, { toegewezen_id: p.id, toegewezen_naam: volleNaam(p) })
       await inClickup(o, () => volgToegewezene(admin, x))
@@ -403,11 +412,13 @@ export async function teamActie(admin: Admin, a: AanvraagRij, b: TeamActie, door
       return x
     }
     case 'planning': {
-      if (b.datum !== null && b.datum !== '' && !isDag(b.datum)) throw new AanvraagFout('Kies een geldige datum.')
-      const datum = isDag(b.datum) ? b.datum : null
+      // Wat niet meekomt, blijft zoals het nu bewaard is. De status volgt de datum, dus die telt altijd mee.
+      const dag = b.datum === undefined ? a.planning_datum ?? null : b.datum
+      if (dag !== null && dag !== '' && !isDag(dag)) throw new AanvraagFout('Kies een geldige datum.')
+      const datum = isDag(dag) ? dag : null
       if (datum && !['aanvaard', 'ingepland'].includes(a.status)) throw new AanvraagFout('Plan een aanvraag pas in nadat ze aanvaard is (of de klant de offerte aanvaardde).', 409)
       const x = await bewaar(admin, a.id, {
-        planning_datum: datum, planning_notitie: String(b.notitie ?? '').trim().slice(0, 2000) || null,
+        planning_datum: datum, ...(b.notitie !== undefined ? { planning_notitie: String(b.notitie ?? '').trim().slice(0, 2000) || null } : {}),
         ...(datum ? { status: 'ingepland' as const, status_gewijzigd_op: nu() } : a.status === 'ingepland' ? { status: 'aanvaard' as const, status_gewijzigd_op: nu() } : {}),
         // Verandert de status mee, dan enkel als ze nog is wat we lazen (de klant kan intussen ingetrokken hebben).
       }, datum || a.status === 'ingepland' ? a.status : undefined)
@@ -512,15 +523,15 @@ export async function teamDetail(admin: Admin, id: string, vast: string | null =
  * weggegooid, zodat de geschiedenis blijft); dat mag na het antwoord.
  */
 export async function verwijderAanvraag(admin: Admin, id: string, door: string, o?: ActieOpties): Promise<{ titel: string } | null> {
-  const { data } = await admin.from('klant_aanvragen').select('*').eq('id', id).maybeSingle()
-  const a = data as AanvraagRij | null
+  const a = rijOfFout(await admin.from('klant_aanvragen').select('*').eq('id', id).maybeSingle()) as AanvraagRij | null
   if (!a) return null
-  const { data: bs } = await admin.from('klant_aanvraag_bestanden').select('pad').eq('aanvraag_id', id)
-  const paden = [...((bs ?? []) as { pad: string }[]).map((b) => b.pad), a.offerte_pad].filter((p): p is string => !!p)
-  if (paden.length) await admin.storage.from(BUCKET).remove(paden).catch(() => null)
-  await admin.from('klant_aanvraag_bestanden').delete().eq('aanvraag_id', id)
+  const bs = await admin.from('klant_aanvraag_bestanden').select('pad').eq('aanvraag_id', id)
+  stopBijLeesfout(bs)
+  const paden = [...((bs.data ?? []) as { pad: string }[]).map((b) => b.pad), a.offerte_pad].filter((p): p is string => !!p)
+  // Eerst de aanvraag (haar bestandsrijen gaan mee), dan pas de opslag: mislukt het, dan staat alles er nog.
   const { error } = await admin.from('klant_aanvragen').delete().eq('id', id)
   if (error) throw new Error(error.message)
+  if (paden.length) await admin.storage.from(BUCKET).remove(paden).catch(() => null)
   const item = await taakVan(admin, a).catch(() => null)
   if (item) {
     const sluit = (async () => { await notitieBijAppTaak(admin, item, `Aanvraag verwijderd in de app door ${door}.`); await sluitAppTaak(admin, item).catch(() => null) })()

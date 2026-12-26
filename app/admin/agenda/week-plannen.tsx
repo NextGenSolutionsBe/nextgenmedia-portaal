@@ -9,6 +9,7 @@ import { naarDag, vanVorigeDagen, laatsteDag, hoeLangOpen, DAGEN_TERUG, type Naa
 import { geplandMinuten, urenTekst } from '@/lib/agenda/team'
 import { actie, api, MapLabel, focusRing, type BoomData } from './gedeeld'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 
 type Rij = { i: Item; soort: 'zonder' | 'blijven' | 'week' }
 
@@ -28,13 +29,16 @@ export function WeekPlannen({ boom, onSluit, onVernieuw }: { boom: BoomData; onS
   const [mislukt, setMislukt] = useState(false)
   const [bezig, setBezig] = useState<string | null>(null)
 
-  const laad = useCallback(async () => {
+  const vraag = useLaatsteVraag()
+  const laadKeuze = useCallback(async () => {
+    const geldt = vraag()
     setRijen(null)
     try {
       const [bereik, alles] = await Promise.all([
         api<{ items: Item[] }>(`/api/admin/agenda?van=${encodeURIComponent(zoneNaarIso(plusDagen(v, -DAGEN_TERUG - 1), '00:00'))}&tot=${encodeURIComponent(zoneNaarIso(plusDagen(maandag, 7), '00:00'))}`),
         api<{ items: Item[] }>('/api/admin/agenda?container=alles'),
       ])
+      if (!geldt()) return
       const mijn = (i: Item) => i.bron === 'ag' && i.toegewezen.includes(boom.ik) && i.status !== 'klaar'
       const inWeek = bereik.items.filter((i) => { const d = laatsteDag(i); return !!d && d >= maandag && d <= plusDagen(maandag, 6) })
       setWeekItems(inWeek)
@@ -45,9 +49,10 @@ export function WeekPlannen({ boom, onSluit, onVernieuw }: { boom: BoomData; onS
       const uit: Rij[] = []
       for (const [soort, l] of [['blijven', blijven], ['zonder', zonder], ['week', week]] as const) for (const i of l) if (!gezien.has(i.id)) { gezien.add(i.id); uit.push({ i, soort }) }
       setRijen(uit); setMislukt(false)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
-  }, [boom.ik, maandag, v, volgende])
-  useEffect(() => { void laad() }, [laad])
+    } catch (e) { if (!geldt()) return; toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setMislukt(true) }
+  }, [boom.ik, maandag, v, volgende, vraag])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { void laadKeuze() }, [laadKeuze])
 
   const perDag = useMemo(() => dagen.map((d) => geplandMinuten(weekItems ?? [], boom.ik, [d])), [dagen, weekItems, boom.ik])
   const telPerDag = useMemo(() => dagen.map((d) => (weekItems ?? []).filter((i) => i.toegewezen.includes(boom.ik) && i.status !== 'klaar' && laatsteDag(i) === d).length), [dagen, weekItems, boom.ik])
@@ -58,12 +63,14 @@ export function WeekPlannen({ boom, onSluit, onVernieuw }: { boom: BoomData; onS
     const terug = { id: r.i.id, start_op: r.i.start_op, eind_op: r.i.eind_op, heel_dag: r.i.heel_dag, deadline_op: r.i.deadline_op }
     setBezig(r.i.id)
     try {
-      await actie({ actie: 'item.verplaats', wijzigingen: [{ id: r.i.id, ...nieuw }] })
+      const res = await actie<{ verplaatst: number }>({ actie: 'item.verplaats', wijzigingen: [{ id: r.i.id, ...nieuw }] })
+      // Wat niet lukte, slaat de server over: de taak staat dan nog op haar oude dag.
+      if (!res.verplaatst) throw new Error('Verplaatsen lukte niet. Probeer het opnieuw.')
       const bijgewerkt = { ...r.i, ...nieuw }
       setRijen((l) => l?.map((x) => (x.i.id === r.i.id ? { i: bijgewerkt, soort: 'week' } : x)) ?? null)
       setWeekItems((l) => [...(l ?? []).filter((x) => x.id !== r.i.id), bijgewerkt])
       onVernieuw()
-      toast.success(`${r.i.titel} → ${kortDag(d)}`, { action: { label: 'Ongedaan maken', onClick: () => { actie({ actie: 'item.verplaats', wijzigingen: [terug] }).then(() => { onVernieuw(); void laad() }).catch(() => toast.error('Terugzetten mislukt')) } } })
+      toast.success(`${r.i.titel} → ${kortDag(d)}`, { action: { label: 'Ongedaan maken', onClick: () => { actie<{ verplaatst: number }>({ actie: 'item.verplaats', wijzigingen: [terug] }).then((t) => { if (!t.verplaatst) throw new Error(); onVernieuw(); void laad() }).catch(() => toast.error('Terugzetten mislukt')) } } })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt') } finally { setBezig(null) }
   }
 

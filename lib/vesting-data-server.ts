@@ -87,8 +87,8 @@ function naarKandidaat(r: Record<string, unknown>): KandidaatContract {
   }
 }
 
-/** `streng`: een fout zodra iets waarvoor getekend wordt niet gelezen kon worden (tekenen, certificaat, verwijderen, export en de taken in de agenda). Zonder: het scherm toont wat wel lukte. */
-export async function laadVestingData(admin: Admin = createAdminSupabaseClient(), { streng = false }: { streng?: boolean } = {}): Promise<VestingData> {
+/** Alles van Vesting. Kan iets waarmee gerekend of waarvoor getekend wordt niet gelezen worden, dan een fout: de aandelen zouden er gewoon juist uitzien. */
+export async function laadVestingData(admin: Admin = createAdminSupabaseClient()): Promise<VestingData> {
   const [inst, contracten, registratieRijen, oud, moduleContracten, klanten, contractTermijnen, kostLijnen, handtekeningen, instellingen, certificaatRijen, wamRes, wamTermijnRes] = await Promise.all([
     admin.from('vesting_instellingen').select('*').eq('id', 1).maybeSingle(),
     admin.from('vesting_contracten').select('*').order('ondertekend_op').order('nr'),
@@ -105,7 +105,7 @@ export async function laadVestingData(admin: Admin = createAdminSupabaseClient()
     admin.from('vesting_wam').select('*').order('nr'),
     admin.from('vesting_wam_termijnen').select('*').order('factuurdatum').order('volgnr'),
   ])
-  if (streng) stopBijLeesfout(inst, contracten, registratieRijen, moduleContracten, kostLijnen, instellingen, wamRes, wamTermijnRes)
+  stopBijLeesfout(inst, contracten, registratieRijen, moduleContracten, kostLijnen, instellingen, wamRes, wamTermijnRes)
   const setting = (k: string) => ((instellingen.data ?? []) as { key: string; value: unknown }[]).find((r) => r.key === k)?.value
   const ids = (setting(NIET_MEETELLEN_SLEUTEL) as { ids?: unknown } | undefined)?.ids
   const nietMeetellen = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
@@ -355,7 +355,7 @@ export function naarWeergave(data: VestingData, userId: string | null): VestingW
       titel: c.contract_id ? data.moduleTitel.get(c.contract_id)?.titel ?? null : null,
       contract_id: c.contract_id, ondertekend_op: c.ondertekend_op || null, wachtOpKlant: c.wachtOpKlant,
       facturatiemodel: c.facturatiemodel, maandbedrag: c.maandbedrag, duur: c.duur, totaal: c.totaal,
-      kostLijnen: data.kostLijnen.filter((l) => l.vesting_contract_id === c.id).map(({ id, soort, omschrijving, bedrag, verantwoording, bewijs }) => ({ id, soort, omschrijving, bedrag, verantwoording: verantwoording ?? null, bewijs: bewijs ? { pad: bewijs.pad, naam: bewijs.naam } : null })),
+      kostLijnen: data.kostLijnen.filter((l) => l.vesting_contract_id === c.id).map(({ id, soort, omschrijving, bedrag, verantwoording, bewijs, updated_at }) => ({ id, soort, omschrijving, bedrag, verantwoording: verantwoording ?? null, bewijs: bewijs ? { pad: bewijs.pad, naam: bewijs.naam } : null, updated_at: updated_at ?? null })),
       kostenFacturen: c.directe_kosten_facturen ?? null, kostenAftrek: c.kostenAftrek, netto: c.netto,
       afspraak: c.appointment_door_marco, closing: c.closed_door_marco, toerekening_pct: c.toerekening_pct ?? null, lead_soort: leadSoortVan(c.lead_soort), herkomst: c.herkomst ?? null, verdeling: c.verdeling ?? null, factor: c.factor,
       vast: c.opVastBedrag ? Number(c.meetellend_vast) : null, vastUitleg: c.opVastBedrag ? c.meetellend_uitleg ?? null : null,

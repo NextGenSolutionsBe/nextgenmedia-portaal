@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { akkoordVan, laadVestingData } from '@/lib/vesting-data-server'
 import { beschrijfAkkoord, isOnderwerp, type Onderwerp } from '@/lib/vesting-akkoord'
@@ -35,7 +36,7 @@ async function postMetAkkoord(req: NextRequest) {
     if (!onderwerp || !id || !actie) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const data = await laadVestingData(admin, { streng: true })
+    const data = await laadVestingData(admin)
     const info = akkoordVan(data, onderwerp, id)
     if (!info) return NextResponse.json({ error: 'Niet gevonden.' }, { status: 404 })
     const tabel = TABEL[onderwerp]
@@ -69,7 +70,8 @@ async function postMetAkkoord(req: NextRequest) {
       }
       // WAM: de termijnen gaan mee (cascade). Een termijn met een factuur houdt het tegen.
       if (onderwerp === 'wam') {
-        const { count } = await admin.from('vesting_wam_termijnen').select('id', { count: 'exact', head: true }).eq('wam_id', id).not('invoice_id', 'is', null)
+        const { count, error: telFout } = await admin.from('vesting_wam_termijnen').select('id', { count: 'exact', head: true }).eq('wam_id', id).not('invoice_id', 'is', null)
+        stopBijLeesfout({ error: telFout })
         if ((count ?? 0) > 0) return NextResponse.json({ error: 'Aan dit WAM-contract hangen facturen. Zet het op stopgezet in plaats van het te verwijderen.' }, { status: 409 })
       }
       const { error } = await admin.from(tabel).delete().eq('id', id)

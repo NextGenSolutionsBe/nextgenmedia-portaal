@@ -14,7 +14,7 @@ export const maxDuration = 60
  * Instellingen van de klantboeking (Meeting Inplanner → Klantboekingen).
  *  GET              → instellingen, publieke link, agenda's
  *  GET ?controle=1  → rekent de vrije momenten echt uit (zelfde code als de publieke pagina)
- *  POST             → { actief, agenda_id }
+ *  POST             → { actief?, agenda_id? }: wat niet meekomt, blijft zoals het nu staat
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -57,9 +57,11 @@ export async function POST(req: NextRequest) {
     const agenda = b.agenda_id ? String(b.agenda_id) : null
     if (agenda && !UUID.test(agenda)) return NextResponse.json({ error: 'Ongeldige agenda' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    await bewaarKbInstellingen(admin, { actief: b.actief !== false, agenda_id: agenda }, r.persoon.email)
+    const nu = await leesKbInstellingen(admin)
+    const w = { actief: 'actief' in b ? b.actief !== false : nu.actief, agenda_id: 'agenda_id' in b ? agenda : nu.agenda_id }
+    await bewaarKbInstellingen(admin, w, r.persoon.email)
     const { ip, userAgent } = requestMeta(req)
-    await logAudit({ action: 'klantboeking.instellingen', entityType: 'app_settings', entityId: 'klantboeking', actorUserId: user.id, actorEmail: r.persoon.email, ip, userAgent, metadata: { actief: b.actief !== false, agenda_id: agenda } })
+    await logAudit({ action: 'klantboeking.instellingen', entityType: 'app_settings', entityId: 'klantboeking', actorUserId: user.id, actorEmail: r.persoon.email, ip, userAgent, metadata: w })
     return NextResponse.json({ ok: true, instellingen: await leesKbInstellingen(admin) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err, 'klantboeking.POST') }, { status: 500 })

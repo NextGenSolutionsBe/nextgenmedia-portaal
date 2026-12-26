@@ -1,6 +1,7 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { rijOfFout } from '@/lib/leesfout'
 import { getOrCreateSetter } from '@/lib/sales/setters'
 
 export const dynamic = 'force-dynamic'
@@ -62,8 +63,9 @@ export async function POST(req: NextRequest) {
     const b = await req.json()
     const admin = createAdminSupabaseClient()
 
-    const { data: running } = await admin.from('sales_time_entries')
-      .select('id, started_at').eq('setter_id', setter.id).is('ended_at', null).maybeSingle()
+    // Niet gelezen is niet "er loopt niets": anders zegt Stop dat het gelukt is terwijl de uren doortikken.
+    const running = rijOfFout(await admin.from('sales_time_entries')
+      .select('id, started_at').eq('setter_id', setter.id).is('ended_at', null).maybeSingle())
 
     if (b.action === 'start') {
       // Al bezig? Dan de lopende teruggeven i.p.v. een tweede te starten — dat

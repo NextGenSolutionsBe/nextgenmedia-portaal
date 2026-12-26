@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { createClient } from '@/lib/supabase/client'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import {
   STATUS, SCOPE_LABEL, OFFERTE_LABEL, antwoordRegels, timingTekst, vindType, SOORTEN, isSoort, soortLabel,
   type AanvraagSoort, type AanvraagStatus, type Scope, type OfferteStatus,
@@ -45,7 +46,7 @@ type Detail = {
 
 const INP = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/15 focus:border-gray-900'
 const LBL = 'block text-[11px] font-medium text-gray-500 mb-0.5'
-const datum = (iso: string) => new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
+const datum = (iso: string) => new Date(iso).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })
 const FILTERS = [['open', 'Open'], ['ontvangen', 'Nieuw'], ['offerte', 'Offerte'], ['afgesloten', 'Afgesloten'], ['alles', 'Alles']] as const
 const AFGESLOTEN: AanvraagStatus[] = ['afgerond', 'afgewezen', 'ingetrokken']
 
@@ -150,9 +151,12 @@ function DetailPaneel({ id, magAanpassen, magVerwijderen, onSluit, onVeranderd, 
   const [wegBezig, setWegBezig] = useState(false)
   const [d, setD] = useState<Detail | null>(null)
   const [bezig, setBezig] = useState<string | null>(null)
+  // Enkel laden bij het openen: onSluit is bij elke hertekening van de lijst nieuw, en opnieuw laden wist wat je nog aan het typen was.
+  const sluit = useRef(onSluit)
+  sluit.current = onSluit
   const laad = useCallback(async () => {
-    try { setD(await api<Detail>(`/api/admin/aanvragen/${id}`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); onSluit() }
-  }, [id, onSluit])
+    try { setD(await api<Detail>(`/api/admin/aanvragen/${id}`)) } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); sluit.current() }
+  }, [id])
   useEffect(() => { setD(null); laad() }, [laad])
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { const el = e.target as HTMLElement | null; if (e.key === 'Escape' && !(el && /INPUT|TEXTAREA|SELECT/.test(el.tagName))) onSluit() }
@@ -162,16 +166,17 @@ function DetailPaneel({ id, magAanpassen, magVerwijderen, onSluit, onVeranderd, 
   /**
    * Een actie toont het resultaat meteen (optimistisch); het antwoord van de
    * server zet het daarna definitief. Enkel een offerte (tijdelijke links) of
-   * ClickUp opnieuw herlaadt het detail. Mislukt het, dan springt het terug.
+   * ClickUp opnieuw herlaadt het detail. Mislukt het, dan springt het terug. Geeft terug of het lukte.
    */
-  const actie = async (sleutel: string, body: Record<string, unknown>, ok: string) => {
-    if (!d) return
+  const actie: Actie = async (sleutel, body, ok) => {
+    if (!d) return false
     const vorig = d
     const v: Partial<Detail['aanvraag']> = {}
     if (body.actie === 'status') v.status = body.status as AanvraagStatus
-    if (body.actie === 'scope') { v.scope = (body.scope as Scope | null) ?? null; v.scope_notitie = String(body.notitie ?? '').trim() || null }
+    if (body.actie === 'scope' && 'scope' in body) v.scope = (body.scope as Scope | null) ?? null
+    if (body.actie === 'scope' && 'notitie' in body) v.scope_notitie = String(body.notitie ?? '').trim() || null
     if (body.actie === 'toewijzen') { v.toegewezen_id = (body.personeel_id as string | null) || null; v.toegewezen_naam = d.team.find((t) => t.id === body.personeel_id)?.naam ?? null }
-    if (body.actie === 'planning') { v.planning_datum = (body.datum as string | null) || null; if (body.datum) v.status = 'ingepland' }
+    if (body.actie === 'planning' && 'datum' in body) { v.planning_datum = (body.datum as string | null) || null; if (body.datum) v.status = 'ingepland' }
     if (body.actie === 'notitie') v.interne_notitie = String(body.tekst ?? '').trim() || null
     if (Object.keys(v).length) setD({ ...d, aanvraag: { ...d.aanvraag, ...v } })
     setBezig(sleutel)
@@ -181,7 +186,8 @@ function DetailPaneel({ id, magAanpassen, magVerwijderen, onSluit, onVeranderd, 
       if (['offerte', 'offerte_intrekken', 'clickup_opnieuw'].includes(String(body.actie))) await laad()
       else setD((x) => (x ? { ...x, aanvraag: { ...x.aanvraag, ...j.aanvraag } } : x))
       onVeranderd(j.aanvraag)
-    } catch (e) { setD(vorig); toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
+      return true
+    } catch (e) { setD(vorig); toast.error(e instanceof Error ? e.message : 'Mislukt'); return false } finally { setBezig(null) }
   }
 
   return (
@@ -263,13 +269,20 @@ function Aanvraaginhoud({ d }: { d: Detail }) {
   )
 }
 
-type Actie = (sleutel: string, body: Record<string, unknown>, ok: string) => Promise<void>
+type Actie = (sleutel: string, body: Record<string, unknown>, ok: string) => Promise<boolean>
 
 function Beoordeling({ d, bezig, actie }: { d: Detail; bezig: string | null; actie: Actie }) {
   const a = d.aanvraag
   const [afwijzen, setAfwijzen] = useState(false)
   const [reden, setReden] = useState(a.reden_klant ?? '')
   const [scopeNotitie, setScopeNotitie] = useState(a.scope_notitie ?? '')
+  // De scopenotitie gaat enkel mee als je ze hier zelf veranderde.
+  const begin = useRef(scopeNotitie)
+  const zetScope = async (velden: { scope?: string | null }, ok: string) => {
+    const nieuw = scopeNotitie !== begin.current
+    if (!nieuw && !('scope' in velden)) return
+    if (await actie('sc', { actie: 'scope', ...velden, ...(nieuw ? { notitie: scopeNotitie } : {}) }, ok)) begin.current = scopeNotitie
+  }
   const dicht = a.status === 'ingetrokken'
   return (
     <section className="space-y-3">
@@ -296,12 +309,12 @@ function Beoordeling({ d, bezig, actie }: { d: Detail; bezig: string | null; act
           <span className="text-sm font-medium">Scope</span>
           <div className="flex flex-wrap gap-1">
             {([['binnen', 'Binnen contract'], ['buiten', 'Buiten contract'], ['', 'Nog niet bepaald']] as const).map(([k, l]) => (
-              <button key={k} type="button" disabled={!!bezig} onClick={() => actie('sc', { actie: 'scope', scope: k || null, notitie: scopeNotitie }, 'Scope bewaard.')}
+              <button key={k} type="button" disabled={!!bezig} onClick={() => zetScope({ scope: k || null }, 'Scope bewaard.')}
                 className={`px-2 py-1 rounded-lg text-xs border ${(a.scope ?? '') === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200'}`}>{l}</button>
             ))}
           </div>
         </div>
-        <input className={INP} value={scopeNotitie} onChange={(e) => setScopeNotitie(e.target.value)} onBlur={() => { if (scopeNotitie !== (a.scope_notitie ?? '')) actie('sc', { actie: 'scope', scope: a.scope, notitie: scopeNotitie }, 'Scopenotitie bewaard.') }} placeholder="Bv. 1 ad-hoc shoot per maand inbegrepen in het socialmediacontract" aria-label="Scopenotitie" />
+        <input className={INP} value={scopeNotitie} onChange={(e) => setScopeNotitie(e.target.value)} onBlur={() => zetScope({}, 'Scopenotitie bewaard.')} placeholder="Bv. 1 ad-hoc shoot per maand inbegrepen in het socialmediacontract" aria-label="Scopenotitie" />
         <div className="text-[11px] text-gray-500 space-y-0.5">
           <p>Lopende diensten: {d.context.diensten.length ? d.context.diensten.join(', ') : 'geen'}</p>
           {d.context.contracten.length > 0 && <p>Contracten: {d.context.contracten.map((c) => `${c.title ?? 'Contract'}${c.status ? ` (${c.status})` : ''}`).join(' · ')}</p>}
@@ -370,6 +383,10 @@ function Opvolging({ d, bezig, actie }: { d: Detail; bezig: string | null; actie
   const [planNotitie, setPlanNotitie] = useState(a.planning_notitie ?? '')
   const [notitie, setNotitie] = useState(a.interne_notitie ?? '')
   const kanPlannen = ['aanvaard', 'ingepland'].includes(a.status)
+  // De datum en de notitie van de planning gaan enkel mee als je ze hier zelf veranderde.
+  const plan = { datum: planDatum || null, notitie: planNotitie }
+  const begin = useRef(plan)
+  const planIn = async () => { if (await actie('p', { actie: 'planning', ...enkelGewijzigd(plan, begin.current) }, planDatum ? 'Ingepland.' : 'Planning gewist.')) begin.current = plan }
   return (
     <section className="space-y-3">
       <h3 className="text-[11px] font-bold text-gray-400">Opvolging (intern)</h3>
@@ -386,7 +403,7 @@ function Opvolging({ d, bezig, actie }: { d: Detail; bezig: string | null; actie
           <label className="block"><span className={LBL}>Datum</span><input type="date" className={INP} value={planDatum} disabled={!kanPlannen} onChange={(e) => setPlanDatum(e.target.value)} /></label>
           <label className="block"><span className={LBL}>Notitie</span><input className={INP} value={planNotitie} disabled={!kanPlannen} onChange={(e) => setPlanNotitie(e.target.value)} placeholder="Bv. shoot met Arthur, 2 uur" /></label>
         </div>
-        <button type="button" disabled={!!bezig || !kanPlannen} onClick={() => actie('p', { actie: 'planning', datum: planDatum || null, notitie: planNotitie }, planDatum ? 'Ingepland.' : 'Planning gewist.')} className="btn-secondary !py-1.5 text-xs"><CalendarDays className="h-3.5 w-3.5" />{planDatum ? 'Inplannen' : 'Planning wissen'}</button>
+        <button type="button" disabled={!!bezig || !kanPlannen} onClick={planIn} className="btn-secondary !py-1.5 text-xs"><CalendarDays className="h-3.5 w-3.5" />{planDatum ? 'Inplannen' : 'Planning wissen'}</button>
       </div>
       <label className="block"><span className={LBL}>Interne notitie (nooit zichtbaar voor de klant)</span><textarea rows={3} className={INP} value={notitie} onChange={(e) => setNotitie(e.target.value)} /></label>
       <button type="button" disabled={!!bezig || notitie === (a.interne_notitie ?? '')} onClick={() => actie('n', { actie: 'notitie', tekst: notitie }, 'Notitie bewaard.')} className="btn-secondary !py-1.5 text-xs"><Save className="h-3.5 w-3.5" />Notitie bewaren</button>

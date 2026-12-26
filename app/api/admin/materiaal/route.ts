@@ -6,6 +6,7 @@ import { sendEmail, EMAIL_FROM } from '@/lib/email'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { mailUitgeleend, mailTeruggebracht, typeUitPersoneel, ONTLENER_TYPES, type Uitlening } from '@/lib/materiaal/model'
 import { regelsUit } from '@/lib/materiaal/factuur'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { isGewoonPad } from '@/lib/veilig-pad'
 import { leesGetal } from '@/lib/getal'
 
@@ -119,6 +120,15 @@ async function verstuurMail(admin: Admin, soort: 'uit' | 'terug', ontlener: Ontl
   return res.ok ? 'verzonden' : 'mislukt'
 }
 
+/** Wie en wat voor de mail. Lukt het lezen niet, dan vertrekt er geen halve mail: ze staat op mislukt en kan opnieuw. */
+async function voorDeMail(admin: Admin, soort: 'uit' | 'terug', u: Uitlening): Promise<{ ontlener: Ontlener | null; item: Item | null } | null> {
+  const [o, i] = await Promise.all([admin.from('materiaal_ontleners').select('id, voornaam, achternaam, email').eq('id', u.ontlener_id).maybeSingle(), admin.from('materiaal_items').select('id, naam').eq('id', u.item_id).maybeSingle()])
+  if (!o.error && !i.error) return { ontlener: o.data, item: i.data }
+  const kol = soort === 'uit' ? 'mail_uit' : 'mail_terug'
+  await admin.from('materiaal_uitleningen').update({ [`${kol}_status`]: 'mislukt', [`${kol}_fout`]: 'De gegevens voor de mail konden niet gelezen worden.', [`${kol}_op`]: new Date().toISOString() }).eq('id', u.id)
+  return null
+}
+
 export async function POST(req: NextRequest) {
   try {
     const r = await rechten()
@@ -142,15 +152,19 @@ export async function POST(req: NextRequest) {
       const op = tijdstip(b.uitgeleend_op) ?? nu
       const verwacht = typeof b.verwacht_terug === 'string' && ISO.test(b.verwacht_terug) ? b.verwacht_terug : null
       const opmerking = tekst(b.opmerking, 1000)
-      const { data: ontlener } = await admin.from('materiaal_ontleners').select('id, voornaam, achternaam, email, gearchiveerd_op').eq('id', ontlenerId).maybeSingle()
+      const { data: ontlener, error: ontlenerFout } = await admin.from('materiaal_ontleners').select('id, voornaam, achternaam, email, gearchiveerd_op').eq('id', ontlenerId).maybeSingle()
+      nietTeLezen(ontlenerFout)
       if (!ontlener) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
       if (ontlener.gearchiveerd_op) return NextResponse.json({ error: 'Deze medewerker is gearchiveerd.' }, { status: 400 })
       const { data: items } = await admin.from('materiaal_items').select('id, naam, gearchiveerd_op').in('id', ids)
       const gelukt: { uitlening_id: string; item: Item; nieuw: boolean }[] = []; const fouten: string[] = []
+      let hapert = false
+      const nietGelukt = (i: Item) => fouten.push(`${i.naam} kon niet uitgeleend worden, probeer het opnieuw`)
       for (const id of ids) {
         const item = ((items ?? []) as (Item & { gearchiveerd_op: string | null })[]).find((x) => x.id === id)
         if (!item) { fouten.push('Onbekend materiaal'); continue }
         if (item.gearchiveerd_op) { fouten.push(`${item.naam} is gearchiveerd`); continue }
+        if (hapert) { nietGelukt(item); continue }
         const actieSleutel = `${sleutel}:${id}`
         const { data, error } = await admin.from('materiaal_uitleningen').insert({ item_id: id, ontlener_id: ontlenerId, uitgeleend_op: op, verwacht_terug: verwacht, opmerking, uitgeleend_door: ik, actie_sleutel: actieSleutel }).select('id').single()
         if (error) {
@@ -160,7 +174,9 @@ export async function POST(req: NextRequest) {
             if (al) { gelukt.push({ uitlening_id: al.id, item, nieuw: false }); continue }
           }
           if (error.code === '23505') { fouten.push(`${item.naam} is al uitgeleend`); continue }
-          throw new Error(error.message)
+          // Hapert de databank, dan proberen we de rest niet meer. Wat al uitgeleend is, krijgt zo toch zijn mail.
+          console.error('[materiaal] uitlenen:', error.message)
+          hapert = true; nietGelukt(item); continue
         }
         gelukt.push({ uitlening_id: data.id, item, nieuw: true })
         await log(admin, { soort: 'uitgeleend', item_id: id, ontlener_id: ontlenerId, uitlening_id: data.id, door: ik, opmerking, meta: { uitgeleend_op: op, verwacht_terug: verwacht } })
@@ -188,7 +204,9 @@ export async function POST(req: NextRequest) {
       const u = ((rijen ?? []) as Uitlening[])[0]
       if (!u) return NextResponse.json({ error: 'Dit materiaal is al als teruggebracht geregistreerd.', code: 'al_terug' }, { status: 409 })
       await log(admin, { soort: 'teruggebracht', item_id: u.item_id, ontlener_id: u.ontlener_id, uitlening_id: u.id, door: ik, opmerking: terugOpmerking, meta: { teruggebracht_op: op } })
-      const [{ data: ontlener }, { data: item }] = await Promise.all([admin.from('materiaal_ontleners').select('id, voornaam, achternaam, email').eq('id', u.ontlener_id).maybeSingle(), admin.from('materiaal_items').select('id, naam').eq('id', u.item_id).maybeSingle()])
+      const g = await voorDeMail(admin, 'terug', u)
+      if (!g) return NextResponse.json({ ok: true, mail: 'mislukt' })
+      const { ontlener, item } = g
       const m = mailTeruggebracht(ontlener?.voornaam ?? '', { naam: item?.naam ?? 'Materiaal', uitgeleend_op: u.uitgeleend_op, teruggebracht_op: op })
       const mail = ontlener ? await verstuurMail(admin, 'terug', ontlener, [u.id], m.onderwerp, m.tekst, ik) : null
       return NextResponse.json({ ok: true, mail })
@@ -200,11 +218,14 @@ export async function POST(req: NextRequest) {
       const uid = String(b.uitlening_id ?? ''); const soort = b.soort === 'terug' ? 'terug' : 'uit'
       const kol = soort === 'uit' ? 'mail_uit_status' : 'mail_terug_status'
       // Enkel een mislukte (of zonder adres) mail; tegelijk klikken verstuurt maar één keer.
-      const { data: rijen } = await admin.from('materiaal_uitleningen').update({ [kol]: 'bezig' }).eq('id', uid).in(kol, ['mislukt', 'geen_email']).select('*')
+      const { data: rijen, error } = await admin.from('materiaal_uitleningen').update({ [kol]: 'bezig' }).eq('id', uid).in(kol, ['mislukt', 'geen_email']).select('*')
+      if (error) throw new Error(error.message)
       const u = ((rijen ?? []) as Uitlening[])[0]
       if (!u) return NextResponse.json({ error: 'Deze mail is niet mislukt of wordt al verstuurd.' }, { status: 409 })
       if (soort === 'terug' && !u.teruggebracht_op) return NextResponse.json({ error: 'Nog niet teruggebracht.' }, { status: 400 })
-      const [{ data: ontlener }, { data: item }] = await Promise.all([admin.from('materiaal_ontleners').select('id, voornaam, achternaam, email').eq('id', u.ontlener_id).maybeSingle(), admin.from('materiaal_items').select('id, naam').eq('id', u.item_id).maybeSingle()])
+      const g = await voorDeMail(admin, soort, u)
+      if (!g) return NextResponse.json({ ok: true, mail: 'mislukt' })
+      const { ontlener, item } = g
       const m = soort === 'uit' ? mailUitgeleend(ontlener?.voornaam ?? '', [{ naam: item?.naam ?? 'Materiaal', uitgeleend_op: u.uitgeleend_op, verwacht_terug: u.verwacht_terug }]) : mailTeruggebracht(ontlener?.voornaam ?? '', { naam: item?.naam ?? 'Materiaal', uitgeleend_op: u.uitgeleend_op, teruggebracht_op: u.teruggebracht_op })
       const mail = ontlener ? await verstuurMail(admin, soort, ontlener, [u.id], m.onderwerp, m.tekst, ik) : 'mislukt'
       await log(admin, { soort: 'mail_opnieuw', item_id: u.item_id, ontlener_id: u.ontlener_id, uitlening_id: u.id, door: ik, meta: { soort, resultaat: mail } })
@@ -218,11 +239,13 @@ export async function POST(req: NextRequest) {
       const reden = tekst(b.reden, 500)
       if (!UUID.test(uid)) return NextResponse.json({ error: 'Onbekende uitlening.' }, { status: 400 })
       if (!reden) return NextResponse.json({ error: 'Geef de reden van de correctie.' }, { status: 400 })
-      const { data: oud } = await admin.from('materiaal_uitleningen').select('*').eq('id', uid).maybeSingle()
+      const { data: oud, error: oudFout } = await admin.from('materiaal_uitleningen').select('*').eq('id', uid).maybeSingle()
+      nietTeLezen(oudFout)
       if (!oud) return NextResponse.json({ error: 'Onbekende uitlening.' }, { status: 404 })
       if (oud.geannuleerd_op) return NextResponse.json({ error: 'Deze registratie is al geannuleerd.' }, { status: 409 })
       if (actie === 'uitlening.annuleer') {
-        const { data: rij } = await admin.from('materiaal_uitleningen').update({ geannuleerd_op: nu, geannuleerd_door: ik, annuleer_reden: reden }).eq('id', uid).is('geannuleerd_op', null).select('id')
+        const { data: rij, error } = await admin.from('materiaal_uitleningen').update({ geannuleerd_op: nu, geannuleerd_door: ik, annuleer_reden: reden }).eq('id', uid).is('geannuleerd_op', null).select('id')
+        if (error) throw new Error(error.message)
         if (!rij?.length) return NextResponse.json({ error: 'Deze registratie is al geannuleerd.' }, { status: 409 })
         await log(admin, { soort: 'geannuleerd', item_id: oud.item_id, ontlener_id: oud.ontlener_id, uitlening_id: uid, door: ik, opmerking: reden, meta: { oud } })
         return NextResponse.json({ ok: true })
@@ -245,20 +268,26 @@ export async function POST(req: NextRequest) {
     const nee = mag('beheren'); if (nee) return nee
 
     if (actie === 'item.maak' || actie === 'item.wijzig') {
-      const naam = tekst(b.naam, 160)
-      const categorie = typeof b.categorie_id === 'string' && UUID.test(b.categorie_id) ? b.categorie_id : null
+      const id = String(b.id ?? '')
+      const oud = actie === 'item.wijzig' ? rijOfFout<Record<string, unknown> | null>(await admin.from('materiaal_items').select('*').eq('id', id).maybeSingle()) : null
+      if (actie === 'item.wijzig' && !oud) return NextResponse.json({ error: 'Materiaal niet gevonden.' }, { status: 404 })
+      // Bij wijzigen komt enkel mee wat in het venster veranderde; de rest blijft zoals het bewaard staat.
+      const w: Record<string, unknown> = { ...oud, ...b }
+      const naam = tekst(w.naam, 160)
+      const categorie = typeof w.categorie_id === 'string' && UUID.test(w.categorie_id) ? w.categorie_id : null
       if (!naam) return NextResponse.json({ error: 'Geef het materiaal een naam.' }, { status: 400 })
       if (!categorie) return NextResponse.json({ error: 'Kies een categorie.' }, { status: 400 })
-      const waarde = leesGetal(b.aankoopwaarde)
-      if (String(b.aankoopwaarde ?? '').trim() && (waarde === null || waarde < 0)) return NextResponse.json({ error: 'De waarde is geen geldig bedrag.' }, { status: 400 })
-      const velden: Record<string, unknown> = {
-        naam, categorie_id: categorie, merk: tekst(b.merk, 120), model: tekst(b.model, 120), serienummer: tekst(b.serienummer, 120),
-        aankoopdatum: typeof b.aankoopdatum === 'string' && ISO.test(b.aankoopdatum) ? b.aankoopdatum : null, aankoopwaarde: waarde === null ? null : Math.round(waarde * 100) / 100, opmerkingen: tekst(b.opmerkingen, 2000),
+      const waarde = leesGetal(w.aankoopwaarde)
+      if (String(w.aankoopwaarde ?? '').trim() && (waarde === null || waarde < 0)) return NextResponse.json({ error: 'De waarde is geen geldig bedrag.' }, { status: 400 })
+      const alles: Record<string, unknown> = {
+        naam, categorie_id: categorie, merk: tekst(w.merk, 120), model: tekst(w.model, 120), serienummer: tekst(w.serienummer, 120),
+        aankoopdatum: typeof w.aankoopdatum === 'string' && ISO.test(w.aankoopdatum) ? w.aankoopdatum : null, aankoopwaarde: waarde === null ? null : Math.round(waarde * 100) / 100, opmerkingen: tekst(w.opmerkingen, 2000),
         // Wat het is, wat erbij zit en de aankoop (ook uit de factuur gelezen).
-        omschrijving: tekst(b.omschrijving, 1000), inhoud: lijstVan(b.inhoud), kenmerken: lijstVan(b.kenmerken),
-        leverancier: tekst(b.leverancier, 160), factuurnummer: tekst(b.factuurnummer, 80),
-        garantie_tot: typeof b.garantie_tot === 'string' && ISO.test(b.garantie_tot) ? b.garantie_tot : null,
+        omschrijving: tekst(w.omschrijving, 1000), inhoud: lijstVan(w.inhoud), kenmerken: lijstVan(w.kenmerken),
+        leverancier: tekst(w.leverancier, 160), factuurnummer: tekst(w.factuurnummer, 80),
+        garantie_tot: typeof w.garantie_tot === 'string' && ISO.test(w.garantie_tot) ? w.garantie_tot : null,
       }
+      const velden = oud ? Object.fromEntries(Object.entries(alles).filter(([k]) => k in b)) : alles
       // De factuur: een net opgeladen bestand (moet echt in de opslag staan) of weghalen. Anders blijft ze zoals ze is.
       const f = b.factuur as { pad?: unknown; naam?: unknown } | null | undefined
       if (f && typeof f.pad === 'string') {
@@ -271,27 +300,24 @@ export async function POST(req: NextRequest) {
       } else if (b.factuur_weg === true) { velden.factuur_pad = null; velden.factuur_naam = null }
       if (actie === 'item.maak') {
         // Zelfde serienummer twee keer = waarschijnlijk dubbel geregistreerd.
-        if (velden.serienummer) { const { data: al } = await admin.from('materiaal_items').select('id, naam').eq('serienummer', velden.serienummer).is('gearchiveerd_op', null).maybeSingle(); if (al) return NextResponse.json({ error: `Serienummer ${velden.serienummer} is al geregistreerd (${al.naam}).` }, { status: 409 }) }
+        if (velden.serienummer) { const al = rijOfFout<Item | null>(await admin.from('materiaal_items').select('id, naam').eq('serienummer', velden.serienummer).is('gearchiveerd_op', null).limit(1).maybeSingle()); if (al) return NextResponse.json({ error: `Serienummer ${velden.serienummer} is al geregistreerd (${al.naam}).` }, { status: 409 }) }
         let { data, error } = await admin.from('materiaal_items').insert({ ...velden, created_by: ik }).select('id').single()
         if (kolomOntbreekt(error)) ({ data, error } = await admin.from('materiaal_items').insert({ ...zonderNieuw(velden), created_by: ik }).select('id').single())
         if (error) throw new Error(error.message)
         await log(admin, { soort: 'item_toegevoegd', item_id: data.id, door: ik, meta: velden })
         return NextResponse.json({ ok: true, id: data.id })
       }
-      const id = String(b.id ?? '')
-      const { data: oud } = await admin.from('materiaal_items').select('*').eq('id', id).maybeSingle()
-      if (!oud) return NextResponse.json({ error: 'Materiaal niet gevonden.' }, { status: 404 })
       let { error } = await admin.from('materiaal_items').update({ ...velden, updated_at: nu }).eq('id', id)
       if (kolomOntbreekt(error)) ({ error } = await admin.from('materiaal_items').update({ ...zonderNieuw(velden), updated_at: nu }).eq('id', id))
       if (error) throw new Error(error.message)
-      const gewijzigd = Object.fromEntries(Object.entries(velden).filter(([k, v]) => String(oud[k] ?? '') !== String(v ?? '')))
-      if (Object.keys(gewijzigd).length) await log(admin, { soort: 'item_gewijzigd', item_id: id, door: ik, meta: { oud: Object.fromEntries(Object.keys(gewijzigd).map((k) => [k, oud[k]])), nieuw: gewijzigd } })
+      const gewijzigd = Object.fromEntries(Object.entries(velden).filter(([k, v]) => String(oud?.[k] ?? '') !== String(v ?? '')))
+      if (Object.keys(gewijzigd).length) await log(admin, { soort: 'item_gewijzigd', item_id: id, door: ik, meta: { oud: Object.fromEntries(Object.keys(gewijzigd).map((k) => [k, oud?.[k]])), nieuw: gewijzigd } })
       return NextResponse.json({ ok: true, id })
     }
     if (actie === 'item.archiveer' || actie === 'item.herstel') {
       const id = String(b.id ?? '')
       if (actie === 'item.archiveer') {
-        const { data: act } = await admin.from('materiaal_uitleningen').select('id').eq('item_id', id).is('teruggebracht_op', null).is('geannuleerd_op', null).maybeSingle()
+        const act = rijOfFout(await admin.from('materiaal_uitleningen').select('id').eq('item_id', id).is('teruggebracht_op', null).is('geannuleerd_op', null).maybeSingle())
         if (act) return NextResponse.json({ error: 'Dit materiaal is uitgeleend. Neem het eerst terug.' }, { status: 409 })
       }
       const { error } = await admin.from('materiaal_items').update(actie === 'item.archiveer' ? { gearchiveerd_op: nu, gearchiveerd_door: ik } : { gearchiveerd_op: null, gearchiveerd_door: null }).eq('id', id)
@@ -307,34 +333,36 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, id: data.id })
     }
     if (actie === 'ontlener.maak' || actie === 'ontlener.wijzig') {
-      const voornaam = tekst(b.voornaam, 80), achternaam = tekst(b.achternaam, 80), email = tekst(b.email, 200)
+      const id = String(b.id ?? '')
+      const oud = actie === 'ontlener.wijzig' ? rijOfFout<Record<string, unknown> | null>(await admin.from('materiaal_ontleners').select('*').eq('id', id).maybeSingle()) : null
+      if (actie === 'ontlener.wijzig' && !oud) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
+      const w: Record<string, unknown> = { ...oud, ...b }
+      const voornaam = tekst(w.voornaam, 80), achternaam = tekst(w.achternaam, 80), email = tekst(w.email, 200)
       if (!voornaam || !achternaam) return NextResponse.json({ error: 'Voornaam en achternaam zijn verplicht.' }, { status: 400 })
       if (!email || !EMAIL.test(email)) return NextResponse.json({ error: 'Een geldig e-mailadres is nodig voor de bevestigingsmails.' }, { status: 400 })
-      const type = ONTLENER_TYPES.some((t) => t.key === b.type) ? b.type : null
-      const velden = { voornaam, achternaam, email, telefoon: tekst(b.telefoon, 40), type }
+      const type = ONTLENER_TYPES.some((t) => t.key === w.type) ? w.type : null
+      const velden = { voornaam, achternaam, email, telefoon: tekst(w.telefoon, 40), type }
       if (actie === 'ontlener.maak') {
-        const { data: al } = await admin.from('materiaal_ontleners').select('id, voornaam, achternaam').ilike('email', email).maybeSingle()
+        const al = rijOfFout<{ voornaam: string; achternaam: string | null } | null>(await admin.from('materiaal_ontleners').select('id, voornaam, achternaam').ilike('email', email).limit(1).maybeSingle())
         if (al) return NextResponse.json({ error: `${al.voornaam} ${al.achternaam ?? ''} staat al in de lijst met dit e-mailadres.`.trim() }, { status: 409 })
         const { data, error } = await admin.from('materiaal_ontleners').insert({ ...velden, created_by: ik }).select('id').single()
         if (error) throw new Error(error.message)
         await log(admin, { soort: 'ontlener_toegevoegd', ontlener_id: data.id, door: ik, meta: velden })
         return NextResponse.json({ ok: true, id: data.id })
       }
-      const id = String(b.id ?? '')
-      const { data: oud } = await admin.from('materiaal_ontleners').select('*').eq('id', id).maybeSingle()
-      if (!oud) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
-      // Gekoppeld aan Personeel: naam komt uit Personeel (één bron); e-mail, telefoon en type mogen hier.
-      const patch = oud.personeel_id ? { email, telefoon: velden.telefoon, type } : velden
+      // Gekoppeld aan Personeel: naam komt uit Personeel (één bron); e-mail, telefoon en type mogen hier. Enkel wat meekomt, verandert.
+      const patch = Object.fromEntries(Object.entries(oud?.personeel_id ? { email, telefoon: velden.telefoon, type } : velden).filter(([k]) => k in b))
+      if (!Object.keys(patch).length) return NextResponse.json({ ok: true, id })
       const { error } = await admin.from('materiaal_ontleners').update({ ...patch, updated_at: nu }).eq('id', id)
       if (error) throw new Error(error.message)
-      await log(admin, { soort: 'ontlener_gewijzigd', ontlener_id: id, door: ik, meta: { oud: Object.fromEntries(Object.keys(patch).map((k) => [k, oud[k]])), nieuw: patch } })
+      await log(admin, { soort: 'ontlener_gewijzigd', ontlener_id: id, door: ik, meta: { oud: Object.fromEntries(Object.keys(patch).map((k) => [k, oud?.[k]])), nieuw: patch } })
       return NextResponse.json({ ok: true, id })
     }
     if (actie === 'ontlener.archiveer' || actie === 'ontlener.herstel') {
       const id = String(b.id ?? '')
       if (actie === 'ontlener.archiveer') {
-        const { data: act } = await admin.from('materiaal_uitleningen').select('id').eq('ontlener_id', id).is('teruggebracht_op', null).is('geannuleerd_op', null).limit(1)
-        if (act?.length) return NextResponse.json({ error: 'Deze persoon heeft nog materiaal in gebruik.' }, { status: 409 })
+        const act = rijOfFout(await admin.from('materiaal_uitleningen').select('id').eq('ontlener_id', id).is('teruggebracht_op', null).is('geannuleerd_op', null).limit(1).maybeSingle())
+        if (act) return NextResponse.json({ error: 'Deze persoon heeft nog materiaal in gebruik.' }, { status: 409 })
       }
       const { error } = await admin.from('materiaal_ontleners').update({ gearchiveerd_op: actie === 'ontlener.archiveer' ? nu : null }).eq('id', id)
       if (error) throw new Error(error.message)

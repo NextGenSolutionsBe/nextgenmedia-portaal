@@ -15,6 +15,7 @@ import { klantWorkflow, type KlantWorkflow } from './audit'
 import { laadRapport } from './audit-server'
 import { controleerBuitenApp, controleerKeuze, gekozenTotaal, rapportMail, rapportStand, viaLabel, type RapportStand } from './verkoop-v3'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { tochBewaard } from '@/lib/toch-bewaard'
 import { haalBestand } from '@/lib/opslag-lezen'
 
 /**
@@ -44,8 +45,10 @@ const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 const basis = () => baseUrl().replace(/\/$/, '')
 const nu = () => new Date().toISOString()
 
+/** Lukt het lezen niet, dan een fout: anders tekent de klant bij andere voorwaarden of geldt zijn link niet zo lang als in Instellingen staat. */
 async function werking(admin: Admin) {
-  const { data } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
+  const { data, error } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
+  stopBijLeesfout({ error })
   return leesWerking(data?.value)
 }
 
@@ -189,10 +192,14 @@ export async function tekenRapport(admin: Admin, token: string, b: Record<string
       : { tekst: akkoordVoorwaardenTekst(null), url: VOORWAARDEN_URL, op },
     privacy: { tekst: AKKOORD_PRIVACY_TEKST, url: `${basis()}${PRIVACY_PAD}`, versie: PRIVACY_VERSIE, op },
   }
-  const { data: gelukt, error } = await admin.from('ngs_deals').update({
+  let { data: gelukt, error } = await admin.from('ngs_deals').update({
     rapport_getekend_op: op, rapport_getekend_door: naam, rapport_getekend_via: 'app', rapport_akkoord_details: details, rapport_handtekening_pad: pad, updated_at: op,
   }).eq('id', r.deal.id).is('rapport_getekend_op', null).eq('rapport_afgerond_op', r.deal.rapport_afgerond_op).select('id')
-  if (error) throw new RapportLinkFout(error.message, 500)
+  // Viel enkel het antwoord weg, dan gaat het gewoon verder: anders weet Levering niet welke workflows de klant nam.
+  if (error) {
+    gelukt = await tochBewaard(() => admin.from('ngs_deals').select('id').eq('id', r.deal.id).eq('rapport_handtekening_pad', pad))
+    if (!gelukt?.length) throw new RapportLinkFout(error.message, 500)
+  }
   if (!(gelukt ?? []).length) {
     await admin.storage.from(RAPPORT_BUCKET).remove([pad]).catch(() => null)
     const nog = await rapportVanToken(admin, token)
@@ -233,11 +240,14 @@ export async function rapportBuitenApp(admin: Admin, dealId: unknown, b: Record<
   if (!c.ok) throw new RapportLinkFout(c.fout)
   const gekozen = workflows.filter((w) => c.waarde.workflows.includes(w.id)).map((w) => ({ ...w, gekozen: true }))
   const op = nu()
-  const { data, error } = await admin.from('ngs_deals').update({
+  let { data, error } = await admin.from('ngs_deals').update({
     rapport_getekend_op: op, rapport_getekend_door: door, rapport_getekend_via: c.waarde.via, rapport_bestelbon: c.waarde.bestelbon, rapport_getekend_notitie: c.waarde.notitie,
     rapport_akkoord_details: { workflows: gekozen, totaal: gekozenTotaal(gekozen), buiten_app: true }, updated_at: op,
   }).eq('id', d.id).is('rapport_getekend_op', null).select('id')
-  if (error) throw new RapportLinkFout(error.message, 500)
+  if (error) {
+    data = await tochBewaard(() => admin.from('ngs_deals').select('id').eq('id', d.id).eq('rapport_getekend_op', op))
+    if (!data?.length) throw new RapportLinkFout(error.message, 500)
+  }
   if (!(data ?? []).length) return
   if (workflows.length) await zetKeuze(admin, d.id, c.waarde.workflows, workflows.map((w) => w.id))
   const via = viaLabel(c.waarde.via)?.toLowerCase() ?? 'buiten de app'
@@ -251,7 +261,8 @@ export async function rapportBuitenAppTerug(admin: Admin, dealId: unknown, door:
   if (!d.rapport_getekend_op) return
   if (d.rapport_getekend_via === 'app') throw new RapportLinkFout('De klant tekende in de app: die handtekening blijft staan.', 409)
   if (d.fase === 'won') throw new RapportLinkFout('De deal staat al in Closed Won. Zet die eerst terug.', 409)
-  await admin.from('ngs_deals').update({ rapport_getekend_op: null, rapport_getekend_door: null, rapport_getekend_via: null, rapport_bestelbon: null, rapport_getekend_notitie: null, rapport_akkoord_details: null, updated_at: nu() }).eq('id', d.id)
+  const { error } = await admin.from('ngs_deals').update({ rapport_getekend_op: null, rapport_getekend_door: null, rapport_getekend_via: null, rapport_bestelbon: null, rapport_getekend_notitie: null, rapport_akkoord_details: null, updated_at: nu() }).eq('id', d.id)
+  if (error) throw new Error(error.message)
   await admin.from('ngs_workflows').update({ klant_gekozen: null }).eq('deal_id', d.id).then(() => null, () => null)
   await systeem(admin, d.id, 'Getekend buiten de app: teruggezet', door)
 }

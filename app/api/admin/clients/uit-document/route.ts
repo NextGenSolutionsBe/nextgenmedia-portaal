@@ -4,6 +4,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
 import { vastVoor, vanVast } from '@/lib/bedrijven/afscherming-server'
 import { KlantDocFout, klantUitBron, leesDocBron } from '@/lib/clients/uit-document-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -34,7 +35,8 @@ export async function POST(req: NextRequest) {
       // Wie aan één bedrijf vastzit, leest enkel contracten van dat bedrijf.
       const vast = await vastVoor(persoon.userId)
       if (vast) {
-        const { data: c } = await admin.from('contracts').select('bedrijf').eq('id', bron.id).maybeSingle()
+        const { data: c, error: cFout } = await admin.from('contracts').select('bedrijf').eq('id', bron.id).maybeSingle()
+        nietTeLezen(cFout)
         if (!c || !vanVast(vast, (c as { bedrijf?: string | null }).bedrijf)) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
       }
     }

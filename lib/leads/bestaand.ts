@@ -1,5 +1,6 @@
 import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { ilikeExact, zelfdeTekst } from '@/lib/ilike'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Kennen we deze lead al? Gedeeld door de websiteformulieren en de Meta-leads.
@@ -24,12 +25,13 @@ export function zelfdeNaam(a: string | null | undefined, b: string | null | unde
   return !!x && x === naamSleutel(b)
 }
 
-/** De bestaande klant met exact dit e-mailadres, anders met exact deze bedrijfsnaam. */
+/** De bestaande klant met exact dit e-mailadres, anders met exact deze bedrijfsnaam. Niet te lezen is een fout, geen "onbekend". */
 export async function klantVoorLead(admin: Admin, l: { email: string; bedrijf: string }): Promise<string | null> {
   for (const [kolom, waarde] of [['email', l.email], ['company_name', l.bedrijf]] as const) {
     if (!waarde) continue
-    const { data } = await admin.from('clients').select(`id, ${kolom}`).ilike(kolom, ilikeExact(waarde))
+    const { data, error } = await admin.from('clients').select(`id, ${kolom}`).ilike(kolom, ilikeExact(waarde))
       .is('archived_at', null).order('id').limit(20)
+    stopBijLeesfout({ error })
     const k = ((data ?? []) as unknown as Record<string, unknown>[]).find((r) => zelfdeTekst(r[kolom], waarde))
     if (k) return String(k.id)
   }

@@ -6,7 +6,9 @@ import { sanitizeModules } from '@/lib/staff'
 import { loginOokVoor } from '@/lib/instellingen/medewerkers-server'
 import { stopSessiesVan } from '@/lib/remote/server'
 import { uitloggenNaNieuwAdres } from '@/lib/twofa/server'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { revalidatePath } from 'next/cache'
+import { haalLoginWeg } from '@/lib/login-weg'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -20,7 +22,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const b = await req.json()
     const admin = createAdminSupabaseClient()
 
-    const { data: staff } = await admin.from('staff_members').select('auth_user_id, email').eq('id', id).maybeSingle()
+    const { data: staff, error: staffFout } = await admin.from('staff_members').select('auth_user_id, email').eq('id', id).maybeSingle()
+    nietTeLezen(staffFout)
     if (!staff) return NextResponse.json({ error: 'Werknemer niet gevonden' }, { status: 404 })
 
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
@@ -53,8 +56,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
       // Al in gebruik bij een andere werknemer? Dat vóór zijn met een leesbare
       // melding in plaats van een databasefout over een unieke index.
-      const { data: bezet } = await admin.from('staff_members')
-        .select('id').eq('email', nieuwEmail).neq('id', id).maybeSingle()
+      const bezet = rijOfFout(await admin.from('staff_members')
+        .select('id').eq('email', nieuwEmail).neq('id', id).maybeSingle())
       if (bezet) {
         return NextResponse.json({ error: 'Dat adres is al van een andere werknemer.' }, { status: 409 })
       }
@@ -90,12 +93,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       // De login is al omgezet maar de rest niet: terugdraaien, anders blijft
       // er een account achter waarvan het inlogadres nergens meer klopt.
       if (oudEmailTeruggedraaid && staff.auth_user_id) {
-        try {
-          await admin.auth.admin.updateUserById(staff.auth_user_id, {
-            email: oudEmailTeruggedraaid, email_confirm: true,
-          })
-        } catch (e) {
-          console.error('[staff] e-mail terugdraaien mislukt:', e instanceof Error ? e.message : e)
+        const { error: terugFout } = await admin.auth.admin.updateUserById(staff.auth_user_id, {
+          email: oudEmailTeruggedraaid, email_confirm: true,
+        })
+        if (terugFout) {
+          console.error('[staff] e-mail terugdraaien mislukt:', terugFout.message)
           return NextResponse.json({
             error: `Het adres is wél op de login gezet maar niet bij de werknemer, en terugdraaien lukte ook niet. De login is nu ${nieuwEmail}. Neem contact op voordat je iets anders probeert.`,
           }, { status: 500 })
@@ -103,11 +105,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       }
       throw new Error(error.message)
     }
-    const waarschuwing = patch.email && staff.auth_user_id && staff.auth_user_id !== actor.id ? await uitloggenNaNieuwAdres(staff.auth_user_id) : undefined
+    let waarschuwing = patch.email && staff.auth_user_id && staff.auth_user_id !== actor.id ? await uitloggenNaNieuwAdres(staff.auth_user_id) : undefined
 
     // Wie Remote control niet meer mag, houdt ook geen lopende sessie op een laptop over.
-    if (staff.auth_user_id && (patch.active === false || (Array.isArray(patch.permissions) && !patch.permissions.includes('remote')))) {
-      await stopSessiesVan(admin, staff.auth_user_id)
+    if (staff.auth_user_id && (patch.active === false || (Array.isArray(patch.permissions) && !patch.permissions.includes('remote'))) && !(await stopSessiesVan(admin, staff.auth_user_id))) {
+      waarschuwing ??= 'De rechten zijn aangepast, maar een lopende Remote control stoppen lukte niet. Bewaar nog eens, of zet Remote control uit op die laptop.'
     }
 
     const meta = requestMeta(req)
@@ -131,7 +133,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
     const admin = createAdminSupabaseClient()
-    const { data: staff } = await admin.from('staff_members').select('auth_user_id, email').eq('id', id).maybeSingle()
+    const { data: staff, error: staffFout } = await admin.from('staff_members').select('auth_user_id, email').eq('id', id).maybeSingle()
+    nietTeLezen(staffFout)
     if (!staff) return NextResponse.json({ error: 'Werknemer niet gevonden' }, { status: 404 })
 
     // Zelfde sloten als bij Instellingen → Medewerkers: deze route gooit ook de login weg.
@@ -142,9 +145,10 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (staff.auth_user_id) await stopSessiesVan(admin, staff.auth_user_id)
     const { error } = await admin.from('staff_members').delete().eq('id', id)
     if (error) throw new Error(error.message)
+    let bleef = ''
     if (staff.auth_user_id) {
       try { await admin.from('user_roles').delete().eq('user_id', staff.auth_user_id) } catch { }
-      try { await admin.auth.admin.deleteUser(staff.auth_user_id) } catch { }
+      bleef = await haalLoginWeg(admin, staff.auth_user_id)
     }
     const meta = requestMeta(req)
     await logAudit({
@@ -153,7 +157,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       ip: meta.ip, userAgent: meta.userAgent,
     })
     try { revalidatePath('/admin/werknemers') } catch { }
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, ...(bleef ? { waarschuwing: `De werknemer is verwijderd.${bleef}` } : {}) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

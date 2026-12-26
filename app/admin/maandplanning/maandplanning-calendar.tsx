@@ -6,6 +6,8 @@ import { toast } from 'sonner'
 import { Bevestig } from '@/app/admin/instellingen/ui'
 import { standaardFases } from '@/lib/contentplanning/model'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 async function fout(res: Response, standaard: string): Promise<never> {
   const j = await res.json().catch(() => ({}))
@@ -70,7 +72,7 @@ function startOfMonthGrid(d: Date): Date {
 }
 
 export function MaandplanningCalendar() {
-  const [cursor, setCursor] = useState(() => new Date())
+  const [cursor, setCursor] = useState(() => vandaagAlsDatum())
   const [overrides, setOverrides] = useState<Record<string, CatKey[]>>({})
   const [editing, setEditing] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -93,10 +95,13 @@ export function MaandplanningCalendar() {
 
   // Lukt het lezen niet, dan toont de kalender enkel de standaard: dat staat er dan bij.
   const [mislukt, setMislukt] = useState(false)
+  const vraag = useLaatsteVraag()
   const loadOverrides = useCallback(async () => {
+    const geldt = vraag()
     try {
       const res = await fetch(`/api/admin/month-planning?from=${monthFrom}&to=${monthTo}`)
       const json = await res.json()
+      if (!geldt()) return
       setMislukt(!res.ok)
       if (res.ok) {
         const map: Record<string, CatKey[]> = {}
@@ -105,8 +110,8 @@ export function MaandplanningCalendar() {
         }
         setOverrides(map)
       }
-    } catch { setMislukt(true) }
-  }, [monthFrom, monthTo])
+    } catch { if (geldt()) setMislukt(true) }
+  }, [monthFrom, monthTo, vraag])
 
   useEffect(() => { setOverrides({}); setEditing(null); loadOverrides() }, [loadOverrides])
 
@@ -133,33 +138,36 @@ export function MaandplanningCalendar() {
 
   const title = cursor.toLocaleDateString('nl-BE', { month: 'long', year: 'numeric' })
   const navigate = (delta: number) => setCursor(new Date(y, m + delta, 1))
-  const todayStr = ymd(new Date())
+  const todayStr = ymd(vandaagAlsDatum())
 
-  const putOverride = async (dateStr: string, cats: CatKey[]) => {
+  /** Een dag bewaren. `gezien` = wat er stond toen je begon: een fase die een collega intussen zette, blijft en komt mee op het scherm. */
+  const putOverride = async (dateStr: string, cats: CatKey[], gezien: CatKey[]) => {
     const res = await fetch('/api/admin/month-planning', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ plan_date: dateStr, categories: cats }),
+      body: JSON.stringify({ plan_date: dateStr, categories: cats, gezien }),
     })
     if (!res.ok) await fout(res, 'Opslaan mislukt')
+    const { categories } = await res.json() as { categories: CatKey[] }
+    setOverrides((o) => (dateStr in o ? { ...o, [dateStr]: categories } : o))
   }
 
   const onDrop = async (toDate: string, inMonth: boolean) => {
     const from = dragFrom; setDragFrom(null)
     if (!from || !inMonth || from === toDate) return
-    const fromCats = effective(from, true, true)
+    const fromCats = effective(from, true, true), toCats = effective(toDate, true, true)
     const vorige = overrides
     setOverrides((o) => ({ ...o, [toDate]: fromCats, [from]: [] }))
     setBusy(true)
-    try { await putOverride(toDate, fromCats); await putOverride(from, []) }
+    try { await putOverride(toDate, fromCats, toCats); await putOverride(from, [], fromCats) }
     catch (e) { setOverrides(vorige); toast.error(e instanceof Error ? e.message : 'Verplaatsen mislukt'); loadOverrides() }
     finally { setBusy(false) }
   }
 
-  const saveEdit = async (dateStr: string, cats: CatKey[]) => {
+  const saveEdit = async (dateStr: string, cats: CatKey[], gezien: CatKey[]) => {
     const vorige = overrides
     setOverrides((o) => ({ ...o, [dateStr]: cats }))
     setEditing(null); setBusy(true)
-    try { await putOverride(dateStr, cats) }
+    try { await putOverride(dateStr, cats, gezien) }
     catch (e) { setOverrides(vorige); toast.error(e instanceof Error ? e.message : 'Opslaan mislukt') }
     finally { setBusy(false) }
   }
@@ -223,7 +231,7 @@ export function MaandplanningCalendar() {
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-gray-100 flex-wrap">
           <div className="flex items-center gap-1">
             <button onClick={() => navigate(-1)} className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-gray-100" aria-label="Vorige maand"><ChevronLeft className="h-4 w-4" /></button>
-            <button onClick={() => setCursor(new Date())} className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">Deze maand</button>
+            <button onClick={() => setCursor(vandaagAlsDatum())} className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">Deze maand</button>
             <button onClick={() => navigate(1)} className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-gray-100" aria-label="Volgende maand"><ChevronRight className="h-4 w-4" /></button>
             <span className="ml-2 font-semibold capitalize text-sm flex items-center gap-1.5"><CalendarDays className="h-4 w-4 text-gray-400" />{title}</span>
           </div>
@@ -291,7 +299,7 @@ export function MaandplanningCalendar() {
           bezig={busy}
           onReset={() => resetDay(editing)}
           onClose={() => setEditing(null)}
-          onSave={(cats) => saveEdit(editing, cats)}
+          onSave={(cats, gezien) => saveEdit(editing, cats, gezien)}
         />
       )}
 
@@ -305,8 +313,9 @@ export function MaandplanningCalendar() {
 }
 
 function DayEditor({ dateStr, initial, aangepast, bezig, onReset, onClose, onSave }: {
-  dateStr: string; initial: CatKey[]; aangepast: boolean; bezig: boolean; onReset: () => void; onClose: () => void; onSave: (cats: CatKey[]) => void
+  dateStr: string; initial: CatKey[]; aangepast: boolean; bezig: boolean; onReset: () => void; onClose: () => void; onSave: (cats: CatKey[], gezien: CatKey[]) => void
 }) {
+  const [begin] = useState(initial)
   const [sel, setSel] = useState<Set<CatKey>>(new Set(initial))
   const toggle = (k: CatKey) => setSel((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n })
   const label = new Date(dateStr + 'T00:00:00').toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long' })
@@ -333,7 +342,7 @@ function DayEditor({ dateStr, initial, aangepast, bezig, onReset, onClose, onSav
           })}
         </div>
         <div className="flex gap-2 p-5 border-t border-gray-100 flex-wrap">
-          <button onClick={() => onSave([...sel])} className="btn-primary flex-1 justify-center"><Check className="h-4 w-4" />Opslaan</button>
+          <button onClick={() => onSave([...sel], begin)} className="btn-primary flex-1 justify-center"><Check className="h-4 w-4" />Opslaan</button>
           {aangepast && (
             <button onClick={onReset} disabled={bezig} className="btn-secondary" title="Deze dag terugzetten naar de automatische planning">
               {bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}Standaard

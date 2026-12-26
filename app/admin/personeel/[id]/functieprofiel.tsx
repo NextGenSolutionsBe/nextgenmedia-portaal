@@ -5,11 +5,11 @@ import { toast } from 'sonner'
 import { Loader2, GraduationCap } from 'lucide-react'
 import { LEEG_PROFIEL, profielLeeg, type Functieprofiel, type StudentStand } from '@/lib/team/rollen'
 
-type Data = { profiel: Functieprofiel | null; student: StudentStand | null }
+type Data = { profiel: Functieprofiel | null; student: StudentStand | null; fout?: boolean }
 
 function useProfiel(id: string) {
   const [d, setD] = useState<Data | null>(null)
-  useEffect(() => { fetch(`/api/admin/personeel/${id}/profiel`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : { profiel: null, student: null })).then(setD).catch(() => setD({ profiel: null, student: null })) }, [id])
+  useEffect(() => { fetch(`/api/admin/personeel/${id}/profiel`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : { profiel: null, student: null, fout: true })).then(setD).catch(() => setD({ profiel: null, student: null, fout: true })) }, [id])
   return { d, setD }
 }
 
@@ -50,10 +50,12 @@ export function FunctieprofielTab({ id }: { id: string }) {
     setP(x); setTaken(lijst(x.taken)); setVerantw(lijst(x.verantwoordelijkheden)); setComp(lijst(x.competenties))
   }, [d])
   if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  // Nooit een leeg formulier als het profiel niet te laden is: Bewaren zou het echte overschrijven.
+  if (d.fout) return <div className="card-base text-sm text-gray-600">Het functieprofiel kon niet geladen worden. Herlaad de pagina.</div>
   const bewaar = async () => {
     setBezig(true)
     try {
-      const r = await fetch(`/api/admin/personeel/${id}/profiel`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profiel: { ...p, taken: regels(taken), verantwoordelijkheden: regels(verantw), competenties: regels(comp) } }) })
+      const r = await fetch(`/api/admin/personeel/${id}/profiel`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profiel: { ...p, taken: regels(taken), verantwoordelijkheden: regels(verantw), competenties: regels(comp) }, gezien: d.profiel ?? LEEG_PROFIEL }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       setD({ ...d, profiel: j.profiel }); toast.success('Functieprofiel bewaard.')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }

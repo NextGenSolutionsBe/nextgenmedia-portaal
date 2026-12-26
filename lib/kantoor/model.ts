@@ -181,6 +181,15 @@ export function samenvatting(rijen: ZichtbareOpdracht[]): Samenvatting {
   }
 }
 
+/**
+ * Rondt enkel ons team deze opdracht af? Een afgeronde opdracht waar een van onze eigen bedrijven bij hoort, telt in onze
+ * omzet en kosten (lib/kantoor/finance.ts). Een partner legt vast, past een lopende opdracht aan en mag ze annuleren;
+ * afronden, heropenen en de bedragen daarna zijn aan ons.
+ */
+export function enkelWijRondenAf(o: Pick<KantoorOpdracht, 'factureert_id' | 'ontvangt_id'>, eigenIds: ReadonlySet<string>, isAdmin: boolean): boolean {
+  return !isAdmin && (eigenIds.has(o.factureert_id) || eigenIds.has(o.ontvangt_id))
+}
+
 /** Maand (YYYY-MM, Brussel) waarin een afgeronde opdracht boekt. */
 export function boekMaand(afgerondOp: string | null): string | null {
   if (!afgerondOp) return null

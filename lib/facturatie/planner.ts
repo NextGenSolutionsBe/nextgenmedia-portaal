@@ -1,9 +1,14 @@
 import 'server-only'
 import { verschuifMaanden, maandenTussen as maandAfstand } from './maanden'
+import { maandInhoud } from './reeks'
+import { vervaldagOpFactuur } from '@/lib/facturen/export'
+import { isUrenItem } from '@/lib/facturen/contract-stand'
 import { recurringActiveInMonth, billingDateFor, btwOfStandaard, inclFromExcl, maandIsGefactureerd, normalizeInvoiceStatus, shiftYM, termijnOfStandaard, type RecurringInvoice } from '@/lib/invoices'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { SERVICE_LABELS } from '@/lib/utils'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { samenvoegen } from '@/lib/instellingen/model'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { WACHT_LABEL, type WachtOp } from '@/lib/branding/model'
 import { bepaalStatus, dagBrussel, ymVan, momentSleutel, magVerplaatsen, verwachtOp, urenMaandVan, OPEN_STATUSSEN, type Moment, type Herkomst } from './planner-model'
 
@@ -43,21 +48,25 @@ function maandenTussen(van: string, tot: string): string[] {
  * Lukt een lezing niet, dan een fout: met een halve lijst zouden facturen stil verdwijnen
  * (en de agenda zou hun taken afvinken). Enkel de contracten mogen ontbreken: het scherm toont dan
  * de facturen zonder titel. Met `streng` (de agenda) zijn ook die nodig: zonder hun status lijkt een
- * factuur van een niet getekend contract te factureren.
+ * factuur van een niet getekend contract te factureren. En ook wie de facturen verstuurt (Instellingen):
+ * anders verhuizen de taken naar de standaardpersoon.
  */
 export async function laadMomenten(admin: Admin, van: string, tot: string, vandaag: string, opties: { streng?: boolean } = {}): Promise<{ momenten: Moment[]; klanten: { id: string; company_name: string }[]; verantwoordelijke: string; makers: Map<string, string | null> }> {
   const maanden = maandenTussen(van, tot)
   type Rij = Record<string, unknown>
-  const [inst, klantRijen, facturen, recurring, maandRijen, { data: termijnen }] = await Promise.all([
-    leesInstellingen(),
+  const [inst, klantRijen, facturen, recurring, inVenster, verzet, { data: termijnen }] = await Promise.all([
+    opties.streng ? leesOmTeWijzigen(admin, 'facturatie').then((facturatie) => samenvoegen({ facturatie })) : leesInstellingen(),
     alleRijen<Klant>((a, b) => admin.from('clients').select('id, company_name, btw_nummer, email').order('company_name').order('id').range(a, b)),
     alleRijen<Rij>((a, b) => admin.from('invoices').select('*').gte('invoice_date', van).lte('invoice_date', tot).order('invoice_date').order('id').range(a, b)),
     alleRijen<Rij>((a, b) => admin.from('recurring_invoices').select('*').order('id').range(a, b)),
     alleRijen<Rij>((a, b) => admin.from('recurring_invoice_months').select('*').in('month', maanden).order('id').range(a, b)),
+    // Een maand die in Facturen naar deze periode verzet werd, ook als het de maand van lang ervoor of erna is.
+    alleRijen<Rij>((a, b) => admin.from('recurring_invoice_months').select('*').gte('billing_date', van).lte('billing_date', tot).order('id').range(a, b)),
     // WAM-termijnen staan sinds 4 nov 2026 niet meer in de planner: Marco's WAM-contracten
     // tellen enkel nog in Vesting (23 nov 2026 teruggezet als kaarten), ze worden hier niet gefactureerd.
     Promise.resolve({ data: [] as { id: string; wam_id: string; volgnr: number; periode: string; factuurdatum: string; bedrag_excl: number; btw_pct: number; status: string; betaald_op: string | null; invoice_id: string | null; notitie: string | null }[] }),
   ])
+  const maandRijen = [...inVenster, ...verzet.filter((r) => !maanden.includes(String(r.month)))]
   const verantwoordelijke = inst.facturatie.verantwoordelijke_naam || inst.facturatie.clickup_assignee_naam || 'Bram Reinquin'
   const klanten = new Map<string, Klant>(klantRijen.map((k) => [k.id, k]))
   const naam = (id: string | null) => (id ? (klanten.get(id)?.company_name ?? 'Onbekende klant') : 'Geen klant')
@@ -124,8 +133,8 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
     if (ruwe === 'verstuurd' && (i.betaalstatus === 'betaald' || (inclTotaal > 0 && betaaldBedrag >= inclTotaal - 0.005))) ruwe = 'betaald'
     const maandLink = itemVanMaand.get(String(i.id))
     const reeks = maandLink ? recPerId.get(maandLink.recurring_id) : undefined
-    // Een maand van een contractreeks met eigen artikelen volgt het contract van die reeks.
-    const cStatus = statusVan((i.contract_id as string | null) ?? (reeks as { contract_id?: string | null } | undefined)?.contract_id)
+    // Een maand van een contractreeks met eigen artikelen volgt het contract van die reeks. Gewerkte uren volgen geen contract.
+    const cStatus = isUrenItem(i.voorstel_sleutel) ? null : statusVan((i.contract_id as string | null) ?? (reeks as { contract_id?: string | null } | undefined)?.contract_id)
     const status = bepaalStatus({ ruweStatus: ruwe, datum, ontbrekend, vandaag, contractStatus: cStatus, wachtOp: (i.wacht_op as string | null | undefined) ?? null })
     const herkomst: Herkomst = i.contract_id ? 'contract' : kind === 'wam' ? 'wam' : maandLink ? 'recurring' : 'eenmalig'
     const actief = OPEN_STATUSSEN.includes(status)
@@ -143,7 +152,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       volledig: ontbrekend.length === 0, ontbrekend,
       contract_id: (i.contract_id as string | null) ?? null, contract_titel: i.contract_id ? (contractTitel.get(String(i.contract_id)) ?? null) : null,
       contract_status: cStatus,
-      recurring_id: maandLink?.recurring_id ?? null, invoice_id: String(i.id), wam_id: (i.wam_id as string | null) ?? null,
+      recurring_id: maandLink?.recurring_id ?? null, reeksMaand: maandLink?.month.slice(0, 7) ?? null, invoice_id: String(i.id), wam_id: (i.wam_id as string | null) ?? null,
       schema: maandLink ? `Maand ${maandLink.month} van een terugkerende facturatie${reeks?.deleted_at ? ' · reeks stopgezet' : ''} · eigen artikelen` : null,
       opmerking: (i.wacht_op ? `${WACHT_LABEL[i.wacht_op as WachtOp] ?? 'Wacht'}. ` : '') + ((i.note as string | null) ?? '') || null,
       extern_nr: (i.extern_factuurnummer as string | null) ?? null, klant_referentie: (i.klant_referentie as string | null) ?? null,
@@ -153,7 +162,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       recurring_omzet: kind === 'wam' ? false : typeof i.terugkerende_omzet === 'boolean' ? (i.terugkerende_omzet as boolean) : (!!maandLink || i.factuur_type === 'terugkerend'),
       dienst: svc((i.service_slug as string | null) ?? null), betaaltermijn: termijnOfStandaard(i.payment_term_days), verzonden_op: dagVan(i.sent_at), verzonden_door: (i.sent_by_email as string | null) ?? null,
       betaald_op: ruwe === 'betaald' ? (dagVan(i.betaald_op) ?? null) : null,
-      verwacht_op: dagVan(i.due_date) ?? verwachtOp(dagVan(i.sent_at), datum, termijnOfStandaard(i.payment_term_days)),
+      verwacht_op: vervaldagOpFactuur(ruwe === 'te_versturen' ? null : i.sent_at as string | null, datum, termijnOfStandaard(i.payment_term_days), dagVan(i.due_date)),
       acties: {
         bekijkenUrl: `/admin/invoices?maand=${maand}`, aanpassenUrl: `/admin/invoices?maand=${maand}`, voorbereidenUrl: null,
         kanVerstuurd: actief, kanVerplaatsen: magVerplaatsen(status), kanAnnuleren: actief, 
@@ -162,10 +171,12 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
   }
 
   // ── Terugkerende facturaties × maanden ──
-  type MaandRij = { recurring_id: string; month: string; status: string | null; billing_date: string | null; amount_excl: number | null; vat_pct: number | null; amount_incl: number | null; invoice_id: string | null; note: string | null; sent_at?: string | null; sent_by_email?: string | null; betaald_op?: string | null }
+  type MaandRij = { recurring_id: string; month: string; status: string | null; billing_date: string | null; amount_excl: number | null; vat_pct: number | null; amount_incl: number | null; invoice_id: string | null; note: string | null; sent_at?: string | null; sent_by_email?: string | null; betaald_op?: string | null; factuur_inhoud?: unknown }
   const perMaand = new Map<string, MaandRij>((maandRijen as MaandRij[]).map((r) => [`${r.recurring_id}:${r.month}`, r]))
+  const vanElders = new Map<string, string[]>()
+  for (const r of maandRijen as MaandRij[]) if (!maanden.includes(r.month)) vanElders.set(r.recurring_id, [...(vanElders.get(r.recurring_id) ?? []), r.month])
   for (const r of recurring as unknown as (RecurringInvoice & { bedrijf?: string | null; deleted_at?: string | null; contract_id?: string | null; verantwoordelijke?: string | null; payment_term_days?: number | null })[]) {
-    for (const m of maanden) {
+    for (const m of [...maanden, ...(vanElders.get(r.id) ?? [])]) {
       const rij = perMaand.get(`${r.id}:${m}`)
       // Een maand die al gefactureerd is blijft staan, ook als de reeks intussen korter is.
       if (!recurringActiveInMonth(r, m) && !maandIsGefactureerd(rij)) continue
@@ -178,6 +189,8 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       const excl = rij?.amount_excl != null ? Number(rij.amount_excl) : Number(r.amount_excl) || 0
       const btw = rij?.vat_pct != null ? Number(rij.vat_pct) : Number(r.vat_pct) || 0
       const incl = rij?.amount_incl != null ? Number(rij.amount_incl) : inclFromExcl(excl, btw)
+      // Veranderde de reeks na het factureren, dan toont deze maand nog wat de klant kreeg.
+      const vast = maandInhoud(rij), termijn = vast?.betaaltermijn ?? termijnOfStandaard(r.payment_term_days)
       const ontbrekend: string[] = []
       if (!r.client_id) ontbrekend.push('klant ontbreekt')
       if (excl <= 0) ontbrekend.push('bedrag ontbreekt')
@@ -190,16 +203,16 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       const dagLabel = r.invoice_day === 'first' ? 'dag 1' : r.invoice_day === 'mid' ? 'dag 15' : r.invoice_day === 'prev_last' ? 'laatste dag van de maand ervoor' : 'laatste dag'
       uit.push({
         id: momentSleutel('recurring', r.id, m), bron: 'recurring', bronId: r.id, maand: m, datum, bedrijf: r.bedrijf ?? null,
-        client_id: r.client_id, klant: naam(r.client_id), project: r.contract_id ? (contractTitel.get(r.contract_id) || svc(r.service_slug)) : svc(r.service_slug), omschrijving: r.description ? verschuifMaanden(r.description, maandAfstand((r.start_month ?? m).slice(0, 7), m)) : r.description,
+        client_id: r.client_id, klant: naam(r.client_id), project: r.contract_id ? (contractTitel.get(r.contract_id) || svc(r.service_slug)) : svc(r.service_slug), omschrijving: vast ? vast.titel : r.description ? verschuifMaanden(r.description, maandAfstand((r.start_month ?? m).slice(0, 7), m)) : r.description,
         type: 'Maandfactuur', bedrag_excl: excl, btw_pct: btw, bedrag_incl: incl,
         status, ruweStatus: ruwe, herkomst: r.contract_id ? 'contract' : 'recurring', terugkerend: true, verantwoordelijke: r.verantwoordelijke || verantwoordelijke,
         volledig: ontbrekend.length === 0, ontbrekend,
         contract_id: r.contract_id ?? null, contract_titel: r.contract_id ? (contractTitel.get(r.contract_id) ?? null) : null, contract_status: statusVan(r.contract_id), recurring_id: r.id, invoice_id: rij?.invoice_id ?? null, wam_id: null,
         schema: `Maandelijks (${dagLabel}) · ${start} → ${eind ?? 'doorlopend'}${r.deleted_at ? ' · stopgezet' : ''}`,
         opmerking: rij?.note ?? null,
-        dienst: svc(r.service_slug), betaaltermijn: termijnOfStandaard(r.payment_term_days), verzonden_op: dagVan(rij?.sent_at), verzonden_door: rij?.sent_by_email ?? null,
+        dienst: svc(r.service_slug), betaaltermijn: termijn, verzonden_op: dagVan(rij?.sent_at), verzonden_door: rij?.sent_by_email ?? null,
         betaald_op: ruwe === 'betaald' ? dagVan(rij?.betaald_op) : null,
-        verwacht_op: verwachtOp(dagVan(rij?.sent_at), datum, termijnOfStandaard(r.payment_term_days)),
+        verwacht_op: verwachtOp(dagVan(rij?.sent_at), datum, termijn),
         extern_nr: (rij as { extern_factuurnummer?: string | null } | undefined)?.extern_factuurnummer ?? null,
         recurring_omzet: true,
         acties: {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -66,8 +66,8 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
         <Link href="/admin/werkopdrachten" prefetch={false} className="btn-secondary !px-2" aria-label="Terug naar werkopdrachten"><ArrowLeft className="h-4 w-4" /></Link>
         <div className="flex-1 min-w-0">
           {mag ? (
-            <input className="w-full bg-transparent text-xl sm:text-2xl font-semibold outline-none border-b border-transparent focus:border-gray-300" defaultValue={wo.titel} maxLength={200}
-              onBlur={(e) => { if (e.target.value.trim() && e.target.value.trim() !== wo.titel) void wijzig({ titel: e.target.value }) }} />
+            <Vak className="w-full bg-transparent text-xl sm:text-2xl font-semibold outline-none border-b border-transparent focus:border-gray-300" waarde={wo.titel} maxLength={200}
+              onBewaar={(v) => !!v.trim() && wijzig({ titel: v })} />
           ) : <h1 className="text-xl sm:text-2xl font-semibold">{wo.titel}</h1>}
           <div className="mt-1 flex items-center gap-2 flex-wrap text-sm text-gray-500">
             <StatusLabel status={wo.status} />
@@ -102,7 +102,7 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
         <div className="space-y-5 min-w-0">
           <section className="card-base space-y-4">
             <h2 className="font-semibold">Briefing</h2>
-            <Briefing woId={id} json={wo.briefing_json} tekst={wo.briefing} mag={mag} onBewaar={(json) => API.post({ actie: 'wijzig', id, briefing_json: json }).catch((e) => toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'))} />
+            <Briefing woId={id} json={wo.briefing_json} tekst={wo.briefing} mag={mag} onBewaar={(json, _tekst, gezien) => API.post({ actie: 'wijzig', id, briefing_json: json, briefing_gezien: gezien })} />
             <div className="grid gap-4 md:grid-cols-2">
               <TekstVeld label="Doel" hint="Waarom doen we dit, voor wie?" waarde={wo.doel} mag={mag} onBewaar={(v) => wijzig({ doel: v })} />
               <TekstVeld label="Wat leveren ze op?" hint="Bestanden, formaten, aantallen" waarde={wo.deliverables} mag={mag} onBewaar={(v) => wijzig({ deliverables: v })} />
@@ -111,8 +111,8 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
             {(mag || (wo.links ?? []).length > 0) && (
               <div className="space-y-2">
                 <div className="label-mono text-[11px] text-gray-500">Links</div>
-                <LinkLijst links={wo.links ?? []} onWeg={mag ? (url) => void doe('links', { links: (wo.links ?? []).filter((l) => l.url !== url) }) : undefined} />
-                {mag && <LinkInvoer bezig={bezig === 'links'} onToevoegen={(l) => doe('links', { links: [...(wo.links ?? []), l] }, 'Link toegevoegd.')} />}
+                <LinkLijst links={wo.links ?? []} onWeg={mag ? (url) => void doe('links', { links: (wo.links ?? []).filter((l) => l.url !== url), gezien: wo.links ?? [] }) : undefined} />
+                {mag && <LinkInvoer bezig={bezig === 'links'} onToevoegen={(l) => doe('links', { links: [...(wo.links ?? []), l], gezien: wo.links ?? [] }, 'Link toegevoegd.')} />}
               </div>
             )}
           </section>
@@ -153,10 +153,11 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
               <p className="text-[11px] text-gray-500">De medewerker ziet het contract en de bedragen niet.</p>
             </dl>
             <div className="grid grid-cols-2 gap-2">
-              <label className="text-xs text-gray-600">Start<input type="date" className="input-base mt-1 !py-1.5 text-sm" defaultValue={wo.start_op ?? ''} disabled={!mag} onBlur={(e) => { if ((e.target.value || null) !== wo.start_op) void wijzig({ start_op: e.target.value || null }) }} /></label>
-              <label className="text-xs text-gray-600">Geschatte uren<input inputMode="decimal" className="input-base mt-1 !py-1.5 text-sm" defaultValue={wo.geschatte_uren ?? ''} disabled={!mag} onBlur={(e) => { const v = e.target.value.trim(); if (v !== String(wo.geschatte_uren ?? '')) void wijzig({ geschatte_uren: v || null }) }} /></label>
-              <label className="text-xs text-gray-600">Deadline<input type="date" className="input-base mt-1 !py-1.5 text-sm" defaultValue={dagVan(wo.deadline_op)} disabled={!mag} onBlur={(e) => { const dag = e.target.value; const nieuw = dag ? new Date(`${dag}T${uurVan(wo.deadline_op)}:00`).toISOString() : null; if (nieuw !== wo.deadline_op) void wijzig({ deadline_op: nieuw }) }} /></label>
-              <label className="text-xs text-gray-600">Om<input type="time" className="input-base mt-1 !py-1.5 text-sm" defaultValue={uurVan(wo.deadline_op)} disabled={!mag || !wo.deadline_op} onBlur={(e) => { if (!wo.deadline_op) return; const nieuw = new Date(`${dagVan(wo.deadline_op)}T${e.target.value || '17:00'}:00`).toISOString(); if (nieuw !== wo.deadline_op) void wijzig({ deadline_op: nieuw }) }} /></label>
+              <label className="text-xs text-gray-600">Start<Vak type="date" className="input-base mt-1 !py-1.5 text-sm" waarde={wo.start_op ?? ''} disabled={!mag} onBewaar={(v) => wijzig({ start_op: v || null })} /></label>
+              <label className="text-xs text-gray-600">Geschatte uren<Vak inputMode="decimal" className="input-base mt-1 !py-1.5 text-sm" waarde={String(wo.geschatte_uren ?? '')} disabled={!mag} onBewaar={(v) => wijzig({ geschatte_uren: v.trim() || null })} /></label>
+              {/* Dag en uur apart: het vak dat je niet aanraakte, toont daarna wat een collega er intussen koos. */}
+              <label className="text-xs text-gray-600">Deadline<Vak key={dagVan(wo.deadline_op)} type="date" className="input-base mt-1 !py-1.5 text-sm" waarde={dagVan(wo.deadline_op)} disabled={!mag} onBewaar={(dag) => wijzig({ deadline_dag: dag || null })} /></label>
+              <label className="text-xs text-gray-600">Om<Vak key={uurVan(wo.deadline_op)} type="time" className="input-base mt-1 !py-1.5 text-sm" waarde={uurVan(wo.deadline_op)} disabled={!mag || !wo.deadline_op} onBewaar={(uur) => !!wo.deadline_op && wijzig({ deadline_uur: uur || '17:00' })} /></label>
             </div>
             <div className="flex gap-1.5 flex-wrap">
               {(['laag', 'normaal', 'hoog', 'dringend'] as const).map((p) => <button key={p} type="button" disabled={!mag} onClick={() => void wijzig({ prioriteit: p })} className={`rounded-full px-2.5 py-0.5 text-xs border capitalize ${wo.prioriteit === p ? 'bg-black text-white border-black' : 'border-gray-200 text-gray-600'}`}>{p}</button>)}
@@ -187,7 +188,7 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
                 {d.medewerkers.map((m) => {
                   const aan = d.mensen.some((x) => x.personeel_id === m.id)
                   return (
-                    <button key={m.id} type="button" disabled={!!bezig} onClick={() => void doe('mensen', { personeel_ids: aan ? d.mensen.map((x) => x.personeel_id).filter((x) => x !== m.id) : [...d.mensen.map((x) => x.personeel_id), m.id] })}
+                    <button key={m.id} type="button" disabled={!!bezig} onClick={() => void doe('mensen', { personeel_ids: aan ? d.mensen.map((x) => x.personeel_id).filter((x) => x !== m.id) : [...d.mensen.map((x) => x.personeel_id), m.id], gezien: d.mensen.map((x) => x.personeel_id) })}
                       className={`inline-flex items-center gap-1.5 rounded-full border pl-1 pr-2.5 py-0.5 text-xs ${aan ? 'border-black bg-black text-white' : 'border-gray-200 text-gray-700'}`}>
                       <Gezicht mens={m} maat={20} />{m.voornaam}
                     </button>
@@ -222,13 +223,30 @@ function Rij({ label, children }: { label: string; children: React.ReactNode }) 
   return <div className="flex gap-2"><dt className="w-24 shrink-0 text-gray-500">{label}</dt><dd className="min-w-0 flex-1">{children}</dd></div>
 }
 
-function TekstVeld({ label, hint, waarde, mag, onBewaar }: { label: string; hint?: string; waarde: string | null; mag: boolean; onBewaar: (v: string | null) => void }) {
+/**
+ * Een veld dat bewaart als je het verlaat: enkel als jij er iets in veranderde, niet omdat een collega het intussen
+ * aanpaste. Mislukt het, dan probeert de volgende keer opnieuw.
+ */
+function useBekend<V extends HTMLInputElement | HTMLTextAreaElement>(waarde: string) {
+  const veld = useRef<V>(null), bekend = useRef(waarde)
+  // Na het herladen blijft staan wat er in stond; enkel een veld dat leeg was, toont vanzelf wat een collega invulde.
+  useEffect(() => { if (veld.current?.value === waarde) bekend.current = waarde }, [waarde])
+  return { veld, bekend }
+}
+
+function Vak({ waarde, onBewaar, ...rest }: { waarde: string; onBewaar: (v: string) => false | Promise<boolean> } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'defaultValue' | 'onBlur'>) {
+  const { veld, bekend } = useBekend<HTMLInputElement>(waarde)
+  return <input {...rest} ref={veld} defaultValue={waarde} onBlur={async (e) => { const v = e.target.value; if (v !== bekend.current && await onBewaar(v)) bekend.current = v }} />
+}
+
+function TekstVeld({ label, hint, waarde, mag, onBewaar }: { label: string; hint?: string; waarde: string | null; mag: boolean; onBewaar: (v: string | null) => Promise<boolean> }) {
+  const { veld, bekend } = useBekend<HTMLTextAreaElement>(waarde ?? '')
   if (!mag) return waarde ? <div><div className="label-mono text-[11px] text-gray-500 mb-1">{label}</div><p className="text-sm whitespace-pre-wrap">{waarde}</p></div> : null
   return (
     <label className="block">
       <span className="label-mono text-[11px] text-gray-500">{label}</span>
-      <textarea className="input-base mt-1 min-h-[70px] text-sm" placeholder={hint} defaultValue={waarde ?? ''} maxLength={8000}
-        onBlur={(e) => { const v = e.target.value.trim() || null; if (v !== (waarde ?? null)) onBewaar(v) }} />
+      <textarea ref={veld} className="input-base mt-1 min-h-[70px] text-sm" placeholder={hint} defaultValue={waarde ?? ''} maxLength={8000}
+        onBlur={async (e) => { const v = e.target.value.trim(); if (v !== bekend.current && await onBewaar(v || null)) bekend.current = v }} />
     </label>
   )
 }

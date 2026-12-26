@@ -9,6 +9,7 @@ import { sluitContractTaak } from '@/lib/opdrachten-offertes'
 import { waitUntil } from '@vercel/functions'
 import { maakUitvoeringKaarten } from '@/lib/uitvoering/server'
 import { weigerActie } from '@/lib/uitvoering/rechten-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,7 +31,8 @@ export async function POST(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
     if (!(await magKaartZien(ik.id, id))) return NextResponse.json({ error: 'Kaart niet gevonden.' }, { status: 404 })
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('opdrachten').select('id, status, client_id, klant_vrij, diensten, btw_nummer').eq('id', id).maybeSingle()
+    const { data, error: leesFout } = await admin.from('opdrachten').select('id, status, client_id, klant_vrij, diensten, btw_nummer').eq('id', id).maybeSingle()
+    nietTeLezen(leesFout)
     const k = data as { id: string; status: string; client_id: string | null; klant_vrij: string | null; diensten: string[] | null; btw_nummer: string | null } | null
     if (!k) return NextResponse.json({ error: 'Kaart niet gevonden.' }, { status: 404 })
     const kolom = kolomVan(k.status)

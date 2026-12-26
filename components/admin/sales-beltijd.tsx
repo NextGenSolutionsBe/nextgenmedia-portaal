@@ -6,6 +6,7 @@ import { Check, Clock, Loader2, Pencil, Play, Plus, Square, Trash2, X } from 'lu
 import {
   beltijdSeconden, brusselNaarUtc, sessieSeconden, toonTimer, toonUren, type BeltijdSessie,
 } from '@/lib/sales/beltijd'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 
 /**
  * Beltijd loggen — de compacte start/stop-knop (pipeline) en de volledige kaart
@@ -31,16 +32,19 @@ const tijdVan = (iso: string) => new Intl.DateTimeFormat('en-GB', { timeZone: 'E
 function useBeltijd(medewerkerId?: string) {
   const [data, setData] = useState<Antwoord | null>(null)
   const [bezig, setBezig] = useState(false)
-  const laad = useCallback(async () => {
+  const vraag = useLaatsteVraag()
+  const laadKeuze = useCallback(async () => {
+    const geldt = vraag()
     try {
       const q = medewerkerId ? `?medewerker=${encodeURIComponent(medewerkerId)}` : ''
       const r = await fetch(`/api/admin/sales/beltijd${q}`, { cache: 'no-store' })
       const j = await r.json()
       if (!r.ok) throw new Error(j.error ?? 'Laden mislukt')
-      setData(j as Antwoord)
-    } catch { setData(null) }
-  }, [medewerkerId])
-  useEffect(() => { laad() }, [laad])
+      if (geldt()) setData(j as Antwoord)
+    } catch { if (geldt()) setData(null) }
+  }, [medewerkerId, vraag])
+  const laad = useNieuwste(laadKeuze)
+  useEffect(() => { laadKeuze() }, [laadKeuze])
 
   const actie = useCallback(async (body: Record<string, unknown>, ok?: string): Promise<boolean> => {
     setBezig(true)
@@ -170,7 +174,7 @@ export function BeltijdKaart({ medewerkerId, accountNaam, onGewijzigd }: {
       {/* Timer */}
       <div className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-3 ${data.lopend ? 'border-green-200 bg-green-50' : 'border-gray-200'}`}>
         <div>
-          <div className="text-[10px] text-gray-500">{data.lopend ? 'Belsessie loopt sinds ' + new Date(data.lopend.start_op).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' }) : 'Geen lopende sessie'}</div>
+          <div className="text-[10px] text-gray-500">{data.lopend ? 'Belsessie loopt sinds ' + new Date(data.lopend.start_op).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }) : 'Geen lopende sessie'}</div>
           <div className="text-2xl font-bold tabular-nums">{toonTimer(lopendSec)}</div>
         </div>
         {data.lopend ? (
@@ -238,7 +242,7 @@ export function BeltijdKaart({ medewerkerId, accountNaam, onGewijzigd }: {
                 ) : (
                   <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
                     <span className="text-gray-500 w-32 shrink-0 tabular-nums">
-                      {new Date(s.start_op).toLocaleString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      {new Date(s.start_op).toLocaleString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}
                     </span>
                     <span className={`font-semibold tabular-nums w-24 shrink-0 ${!s.einde_op ? 'text-green-700' : ''}`}>
                       {s.einde_op ? toonUren(sessieSeconden(s, nu)) : 'loopt…'}

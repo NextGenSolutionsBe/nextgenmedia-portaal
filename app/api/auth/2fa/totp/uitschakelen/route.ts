@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { schakelUit } from '@/lib/twofa/kern'
-import { trekAndereSessiesIn, wachtwoordMetLimiet } from '@/lib/twofa/server'
-import { csrfFout, eigenAccount, logSecurity } from '@/lib/twofa/route'
+import { wachtwoordMetLimiet } from '@/lib/twofa/server'
+import { anderenUitloggen, csrfFout, eigenAccount, logSecurity } from '@/lib/twofa/route'
 import { stuurBeveiligingsmelding } from '@/lib/twofa/meldingen'
 
 export const dynamic = 'force-dynamic'
@@ -31,14 +31,14 @@ export async function POST(req: NextRequest) {
       logSecurity(req, g.sessie, g.rol, 'auth.2fa.uitschakelen_mislukt', 'Poging om de app-2FA uit te schakelen mislukt')
       return NextResponse.json({ error: r.fout }, { status: r.status })
     }
-    await trekAndereSessiesIn(g.sessie)
+    const waarschuwing = await anderenUitloggen(g.sessie)
     if (g.rol === 'klant') {
       logSecurity(req, g.sessie, g.rol, 'auth.2fa.totp_uitgeschakeld', 'Tweestapsverificatie uitgeschakeld door de klant zelf')
       void stuurBeveiligingsmelding(g.sessie.user.email, 'uitgezet')
     } else {
       logSecurity(req, g.sessie, g.rol, 'auth.2fa.totp_uitgeschakeld', 'Tweestapsverificatie met een authenticator-app losgekoppeld (koppelt bij de volgende login een nieuwe app)')
     }
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, waarschuwing })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

@@ -27,6 +27,7 @@ import {
   contentToewijzing,
   type CuTask,
 } from '@/lib/clickup'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Sync kan even duren (gethrottelde ClickUp-calls) — ruimere limiet.
 export const maxDuration = 60
@@ -107,7 +108,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { enabled } = await req.json()
     const admin = createAdminSupabaseClient()
 
-    const { data: client } = await admin.from('clients').select('id, company_name').eq('id', id).maybeSingle()
+    const { data: client, error: clientFout } = await admin.from('clients').select('id, company_name').eq('id', id).maybeSingle()
+    nietTeLezen(clientFout)
     if (!client) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
 
     const { error } = await admin

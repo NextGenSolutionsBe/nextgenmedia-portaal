@@ -8,6 +8,7 @@ import {
   validateFramerConfig, listFramerCollections, listFramerFields, suggestFieldMap,
   analyzeFramerProject, testPublish, friendlyMissing, testFramerConnection, logFramerAction, type FramerClientConfig,
 } from '@/lib/framer'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Framer-verbindingen + publicaties zijn externe calls die kunnen aanslepen.
 export const maxDuration = 60
@@ -79,7 +80,8 @@ export async function POST(req: NextRequest) {
     const b = await req.json()
     if (!b.account_id) return NextResponse.json({ error: 'account_id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: a } = await admin.from('blog_accounts').select('id, name, framer_project_url, framer_api_key, framer_blog_collection_id, framer_field_map, framer_last_sync, briefing').eq('id', b.account_id).maybeSingle()
+    const { data: a, error: aFout } = await admin.from('blog_accounts').select('id, name, framer_project_url, framer_api_key, framer_blog_collection_id, framer_field_map, framer_last_sync, briefing').eq('id', b.account_id).maybeSingle()
+    nietTeLezen(aFout)
     if (!a) return NextResponse.json({ error: 'Blogaccount niet gevonden' }, { status: 404 })
     const config = configOf(a as AccountRow)
 

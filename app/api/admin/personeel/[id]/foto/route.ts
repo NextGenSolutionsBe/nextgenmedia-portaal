@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { eisPersoneel, audit, ruimNieuwOp, BUCKET } from '@/lib/personeel/server'
 import { isUuid, MAX_FOTO_BYTES } from '@/lib/personeel/invoer'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,7 +30,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const grootte = Number(b.grootte)
       if (!Number.isFinite(grootte) || grootte <= 0) return NextResponse.json({ error: 'Kies een foto.' }, { status: 400 })
       if (grootte > MAX_DIRECT) return NextResponse.json({ error: 'Die foto is groter dan 15 MB.' }, { status: 400 })
-      const { data: p } = await g.admin.from('personeel').select('id').eq('id', id).maybeSingle()
+      const { data: p, error: pFout } = await g.admin.from('personeel').select('id').eq('id', id).maybeSingle()
+      nietTeLezen(pFout)
       if (!p) return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 })
       const pad = `${id}/foto/${crypto.randomUUID()}.${type.split('/')[1]}`
       const { data, error } = await g.admin.storage.from(BUCKET).createSignedUploadUrl(pad)
@@ -40,7 +42,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!file || file.size === 0) return NextResponse.json({ error: 'Kies een foto.' }, { status: 400 })
     if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type)) return NextResponse.json({ error: 'Enkel JPG, PNG, WebP of GIF.' }, { status: 400 })
     if (file.size > MAX_FOTO_BYTES) return NextResponse.json({ error: 'Maximaal 5 MB.' }, { status: 400 })
-    const { data: p } = await g.admin.from('personeel').select('profielfoto_pad').eq('id', id).maybeSingle()
+    const { data: p, error: pFout } = await g.admin.from('personeel').select('profielfoto_pad').eq('id', id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 })
     const pad = `${id}/foto/${crypto.randomUUID()}.${file.type.split('/')[1]}`
     const { error } = await g.admin.storage.from(BUCKET).upload(pad, Buffer.from(await file.arrayBuffer()), { contentType: file.type })
@@ -75,7 +78,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       await g.admin.storage.from(BUCKET).remove([pad])
       return NextResponse.json({ error: 'Enkel een foto tot 15 MB (JPG, PNG, WebP of GIF).' }, { status: 400 })
     }
-    const { data: p } = await g.admin.from('personeel').select('profielfoto_pad').eq('id', id).maybeSingle()
+    const p = rijOfFout(await g.admin.from('personeel').select('profielfoto_pad').eq('id', id).maybeSingle())
     if (!p) { await g.admin.storage.from(BUCKET).remove([pad]); return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 }) }
     const { error } = await g.admin.from('personeel').update({ profielfoto_pad: pad, updated_at: new Date().toISOString() }).eq('id', id)
     if (error) throw new Error(error.message)

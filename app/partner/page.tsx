@@ -6,51 +6,54 @@ import { formatEuro, formatDate } from '@/lib/utils'
 import { Briefcase, CheckCircle2, Clock, AlertCircle, TrendingUp, Plus, ArrowDownLeft, ArrowUpRight, Wallet, HandCoins, Layers } from 'lucide-react'
 import Link from 'next/link'
 import { computePartnerFinance, type LedgerRow, type PaymentRow, type DealRow, type SaleRow } from '@/lib/partner-finance'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export default async function PartnerDashboard() {
   const supabase = await createClient()
   const user = await getSessionUser()
   if (!user) redirect('/login')
 
-  const { data: partner } = await supabase
+  // Lukt het lezen niet, dan zegt de pagina dat (error.tsx): nooit "geen toegang" of een saldo van € 0.
+  const partner = rijOfFout(await supabase
     .from('freelancers')
     .select('id, name, commission_pct, hourly_rate, active')
     .eq('user_id', user.id)
-    .maybeSingle()
+    .maybeSingle())
   if (!partner) redirect('/login?reden=geen_toegang')
   if (partner.active === false) redirect('/login?reden=geen_toegang')
 
   // Separate queries — no FK joins (avoids silent PostgREST failures)
-  const { data: assignments } = await supabase
+  const assignments = await lijstOfFout(supabase
     .from('freelancer_assignments')
     .select('id, title, description, status, budget, payout, deadline, created_at, client_id')
     .eq('freelancer_id', partner.id)
-    .order('created_at', { ascending: false })
+    .order('created_at', { ascending: false }))
 
   const admin = createAdminSupabaseClient()
 
   // Fetch client names via admin client (RLS prevents direct client access for partners)
-  const clientIds = Array.from(new Set((assignments ?? []).map((a) => a.client_id).filter((v): v is string => !!v)))
+  const clientIds = Array.from(new Set(assignments.map((a) => a.client_id).filter((v): v is string => !!v)))
   let clientMap = new Map<string, string>()
   if (clientIds.length > 0) {
-    const { data: clients } = await admin.from('clients').select('id, company_name').in('id', clientIds)
-    clientMap = new Map((clients ?? []).map((c) => [c.id, c.company_name]))
+    const clients = await lijstOfFout(admin.from('clients').select('id, company_name').in('id', clientIds))
+    clientMap = new Map(clients.map((c) => [c.id, c.company_name]))
   }
 
   // Partner-boekhouding via DE centrale bron (computePartnerFinance) zodat het
   // partnerdashboard EXACT dezelfde commissie-, onderaannemings- en saldocijfers
   // toont als de admin-detailpagina en het settlements-overzicht.
-  const [{ data: ledgerRows }, { data: paymentRows }, { data: dealRows }, { data: saleRows }] = await Promise.all([
+  const [posten, betalingen, deals, verkopen] = await Promise.all([
     admin.from('partner_ledger_entries').select('*').eq('freelancer_id', partner.id),
     admin.from('partner_payments').select('*').eq('freelancer_id', partner.id),
     admin.from('partner_commission_deals').select('*').eq('freelancer_id', partner.id),
     admin.from('partner_commission_sales').select('*').eq('freelancer_id', partner.id),
   ])
+  stopBijLeesfout(posten, betalingen, deals, verkopen)
   const fin = computePartnerFinance({
-    ledger: (ledgerRows ?? []) as LedgerRow[],
-    payments: (paymentRows ?? []) as PaymentRow[],
-    deals: (dealRows ?? []) as DealRow[],
-    sales: (saleRows ?? []) as SaleRow[],
+    ledger: (posten.data ?? []) as LedgerRow[],
+    payments: (betalingen.data ?? []) as PaymentRow[],
+    deals: (deals.data ?? []) as DealRow[],
+    sales: (verkopen.data ?? []) as SaleRow[],
   })
   // Vanuit het standpunt van de partner: ontvangen = wij betalen partner.
   const toReceive = fin.openToPartner
@@ -58,7 +61,7 @@ export default async function PartnerDashboard() {
   const net = fin.openToPartner - fin.openByPartner   // positief = partner ontvangt netto
   const lifetimeReceived = fin.paidToPartner
 
-  const all = (assignments ?? []).map((a) => ({
+  const all = assignments.map((a) => ({
     ...a,
     client_name: a.client_id ? (clientMap.get(a.client_id) ?? null) : null,
   }))

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { cn } from '@/lib/utils'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { LOSSE_BESTANDEN, STATUSSEN, STATUS_LABELS, leesbareGrootte, weergaveVan, formaatVan, type Status } from '@/lib/client-uploads'
 import { maakZipSchrijver, verdeelInDelen, uniekeNaam, zipBestandsnaam, zipSegment } from '@/lib/zip-browser'
 import { Archive, CheckSquare, Download, Film, FileText, FolderInput, Loader2, Pencil, Square, Trash2, ExternalLink, X } from 'lucide-react'
@@ -32,7 +33,7 @@ export type AdminUpload = {
 }
 
 const datum = (s: string) =>
-  new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
+  new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })
 
 type Voortgang = { klaar: number; totaal: number; bytes: number; fase: string }
 type Doel = { schrijf: (d: Uint8Array) => Promise<void>; sluit: (afgebroken: boolean) => Promise<void> }
@@ -649,6 +650,8 @@ function BewerkPaneel({ upload, mappen, onOpgeslagen }: {
   const [mapId, setMapId] = useState(upload.map_id ?? '')
   const [bezig, setBezig] = useState(false)
   const [fout, setFout] = useState<string | null>(null)
+  const velden = { titel: titel.trim(), beschrijving, admin_notitie: notitie, map_id: mapId || null }
+  const begin = useRef(velden)
 
   if (!aan) {
     return (
@@ -663,13 +666,16 @@ function BewerkPaneel({ upload, mappen, onOpgeslagen }: {
     if (!titel.trim()) { setFout('Titel mag niet leeg zijn.'); return }
     setBezig(true); setFout(null)
     try {
-      const body: Record<string, unknown> = { id: upload.id, titel: titel.trim(), beschrijving, admin_notitie: notitie }
-      if (mappen.length > 0) body.map_id = mapId || null
-      const r = await fetch('/api/admin/uploads', {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      })
-      const j = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error(j.error ?? 'Opslaan mislukt.')
+      // Enkel wat je hier veranderde: de klant kan de titel of beschrijving intussen zelf aangepast hebben.
+      const deel = enkelGewijzigd(velden, begin.current)
+      if (Object.keys(deel).length) {
+        const r = await fetch('/api/admin/uploads', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: upload.id, ...deel }),
+        })
+        const j = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(j.error ?? 'Opslaan mislukt.')
+        begin.current = velden
+      }
       const wijz: Partial<AdminUpload> = {
         titel: titel.trim(), beschrijving: beschrijving.trim() || null, admin_notitie: notitie.trim() || null,
       }

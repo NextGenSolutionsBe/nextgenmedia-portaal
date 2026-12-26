@@ -6,6 +6,7 @@ import { haalBeideDocumenten, combineerPdfs } from '@/lib/contract-archief'
 import { contentDisposition, documentBestandsnaam } from '@/lib/contract-archief-model'
 import { logContractEvent } from '@/lib/contract-audit'
 import { writeZip } from '@/lib/zip'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -27,7 +28,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const formaat = req.nextUrl.searchParams.get('formaat') === 'pdf' ? 'pdf' : 'zip'
 
     const admin = createAdminSupabaseClient()
-    const { data: c } = await admin.from('contracts').select('id, status').eq('id', id).maybeSingle()
+    const { data: c, error: cFout } = await admin.from('contracts').select('id, status').eq('id', id).maybeSingle()
+    nietTeLezen(cFout)
     if (!c) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (String(c.status) !== 'signed' && String(c.status) !== 'getekend') return NextResponse.json({ error: 'Enkel een getekend contract heeft getekende documenten.' }, { status: 400 })
 

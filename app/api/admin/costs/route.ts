@@ -1,5 +1,6 @@
 import { leesGetal } from '@/lib/getal'
 import { safeMessage } from '@/lib/api-error'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { magKaartZien, magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
@@ -19,7 +20,8 @@ type Koppeling = ReturnType<typeof koppelingVan>
 async function koppelFout(userId: string, k: Koppeling, was: Partial<Koppeling> = {}): Promise<NextResponse | null> {
   const andereKlant = k.client_id !== (was.client_id ?? null), anderProject = k.opdracht_id !== (was.opdracht_id ?? null)
   if (k.opdracht_id && (andereKlant || anderProject)) {
-    const { data: o } = await createAdminSupabaseClient().from('opdrachten').select('client_id').eq('id', k.opdracht_id).maybeSingle()
+    const { data: o, error: oFout } = await createAdminSupabaseClient().from('opdrachten').select('client_id').eq('id', k.opdracht_id).maybeSingle()
+    nietTeLezen(oFout)
     if (!o || o.client_id !== k.client_id) return NextResponse.json({ error: 'Dat project hoort niet bij die klant.' }, { status: 400 })
   }
   if (k.client_id && andereKlant && !(await magKlantKoppelen(userId, k.client_id))) return NextResponse.json({ error: 'Deze klant hoort niet bij jouw bedrijf.' }, { status: 403 })
@@ -112,8 +114,8 @@ export async function PATCH(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: rij } = await admin
-      .from('cost_entries').select('*').eq('id', id).maybeSingle()
+    const rij = rijOfFout(await admin
+      .from('cost_entries').select('*').eq('id', id).maybeSingle())
     if (!rij) return NextResponse.json({ error: 'Kost niet gevonden' }, { status: 404 })
     const bestaand = rij as {
       type: string; name: string | null; start_date: string | null
@@ -195,17 +197,22 @@ export async function PATCH(req: NextRequest) {
         if (!geldigeDatum(body.end_date)) {
           return NextResponse.json({ error: 'Ongeldige datum' }, { status: 400 })
         }
-        // Vóór de start stoppen zou een abonnement opleveren dat nooit geteld
-        // heeft, terwijl het er in de lijst wel staat. Dan liever verwijderen.
-        const start = String(patch.start_date ?? bestaand.start_date ?? '').slice(0, 10)
-        if (start && String(body.end_date).slice(0, 10) < start) {
-          return NextResponse.json({
-            error: 'Die datum ligt voor de startdatum. Wil je dat dit abonnement nooit geteld heeft, verwijder het dan.',
-          }, { status: 400 })
-        }
         patch.end_date = String(body.end_date).slice(0, 10)
       } else {
         patch.end_date = null
+      }
+    }
+
+    // Vóór de start stoppen zou een abonnement opleveren dat nooit geteld
+    // heeft, terwijl het er in de lijst wel staat. Dan liever verwijderen.
+    // Komt enkel de start of enkel het einde mee, dan telt voor de rest wat er bewaard staat.
+    if (nieuwType === 'recurring' && ('start_date' in patch || 'end_date' in patch)) {
+      const start = String(patch.start_date ?? bestaand.start_date ?? '').slice(0, 10)
+      const einde = String(('end_date' in patch ? patch.end_date : bestaand.end_date) ?? '').slice(0, 10)
+      if (start && einde && einde < start) {
+        return NextResponse.json({
+          error: 'Die datum ligt voor de startdatum. Wil je dat dit abonnement nooit geteld heeft, verwijder het dan.',
+        }, { status: 400 })
       }
     }
 

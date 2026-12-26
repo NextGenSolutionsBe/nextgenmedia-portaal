@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { sendEmail, baseUrl } from '@/lib/email'
 import { eisHoofdbeheerder } from '@/lib/instellingen/api'
 import { isAdminId } from '@/lib/instellingen/medewerkers'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,7 +22,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { id } = await params
     if (isAdminId(id)) return NextResponse.json({ error: 'Een hoofdbeheerder nodig je niet uit; die heeft al een eigen account.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: staff } = await admin.from('staff_members').select('id, auth_user_id, email, name, voornaam, active, verwijderd_at').eq('id', id).maybeSingle()
+    const { data: staff, error: staffFout } = await admin.from('staff_members').select('id, auth_user_id, email, name, voornaam, active, verwijderd_at').eq('id', id).maybeSingle()
+    nietTeLezen(staffFout)
     if (!staff) return NextResponse.json({ error: 'Medewerker niet gevonden.' }, { status: 404 })
     if (!staff.email) return NextResponse.json({ error: 'Deze medewerker heeft geen e-mailadres.' }, { status: 400 })
     if (staff.active === false || staff.verwijderd_at) return NextResponse.json({ error: 'Activeer of herstel de medewerker eerst; een inactief account kan niet inloggen.' }, { status: 400 })

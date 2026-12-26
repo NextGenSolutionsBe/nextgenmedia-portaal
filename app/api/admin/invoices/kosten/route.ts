@@ -9,6 +9,7 @@ import { stelClassificatieVoor, type Classificatie } from '@/lib/facturen/kosten
 import { laadFactuurMetKosten, kostprijsSuggestie, logKost, raaktVesting, type FactuurRef } from '@/lib/facturen/kosten-data'
 import { alVertrokken, reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { urenItemZelfAangepast } from '@/lib/facturatie/uren-item-server'
+import { legMaandenVast } from '@/lib/facturatie/maand-vastleggen'
 
 export const dynamic = 'force-dynamic'
 
@@ -106,6 +107,9 @@ export async function POST(req: NextRequest) {
       return nr ? `Deze factuur vertrok al als ${nr}. Een kost toevoegen kan wel.` : null
     }
 
+    // Een lijn van een reeks geldt voor elke maand: wat al gefactureerd is, houdt zijn eigen artikelen.
+    const houdMaandenVast = async () => { if (ref!.recurring_id) await legMaandenVast(admin, ref!.recurring_id) }
+
     if (actie === 'lijn_toevoegen' || actie === 'lijn_wijzigen') {
       const velden: Record<string, unknown> = {}
       if (b.omschrijving !== undefined) velden.omschrijving = tekst(b.omschrijving)
@@ -125,6 +129,7 @@ export async function POST(req: NextRequest) {
         if (metPrijs) {
           const volgnr = Math.max(0, ...voor.lijnen.map((l) => l.volgnr)) + 1
           await urenItemZelfAangepast(admin, ref.invoice_id)
+          await houdMaandenVast()
           const { data, error } = await admin.from('invoice_lines').insert({ invoice_id: ref.invoice_id ?? null, recurring_id: ref.recurring_id ?? null, volgnr, ...velden }).select('id').single()
           if (error) throw new Error(error.message)
           lineId = data.id as string; nieuw = { ...velden, volgnr }
@@ -145,11 +150,15 @@ export async function POST(req: NextRequest) {
         const bestaand = voor.lijnen.find((l) => l.id === lineId)
         if (!lineId || !bestaand) return NextResponse.json({ error: 'Lijn niet gevonden bij deze factuur.' }, { status: 404 })
         oud = bestaand; nieuw = velden
-        // Het venster stuurt altijd elk veld mee: enkel wat echt anders is, telt als zelf aangepast.
+        // Een venster van vroeger stuurt elk veld mee: enkel wat echt anders is, telt als zelf aangepast.
         const anders = Object.keys(velden).filter((k) => velden[k] !== bestaand[k as keyof typeof bestaand])
-        const weg = anders.some((k) => ['omschrijving', 'aantal', 'prijs_excl', 'btw_pct'].includes(k)) ? await alBijKlant() : null
+        // De prijs leegmaken liet een regel van € 0 op de factuur staan.
+        if (anders.includes('prijs_excl') && !velden.prijs_excl) return NextResponse.json({ error: 'Een lijn zonder verkoopprijs noteer je als kost. Geef een prijs of verwijder de lijn.' }, { status: 400 })
+        const opFactuur = anders.some((k) => ['omschrijving', 'aantal', 'prijs_excl', 'btw_pct'].includes(k))
+        const weg = opFactuur ? await alBijKlant() : null
         if (weg) return NextResponse.json({ error: weg }, { status: 409 })
         if (anders.length) await urenItemZelfAangepast(admin, ref.invoice_id)
+        if (opFactuur) await houdMaandenVast()
         const { error } = await admin.from('invoice_lines').update({ ...velden, updated_at: nu }).eq('id', lineId)
         if (error) throw new Error(error.message)
       }
@@ -162,6 +171,7 @@ export async function POST(req: NextRequest) {
       if (weg) return NextResponse.json({ error: weg }, { status: 409 })
       oud = bestaand
       await urenItemZelfAangepast(admin, ref.invoice_id)
+      await houdMaandenVast()
       const { error } = await admin.from('invoice_lines').delete().eq('id', lineId)
       if (error) throw new Error(error.message)
     } else if (actie === 'kost_toevoegen' || actie === 'kost_wijzigen') {
@@ -223,7 +233,8 @@ export async function POST(req: NextRequest) {
     }
 
     // Effect op winst en vesting: verschil vóór/na, in euro (negatief = minder winst).
-    const na = await laadFactuurMetKosten(admin, ref)
+    // Bewaard is bewaard: lukt dit lezen niet, dan is het toevoegen niet mislukt (anders kwam de kost er twee keer op).
+    const na = await laadFactuurMetKosten(admin, ref).catch(() => null)
     if (ref.recurring_id && actie.startsWith('lijn_') && na && na.berekend.lijnenTotaal !== null && Math.abs(na.berekend.lijnenTotaal - na.kop.omzet_excl) > 0.005) {
       waarschuwing ??= 'De artikelen van deze reeks tellen niet op tot haar bedrag. Zet in Reeks bewerken hetzelfde bedrag, anders komen ze niet op de facturen.'
     }

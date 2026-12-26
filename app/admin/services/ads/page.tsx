@@ -3,6 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { formatEuro } from '@/lib/utils'
 import { TrendingUp, Monitor } from 'lucide-react'
 import { vastBlok } from '@/lib/bedrijven/pagina-blok'
+import { stopBijLeesfout } from '@/lib/leesfout'
 
 const PLATFORMS = ['Google Ads', 'Meta Ads', 'LinkedIn Ads']
 
@@ -17,17 +18,18 @@ export default async function AdsAdminPage() {
   if (blok) return blok
   const admin = createAdminSupabaseClient()
 
-  const [{ data: serviceRows }, { data: clientRows }] = await Promise.all([
+  const [diensten, klanten] = await Promise.all([
     admin.from('client_services')
       .select('client_id, active, config')
       .eq('service_slug', 'ads')
       .eq('active', true),
     admin.from('clients').select('id, company_name'),
   ])
+  stopBijLeesfout(diensten, klanten)
 
-  const clientMap = new Map((clientRows ?? []).map((c) => [c.id, c]))
+  const clientMap = new Map((klanten.data ?? []).map((c) => [c.id, c]))
 
-  const clients = (serviceRows ?? []).map((s) => ({
+  const clients = (diensten.data ?? []).map((s) => ({
     id: s.client_id,
     company_name: clientMap.get(s.client_id)?.company_name ?? '—',
     config: (s.config ?? {}) as AdsConfig,

@@ -109,7 +109,10 @@ export type VennotenData = {
   ik: Vennoot | null
 }
 
-/** `streng`: een fout zodra iets niet gelezen kon worden (de taken in de agenda). Zonder: het scherm toont wat wel lukte. */
+/**
+ * Alle uitgaven, regels en akkoorden. Kan iets waaruit het tegoed volgt niet gelezen worden, dan altijd een fout.
+ * `streng`: ook als de handtekeningen onder de regels niet gelezen konden worden (de taken in de agenda).
+ */
 export async function laadVennotenData(admin: Admin, userId: string | null, { streng = false }: { streng?: boolean } = {}): Promise<VennotenData> {
   const inst = await vennotenInstelling(admin)
   const namen = Object.fromEntries(VENNOTEN.map((k) => [k, inst[k].naam])) as Record<Vennoot, string>
@@ -120,7 +123,8 @@ export async function laadVennotenData(admin: Admin, userId: string | null, { st
       .catch((e: Error) => { if (streng) stopBijLeesfout({ error: e }); if (MIST.test(e.message)) return null; throw e }),
     admin.from('vennoot_regels').select('*').order('versie', { ascending: false }).limit(1).maybeSingle(),
   ])
-  if (streng) stopBijLeesfout(r)
+  // De regels bepalen het budget en de start.
+  stopBijLeesfout(r)
   if (!uitgaven) return { uitgaven: [], akkoorden: [], extras: [], extraAkkoorden: [], terugkerend: [], terugkerendAkkoorden: [], regels: null, handtekeningen: [], namen, ik }
   const regels = r.data ? naarRegels(r.data as Record<string, unknown>) : null
   let handtekeningen: RegelHandtekening[] = []
@@ -229,6 +233,11 @@ export async function maakUitgave(admin: Admin, b: Record<string, unknown>, door
 export async function wijzigUitgave(admin: Admin, id: string, b: Record<string, unknown>): Promise<void> {
   const v = controleerUitgave(b, vandaagBrussel())
   if (!v.ok) throw new UitgaveFout(v.fout)
+  const { data: oud, error: leesfout } = await admin.from('vennoot_uitgaven').select('*').eq('id', id).maybeSingle()
+  if (leesfout) throw new Error(leesfout.message)
+  if (!oud) throw new UitgaveFout('Uitgave niet gevonden.', 404)
+  // Het venster stuurt alle velden mee: enkel bewaren als het toonde wat er nu staat.
+  moetGezien(b.gezien, uitgaveTekst(naarUitgave(oud as Record<string, unknown>)))
   // Een nieuw bonnetje vervangt het oude; bon_weg haalt het van de uitgave (het bestand blijft bewaard).
   const bon = b.bon ? await leesBon(admin, b.bon) : b.bon_weg === true ? { bewijs_pad: null, bewijs_naam: null } : null
   const { data, error } = await admin.from('vennoot_uitgaven').update({ ...v.waarde, verdeling: v.waarde.verdeling ?? null, ...(bon ?? {}), updated_at: new Date().toISOString() }).eq('id', id).select('id')
@@ -293,7 +302,8 @@ async function voegAkkoordToe(admin: Admin, tabel: 'vennoot_budget_extra_akkoord
   const wie = vennootVan(inv.userId, await vennotenInstelling(admin))
   if (!wie) { if (stil) return; throw new UitgaveFout('Enkel Marco, Bram en Chiara geven akkoord, elk met hun eigen account.', 403) }
   const { error } = await admin.from(tabel).insert({ [kolom]: id, vennoot: wie, user_id: inv.userId, naam: inv.naam, inhoud_tekst: tekst, ip: inv.ip, user_agent: inv.ua?.slice(0, 400) ?? null })
-  if (error && !/duplicate|23505/i.test(`${error.code} ${error.message}`)) throw new Error(error.message)
+  // Stil: het budget of de uitgave staat al bewaard, een fout zou ze nog eens laten bewaren. Dan geeft hij zijn akkoord met de knop.
+  if (error && !stil && !/duplicate|23505/i.test(`${error.code} ${error.message}`)) throw new Error(error.message)
 }
 
 // ── Extra budget ─────────────────────────────────────────────────────────────

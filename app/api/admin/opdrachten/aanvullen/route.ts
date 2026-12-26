@@ -11,7 +11,8 @@ export const dynamic = 'force-dynamic'
 /**
  * POST { items: [{ id, diensten?, verantwoordelijke?, bron?, btw_nummer? }] } — kaarten in één
  * keer aanvullen, na nakijken in het venster "Kaarten aanvullen". Enkel de verantwoordelijke is
- * verplicht op een kaart; dienst en btw-nummer zijn er optioneel bij. Het btw-nummer hoort bij de
+ * verplicht op een kaart; dienst en btw-nummer zijn er optioneel bij. De dienst is een voorstel uit
+ * de titel: enkel op een kaart die er nog geen heeft. Het btw-nummer hoort bij de
  * klant (enkel als die er nog geen heeft), anders op de kaart (prospect). Enkel wat meegestuurd
  * wordt verandert; status en koppelingen blijven ongemoeid. Wie aan één bedrijf vastzit, past
  * enkel kaarten van dat bedrijf aan (magKaartZien).
@@ -34,22 +35,25 @@ export async function POST(req: NextRequest) {
       if (!/^[0-9a-f-]{36}$/i.test(id)) continue
       if (!(await magKaartZien(actor.id, id))) continue
       const patch: Record<string, unknown> = { updated_at: nu }
-      if ('diensten' in it) patch.diensten = normaliseerDiensten(it.diensten)
       if ('bron' in it) { if (it.bron && !isBron(it.bron)) continue; patch.bron = it.bron || null }
       if ('verantwoordelijke' in it) { const v = projectVerantwoordelijke(it.verantwoordelijke); if (!v) continue; patch.verantwoordelijke = v }
       // Btw-nummer (optioneel): bij de klant als die er nog geen heeft, anders op de kaart van een prospect.
       let btwBijKlant = false
       const btw = 'btw_nummer' in it ? normaliseerBtw(it.btw_nummer) : null
-      if (btw) {
-        const { data: kaart } = await admin.from('opdrachten').select('client_id, btw_nummer').eq('id', id).maybeSingle()
-        const k = (kaart ?? {}) as { client_id?: string | null; btw_nummer?: string | null }
-        if (k.client_id) {
-          const { data: kl } = await admin.from('clients').select('btw_nummer').eq('id', k.client_id).maybeSingle()
+      if (btw || 'diensten' in it) {
+        // Niet te lezen: deze kaart telt als niet gelukt, en een dienst of btw-nummer dat er al staat overschrijven we nooit.
+        const { data: kaart, error: kaartFout } = await admin.from('opdrachten').select('client_id, btw_nummer, diensten').eq('id', id).maybeSingle()
+        if (kaartFout) { fouten.push(kaartFout.message); continue }
+        const k = (kaart ?? {}) as { client_id?: string | null; btw_nummer?: string | null; diensten?: string[] | null }
+        if ('diensten' in it && !k.diensten?.length) patch.diensten = normaliseerDiensten(it.diensten)
+        if (btw && k.client_id) {
+          const { data: kl, error: klantFout } = await admin.from('clients').select('btw_nummer').eq('id', k.client_id).maybeSingle()
+          if (klantFout) { fouten.push(klantFout.message); continue }
           if (!normaliseerBtw((kl as { btw_nummer?: string | null } | null)?.btw_nummer)) {
             const { error } = await admin.from('clients').update({ btw_nummer: btw }).eq('id', k.client_id)
             if (error) fouten.push(error.message); else btwBijKlant = true
           }
-        } else if (kaart && !normaliseerBtw(k.btw_nummer)) patch.btw_nummer = btw
+        } else if (btw && kaart && !normaliseerBtw(k.btw_nummer)) patch.btw_nummer = btw
       }
       if (Object.keys(patch).length === 1) { if (btwBijKlant) gelukt++; continue }
       const { error } = await admin.from('opdrachten').update(patch).eq('id', id)

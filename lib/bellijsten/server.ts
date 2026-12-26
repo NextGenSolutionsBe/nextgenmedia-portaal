@@ -1,16 +1,17 @@
 import 'server-only'
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
-import { maakAppTaak, sluitAppTaak, lijstVoor, appPersonen, kiesPersoon, type LijstSoort, type AppPersoon } from '@/lib/agenda/app-taken-server'
+import { maakAppTaak, sluitAppTaak, heropenAppTaak, lijstVoor, appPersonen, kiesPersoon, type LijstSoort, type AppPersoon } from '@/lib/agenda/app-taken-server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { bedrijfVanKaart, kolomInfo, kolomVan, projectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { inBlokken } from '@/lib/alle-rijen'
+import { metReeksContract, zonderWachtend } from '@/lib/facturen/wacht-op-contract'
+import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { klantenVanBedrijf, magKaartZien, magKlantKoppelen, magMeetingZien } from '@/lib/bedrijven/afscherming-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { eigenaarVanDomein } from '@/lib/werking/instellingen'
 import { zoneNaarIso } from '@/lib/meetings/model'
-import { stopBijLeesfout } from '@/lib/leesfout'
 import {
   SleutelIndex, sleutelsVan, sleutelKolommen, dubbelTekst, standTekst, alGebeld, sorteerDubbels, telefoonNummers, mailSleutel, telSleutel, webSleutel, naamSleutel,
   isBelBedrijf, brusselDag, UITKOMST_LABEL, zonderNagekeken, statVenster, statJaren, statMaanden, periodeNaam, klokSeconden, STAT_START,
@@ -37,6 +38,11 @@ type Admin = ReturnType<typeof createAdminSupabaseClient>
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || 'https://app.nextgenmedia.be').replace(/\/$/, '')
 const nu = () => new Date().toISOString()
+/** Een vast id uit een tekst: dezelfde rij van een import krijgt bij een tweede poging hetzelfde id. */
+const vastId = (tekst: string) => {
+  const h = createHash('sha256').update(tekst).digest('hex')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
+}
 
 export const LEAD_VELDEN = [
   'id', 'lijst_id', 'naam', 'contactpersoon', 'functie', 'telefoon', 'email', 'website', 'adres', 'gemeente', 'sector', 'btw_nummer',
@@ -107,7 +113,8 @@ export async function laadLijsten(admin: Admin, vast: string | null): Promise<Li
 }
 
 export async function laadLijstRij(admin: Admin, id: string, vast: string | null): Promise<BelLijst> {
-  const { data } = await admin.from('abm_lijsten').select('id, naam, bedrijf, created_by, created_at').eq('id', id).is('verwijderd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('abm_lijsten').select('id, naam, bedrijf, created_by, created_at').eq('id', id).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data || !magLijst(data as BelLijst, vast)) throw new BelFout('Deze lijst bestaat niet (meer).', 404)
   return data as BelLijst
 }
@@ -118,17 +125,21 @@ export async function maakLijst(admin: Admin, naam: string, bedrijf: BelBedrijf 
   return data as BelLijst
 }
 
-export async function wijzigLijst(admin: Admin, id: string, naam: string, bedrijf: BelBedrijf | null): Promise<void> {
-  const { error } = await admin.from('abm_lijsten').update({ naam, bedrijf, updated_at: nu() }).eq('id', id)
+/** `undefined` = niet aangepast; `null` als bedrijf = beide. */
+export async function wijzigLijst(admin: Admin, id: string, naam: string | undefined, bedrijf: BelBedrijf | null | undefined): Promise<void> {
+  const { error } = await admin.from('abm_lijsten').update({ ...(naam === undefined ? {} : { naam }), ...(bedrijf === undefined ? {} : { bedrijf }), updated_at: nu() }).eq('id', id)
   if (error) throw new Error(error.message)
+  if (bedrijf === undefined) return
   // Het bedrijf van de leads volgt de lijst (zo tellen de belletjes bij het juiste bedrijf in de scorecard).
-  await admin.from('abm_bedrijven').update({ bedrijf, updated_at: nu() }).eq('lijst_id', id)
+  const { error: leadsFout } = await admin.from('abm_bedrijven').update({ bedrijf, updated_at: nu() }).eq('lijst_id', id)
+  if (leadsFout) throw new Error(leadsFout.message)
 }
 
-/** Een lijst weghalen kan enkel als er geen leads meer in staan. */
+/** Een lijst weghalen kan enkel als er geen leads meer in staan (niet kunnen tellen = niet weghalen). */
 export async function verwijderLijst(admin: Admin, id: string): Promise<void> {
-  const { count } = await admin.from('abm_bedrijven').select('id', { count: 'exact', head: true }).eq('lijst_id', id).is('verwijderd_op', null)
-  if ((count ?? 0) > 0) throw new BelFout('Er staan nog leads in deze lijst. Een lijst met leads blijft bewaard.', 409)
+  const { count, error: telFout } = await admin.from('abm_bedrijven').select('id', { count: 'exact', head: true }).eq('lijst_id', id).is('verwijderd_op', null)
+  if (telFout || count === null) throw new Error(telFout?.message || 'De leads in deze lijst konden niet geteld worden.')
+  if (count > 0) throw new BelFout('Er staan nog leads in deze lijst. Een lijst met leads blijft bewaard.', 409)
   const { error } = await admin.from('abm_lijsten').update({ verwijderd_op: nu() }).eq('id', id)
   if (error) throw new Error(error.message)
 }
@@ -318,7 +329,8 @@ export async function laadLijst(admin: Admin, id: string, vast: string | null): 
 }
 
 export async function laadLead(admin: Admin, id: string, vast: string | null): Promise<BelLead & { lijst: BelLijst | null }> {
-  const { data } = await admin.from('abm_bedrijven').select(LEAD_VELDEN).eq('id', id).is('verwijderd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('abm_bedrijven').select(LEAD_VELDEN).eq('id', id).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new BelFout('Deze lead bestaat niet (meer).', 404)
   const lead = data as unknown as BelLead
   const lijst = lead.lijst_id ? await laadLijstRij(admin, lead.lijst_id, vast).catch(() => null) : null
@@ -397,15 +409,16 @@ export async function importeer(
 ): Promise<ImportResultaat> {
   const metDoor = leads.some((l) => l.uitkomst && l.door)
   const metAfspraak = leads.some((l) => l.uitkomst === 'afspraak')
-  const [{ data: laatste }, bestaand, personen, kaarten, klanten] = await Promise.all([
+  const [{ data: laatste, error: volgordeFout }, bestaand, personen, kaarten, klanten] = await Promise.all([
     admin.from('abm_bedrijven').select('volgorde').eq('lijst_id', lijst.id).not('volgorde', 'is', null).order('volgorde', { ascending: false }).limit(1),
     zonderDubbels
       ? alle<Record<string, unknown>>((a, b) => admin.from('abm_bedrijven').select('id, naam_sleutel, web_sleutel, tel_sleutel, mail_sleutel, btw_sleutel').eq('lijst_id', lijst.id).is('verwijderd_op', null).order('id').range(a, b))
       : Promise.resolve([]),
-    metDoor ? appPersonen(admin as never).catch(() => [] as AppPersoon[]) : Promise.resolve([] as AppPersoon[]),
+    metDoor ? appPersonen(admin as never) : Promise.resolve([] as AppPersoon[]),
     metAfspraak ? kaartRefs(admin) : Promise.resolve([] as Ref[]),
     metAfspraak ? klantRefs(admin) : Promise.resolve([] as Ref[]),
   ])
+  if (volgordeFout) throw new Error(volgordeFout.message)
   const idx = new SleutelIndex<string>()
   for (const r of bestaand) idx.voeg(String(r.id), sleutelsVanRij(r))
   // Een afspraak uit het bestand: enkel een kaart van hetzelfde bedrijf (of elk bedrijf bij een lijst voor beide).
@@ -430,7 +443,7 @@ export async function importeer(
   let volgorde = Number((laatste as { volgorde: number }[] | null)?.[0]?.volgorde ?? 0)
   const rijen: Record<string, unknown>[] = []
   const notities: Record<string, unknown>[] = []
-  const taken: { rij: Record<string, unknown>; datum: string; notitie: string | null; notitieId: string; wie: { naam: string; persoonId: string | null } }[] = []
+  const taken: { rij: Record<string, unknown>; datum: string; notitie: string | null; wie: { naam: string; persoonId: string | null } }[] = []
   const uitkomsten: Record<BelUitkomst, number> = { niet_opgenomen: 0, geen_interesse: 0, terugbellen: 0, afspraak: 0 }
   let overgeslagen = 0
   let aanKaart = 0
@@ -438,7 +451,7 @@ export async function importeer(
     const s = sleutelsVan(l)
     if (zonderDubbels && idx.zoek(s).length) { overgeslagen++; continue }
     idx.voeg(`nieuw-${rijen.length}`, s)
-    const id = randomUUID()
+    const id = l.sleutel ? vastId(`${lijst.id}|${l.sleutel}`) : randomUUID()
     const rij: Record<string, unknown> = {
       id, lijst_id: lijst.id, naam: l.naam, contactpersoon: l.contactpersoon, functie: l.functie, telefoon: l.telefoon, email: l.email,
       website: l.website, adres: l.adres, gemeente: l.gemeente, sector: l.sector, btw_nummer: l.btw_nummer, notitie: l.notitie, extra: l.extra,
@@ -457,7 +470,8 @@ export async function importeer(
       if (u === 'terugbellen') {
         const datum = l.terugbellen_op ?? vandaag
         Object.assign(rij, { opvolgen_op: datum, opvolgen_notitie: l.notitie, opvolgen_door: w.naam, opvolgen_door_id: w.userId })
-        if (datum >= vandaag) taken.push({ rij, datum, notitie: l.notitie, notitieId: '', wie: { naam: w.naam, persoonId: w.persoonId } })
+        // Een account waarvan de persoon in de agenda niet te lezen was: die taak zet het vangnet, anders staat ze bij niemand.
+        if (datum >= vandaag && (w.persoonId || !w.userId)) taken.push({ rij, datum, notitie: l.notitie, wie: { naam: w.naam, persoonId: w.persoonId } })
       }
       if (u === 'afspraak') {
         const kaart = oIdx.zoek(s)[0]?.item ?? null
@@ -465,31 +479,31 @@ export async function importeer(
         Object.assign(rij, { afspraak_op: op, afspraak_door: w.naam, afspraak_door_id: w.userId, ...(kaart ? { opdracht_id: kaart.id } : {}), ...(klant ? { client_id: klant.id } : {}) })
         if (kaart) aanKaart++
       }
-      const notitieId = randomUUID()
-      const laatsteTaak = taken[taken.length - 1]
-      if (laatsteTaak?.rij === rij) laatsteTaak.notitieId = notitieId
       // Wat uit een bestand komt, is geen belletje in de app: een gewone notitie zonder uitkomst,
       // dus het telt nergens mee in de statistieken (die beginnen bij het eerste belletje in de app).
       notities.push({
-        id: notitieId, abm_id: id, soort: 'notitie', uitkomst: null, door: w.naam, door_id: w.userId, created_at: op,
+        id: l.sleutel ? vastId(`${id}|notitie`) : randomUUID(), abm_id: id, soort: 'notitie', uitkomst: null, door: w.naam, door_id: w.userId, created_at: op,
         tekst: `Uit de import${l.status ? `: ${l.status}` : ''}`,
       })
     }
     rijen.push(rij)
   }
+  // Bleef een vorige poging halverwege steken, dan staan er al rijen: die blijven zoals ze zijn, enkel wat ontbreekt komt erbij.
+  const enkelNieuw = { onConflict: 'id', ignoreDuplicates: true }
   for (let i = 0; i < rijen.length; i += 500) {
-    const { error } = await admin.from('abm_bedrijven').insert(rijen.slice(i, i + 500))
+    const { error } = await admin.from('abm_bedrijven').upsert(rijen.slice(i, i + 500), enkelNieuw)
     if (error) throw new Error(error.message)
   }
   for (let i = 0; i < notities.length; i += 500) {
-    const { error } = await admin.from('abm_notities').insert(notities.slice(i, i + 500))
+    const { error } = await admin.from('abm_notities').upsert(notities.slice(i, i + 500), enkelNieuw)
     if (error) throw new Error(error.message)
   }
   // Terugbellen vandaag of later: zoals in de app een taak in de agenda van wie belde (na het antwoord).
+  // Zelfde sleutel als het vangnet (zorgVoorTerugbelTaken): was dat er eerst, dan komt er geen tweede.
   if (taken.length) {
     const werk = (async () => {
       for (const t of taken) {
-        await maakTerugbelTaak(admin, { ...(t.rij as unknown as BelLead), lijst }, { datum: t.datum, uur: null, notitie: t.notitie, notitieId: t.notitieId }, t.wie).catch(() => undefined)
+        await maakTerugbelTaak(admin, { ...(t.rij as unknown as BelLead), lijst }, { datum: t.datum, uur: null, notitie: t.notitie, notitieId: `sync-${t.datum}` }, t.wie).catch(() => undefined)
       }
     })()
     if (achtergrond) achtergrond(werk); else await werk
@@ -499,19 +513,33 @@ export async function importeer(
 
 // ── Acties op een lead ──────────────────────────────────────────────────────
 
-async function noteer(admin: Admin, leadId: string, ik: Ik, v: { uitkomst?: string | null; tekst?: string | null; soort?: 'gesprek' | 'notitie' }): Promise<string | null> {
-  const { data, error } = await admin.from('abm_notities').insert({
-    abm_id: leadId, soort: v.soort ?? (v.uitkomst ? 'gesprek' : 'notitie'), uitkomst: v.uitkomst ?? null, tekst: v.tekst?.trim() || null, door: ik.naam, door_id: ik.userId,
-  }).select('id').single()
+async function noteer(admin: Admin, leadId: string, ik: Ik, v: { uitkomst?: string | null; tekst?: string | null; soort?: 'gesprek' | 'notitie'; vorige?: Terugbellen | null }): Promise<string | null> {
+  const rij = { abm_id: leadId, soort: v.soort ?? (v.uitkomst ? 'gesprek' : 'notitie'), uitkomst: v.uitkomst ?? null, tekst: v.tekst?.trim() || null, door: ik.naam, door_id: ik.userId }
+  const bewaar = (extra: object) => admin.from('abm_notities').insert({ ...rij, ...extra }).select('id').single()
+  let { data, error } = await bewaar(v.vorige ? { vorige: v.vorige } : {})
+  if (error && v.vorige && /vorige/.test(error.message)) ({ data, error } = await bewaar({})) // vóór de migratie
   if (error) throw new Error(error.message)
   return (data as { id: string } | null)?.id ?? null
 }
 
+/** Wat er over terugbellen op een lead staat. */
+const GEEN_TERUGBELLEN = { opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null }
+type Terugbellen = { [K in keyof typeof GEEN_TERUGBELLEN]: string | null }
+
 const gebeldVelden = (lead: Pick<BelLead, 'gebeld_aantal'>, ik: Ik) => ({ gebeld_aantal: Number(lead.gebeld_aantal ?? 0) + 1, laatst_gebeld_op: nu(), laatst_gebeld_door: ik.naam })
 
+/** Afvinken in de agenda. Altijd vóór we iets op de lead bewaren: daarna weet niemand nog welke taak het was. */
 async function sluitTerugbelTaak(admin: Admin, lead: Pick<BelLead, 'terugbel_taak_id'>, ik: Ik): Promise<void> {
   if (!lead.terugbel_taak_id) return
-  await sluitAppTaak(admin as never, lead.terugbel_taak_id, ik.naam).catch(() => undefined)
+  await sluitAppTaak(admin as never, lead.terugbel_taak_id, ik.naam)
+}
+
+/** Terug open in de agenda, enkel als ze sinds dat moment afgevinkt werd: wie ze eerder zelf afvinkte, was klaar. */
+async function heropenTerugbelTaak(admin: Admin, taakId: string | null | undefined, sinds: string | null): Promise<void> {
+  if (!taakId || !sinds) return
+  const taak = rijOfFout(await admin.from('ag_items').select('afgerond_op').eq('id', taakId).maybeSingle()) as { afgerond_op: string | null } | null
+  // Afvinken gaat altijd vlak vóór het bewaren van de lead.
+  if (taak?.afgerond_op && Date.parse(taak.afgerond_op) >= Date.parse(sinds) - 60_000) await heropenAppTaak(admin as never, taakId)
 }
 
 async function update(admin: Admin, id: string, velden: Record<string, unknown>): Promise<void> {
@@ -519,21 +547,30 @@ async function update(admin: Admin, id: string, velden: Record<string, unknown>)
   if (error) throw new Error(error.message)
 }
 
-/** Niet opgenomen: de lead blijft in de lijst; het belletje telt. */
-export async function nietOpgenomen(admin: Admin, lead: BelLead, ik: Ik): Promise<{ notitieId: string | null }> {
-  const notitieId = await noteer(admin, lead.id, ik, { uitkomst: 'niet_opgenomen' })
-  await update(admin, lead.id, gebeldVelden(lead, ik))
-  return { notitieId }
+/** Een belletje bewaren: de notitie en de lead. Lukt de lead niet, dan gaat de notitie weer weg: anders telt een tweede klik het dubbel. */
+async function belletje(admin: Admin, lead: BelLead, ik: Ik, v: { uitkomst: BelUitkomst; tekst?: string | null; vorige?: Terugbellen | null }, velden: Record<string, unknown> = {}): Promise<string | null> {
+  const notitieId = await noteer(admin, lead.id, ik, v)
+  try {
+    await update(admin, lead.id, { ...gebeldVelden(lead, ik), ...velden })
+  } catch (e) {
+    if (notitieId) await admin.from('abm_notities').delete().eq('id', notitieId)
+    throw e
+  }
+  return notitieId
 }
 
-/** Geen interesse: naar de prullenmand, met een reden als je die geeft. Een open terugbeltaak wordt afgevinkt. */
+/** Niet opgenomen: de lead blijft in de lijst; het belletje telt. */
+export async function nietOpgenomen(admin: Admin, lead: BelLead, ik: Ik): Promise<{ notitieId: string | null }> {
+  return { notitieId: await belletje(admin, lead, ik, { uitkomst: 'niet_opgenomen' }) }
+}
+
+/** Geen interesse: naar de prullenmand, met een reden als je die geeft. Een open terugbeltaak wordt afgevinkt. Moest je hem terugbellen, dan onthoudt de notitie dat voor Ongedaan maken. */
 export async function geenInteresse(admin: Admin, lead: BelLead, reden: string | null, ik: Ik): Promise<{ notitieId: string | null }> {
-  const notitieId = await noteer(admin, lead.id, ik, { uitkomst: 'geen_interesse', tekst: reden })
-  await update(admin, lead.id, {
-    ...gebeldVelden(lead, ik), geen_interesse_op: nu(), geen_interesse_door: ik.naam, geen_interesse_reden: reden,
-    opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
-  })
   await sluitTerugbelTaak(admin, lead, ik)
+  const vorige = lead.opvolgen_op ? Object.fromEntries(Object.keys(GEEN_TERUGBELLEN).map((k) => [k, lead[k as keyof Terugbellen] ?? null])) as Terugbellen : null
+  const notitieId = await belletje(admin, lead, ik, { uitkomst: 'geen_interesse', tekst: reden, vorige }, {
+    geen_interesse_op: nu(), geen_interesse_door: ik.naam, geen_interesse_reden: reden, ...GEEN_TERUGBELLEN,
+  })
   return { notitieId }
 }
 
@@ -563,11 +600,12 @@ function contactRegels(lead: BelLead, lijst: BelLijst | null): string[] {
  * en de gegevens; een vorige open terugbeltaak van deze lead wordt afgevinkt.
  */
 export async function terugbellen(admin: Admin, lead: BelLead & { lijst: BelLijst | null }, v: { datum: string; uur: string | null; notitie: string | null }, ik: Ik): Promise<{ taakId: string | null; taakFout: string | null }> {
-  const notitieId = await noteer(admin, lead.id, ik, { uitkomst: 'terugbellen', tekst: v.notitie })
   await sluitTerugbelTaak(admin, lead, ik)
-  await update(admin, lead.id, {
-    ...gebeldVelden(lead, ik), opvolgen_op: v.datum, opvolgen_uur: v.uur, opvolgen_notitie: v.notitie, opvolgen_door: ik.naam, opvolgen_door_id: ik.userId, terugbel_taak_id: null,
+  const notitieId = await belletje(admin, lead, ik, { uitkomst: 'terugbellen', tekst: v.notitie }, {
+    opvolgen_op: v.datum, opvolgen_uur: v.uur, opvolgen_notitie: v.notitie, opvolgen_door: ik.naam, opvolgen_door_id: ik.userId, terugbel_taak_id: null,
   })
+  // Niet gelezen wie je bent in de agenda: dan geen taak die bij niemand staat. Het vangnet (zorgVoorTerugbelTaken) zet ze bij jou.
+  if (!ik.persoonId) return { taakId: null, taakFout: 'je agenda kon niet gelezen worden. De taak komt er binnen het kwartier vanzelf bij.' }
   return maakTerugbelTaak(admin, lead, { ...v, notitieId }, { naam: ik.naam, persoonId: ik.persoonId })
 }
 
@@ -590,7 +628,8 @@ async function maakTerugbelTaak(
       lijst: (isBelBedrijf(bedrijf) ? bedrijf : 'algemeen') as LijstSoort, toegewezen: wie.persoonId ? [wie.persoonId] : [], gemaakt_door: wie.naam,
       velden: { bellijst: { lead_id: lead.id, lijst_id: lead.lijst_id } },
     })
-    await update(admin, lead.id, { terugbel_taak_id: taakId })
+    // De taak staat er. Kan de lead ze niet onthouden, dan legt het vangnet (zorgVoorTerugbelTaken) de koppeling.
+    await update(admin, lead.id, { terugbel_taak_id: taakId }).catch(() => undefined)
     return { taakId, taakFout: null }
   } catch (e) {
     return { taakId: null, taakFout: e instanceof Error ? e.message : 'onbekende fout' }
@@ -610,7 +649,8 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
   const bedrijf: BelBedrijf | null = gekozen ?? (isBelBedrijf(lead.bedrijf) ? lead.bedrijf : null) ?? (isBelBedrijf(lead.lijst?.bedrijf) ? lead.lijst!.bedrijf : null)
   // De lead staat pas op deze meeting na de laatste stap hieronder: dan is alles al gebeurd.
   if (lead.meeting_id === meetingId) { await bevestigAanvragen(admin, lead.id, meetingId, ik); return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true } }
-  const { data: m } = await admin.from('klant_meetings').select('id, titel, starts_at, project_id, client_id, bedrijf, created_by, created_by_email, organisator_email, deelnemers, klant_ontvangers').eq('id', meetingId).maybeSingle()
+  const { data: m, error: mFout } = await admin.from('klant_meetings').select('id, titel, starts_at, project_id, client_id, bedrijf, created_by, created_by_email, organisator_email, deelnemers, klant_ontvangers').eq('id', meetingId).maybeSingle()
+  nietTeLezen(mFout)
   const meeting = m as { id: string; titel: string; starts_at: string; project_id: string | null; client_id: string | null } & Parameters<typeof magMeetingZien>[1] | null
   if (!meeting) throw new BelFout('De meeting werd niet gevonden.', 404)
   // Wie aan één bedrijf vastzit: geen meeting of kaart van het andere bedrijf.
@@ -624,13 +664,14 @@ export async function naAfspraak(admin: Admin, leadId: string, meetingId: string
     regel: `Afspraak gezet door ${ik.naam} vanuit de bellijst${lead.lijst ? ` "${lead.lijst.naam}"` : ''}.${vroeger ? `\n${vroeger}` : ''}`,
   })
   if (opdrachtId && !meeting.project_id) {
-    await admin.from('klant_meetings').update({ project_id: opdrachtId }).eq('id', meeting.id).is('project_id', null)
+    const { error } = await admin.from('klant_meetings').update({ project_id: opdrachtId }).eq('id', meeting.id).is('project_id', null)
+    if (error) throw new Error(error.message)
     await voegNotitieToe(admin as never, opdrachtId, `Meeting ingepland: ${meeting.titel}, ${wanneer}`, 'systeem', auteur)
   }
-  await noteer(admin, lead.id, ik, { uitkomst: 'afspraak', tekst: `${meeting.titel}, ${wanneer}` })
-  await sluitTerugbelTaak(admin, lead, ik)
-  await update(admin, lead.id, {
-    ...gebeldVelden(lead, ik), afspraak_op: nu(), afspraak_door: ik.naam, afspraak_door_id: ik.userId, meeting_id: meeting.id, opdracht_id: opdrachtId ?? lead.opdracht_id,
+  // De meeting staat al vast: een terugbeltaak die niet afgevinkt raakt, houdt de rest niet tegen.
+  await sluitTerugbelTaak(admin, lead, ik).catch(() => undefined)
+  await belletje(admin, lead, ik, { uitkomst: 'afspraak', tekst: `${meeting.titel}, ${wanneer}` }, {
+    afspraak_op: nu(), afspraak_door: ik.naam, afspraak_door_id: ik.userId, meeting_id: meeting.id, opdracht_id: opdrachtId ?? lead.opdracht_id,
     ...(bedrijf ? { bedrijf } : {}),
     client_id: klantId ?? lead.client_id, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
   })
@@ -649,6 +690,7 @@ async function kaartVoorAfspraak(
   v: { metKaart: boolean; kaartId: string | null; klantId: string | null; regel: string },
 ): Promise<{ opdrachtId: string | null; nieuweKaart: boolean; klantId: string | null }> {
   const s = sleutelsVan(lead)
+  kaartCache = null // vers lezen: de kaart van een eerste poging die halverwege stopte, telt mee
   const [klanten, kaarten] = await Promise.all([klantRefs(admin), kaartRefs(admin)])
   const kIdx = new SleutelIndex<Ref>(); for (const k of klanten) kIdx.voeg(k, k.s)
   const gevonden = lead.client_id ?? v.klantId ?? kIdx.zoek(s).find((x) => x.reden === 'btw' || x.reden === 'web' || x.reden === 'mail')?.item.id ?? null
@@ -696,12 +738,16 @@ async function kaartVoorAfspraak(
  */
 export async function afspraakAndereWeg(admin: Admin, leadId: string, ik: Ik, vast: string | null, gekozen: BelBedrijf, metKaart: boolean, uitleg: string | null): Promise<{ opdrachtId: string | null; nieuweKaart: boolean; al: boolean }> {
   const lead = await laadLead(admin, leadId, vast)
-  if (lead.afspraak_op || lead.meeting_id) return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true }
+  // De claim van hieronder zonder wie: er loopt net een poging, of een vorige bleef steken. Na een minuut neemt een nieuwe hem over.
+  const claim = lead.afspraak_op && !lead.afspraak_door && !lead.meeting_id ? lead.afspraak_op : null
+  if (claim && Date.now() - Date.parse(claim) < 60_000) throw new BelFout('Een vorige poging is nog bezig of bleef steken. Probeer het over een minuut opnieuw.', 409)
+  if (!claim && (lead.afspraak_op || lead.meeting_id)) return { opdrachtId: lead.opdracht_id, nieuweKaart: false, al: true }
   if (lead.geen_interesse_op) throw new BelFout('Deze lead staat in de prullenmand. Zet hem eerst terug in de lijst.', 409)
   if (lead.gearchiveerd_op) throw new BelFout('Deze lead is gearchiveerd. Zet hem eerst terug in de lijst.', 409)
   // Eerst de lead claimen: twee klikken tegelijk geven zo één kaart en één belletje.
   const op = nu()
-  const { data: mijn, error } = await admin.from('abm_bedrijven').update({ afspraak_op: op, updated_at: op }).eq('id', lead.id).is('afspraak_op', null).is('meeting_id', null).select('id')
+  const vrij = admin.from('abm_bedrijven').update({ afspraak_op: op, updated_at: op }).eq('id', lead.id).is('meeting_id', null)
+  const { data: mijn, error } = await (claim ? vrij.eq('afspraak_op', claim).is('afspraak_door', null) : vrij.is('afspraak_op', null)).select('id')
   if (error) throw new Error(error.message)
   if (!mijn?.length) return { opdrachtId: (await laadLead(admin, leadId, vast)).opdracht_id, nieuweKaart: false, al: true }
   try {
@@ -710,29 +756,33 @@ export async function afspraakAndereWeg(admin: Admin, leadId: string, ik: Ik, va
       metKaart, kaartId: null, klantId: null,
       regel: `Afspraak gezet door ${ik.naam} via een andere weg (bellijst${lead.lijst ? ` "${lead.lijst.naam}"` : ''}).${uitleg ? `\n${uitleg}` : ''}`,
     })
-    await noteer(admin, lead.id, ik, { uitkomst: 'afspraak', tekst })
     await sluitTerugbelTaak(admin, lead, ik)
-    await update(admin, lead.id, {
-      ...gebeldVelden(lead, ik), afspraak_op: op, afspraak_door: ik.naam, afspraak_door_id: ik.userId, opdracht_id: opdrachtId ?? lead.opdracht_id,
+    await belletje(admin, lead, ik, { uitkomst: 'afspraak', tekst }, {
+      afspraak_op: op, afspraak_door: ik.naam, afspraak_door_id: ik.userId, opdracht_id: opdrachtId ?? lead.opdracht_id,
       bedrijf: gekozen, client_id: klantId ?? lead.client_id, opvolgen_op: null, opvolgen_uur: null, opvolgen_notitie: null, opvolgen_door: null, opvolgen_door_id: null, terugbel_taak_id: null,
     })
     return { opdrachtId, nieuweKaart, al: false }
   } catch (e) {
     // Niet gelukt: de lead staat weer zoals ervoor, zodat je het opnieuw kan proberen.
-    await admin.from('abm_bedrijven').update({ afspraak_op: null }).eq('id', lead.id).eq('afspraak_op', op)
+    const { error: blijft } = await admin.from('abm_bedrijven').update({ afspraak_op: null }).eq('id', lead.id).eq('afspraak_op', op)
+    if (blijft) throw new BelFout('Dat lukte maar half: de lead staat op Afspraak, de rest is niet bewaard. Probeer het over een minuut opnieuw.', 503)
     throw e
   }
 }
 
 /**
  * Een aangevraagde afspraak (via de mail uit de bellijst) is bevestigd zodra de lead een meeting
- * heeft: hoe die ook ingepland werd. Mislukt het, dan blijft de aanvraag gewoon open staan.
+ * heeft: hoe die ook ingepland werd. Altijd de laatste stap: de afspraak zelf staat er dan al. Lukt het
+ * ook een tweede keer niet, dan zeggen we dat de aanvraag nog open staat.
  */
 async function bevestigAanvragen(admin: Admin, leadId: string, meetingId: string, ik: Ik): Promise<void> {
-  try {
-    await admin.from('bel_afspraak_aanvragen').update({ status: 'bevestigd', meeting_id: meetingId, beslist_door: ik.naam, beslist_op: nu(), updated_at: nu() })
-      .eq('lead_id', leadId).eq('status', 'aangevraagd')
-  } catch { /* de afspraak zelf staat er */ }
+  const zet = () => admin.from('bel_afspraak_aanvragen').update({ status: 'bevestigd', meeting_id: meetingId, beslist_door: ik.naam, beslist_op: nu(), updated_at: nu() })
+    .eq('lead_id', leadId).eq('status', 'aangevraagd')
+  let { error } = await zet()
+  if (error) ({ error } = await zet())
+  if (error && !/does not exist|could not find/i.test(error.message)) {
+    throw new BelFout('de aangevraagde afspraak staat nog open in Bellijsten. Bevestig ze niet nog eens: de afspraak staat al vast', 503)
+  }
 }
 
 export async function notitie(admin: Admin, lead: BelLead, tekst: string, ik: Ik): Promise<void> {
@@ -802,13 +852,19 @@ export async function welDubbel(admin: Admin, lead: BelLead, ik: Ik): Promise<vo
   await update(admin, lead.id, { verwijderd_op: nu(), verwijderd_reden: 'dubbel' })
 }
 
+/** Een weggehaalde lead terug in de lijst. Moet je hem nog terugbellen, dan staat ook die taak weer open. */
+export async function herstel(admin: Admin, lead: Pick<BelLead, 'id' | 'opvolgen_op' | 'terugbel_taak_id'> & { verwijderd_op: string | null }): Promise<void> {
+  if (lead.opvolgen_op) await heropenTerugbelTaak(admin, lead.terugbel_taak_id, lead.verwijderd_op)
+  await update(admin, lead.id, { verwijderd_op: null })
+}
+
 // ── Belklok: hoe lang iemand belt ───────────────────────────────────────────
 
 export type KlokStand = { id: string; start_op: string; lijst_id: string | null } | null
 
 export async function klokStand(admin: Admin, userId: string): Promise<KlokStand> {
-  const { data } = await admin.from('bel_klok').select('id, start_op, lijst_id').eq('user_id', userId).is('eind_op', null).maybeSingle()
-  return (data as KlokStand) ?? null
+  // Niet te lezen = een fout, niet "je klok loopt niet": anders lopen de uren door terwijl je denkt dat je gestopt bent.
+  return (rijOfFout(await admin.from('bel_klok').select('id, start_op, lijst_id').eq('user_id', userId).is('eind_op', null).maybeSingle()) as KlokStand) ?? null
 }
 
 /** Start bellen. Loopt de klok al, dan blijft die lopen (twee keer start = één keer). */
@@ -840,14 +896,19 @@ export async function klokStop(admin: Admin, ik: Ik, seconden: number | null): P
  * enkel je eigen en hoogstens 15 minuten oud.
  */
 export async function ongedaan(admin: Admin, lead: BelLead, notitieId: string, ik: Ik): Promise<void> {
-  const { data } = await admin.from('abm_notities').select('id, abm_id, uitkomst, door_id, created_at').eq('id', notitieId).maybeSingle()
-  const n = data as { id: string; abm_id: string; uitkomst: string | null; door_id: string | null; created_at: string } | null
+  const n = rijOfFout(await admin.from('abm_notities').select('*').eq('id', notitieId).maybeSingle()) as { id: string; abm_id: string; uitkomst: string | null; door_id: string | null; created_at: string; vorige?: Terugbellen | null } | null
   if (!n || n.abm_id !== lead.id || n.door_id !== ik.userId || Date.now() - Date.parse(n.created_at) > 15 * 60_000) throw new BelFout('Dit kan niet meer ongedaan gemaakt worden.', 409)
   if (n.uitkomst !== 'niet_opgenomen' && n.uitkomst !== 'geen_interesse') throw new BelFout('Dit kan niet ongedaan gemaakt worden.', 409)
-  await admin.from('abm_notities').delete().eq('id', n.id)
   const velden: Record<string, unknown> = { gebeld_aantal: Math.max(0, Number(lead.gebeld_aantal ?? 0) - 1) }
-  if (n.uitkomst === 'geen_interesse') Object.assign(velden, { geen_interesse_op: null, geen_interesse_door: null, geen_interesse_reden: null })
-  await update(admin, lead.id, velden)
+  if (n.uitkomst === 'geen_interesse') {
+    // Uit de prullenmand. Moest je hem terugbellen, dan staat dat er weer, met de taak die we toen afvinkten open in de agenda.
+    Object.assign(velden, { geen_interesse_op: null, geen_interesse_door: null, geen_interesse_reden: null, ...n.vorige })
+    await heropenTerugbelTaak(admin, n.vorige?.terugbel_taak_id, n.created_at)
+  }
+  const { error } = await admin.from('abm_notities').delete().eq('id', n.id)
+  if (error) throw new Error(error.message)
+  // Lukt de lead niet, dan komt het belletje terug: nog een klik maakt het af.
+  try { await update(admin, lead.id, velden) } catch (e) { await admin.from('abm_notities').insert(n); throw e }
 }
 
 // ── Statistieken ────────────────────────────────────────────────────────────
@@ -874,22 +935,28 @@ type KlokRij = { user_id: string; naam: string; lijst_id: string | null; start_o
 /** Klantwaarde over de hele looptijd van deze klanten (zelfde bronnen als Facturen). */
 async function lifetimeVan(admin: Admin, klanten: string[]): Promise<Map<string, Ltv>> {
   if (!klanten.length) return new Map()
-  const facturen: LtvFactuur[] = [], reeksen: LtvReeks[] = []
+  type Factuur = LtvFactuur & { id: string; contract_id: string | null; voorstel_sleutel: string | null }
+  const alleFacturen: Factuur[] = [], ruweReeksen: (LtvReeks & { contract_id: string | null })[] = []
   for (let i = 0; i < klanten.length; i += 150) {
     const stuk = klanten.slice(i, i + 150)
     const [f, r] = await Promise.all([
-      alle<LtvFactuur>((a, b) => admin.from('invoices').select('client_id, amount_excl, status, kind').in('client_id', stuk).order('id').range(a, b)),
-      alle<LtvReeks>((a, b) => admin.from('recurring_invoices').select('id, client_id, start_month, end_month, amount_excl, active, deleted_at').in('client_id', stuk).order('id').range(a, b)),
+      alle<Factuur>((a, b) => admin.from('invoices').select('id, client_id, amount_excl, status, kind, contract_id, voorstel_sleutel').in('client_id', stuk).order('id').range(a, b)),
+      alle<LtvReeks & { contract_id: string | null }>((a, b) => admin.from('recurring_invoices').select('id, client_id, start_month, end_month, amount_excl, active, deleted_at, contract_id').in('client_id', stuk).order('id').range(a, b)),
     ])
-    facturen.push(...f)
-    reeksen.push(...r)
+    alleFacturen.push(...f)
+    ruweReeksen.push(...r)
   }
   const maanden: LtvMaand[] = []
-  for (let i = 0; i < reeksen.length; i += 150) {
-    const stuk = reeksen.slice(i, i + 150).map((x) => x.id)
+  for (let i = 0; i < ruweReeksen.length; i += 150) {
+    const stuk = ruweReeksen.slice(i, i + 150).map((x) => x.id)
     maanden.push(...await alle<LtvMaand>((a, b) => admin.from('recurring_invoice_months').select('recurring_id, month, status, amount_excl, invoice_id, verwijderd_op').in('recurring_id', stuk).order('id').range(a, b)))
   }
-  return lifetimeWaarden({ facturen, reeksen, maanden, huidigeMaand: brusselDag().slice(0, 7) })
+  // Wat nog open staat voor een contract zonder handtekening, telt nog niet (zoals in Facturen).
+  const isOpen = (f: Factuur) => f.status === 'te_versturen'
+  const metContract = metReeksContract(alleFacturen, ruweReeksen, maanden)
+  const [open, lopend] = await Promise.all([zonderWachtend(admin, metContract.filter(isOpen)), zonderWachtend(admin, ruweReeksen)])
+  const facturen = [...metContract.filter((f) => !isOpen(f)), ...open], loopt = new Set(lopend.map((r) => r.id))
+  return lifetimeWaarden({ facturen, reeksen: ruweReeksen.map((r) => ({ ...r, wacht: !loopt.has(r.id) })), maanden, huidigeMaand: brusselDag().slice(0, 7) })
 }
 
 /**
@@ -901,7 +968,7 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const vandaag = brusselDag()
   const { van, tot } = statVenster(o.jaar, o.maand)
   const vanTs = zoneNaarIso(van, '00:00'), totTs = zoneNaarIso(tot, '00:00')
-  const [notRuw, leadsRuw, { data: lijstData }, t, klokData, contractRuw, appMensen] = await Promise.all([
+  const [notRuw, leadsRuw, lijstData, t, klokData, contractRuw, appMensen] = await Promise.all([
     van < tot
       ? alle<StatNotitie>((a, b) => admin.from('abm_notities').select('abm_id, uitkomst, door, door_id, created_at').not('uitkomst', 'is', null)
         .gte('created_at', vanTs).lt('created_at', totTs).order('created_at').order('id').range(a, b))
@@ -909,7 +976,7 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
     alle<StatLead>((a, b) => admin.from('abm_bedrijven').select('id, lijst_id, opdracht_id, geen_interesse_op, afspraak_op, meeting_id, opvolgen_op, opvolgen_door, opvolgen_door_id, bedrijf, gearchiveerd_op')
       .is('verwijderd_op', null).or('gebeld_aantal.gt.0,geen_interesse_op.not.is.null,afspraak_op.not.is.null,opvolgen_op.not.is.null,opdracht_id.not.is.null')
       .order('id').range(a, b)),
-    admin.from('abm_lijsten').select('id, naam, bedrijf').is('verwijderd_op', null),
+    lijstOfFout<{ id: string; naam: string; bedrijf: string | null }>(admin.from('abm_lijsten').select('id, naam, bedrijf').is('verwijderd_op', null)),
     tellingen(admin, vandaag),
     van < tot
       ? alle<KlokRij>((a, b) => admin.from('bel_klok').select('user_id, naam, lijst_id, start_op, eind_op, seconden').lt('start_op', totTs).or(`eind_op.is.null,eind_op.gt.${new Date(vanTs).toISOString()}`).order('id').range(a, b))
@@ -922,7 +989,7 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
     // Iedereen met een account (filter per persoon), ook wie nog niets deed.
     appPersonen(admin as never).catch(() => [] as AppPersoon[]),
   ])
-  const lijsten = ((lijstData ?? []) as { id: string; naam: string; bedrijf: string | null }[]).filter((l) => magLijst(l, o.vast))
+  const lijsten = lijstData.filter((l) => magLijst(l, o.vast))
   const zichtbaar = new Set(lijsten.map((l) => l.id))
   const leads = o.vast ? leadsRuw.filter((l) => l.lijst_id && zichtbaar.has(l.lijst_id)) : leadsRuw
   const leadIds = new Set(leads.map((l) => l.id))
@@ -941,9 +1008,9 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const kaartInfo = new Map<string, { status: string; client_id: string | null; klant: string; verantwoordelijke: string | null }>()
   const klantIds = new Set<string>()
   const kaartRijen: { id: string; status: string; client_id: string | null; klant_vrij: string | null; titel: string | null; verantwoordelijke: string | null; created_at: string; merk: string | null; bedrijf: string | null; diensten: string[] | null }[] = []
+  // Kan een kaart of een contract niet gelezen worden, dan een fout: anders staat er een gewone closing rate die niet klopt.
   for (let i = 0; i < kaartIds.length; i += 200) {
-    const { data } = await admin.from('opdrachten').select('id, status, client_id, klant_vrij, titel, verantwoordelijke, created_at, merk, bedrijf, diensten').in('id', kaartIds.slice(i, i + 200))
-    kaartRijen.push(...((data ?? []) as typeof kaartRijen))
+    kaartRijen.push(...await lijstOfFout<(typeof kaartRijen)[number]>(admin.from('opdrachten').select('id, status, client_id, klant_vrij, titel, verantwoordelijke, created_at, merk, bedrijf, diensten').in('id', kaartIds.slice(i, i + 200))))
   }
   for (const k of kaartRijen) if (k.client_id) klantIds.add(k.client_id)
   const klantNaam = new Map<string, string>()
@@ -958,10 +1025,10 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const open = kaartRijen.filter((k) => k.client_id && kaartUitkomst(k.status) !== 'gewonnen')
   const openKlanten = [...new Set(open.map((k) => k.client_id!))]
   for (let i = 0; i < openKlanten.length; i += 200) {
-    const { data } = await admin.from('contracts').select('client_id, signed_at, bedrijf').eq('status', 'signed').in('client_id', openKlanten.slice(i, i + 200))
+    const data = await lijstOfFout<{ client_id: string; signed_at: string | null; bedrijf: string | null }>(admin.from('contracts').select('client_id, signed_at, bedrijf').eq('status', 'signed').in('client_id', openKlanten.slice(i, i + 200)))
     for (const k of open) {
       const kb = bedrijfVanKaart({ merk: k.merk, bedrijf: k.bedrijf, diensten: k.diensten })
-      if (((data ?? []) as { client_id: string; signed_at: string | null; bedrijf: string | null }[]).some((c) => c.client_id === k.client_id && !!c.signed_at && c.signed_at >= k.created_at && (!c.bedrijf || c.bedrijf === kb))) getekend.add(k.id)
+      if (data.some((c) => c.client_id === k.client_id && !!c.signed_at && c.signed_at >= k.created_at && (!c.bedrijf || c.bedrijf === kb))) getekend.add(k.id)
     }
   }
   for (const k of kaartRijen) {
@@ -988,8 +1055,8 @@ export async function statistieken(admin: Admin, o: { jaar: number; maand: numbe
   const cIds = contractRuw.map((c) => c.id)
   const kaartVanContract = new Map<string, { verantwoordelijke: string | null; bedrijf: string | null }>()
   for (let i = 0; i < cIds.length; i += 200) {
-    const { data } = await admin.from('opdrachten').select('contract_id, verantwoordelijke, merk, bedrijf, diensten').in('contract_id', cIds.slice(i, i + 200))
-    for (const k of (data ?? []) as { contract_id: string; verantwoordelijke: string | null; merk: string | null; bedrijf: string | null; diensten: string[] | null }[]) {
+    for (const k of await lijstOfFout<{ contract_id: string; verantwoordelijke: string | null; merk: string | null; bedrijf: string | null; diensten: string[] | null }>(
+      admin.from('opdrachten').select('contract_id, verantwoordelijke, merk, bedrijf, diensten').in('contract_id', cIds.slice(i, i + 200)))) {
       kaartVanContract.set(k.contract_id, { verantwoordelijke: projectVerantwoordelijke(k.verantwoordelijke) ?? (k.verantwoordelijke || null), bedrijf: bedrijfVanKaart({ merk: k.merk, bedrijf: k.bedrijf, diensten: k.diensten }) })
     }
   }
@@ -1052,10 +1119,9 @@ async function laadDetail(admin: Admin, v: { van: string; tot: string; vanTs: st
   const ids = [...new Set([...notities.map((n) => n.abm_id), ...v.leads.filter(moetTerugbellen).map((l) => l.id)])]
   const leads = new Map<string, DetailLead & { verwijderd_op: string | null }>()
   for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await admin.from('abm_bedrijven')
+    for (const l of await lijstOfFout<DetailLead & { verwijderd_op: string | null }>(admin.from('abm_bedrijven')
       .select('id, lijst_id, opdracht_id, geen_interesse_op, afspraak_op, meeting_id, opvolgen_op, opvolgen_door, opvolgen_door_id, gearchiveerd_op, verwijderd_op, naam, contactpersoon, telefoon, opvolgen_uur, opvolgen_notitie, terugbel_taak_id')
-      .in('id', ids.slice(i, i + 200))
-    for (const l of (data ?? []) as (DetailLead & { verwijderd_op: string | null })[]) leads.set(l.id, l)
+      .in('id', ids.slice(i, i + 200)))) leads.set(l.id, l)
   }
   // Een lead die uit de lijst ging (wel een duplicaat) moet niet meer teruggebeld worden; zijn belletjes blijven wel staan.
   const terug = new Map([...leads].map(([id, l]) => [id, l.verwijderd_op ? { ...l, opvolgen_op: null } : l]))
@@ -1112,12 +1178,17 @@ export async function zorgVoorTerugbelTaken(admin: Admin, max = 25): Promise<{ g
     .order('opvolgen_op').limit(max)
   const rijen = (data ?? []) as { id: string }[]
   if (!rijen.length) return { gemaakt: 0, mislukt: 0 }
-  const personen = await appPersonen(admin as never).catch(() => [] as AppPersoon[])
+  // Niet te lezen = deze ronde niets: een taak die bij niemand staat, zet een volgende ronde niet meer recht.
+  const personen = await appPersonen(admin as never)
   let gemaakt = 0, mislukt = 0
   for (const { id } of rijen) {
     try {
       const lead = await laadLead(admin, id, null)
       if (!lead.opvolgen_op) continue
+      // Staat er al een open taak voor deze lead en ontbrak enkel de koppeling, dan die: nooit een tweede.
+      const { data: al, error: alFout } = await admin.from('ag_items').select('id').like('bron_ref', `bellijst:${id}:%`).is('verwijderd_op', null).neq('status', 'klaar').limit(1)
+      if (alFout) throw new Error(alFout.message)
+      if (al?.length) { await update(admin, id, { terugbel_taak_id: String((al[0] as { id: string }).id) }); continue }
       const persoonId = kiesPersoon(personen, { userId: lead.opvolgen_door_id ?? null, naam: lead.opvolgen_door })
       const p = persoonId ? personen.find((x) => x.id === persoonId) : null
       const r = await maakTerugbelTaak(admin, lead, { datum: lead.opvolgen_op, uur: lead.opvolgen_uur, notitie: lead.opvolgen_notitie, notitieId: `sync-${lead.opvolgen_op}` }, { naam: p?.naam ?? (lead.opvolgen_door || 'Bellijst'), persoonId })

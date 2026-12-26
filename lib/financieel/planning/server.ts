@@ -5,6 +5,9 @@ import type { CostEntry } from '@/lib/finance'
 import { leesFiscaal, bewaarInstellingen } from '@/lib/fiscaal/server'
 import { boekjaren, leesInstellingen, aanslagjaarVan, vennootschapsbijdrageDag, vennootschapsbijdrageVrijAangevraagd, BV_OPRICHTING, type Boekjaar, type Instellingen } from '@/lib/fiscaal/model'
 import { leesActorNamen } from '@/lib/actor-namen'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { opBewaard } from '@/lib/op-bewaard'
 import { paramsVoor } from './belgie'
 import { leesPlan, bewaarbaar, type MaandBasis, type PlanInstellingen, type Vbijdrage } from './model'
 import { laadVennotenData } from '@/lib/vennoot-uitgaven-server'
@@ -279,18 +282,24 @@ async function laadPotentieel(vandaag: string): Promise<PotentieelContract[]> {
  * dat al in de lijst staat of dat al via de app meetelt (nooit dubbel).
  */
 export async function bewaarHandFactuur(id: string | null, ruw: unknown, door: { id: string; email: string | null }): Promise<HandFactuurRij> {
-  const r = leesHandFactuur(ruw)
-  if (!r.ok) throw new Error(r.fout)
   const admin = createAdminSupabaseClient()
+  // Bij aanpassen komt enkel mee wat in het venster veranderde; de rest blijft zoals het bewaard staat.
+  const bestaand = id ? rijOfFout(await admin.from('financiele_planning_facturen').select('factuurnummer, factuurdatum, klant, omschrijving, bedrag_excl, btw_pct').eq('id', id).is('verwijderd_op', null).maybeSingle()) : null
+  if (id && !bestaand) throw new Error('Deze factuur staat niet meer in de lijst. Herlaad de pagina.')
+  const r = leesHandFactuur(bestaand ? { ...bestaand, bedrag_excl: Number(bestaand.bedrag_excl), ...(ruw && typeof ruw === 'object' ? ruw : {}) } : ruw)
+  if (!r.ok) throw new Error(r.fout)
   const nr = r.waarde.factuurnummer
   // ilike zonder jokers: exact hetzelfde nummer, hoofdletters maken niet uit.
   const exact = nr.replace(/[\\%_]/g, (t) => `\\${t}`)
-  const [{ data: peppol }, { data: inv }, { data: maand }, { data: zelf }] = await Promise.all([
+  const gelezen = await Promise.all([
     admin.from('factuur_peppol').select('invoice_id, recurring_id, maand, verstuurd_op').eq('status', 'verstuurd'),
     admin.from('invoices').select('id, sent_at, status').ilike('extern_factuurnummer', exact),
     admin.from('recurring_invoice_months').select('recurring_id, month, sent_at, status').ilike('extern_factuurnummer', exact).is('verwijderd_op', null),
     admin.from('financiele_planning_facturen').select('id').ilike('factuurnummer', exact).is('verwijderd_op', null),
   ])
+  // Niet kunnen nakijken is niet "nog niet in de app": dan zou de factuur twee keer meetellen.
+  stopBijLeesfout(...gelezen)
+  const [{ data: peppol }, { data: inv }, { data: maand }, { data: zelf }] = gelezen
   if ((zelf ?? []).some((z) => z.id !== id)) throw new Error(`${nr} staat al in de lijst.`)
   const pRijen = (peppol ?? []) as { invoice_id: string | null; recurring_id: string | null; maand: string | null; verstuurd_op: string | null }[]
   const start = pRijen.map((x) => x.verstuurd_op).filter((v): v is string => !!v).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null
@@ -328,9 +337,11 @@ export async function zetHandFactuurWeg(id: string, weg: boolean, door: string |
   if (error) throw new Error(error.message)
 }
 
-export async function bewaarPlanning(ruw: unknown): Promise<PlanInstellingen> {
+/** `gezien` = wat het scherm toonde: enkel wat daar zelf veranderde komt erbij, een doel of loon dat een vennoot intussen aanpaste blijft. */
+export async function bewaarPlanning(ruw: unknown, gezien?: unknown): Promise<PlanInstellingen> {
   const admin = createAdminSupabaseClient()
-  const waarde = bewaarbaar(leesPlan(ruw))
+  const nu = leesPlan(ruw)
+  const waarde = bewaarbaar(gezien ? opBewaard(leesPlan(await leesOmTeWijzigen(admin, SLEUTEL)), leesPlan(gezien), nu) : nu)
   const { error } = await admin.from('app_settings').upsert({ key: SLEUTEL, value: waarde, updated_at: new Date().toISOString() }, { onConflict: 'key' })
   if (error) throw new Error(error.message)
   return waarde
@@ -340,15 +351,19 @@ export async function bewaarPlanning(ruw: unknown): Promise<PlanInstellingen> {
  * Het boekjaar aanpassen vanuit de planning: het staat in Boekhouding & Fiscaal
  * (één plek), dus ook de fiscale taken volgen.
  */
-export async function bewaarBoekjaar(b: { eerste_start: unknown; eerste_einde: unknown; einde: unknown }): Promise<Instellingen> {
+export async function bewaarBoekjaar(b: { eerste_start: unknown; eerste_einde: unknown; einde: unknown; gezien?: { eerste_start?: unknown; eerste_einde?: unknown } | null }): Promise<Instellingen> {
   const admin = createAdminSupabaseClient()
   const huidig = await leesFiscaal(admin)
   const dag = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null)
   const md = (v: unknown) => (typeof v === 'string' && /^\d{2}-\d{2}$/.test(v) ? v : null)
-  const start = dag(b.eerste_start), einde = dag(b.eerste_einde)
+  // Een datum die je zelf niet veranderde, blijft zoals ze nu bewaard staat.
+  const blijft = (nieuw: unknown, gezien: unknown, bewaard: string | null) => !!bewaard && dag(nieuw) === dag(gezien)
+  const eindeBlijft = blijft(b.eerste_einde, b.gezien?.eerste_einde, huidig.bv.eerste_boekjaar_einde)
+  const start = blijft(b.eerste_start, b.gezien?.eerste_start, huidig.bv.eerste_boekjaar_start) ? huidig.bv.eerste_boekjaar_start : dag(b.eerste_start)
+  const einde = eindeBlijft ? huidig.bv.eerste_boekjaar_einde : dag(b.eerste_einde)
   if (start && einde && start >= einde) throw new Error('Het eerste boekjaar moet beginnen vóór het afsluit.')
   return bewaarInstellingen(admin, {
     ...huidig,
-    bv: { ...huidig.bv, eerste_boekjaar_start: start, eerste_boekjaar_einde: einde, boekjaar_einde: md(b.einde) ?? huidig.bv.boekjaar_einde },
+    bv: { ...huidig.bv, eerste_boekjaar_start: start, eerste_boekjaar_einde: einde, boekjaar_einde: (eindeBlijft ? null : md(b.einde)) ?? huidig.bv.boekjaar_einde },
   })
 }

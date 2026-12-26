@@ -14,6 +14,7 @@ import {
 import { AiVoorstelPaneel } from '@/components/formulieren/ai-voorstel'
 import { zoekVeld } from '@/lib/zoekveld'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
 
 type Rij = {
   id: string; titel: string; dienst: string; doel: string | null; status: FormulierStatus
@@ -21,7 +22,7 @@ type Rij = {
   aantal_velden: number; inzendingen: number; nieuw: number; laatste_inzending: string | null; actieve_links: number
 }
 
-const datum = (s: string | null) => (s ? new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
+const datum = (s: string | null) => (s ? new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' }) : '—')
 
 export function FormulierenLijst({ klantId }: { klantId: string | null }) {
   const router = useRouter()
@@ -36,15 +37,18 @@ export function FormulierenLijst({ klantId }: { klantId: string | null }) {
   const [nieuw, setNieuw] = useState(false)
   const [klantNaam, setKlantNaam] = useState<string | null>(null)
 
+  const vraag = useLaatsteVraag()
   const laad = useCallback(async () => {
+    const geldt = vraag()
     setLaden(true); setHint(null); setMislukt(false)
     try {
       const r = await fetch(`/api/admin/formulieren${archief ? '?archief=1' : ''}`, { cache: 'no-store' })
       const j = await r.json()
+      if (!geldt()) return
       if (!r.ok) { if (j.code === 'migratie') setHint(j.error); else throw new Error(j.error); setRijen([]); return }
       setRijen(j.formulieren ?? [])
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setRijen([]); setMislukt(true) } finally { setLaden(false) }
-  }, [archief])
+    } catch (e) { if (!geldt()) return; toast.error(e instanceof Error ? e.message : 'Laden mislukt'); setRijen([]); setMislukt(true) } finally { if (geldt()) setLaden(false) }
+  }, [archief, vraag])
   useEffect(() => { laad() }, [laad])
 
   useEffect(() => {

@@ -1,9 +1,10 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Plus, Save, X, Trash2, Rocket, Pencil, Database, RefreshCw, Upload, ImageIcon, Settings2, Check } from 'lucide-react'
 import { toast } from 'sonner'
 import { MAX_UPLOAD_MB, fileTooBig, readJson } from '@/lib/upload'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Field = { id: string; name: string; type: string; editable?: boolean; options?: { id: string; name: string }[] }
 type Collection = { id: string; framer_collection_id: string; name: string; slug: string | null; fields: Field[]; item_count: number }
@@ -26,6 +27,8 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
   const [syncing, setSyncing] = useState(false)
   const [editItem, setEditItem] = useState<Item | 'new' | null>(null)
   const [publishError, setPublishError] = useState<string | null>(null)
+  // De inhoud staat in Framer, maar de website kwam nog niet live: dan kan je het gewoon nog eens proberen.
+  const [nietLive, setNietLive] = useState<string | null>(null)
   const [manageFields, setManageFields] = useState(false)
 
   const load = useCallback(async () => {
@@ -53,7 +56,8 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
     setPublishError(null)
     try {
       const res = await fetch('/api/portal/cms/publish', { method: 'POST' })
-      const j = await res.json(); if (!res.ok) throw new Error(j.error)
+      const j = await res.json(); if (typeof j.published === 'boolean') setNietLive(j.published ? null : j.publishWarning ?? 'Je website is nog niet bijgewerkt.')
+      if (!res.ok) throw new Error(j.error)
       if (j.publishWarning) toast.warning(j.publishWarning, { duration: 8000 })
       else toast.success('Je wijzigingen zijn gepubliceerd en gaan live.')
       await load()
@@ -109,9 +113,9 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
           <button onClick={sync} disabled={syncing} className="btn-secondary text-sm" title="Actuele inhoud ophalen van je website" aria-label="Ververs">
             {syncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}<span className="hidden sm:inline">Ververs</span>
           </button>
-          <button onClick={publish} disabled={publishing || pendingCount === 0}
+          <button onClick={publish} disabled={publishing}
             className="btn-primary text-sm disabled:opacity-40 disabled:cursor-not-allowed"
-            title={pendingCount === 0 ? 'Geen wijzigingen om te publiceren' : 'Wijzigingen live zetten'}>
+            title={pendingCount === 0 ? 'Nog eens live zetten' : 'Wijzigingen live zetten'}>
             {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Rocket className="h-4 w-4" />}
             <span>Opslaan &amp; publiceren{pendingCount > 0 ? ` (${pendingCount})` : ''}</span>
           </button>
@@ -125,6 +129,8 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
           <div className="break-words whitespace-pre-wrap font-mono text-[12px]">{publishError}</div>
         </div>
       )}
+
+      {nietLive && !publishError && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{nietLive}</div>}
 
       {/* Items */}
       <div className="card-base p-0 overflow-hidden">
@@ -340,6 +346,7 @@ function ItemEditor({ collection, item, onClose, onSaved }: {
 }) {
   const [slug, setSlug] = useState(item?.slug ?? '')
   const [values, setValues] = useState<Record<string, string | null>>(item?.field_data ?? {})
+  const begin = useRef({ slug, values })
   const [saving, setSaving] = useState(false)
   // Hoeveel bestanden er nog opladen: pas daarna kan je opslaan, anders bewaar je het item zonder.
   const [uploads, setUploads] = useState(0)
@@ -352,7 +359,11 @@ function ItemEditor({ collection, item, onClose, onSaved }: {
     try {
       const res = await fetch('/api/portal/cms/item', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: item?.id, collectionId: collection.id, slug: slug.trim(), values }),
+        // Een bestaand item: enkel wat je hier veranderde gaat mee.
+        body: JSON.stringify({
+          collectionId: collection.id,
+          ...(item ? { id: item.id, ...enkelGewijzigd({ slug: slug.trim() }, begin.current), values: enkelGewijzigd(values, begin.current.values) } : { slug: slug.trim(), values }),
+        }),
       })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       onSaved()

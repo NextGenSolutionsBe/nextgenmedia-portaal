@@ -12,6 +12,9 @@ import { TimerCard } from './timer-card'
 import { TimeEntries } from './time-entries'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { resultatenWerkmap } from '@/lib/excel/rapporten/resultaten'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
+import { LaadFout } from '@/components/ui/laad-fout'
 
 type Stat = {
   setter: { id: string; name: string; hourly_rate_cents: number; commission_pct: number }
@@ -48,34 +51,45 @@ const monthParam = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).p
  * timer. Wat je te zien krijgt wordt op de SERVER bepaald, niet hier.
  */
 export function ResultsClient() {
-  const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1))
+  const [month, setMonth] = useState(() => { const d = vandaagAlsDatum(); return new Date(d.getFullYear(), d.getMonth(), 1) })
   const [stats, setStats] = useState<Stat[]>([])
   const [payouts, setPayouts] = useState<Payout[]>([])
   const [isAdmin, setIsAdmin] = useState(false)
   const [meId, setMeId] = useState<string | null>(null)
   const [focus, setFocus] = useState('')          // admin: één setter uitlichten
   const [loading, setLoading] = useState(true)
+  const [mislukt, setMislukt] = useState(false)
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  const vraag = useLaatsteVraag()
+  const loadKeuze = useCallback(async () => {
+    const geldt = vraag()
+    setLoading(true); setMislukt(false)
+    let cijfers = false
     try {
       const p = new URLSearchParams({ month: monthParam(month) })
       if (focus) p.set('setter', focus)
       const r = await fetch(`/api/admin/sales/stats?${p}`, { cache: 'no-store' })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error)
-      setStats(j.stats ?? [])
+      const j = await r.json(); if (!geldt()) return; if (!r.ok) throw new Error(j.error)
+      setStats(j.stats ?? []); cijfers = true
       setIsAdmin(!!j.isAdmin)
       setMeId(j.meId ?? null)
 
       if (j.isAdmin) {
         const rp = await fetch(`/api/admin/sales/payouts?month=${monthParam(month)}`, { cache: 'no-store' })
-        const jp = await rp.json()
-        if (rp.ok) setPayouts(jp.payouts ?? [])
+        const jp = await rp.json(); if (!geldt()) return; if (!rp.ok) throw new Error(jp.error)
+        setPayouts(jp.payouts ?? [])
       }
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') }
-    finally { setLoading(false) }
-  }, [month, focus])
-  useEffect(() => { load() }, [load])
+    } catch (e) {
+      if (!geldt()) return
+      // Wat niet te lezen was, is leeg: bleef een andere maand staan, dan sloot "Op betaald zetten" de verkeerde maand af.
+      if (!cijfers) { setStats([]); setMislukt(true) }
+      setPayouts([])
+      toast.error(e instanceof Error ? e.message : 'Laden mislukt')
+    }
+    finally { if (geldt()) setLoading(false) }
+  }, [month, focus, vraag])
+  const load = useNieuwste(loadKeuze)
+  useEffect(() => { loadKeuze() }, [loadKeuze])
 
   const mine = meId ? stats.find((s) => s.setter.id === meId) : stats[0]
   const totals = stats.reduce((acc, s) => ({
@@ -134,6 +148,8 @@ export function ResultsClient() {
 
       {loading ? (
         <div className="card-base py-12 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>
+      ) : mislukt ? (
+        <LaadFout opnieuw={load} />
       ) : stats.length === 0 ? (
         <div className="card-base text-sm text-gray-500">
           Nog geen cijfers voor deze maand. Zodra er gebeld en geboekt wordt, verschijnt hier alles.
@@ -371,7 +387,7 @@ export function ResultsClient() {
                       </div>
                       {p.paidAt && (
                         <div className="text-[11px] text-gray-500">
-                          betaald op {new Date(p.paidAt).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long' })}
+                          betaald op {new Date(p.paidAt).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', timeZone: 'Europe/Brussels' })}
                         </div>
                       )}
                     </div>

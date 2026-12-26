@@ -6,6 +6,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { dubbelSleutel, normaliseerRij, controleerNotitie, uitkomstLabel, type AbmBedrijf, type AbmNotitie } from '@/lib/abm'
 import { valideerSnelleKlant, zoekDubbel, type BestaandeKlant } from '@/lib/clients/snel'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f-]{36}$/i
@@ -99,7 +100,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (!id) return NextResponse.json({ error: 'Ongeldige vraag.' }, { status: 400 })
-    const { data: rij } = await admin.from('abm_bedrijven').select('*').eq('id', id).maybeSingle()
+    const { data: rij, error: rijFout } = await admin.from('abm_bedrijven').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(rijFout)
     const bedrijf = rij as AbmBedrijf | null
     if (!bedrijf) return NextResponse.json({ error: 'Bedrijf niet gevonden.' }, { status: 404 })
 
@@ -122,7 +124,8 @@ export async function POST(req: NextRequest) {
     if (b.actie === 'verwijder') {
       const p = await magIk('opdrachten', 'verwijderen')
       if (!p) return NextResponse.json({ error: 'Je mag dit niet verwijderen.' }, { status: 403 })
-      await admin.from('abm_bedrijven').delete().eq('id', id)
+      const { error } = await admin.from('abm_bedrijven').delete().eq('id', id)
+      if (error) throw new Error(error.message)
       await logAudit({ action: 'abm.verwijderd', entityType: 'abm', entityId: id, summary: `Account-based marketing: ${bedrijf.naam} weggehaald`, actorUserId: p.userId, actorEmail: p.email, ...meta })
       return NextResponse.json({ ok: true })
     }
@@ -142,10 +145,14 @@ export async function POST(req: NextRequest) {
       if (!p) return NextResponse.json({ error: 'Je mag dit niet aanpassen.' }, { status: 403 })
       const n = controleerNotitie(b)
       if (!n.ok) return NextResponse.json({ error: n.fout }, { status: 400 })
+      // De opvolgdatum eerst: lukt die niet, dan staat er ook geen notitie en kan je gewoon opnieuw bewaren.
+      if ('opvolgen_op' in b) {
+        const { error: datumFout } = await admin.from('abm_bedrijven').update({ opvolgen_op: isDag(b.opvolgen_op) ? b.opvolgen_op : null, updated_at: new Date().toISOString() }).eq('id', id)
+        if (datumFout && !/opvolgen_op/.test(datumFout.message)) throw new Error(datumFout.message)
+      }
       const { data, error } = await admin.from('abm_notities').insert({ abm_id: id, ...n.waarde, door: p.naam ?? p.email ?? null }).select('*').single()
       if (error) return NextResponse.json({ error: /abm_notities|Could not find/.test(error.message) ? 'Notities vereisen een database-migratie (abm_notities).' : error.message }, { status: 400 })
-      if ('opvolgen_op' in b) await admin.from('abm_bedrijven').update({ opvolgen_op: isDag(b.opvolgen_op) ? b.opvolgen_op : null, updated_at: new Date().toISOString() }).eq('id', id)
-      else await admin.from('abm_bedrijven').update({ updated_at: new Date().toISOString() }).eq('id', id)
+      if (!('opvolgen_op' in b)) await admin.from('abm_bedrijven').update({ updated_at: new Date().toISOString() }).eq('id', id)
       await logAudit({ action: 'abm.notitie', entityType: 'abm', entityId: id, summary: `Account-based marketing: ${bedrijf.naam}: ${uitkomstLabel(n.waarde.uitkomst) ?? 'notitie'}`, actorUserId: p.userId, actorEmail: p.email, ...meta })
       return NextResponse.json({ ok: true, notitie: data })
     }
@@ -167,7 +174,8 @@ export async function POST(req: NextRequest) {
     if (b.actie === 'opdracht') {
       if (!(await magIk('opdrachten', 'aanpassen'))) return NextResponse.json({ error: 'Je mag dit niet aanpassen.' }, { status: 403 })
       const opdrachtId = typeof b.opdracht_id === 'string' && UUID.test(b.opdracht_id) ? b.opdracht_id : null
-      await admin.from('abm_bedrijven').update({ opdracht_id: opdrachtId, updated_at: new Date().toISOString() }).eq('id', id)
+      const { error } = await admin.from('abm_bedrijven').update({ opdracht_id: opdrachtId, updated_at: new Date().toISOString() }).eq('id', id)
+      if (error) throw new Error(error.message)
       return NextResponse.json({ ok: true })
     }
     if (b.actie === 'klant') {
@@ -177,7 +185,8 @@ export async function POST(req: NextRequest) {
       const v = valideerSnelleKlant({ company_name: bedrijf.naam, contact_name: bedrijf.contactpersoon, email: bedrijf.email, telefoon: bedrijf.telefoon, btw_nummer: bedrijf.btw_nummer, adres_gemeente: bedrijf.gemeente })
       if (!v.ok) return NextResponse.json({ error: `Klant aanmaken lukt niet: ${v.fout} Pas het bedrijf aan.` }, { status: 400 })
       // Bestaat de klant al (btw, naam, e-mail)? Dan koppelen we die, nooit dubbel aanmaken.
-      const { data: bestaande } = await admin.from('clients').select('id, company_name, email, btw_nummer, archived_at').limit(5000)
+      const { data: bestaande, error: klantFout } = await admin.from('clients').select('id, company_name, email, btw_nummer, archived_at').limit(5000)
+      if (klantFout) throw new Error(klantFout.message)
       const d = zoekDubbel(v.waarde, (bestaande ?? []) as BestaandeKlant[])
       let clientId = d && !d.gearchiveerd ? d.id : null
       if (!clientId) {
@@ -187,7 +196,8 @@ export async function POST(req: NextRequest) {
         try { await admin.from('client_upload_folders').insert({ client_id: clientId, naam: 'Algemeen', door_naam: 'NextGenMedia' }) } catch { /* bijzaak */ }
         await logAudit({ action: 'client.snel_aangemaakt', entityType: 'client', entityId: clientId, summary: `Klant "${bedrijf.naam}" aangemaakt vanuit account-based marketing`, actorUserId: p.userId, actorEmail: p.email, ...meta })
       }
-      await admin.from('abm_bedrijven').update({ client_id: clientId, updated_at: new Date().toISOString() }).eq('id', id)
+      const { error: koppelFout } = await admin.from('abm_bedrijven').update({ client_id: clientId, updated_at: new Date().toISOString() }).eq('id', id)
+      if (koppelFout) throw new Error(koppelFout.message)
       return NextResponse.json({ ok: true, client_id: clientId, bestond: !!d && !d.gearchiveerd })
     }
     return NextResponse.json({ error: 'Onbekende actie.' }, { status: 400 })

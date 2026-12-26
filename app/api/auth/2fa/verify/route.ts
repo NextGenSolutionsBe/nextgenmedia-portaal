@@ -66,7 +66,12 @@ export async function POST(req: NextRequest) {
     if (!r.ok) return NextResponse.json({ error: r.fout }, { status: r.status })
     const methode = r.methode
     const herstelcodesOver = r.herstelcodesOver
-    await markeerSessie(user.id, sessie.sessionId, methode)
+    try { await markeerSessie(user.id, sessie.sessionId, methode) } catch (e) {
+      // Met een code uit de app probeer je het gewoon opnieuw. Een herstelcode is dan al verbruikt, dus dat zeggen we.
+      if (methode !== 'herstelcode') throw e
+      console.error('[2fa] sessie markeren mislukt:', e instanceof Error ? e.message : e)
+      return NextResponse.json({ error: 'Je herstelcode klopte, maar inloggen lukte even niet. Die code is nu verbruikt: probeer het zo opnieuw met een andere.' }, { status: 503 })
+    }
 
     // Loggen mag het inloggen NOOIT ophouden: niet awaiten en fouten slikken.
     void logAudit({

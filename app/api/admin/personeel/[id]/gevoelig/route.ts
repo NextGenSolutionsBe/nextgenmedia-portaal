@@ -3,6 +3,7 @@ import { safeMessage } from '@/lib/api-error'
 import { encryptSecret, isOnleesbaar } from '@/lib/crypto'
 import { eisPersoneel, magGevoelig, audit } from '@/lib/personeel/server'
 import { tekst, dagOf, isUuid } from '@/lib/personeel/invoer'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,9 +20,12 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const g = await eisPersoneel('aanpassen'); if (!g.ok) return g.response
     if (!(await magGevoelig(g.persoon))) return NextResponse.json({ error: 'Gevoelige persoonsgegevens zijn enkel voor bevoegde admins.' }, { status: 403 })
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
-    const { data: bestaat } = await g.admin.from('personeel').select('id').eq('id', id).maybeSingle()
+    // Enkel wat meekomt verandert: het dossier kan bij iemand al even openstaan.
+    if (!['adres', 'geboortedatum', 'noodcontact', 'rijksregisternummer', 'iban'].some((k) => k in b)) return NextResponse.json({ ok: true })
+    const { data: bestaat, error: bestaatFout } = await g.admin.from('personeel').select('id').eq('id', id).maybeSingle()
+    nietTeLezen(bestaatFout)
     if (!bestaat) return NextResponse.json({ error: 'Medewerker niet gevonden' }, { status: 404 })
-    const { data: oud } = await g.admin.from('personeel_gevoelig').select('*').eq('personeel_id', id).maybeSingle()
+    const oud = rijOfFout(await g.admin.from('personeel_gevoelig').select('*').eq('personeel_id', id).maybeSingle())
 
     const rrn = tekst(b.rijksregisternummer, 30)
     if (rrn && rrn.replace(/\D/g, '').length !== 11) return NextResponse.json({ error: 'Een rijksregisternummer telt 11 cijfers.' }, { status: 400 })
@@ -30,17 +34,17 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
     // Kon het scherm de bewaarde waarde niet tonen (sleutel niet beschikbaar), dan is leeg geen keuze om te wissen.
     const bewaar = (nieuw: string | null, vorig: unknown) => (nieuw ? encryptSecret(nieuw) : typeof vorig === 'string' && isOnleesbaar(vorig) ? vorig : null)
-    const rij = {
+    const rij: Record<string, unknown> = {
       personeel_id: id,
-      adres: tekst(b.adres, 500), geboortedatum: dagOf(b.geboortedatum), noodcontact: tekst(b.noodcontact, 500),
-      rijksregisternummer_enc: bewaar(rrn, oud?.rijksregisternummer_enc), iban_enc: bewaar(iban, oud?.iban_enc),
+      ...('adres' in b ? { adres: tekst(b.adres, 500) } : {}), ...('geboortedatum' in b ? { geboortedatum: dagOf(b.geboortedatum) } : {}), ...('noodcontact' in b ? { noodcontact: tekst(b.noodcontact, 500) } : {}),
+      ...('rijksregisternummer' in b ? { rijksregisternummer_enc: bewaar(rrn, oud?.rijksregisternummer_enc) } : {}), ...('iban' in b ? { iban_enc: bewaar(iban, oud?.iban_enc) } : {}),
       updated_by: g.persoon.email, updated_at: new Date().toISOString(),
     }
     const { error } = await g.admin.from('personeel_gevoelig').upsert(rij, { onConflict: 'personeel_id' })
     if (error) throw new Error(error.message)
-    const velden = ['adres', 'geboortedatum', 'noodcontact'].filter((k) => (oud?.[k] ?? null) !== (rij as Record<string, unknown>)[k])
-    if (!!oud?.rijksregisternummer_enc !== !!rrn || (rrn && oud?.rijksregisternummer_enc)) velden.push('rijksregisternummer')
-    if (!!oud?.iban_enc !== !!iban || (iban && oud?.iban_enc)) velden.push('bankrekening')
+    const velden = ['adres', 'geboortedatum', 'noodcontact'].filter((k) => k in rij && (oud?.[k] ?? null) !== rij[k])
+    if ('rijksregisternummer' in b && (!!oud?.rijksregisternummer_enc !== !!rrn || (rrn && oud?.rijksregisternummer_enc))) velden.push('rijksregisternummer')
+    if ('iban' in b && (!!oud?.iban_enc !== !!iban || (iban && oud?.iban_enc))) velden.push('bankrekening')
     await audit(g.admin, { personeel_id: id, entiteit: 'gevoelig', entiteit_id: id, actie: 'gevoelige_gegevens_bijgewerkt', nieuw: { velden }, actor_email: g.persoon.email, actor_id: g.persoon.userId })
     return NextResponse.json({ ok: true })
   } catch (err) {

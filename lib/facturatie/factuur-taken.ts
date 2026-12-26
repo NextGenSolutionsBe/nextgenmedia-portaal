@@ -13,9 +13,9 @@
 // - Nooit een taak verwijderd: staat er op een dag niets meer (alles verzet),
 //   dan wordt ze afgevinkt met een regel waarom.
 
-import { OPEN_STATUSSEN, datumLang, euro2, plusDagen, ymVan, type Moment, type PlannerStatus } from './planner-model'
+import { OPEN_STATUSSEN, datumLang, euro2, momentSleutel, plusDagen, ymVan, type Moment, type PlannerStatus } from './planner-model'
 
-export type TaakMoment = Pick<Moment, 'id' | 'datum' | 'klant' | 'omschrijving' | 'project' | 'type' | 'bedrag_excl' | 'status' | 'verantwoordelijke'>
+export type TaakMoment = Pick<Moment, 'id' | 'datum' | 'klant' | 'omschrijving' | 'project' | 'type' | 'bedrag_excl' | 'status' | 'verantwoordelijke'> & Partial<Pick<Moment, 'recurring_id' | 'reeksMaand'>>
 
 /** Hoe ver terug en vooruit de app taken maakt (dagen). Verder vooruit volgt vanzelf. */
 export const TERUG_DAGEN = 30
@@ -30,6 +30,10 @@ export function leesRef(ref: string): { datum: string; persoonId: string | null 
   if (!m) return null
   return { datum: m[1], persoonId: m[2] === 'niemand' ? null : m[2] }
 }
+
+/** Een maand van een reeks die een eigen factuur krijgt (kilometers, eigen artikelen) blijft dezelfde factuur. */
+export const vasteId = (m: TaakMoment): string => (m.recurring_id && m.reeksMaand ? momentSleutel('recurring', m.recurring_id, m.reeksMaand) : m.id)
+const kent = (stond: ReadonlySet<string> | undefined, m: TaakMoment) => !!stond && (stond.has(vasteId(m)) || stond.has(m.id))
 
 /** Nog te factureren (telt als werk voor die dag). */
 export const isOpen = (s: PlannerStatus) => OPEN_STATUSSEN.includes(s)
@@ -118,10 +122,12 @@ const DOOR_APP = 'De app'
  * - Alles gefactureerd: afvinken (door de app).
  * - Iets open en de taak is af: terug open als de app ze afvinkte, of als er
  *   een factuur bijkwam die er niet stond toen iemand ze afvinkte.
+ * - Haalde iemand de taak weg (`weggehaald`: de facturen die erin stonden), dan
+ *   komt ze pas terug als er een factuur bijkomt.
  */
-export function beslis(g: Groep | null, b: Bestaand | null): Actie {
+export function beslis(g: Groep | null, b: Bestaand | null, weggehaald?: ReadonlySet<string>): Actie {
   const open = g?.open ?? []
-  if (!b) return open.length ? { soort: 'maak' } : { soort: 'niets' }
+  if (!b) return open.some((m) => !kent(weggehaald, m)) ? { soort: 'maak' } : { soort: 'niets' }
   const klaar = b.status === 'klaar'
   if (!g || (!open.length && !g.verstuurd.length)) return klaar ? { soort: 'niets' } : { soort: 'sluit_leeg' }
   const zelfde = b.velden?.facturen?.afdruk === afdrukVan(g)
@@ -129,7 +135,7 @@ export function beslis(g: Groep | null, b: Bestaand | null): Actie {
   if (klaar) {
     const doorApp = (b.afgerond_door ?? '') === DOOR_APP
     const eerder = new Set(b.velden?.facturen?.open ?? [])
-    const nieuw = open.filter((m) => !eerder.has(m.id))
+    const nieuw = open.filter((m) => !kent(eerder, m))
     if (doorApp) return { soort: 'werk_bij', heropen: true, reden: 'Er staat weer een factuur open op deze dag.' }
     if (nieuw.length) return { soort: 'werk_bij', heropen: true, reden: `Er kwam een factuur bij: ${klantenLijst(nieuw.map((m) => m.klant))}.` }
     // Iemand vinkte ze zelf af en er kwam niets bij: zo laten.

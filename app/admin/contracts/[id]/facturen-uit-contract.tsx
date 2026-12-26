@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { Loader2, Receipt, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react'
 import { FACTUREN_GENEREREN } from './contract-facturatie'
 
-type Laatste = { sync_status: 'ok' | 'onvolledig' | 'fout'; fout: string | null; details: { samenvatting?: string; opmerkingen?: string[]; ontbreekt?: string[] } | null; created_at: string } | null
+type Laatste = { sync_status: 'ok' | 'onvolledig' | 'fout' | 'bezig'; fout: string | null; details: { samenvatting?: string; opmerkingen?: string[]; ontbreekt?: string[] } | null; created_at: string } | null
 
 /**
  * Facturen uit het getekende contract: wat de app automatisch plande bij het
@@ -35,7 +35,8 @@ export function FacturenUitContract({ contractId }: { contractId: string }) {
       const r = await fetch(`/api/admin/contracts/${contractId}/facturen-plannen`, { method: 'POST' })
       const j = await r.json()
       if (!r.ok) throw new Error(j.error || 'Plannen mislukt.')
-      if (j.status === 'gepland') toast.success(`Gepland: ${j.samenvatting}. Ze staan bij Te factureren.`)
+      if (j.status === 'gepland' && j.nietGelukt?.length) toast.warning(`Nog niet gelukt: ${j.nietGelukt.join(', ')}. De app probeert dat binnen enkele minuten opnieuw.`)
+      else if (j.status === 'gepland') toast.success(`Gepland: ${j.samenvatting}. Ze staan bij Te factureren.`)
       else if (j.status === 'al_gepland') toast.info('Dit contract heeft al facturen. Er is niets bijgekomen.')
       else if (j.status === 'onvolledig') toast.warning(`Nog niet gepland. Ontbreekt: ${j.ontbreekt.join(', ')}.`)
       else toast.info(j.reden ?? 'Niets gepland.')

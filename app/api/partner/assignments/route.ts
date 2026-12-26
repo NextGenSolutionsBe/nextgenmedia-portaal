@@ -2,8 +2,9 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient, insertResilient } from '@/lib/supabase/server'
 import { inferAssignmentOrigin } from '@/lib/utils'
-import { isOpdrachtGeboekt, werkBoekingBij, type Boeking } from '@/lib/partner-boeking'
+import { BOEKING_NAKIJKEN, isOpdrachtGeboekt, werkBoekingBij, type Boeking } from '@/lib/partner-boeking'
 import { revalidatePath } from 'next/cache'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -175,6 +176,12 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: msg }, { status: 403 })
     }
 
+    // Afgerond zonder boeking merkt niemand op: de opdracht loopt dan weer en de partner rondt ze gewoon opnieuw af.
+    const looptWeer = async () => {
+      const { error: terugErr } = await admin.from('freelancer_assignments').update({ status: current }).eq('id', id).eq('freelancer_id', partner.id).eq('status', status)
+      return NextResponse.json({ error: terugErr ? 'De opdracht staat op afgerond, maar het bedrag is nog niet geboekt. Laat het ons weten.' : 'Het afronden is niet gelukt. Probeer het opnieuw.' }, { status: 500 })
+    }
+
     // Eerst de status, enkel als ze nog is wat we lazen: twee klikken tegelijk boeken zo nooit twee keer.
     const { data: gewijzigd, error } = await admin
       .from('freelancer_assignments')
@@ -183,6 +190,8 @@ export async function PATCH(req: NextRequest) {
       .eq('freelancer_id', partner.id)
       .eq('status', current)
       .select('id')
+    // Zonder code kwam er geen antwoord en kan ze toch op afgerond staan.
+    if (error && !error.code && status === 'completed') return await looptWeer()
     if (error) throw new Error(error.message)
     if (!gewijzigd?.length) return NextResponse.json({ error: 'Deze opdracht is intussen al gewijzigd. Vernieuw de pagina.' }, { status: 409 })
 
@@ -207,20 +216,23 @@ export async function PATCH(req: NextRequest) {
             ? `Onderaanneming (partner betaalt ons): ${existing.title}`
             : `Opdracht afgerond (wij betalen partner): ${existing.title}`,
         }
+        let geboekt = true
         if (await isOpdrachtGeboekt(admin, existing.id)) {
           // De melding is voor het team, niet voor de partner.
           const melding = await werkBoekingBij(admin, existing.id, boeking)
           if (melding) console.warn('[partner/assignments]', existing.id, melding)
+          geboekt = melding !== BOEKING_NAKIJKEN
         } else {
           const { error: ledgerErr } = await insertResilient(
             admin,
             'partner_ledger_entries',
-            { ...boeking, assignment_id: existing.id, occurred_on: new Date().toISOString().slice(0, 10), status: 'pending' },
+            { ...boeking, assignment_id: existing.id, occurred_on: dagBrussel(new Date()), status: 'pending' },
             { required: ['freelancer_id', 'amount'] },
           )
           if (!ledgerErr) didAutoPayout = true
-          else console.error('[partner/assignments] auto-ledger failed:', ledgerErr.message)
+          else { geboekt = false; console.error('[partner/assignments] auto-ledger failed:', ledgerErr.message) }
         }
+        if (!geboekt) return await looptWeer()
       }
     }
 

@@ -326,6 +326,23 @@ test('klantwaarde over de hele looptijd: facturen en maandreeksen, geen WAM of s
   assert.equal(w.totaal, 2500)
 })
 
+test('klantwaarde: een geannuleerde maand telt niet, en van een reeks zonder getekend contract enkel wat al vertrok', () => {
+  const reeks = { id: 'R', client_id: 'K', start_month: '2027-01', end_month: '2027-04', amount_excl: 100, active: true, deleted_at: null }
+  const maand = (month: string, status: string) => ({ recurring_id: 'R', month, status, amount_excl: 100, invoice_id: null, verwijderd_op: null })
+  const waarde = (wacht: boolean) => lifetimeWaarden({ facturen: [], reeksen: [{ ...reeks, wacht }], maanden: [maand('2027-01', 'betaald'), maand('2027-02', 'geannuleerd'), maand('2027-03', 'te_versturen')], huidigeMaand: '2027-02' }).get('K')
+  assert.deepEqual([waarde(false), waarde(true)], [{ gefactureerd: 100, teFactureren: 200, totaal: 300 }, { gefactureerd: 100, teFactureren: 0, totaal: 100 }])
+})
+
+test('klantwaarde: stopt een reeks of wordt ze korter, dan blijft wat al gefactureerd is tellen', () => {
+  const reeks = { id: 'R', client_id: 'K', start_month: '2027-01', end_month: '2027-12', amount_excl: 145, active: true, deleted_at: null as string | null }
+  const maanden = ['2027-01', '2027-02', '2027-03'].map((month) => ({ recurring_id: 'R', month, status: 'verstuurd', amount_excl: null, invoice_id: null, verwijderd_op: null }))
+  const waarde = (x: Partial<typeof reeks>) => lifetimeWaarden({ facturen: [], reeksen: [{ ...reeks, ...x }], maanden, huidigeMaand: '2027-03' }).get('K')
+  assert.deepEqual(waarde({}), { gefactureerd: 435, teFactureren: 9 * 145, totaal: 12 * 145 })
+  assert.deepEqual(waarde({ active: false, deleted_at: '2027-03-20T10:00:00Z' }), { gefactureerd: 435, teFactureren: 0, totaal: 435 })
+  // Start later of einde vroeger gezet: enkel de open maanden volgen.
+  assert.deepEqual(waarde({ start_month: '2027-02', end_month: '2027-02' }), { gefactureerd: 435, teFactureren: 0, totaal: 435 })
+})
+
 test('geclosed via cold calling: wie zette de afspraak, wie closte', () => {
   const leads = new Map([['a', sl({ id: 'a', opdracht_id: 'k1' })], ['b', sl({ id: 'b', opdracht_id: 'k2' })]])
   const kaarten = new Map([

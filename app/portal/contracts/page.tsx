@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { FileText, CheckCircle2, Download, Eye, Clock, ShieldCheck } from 'lucide-react'
 import { canonicalStatus, statusInfo, zichtbaarInKlantapp } from '@/lib/contract-status'
 import { requirePortalView, canAccessContract } from '@/lib/portal-auth'
+import { lijstOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,18 +18,14 @@ export default async function PortalContractsPage() {
 
   // Use select('*') so missing columns (e.g. signed_pdf_path before migration) never
   // cause a silent PostgREST error that returns null data.
-  const { data: contractsRaw, error: fetchErr } = await admin
+  const contractsRaw = await lijstOfFout(admin
     .from('contracts')
     .select('*')
     .eq('client_id', session.clientId)
-    .order('created_at', { ascending: false })
-
-  if (fetchErr) {
-    console.error('[portal/contracts] fetch error:', fetchErr.message)
-  }
+    .order('created_at', { ascending: false }))
 
   const contracts = await Promise.all(
-    (contractsRaw ?? []).filter(zichtbaarInKlantapp).map(async (c) => {
+    contractsRaw.filter(zichtbaarInKlantapp).map(async (c) => {
       // Both signed and original URLs in parallel
       const [signedPdfUrl, originalPdfUrl] = await Promise.all([
         // Try stored path, then conventional fallback

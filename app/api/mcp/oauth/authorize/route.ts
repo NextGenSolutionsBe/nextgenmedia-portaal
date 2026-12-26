@@ -141,6 +141,8 @@ async function clientOfFout(p: Params) {
   if (error && /mcp_oauth_clients|does not exist|could not find/i.test(error.message)) {
     return { fout: foutPagina('De OAuth-tabellen bestaan nog niet. Draai eerst de migratie in Supabase.', 503) }
   }
+  // Een hapering is geen onbekende toepassing: anders verwijdert iemand een connector die gewoon klopt.
+  if (error) return { fout: foutPagina('De databank antwoordt even niet. Probeer het zo opnieuw.', 503) }
   if (!data) {
     return { fout: foutPagina('Deze toepassing is niet (meer) bekend. Verwijder de connector in Claude en voeg hem opnieuw toe.') }
   }

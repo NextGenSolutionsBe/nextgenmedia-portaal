@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Trophy, XCircle, RotateCcw } from 'lucide-react'
 import { commissionCents, euro, TIJDSBELASTING, gewogenWaardeCents } from '@/lib/sales/earnings'
@@ -27,6 +27,8 @@ export function OutcomePanel({ appointmentId, aanwezigheid = null, voorbij = fal
   const [belasting, setBelasting] = useState<number | ''>(tijdsbelasting ?? '')
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
+  const velden = { dealValue: value, tijdsbelasting: belasting || null }
+  const begin = useRef(velden)
 
   const pct = commissionPct ?? 7
   const euros = leesGetal(value) ?? NaN
@@ -39,7 +41,7 @@ export function OutcomePanel({ appointmentId, aanwezigheid = null, voorbij = fal
     try {
       const r = await fetch('/api/admin/sales/outcome', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ appointmentId, outcome: next, dealValue: value, reason, tijdsbelasting: belasting || null }),
+        body: JSON.stringify({ appointmentId, outcome: next, reason, ...velden, gezien: begin.current }),
       })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       toast.success(

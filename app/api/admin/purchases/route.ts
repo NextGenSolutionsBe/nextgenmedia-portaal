@@ -11,6 +11,8 @@ import { laadAankoopActor, rechtenVoor } from '@/lib/aankopen/rechten'
 import { GOEDKEUR_VELDEN, zagDezelfde, zelfdeInhoud } from '@/lib/aankopen/gezien'
 import { magKaartZien, magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { metAkkoordTaken } from '@/lib/agenda/akkoord-taken-server'
+import { dagBrussel } from '@/lib/personeel/tijd'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -22,7 +24,8 @@ const AANGEPAST = 'De aanvraag is intussen aangepast. Herlaad de pagina en kijk 
 // Een zaakvoerder: de andere zaakvoerders boven de drempel uit Werking. Een medewerker: altijd, de vennoot van zijn verlof.
 async function recomputeStatus(admin: ReturnType<typeof createAdminSupabaseClient>, purchaseId: string, goedkeurders: string[], needsApproval: boolean): Promise<string> {
   if (!needsApproval) return 'approved_under_threshold'
-  const { data: appr } = await admin.from('purchase_approvals').select('approver_email, decision').eq('purchase_id', purchaseId)
+  const { data: appr, error } = await admin.from('purchase_approvals').select('approver_email, decision').eq('purchase_id', purchaseId)
+  if (error) throw new Error(error.message)
   const rows = appr ?? []
   if (rows.some((a) => a.decision === 'rejected')) return 'rejected'
   const required = goedkeurders.map((e) => e.toLowerCase())
@@ -61,12 +64,13 @@ async function postMetAkkoord(req: NextRequest) {
       const ext = (file.name.split('.').pop() ?? 'bin').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'bin'
       const path = `purchases/${randomUUID()}.${ext}`
       const { error: upErr } = await admin.storage.from(BUCKET).upload(path, Buffer.from(await file.arrayBuffer()), { contentType: file.type || 'application/octet-stream', upsert: false })
-      if (!upErr) attachmentPath = path
+      if (upErr) return NextResponse.json({ error: 'De bijlage kon niet opgeladen worden. Er is niets bewaard: probeer opnieuw.' }, { status: 400 })
+      attachmentPath = path
     }
 
     // Aanvraagnummer (AA-2026-001), per jaar genummerd.
     let reference: string | null = null
-    try { reference = await volgendNummer(admin, 'aanvraag', new Date().getFullYear()) } catch { reference = null }
+    try { reference = await volgendNummer(admin, 'aanvraag', Number(dagBrussel(new Date()).slice(0, 4))) } catch { reference = null }
 
     const rij: Record<string, unknown> = {
       reference,
@@ -75,7 +79,7 @@ async function postMetAkkoord(req: NextRequest) {
       supplier: (fd.get('supplier') as string)?.trim() || null,
       category: (fd.get('category') as string)?.trim() || null,
       requester_user_id: actor.id, requester_email: actor.email ?? null,
-      entry_date: (fd.get('entry_date') as string) || new Date().toISOString().slice(0, 10),
+      entry_date: (fd.get('entry_date') as string) || dagBrussel(new Date()),
       attachment_path: attachmentPath, status, needs_approval: needsApproval,
       ...(link.link ? { bestel_link: link.link } : {}),
     }
@@ -109,7 +113,8 @@ async function patchMetAkkoord(req: NextRequest) {
     if (!purchase_id) return NextResponse.json({ error: 'purchase_id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
 
-    const { data: p } = await admin.from('purchases').select('*').eq('id', purchase_id).maybeSingle()
+    const { data: p, error: pFout } = await admin.from('purchases').select('*').eq('id', purchase_id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Aankoop niet gevonden' }, { status: 404 })
     if (p.deleted_at) return NextResponse.json({ error: 'Deze aanvraag is verwijderd. Herstel ze eerst vanuit het archief.' }, { status: 409 })
     const meta = requestMeta(req)
@@ -130,19 +135,28 @@ async function patchMetAkkoord(req: NextRequest) {
       // upsert beslissing (één per goedkeurder)
       const { data: existing } = await admin.from('purchase_approvals').select('id').eq('purchase_id', purchase_id).eq('approver_email', actor.email).maybeSingle()
       const payload = { purchase_id, approver_user_id: actor.id, approver_email: actor.email, decision, comment: body.comment?.trim() || null, decided_at: new Date().toISOString() }
-      if (existing) await admin.from('purchase_approvals').update(payload).eq('id', existing.id)
-      else await admin.from('purchase_approvals').insert(payload)
+      // Loopt er iets mis, dan gaat de beslissing er weer af: wie al besliste krijgt geen knop meer en de aanvraag zou blijven wachten.
+      const neemTerug = async () => {
+        const wis = () => admin.from('purchase_approvals').delete().eq('purchase_id', purchase_id).eq('approver_email', actor.email)
+        if (!(await wis()).error) return
+        const { error: wisFout } = await wis()
+        if (wisFout) throw new Error(wisFout.message)
+      }
+      const { error: beslisFout } = existing ? await admin.from('purchase_approvals').update(payload).eq('id', existing.id) : await admin.from('purchase_approvals').insert(payload)
+      // Zonder code kwam er geen antwoord en kan ze toch bewaard zijn.
+      if (beslisFout) { if (!beslisFout.code) await neemTerug(); throw new Error(beslisFout.message) }
 
-      let newStatus = await recomputeStatus(admin, purchase_id, regels.goedkeurders, p.needs_approval)
+      let newStatus = await recomputeStatus(admin, purchase_id, regels.goedkeurders, p.needs_approval).catch(async (e) => { await neemTerug(); throw e })
       // Enkel als de aanvraag nog wacht en nog hetzelfde zegt: anders ging een aanpassing (of een collega) net voor.
       let zet = admin.from('purchases').update({ status: newStatus }).eq('id', purchase_id).eq('status', 'pending')
       for (const k of GOEDKEUR_VELDEN) zet = p[k] === null || p[k] === undefined ? zet.is(k, null) : zet.eq(k, p[k])
       const { data: gezet, error: zetFout } = await zet.select('id')
-      if (zetFout) throw new Error(zetFout.message)
       if (!gezet?.length) {
+        // Ging enkel het antwoord verloren, dan is de status wel gezet: de aanvraag zelf zegt hoe het staat.
         const { data: nu } = await admin.from('purchases').select('*').eq('id', purchase_id).maybeSingle()
-        if (!nu || !zelfdeInhoud(nu, p)) {
-          await admin.from('purchase_approvals').delete().eq('purchase_id', purchase_id).eq('approver_email', actor.email)
+        if (!nu || !zelfdeInhoud(nu, p) || (nu.status === 'pending' && newStatus !== 'pending')) {
+          await neemTerug()
+          if (zetFout) throw new Error(zetFout.message)
           return NextResponse.json({ error: AANGEPAST }, { status: 409 })
         }
         newStatus = nu.status
@@ -178,7 +192,8 @@ async function patchMetAkkoord(req: NextRequest) {
       const clientId = typeof body.client_id === 'string' && UUID.test(body.client_id) ? body.client_id : null
       const opdrachtId = clientId && typeof body.opdracht_id === 'string' && UUID.test(body.opdracht_id) ? body.opdracht_id : null
       if (opdrachtId) {
-        const { data: o } = await admin.from('opdrachten').select('client_id').eq('id', opdrachtId).maybeSingle()
+        const { data: o, error: oFout } = await admin.from('opdrachten').select('client_id').eq('id', opdrachtId).maybeSingle()
+        nietTeLezen(oFout)
         if (!o || o.client_id !== clientId) return NextResponse.json({ error: 'Dat project hoort niet bij die klant.' }, { status: 400 })
       }
       // Wie aan één bedrijf vastzit, kiest enkel klanten en projecten van dat bedrijf. Wat er al stond, mag blijven staan.
@@ -186,7 +201,8 @@ async function patchMetAkkoord(req: NextRequest) {
       if (opdrachtId && opdrachtId !== p.opdracht_id && !(await magKaartZien(actor.id, opdrachtId))) return NextResponse.json({ error: 'Dit project hoort niet bij jouw bedrijf.' }, { status: 403 })
       const { error } = await admin.from('purchases').update({ client_id: clientId, opdracht_id: opdrachtId }).eq('id', purchase_id)
       if (error) return NextResponse.json({ error: /client_id|opdracht_id/.test(error.message) ? 'De databank kent deze koppeling nog niet (migratie).' : safeMessage(error) }, { status: 400 })
-      if (p.cost_entry_id) await admin.from('cost_entries').update({ client_id: clientId, opdracht_id: opdrachtId }).eq('id', p.cost_entry_id).then(() => null, () => null)
+      const { error: kostFout } = p.cost_entry_id ? await admin.from('cost_entries').update({ client_id: clientId, opdracht_id: opdrachtId }).eq('id', p.cost_entry_id) : { error: null }
+      if (kostFout) return NextResponse.json({ error: 'De aankoop is gekoppeld, maar de kost nog niet. Klik nog eens op Bewaren.' }, { status: 400 })
       await logAudit({
         action: 'purchase.koppel', entityType: 'purchase', entityId: purchase_id, summary: `Aankoop "${p.title}" ${clientId ? 'gekoppeld aan een klant' : 'losgekoppeld'}`,
         actorUserId: actor.id, actorEmail: actor.email ?? null, metadata: { client_id: clientId, opdracht_id: opdrachtId }, ip: meta.ip, userAgent: meta.userAgent,
@@ -198,9 +214,11 @@ async function patchMetAkkoord(req: NextRequest) {
       if (!['approved', 'approved_under_threshold'].includes(p.status)) return NextResponse.json({ error: 'Alleen goedgekeurde aankopen' }, { status: 400 })
       if (p.cost_entry_id) return NextResponse.json({ error: 'Al toegevoegd als kost' }, { status: 400 })
       // Eerst de aankoop vastzetten op het nummer van de kost: twee klikken tegelijk geven zo nooit twee kosten.
-      const costId = randomUUID()
+      // Dat nummer is dat van de aankoop: ook opnieuw proberen na een fout geeft nooit een tweede kost.
+      const costId = String(p.id)
+      const laatLos = () => admin.from('purchases').update({ cost_entry_id: null }).eq('id', purchase_id).eq('cost_entry_id', costId)
       const { data: vast, error: vastFout } = await admin.from('purchases').update({ cost_entry_id: costId }).eq('id', purchase_id).is('cost_entry_id', null).select('id')
-      if (vastFout) throw new Error(vastFout.message)
+      if (vastFout) { await laatLos(); throw new Error(vastFout.message) }
       if (!vast?.length) return NextResponse.json({ error: 'Al toegevoegd als kost' }, { status: 400 })
       const { error } = await admin.from('cost_entries').insert({
         id: costId,
@@ -210,8 +228,9 @@ async function patchMetAkkoord(req: NextRequest) {
         ...(p.client_id ? { client_id: p.client_id, opdracht_id: p.opdracht_id ?? null } : {}),
         ...(p.bedrijf ? { bedrijf: p.bedrijf } : {}),
       })
-      if (error) {
-        await admin.from('purchases').update({ cost_entry_id: null }).eq('id', purchase_id).eq('cost_entry_id', costId)
+      // 23505: de kost stond er al van een vorige poging.
+      if (error && error.code !== '23505') {
+        if ((await laatLos()).error && (await laatLos()).error) return NextResponse.json({ error: 'Niet zeker of de kost bewaard is. Kijk bij Kosten of ze er staat en voeg ze anders daar toe.' }, { status: 400 })
         throw new Error(error.message)
       }
       await logAudit({
@@ -236,7 +255,8 @@ async function deleteMetAkkoord(req: NextRequest) {
     const id = req.nextUrl.searchParams.get('id')
     if (!id) return NextResponse.json({ error: 'id vereist' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: p } = await admin.from('purchases').select('*').eq('id', id).maybeSingle()
+    const { data: p, error: pFout } = await admin.from('purchases').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Aankoop niet gevonden' }, { status: 404 })
     if (p.deleted_at) return NextResponse.json({ ok: true, alVerwijderd: true })
     if (!rechtenVoor(actor, p).verwijderen) return NextResponse.json({ error: 'Je mag deze aanvraag niet verwijderen.' }, { status: 403 })

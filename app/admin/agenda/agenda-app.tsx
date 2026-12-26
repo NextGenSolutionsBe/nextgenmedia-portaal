@@ -44,6 +44,7 @@ import { datumKort, zoneNaarIso } from '@/lib/meetings/model'
 import { binnenDeApp } from '@/lib/doorsturen'
 import { PipelineBijNieuw, maakPipelineKaart } from './pipeline-keuze'
 import { BestandenVenster, bestandenVan, type Plek } from './bestanden'
+import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 
 type Modus = Weergave | 'lijst'
 type Paneel = null | 'klaar' | 'prullenbak' | 'instellingen' | 'mail'
@@ -266,7 +267,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       })
       .catch(() => null)
   }, [])
-  const laadItems = useCallback(async () => {
+  const laadItemsKeuze = useCallback(async () => {
     const n = ++vraag.current
     const k = sleutelVan(bereik)
     const al = !team ? voorraad.current.get(k) : undefined
@@ -289,17 +290,21 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
       }
     }
   }, [bereik, team, weergave, datum, reisTik]) // eslint-disable-line react-hooks/exhaustive-deps
+  const laadItems = useNieuwste(laadItemsKeuze)
   // Wat je hier aanpast (verplaatsen, afvinken), staat ook in de voorraad van deze periode.
   useEffect(() => { if (items && !team && itemsVan === sleutelVan(bereik)) bewaarVoorraad(itemsVan, items) }, [items]) // eslint-disable-line react-hooks/exhaustive-deps
   const burenItems = useCallback((d: string) => voorraad.current.get(sleutelVan(bereikVan(weergave, d)))?.items ?? [], [weergave, voorraadVersie]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (modus !== 'lijst') laadItems() }, [laadItems, modus])
+  useEffect(() => { if (modus !== 'lijst') laadItemsKeuze() }, [laadItemsKeuze, modus])
 
   const container = keuze && keuze.soort !== 'doc' ? keuze : null
-  const laadLijst = useCallback(async () => {
+  const vraagLijst = useLaatsteVraag()
+  const laadLijstKeuze = useCallback(async () => {
+    const geldt = vraagLijst()
     if (!container) { setLijstItems(null); return }
-    try { const j = await api<{ items: Item[] }>(`/api/admin/agenda?container=${container.soort}&id=${container.id}`); setLijstItems(j.items) } catch (e) { toast.error(e instanceof Error ? e.message : 'Lijst laden mislukt') }
+    try { const j = await api<{ items: Item[] }>(`/api/admin/agenda?container=${container.soort}&id=${container.id}`); if (geldt()) setLijstItems(j.items) } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Lijst laden mislukt') }
   }, [container?.soort, container?.id]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setLijstItems(null); if (container && modus === 'lijst') laadLijst() }, [laadLijst, modus]) // eslint-disable-line react-hooks/exhaustive-deps
+  const laadLijst = useNieuwste(laadLijstKeuze)
+  useEffect(() => { setLijstItems(null); if (container && modus === 'lijst') laadLijstKeuze() }, [laadLijstKeuze, modus]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Een lijst, map of space opent in de kalender (de lijst is een keuze); terug naar de volledige agenda = kalender.
   const vorigeKeuze = useRef<string | null>(null)
@@ -326,7 +331,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
     return () => document.removeEventListener('visibilitychange', f)
   }, [modus, laadItems, laadLijst])
 
-  const vernieuw = useCallback(() => { laadBoom(); if (modus === 'lijst') laadLijst(); else laadItems() }, [laadBoom, laadItems, laadLijst, modus])
+  const vernieuw = useNieuwste(() => { laadBoom(); if (modus === 'lijst') laadLijst(); else laadItems() })
 
   // ── Filteren ───────────────────────────────────────────────────────────────
   const ctx = useMemo(() => (boom ? kleurContext(boom) : null), [boom])
@@ -862,11 +867,13 @@ function Chip({ aan, onClick, children }: { aan: boolean; onClick: () => void; c
 function Zoeken({ boom, open, onOpen, onSluit, onKies }: { boom: BoomData; open: boolean; onOpen: () => void; onSluit: () => void; onKies: (i: Item) => void }) {
   const [q, setQ] = useState('')
   const [res, setRes] = useState<Item[] | null>(null)
+  const vraag = useLaatsteVraag()
   useEffect(() => {
+    const geldt = vraag()
     if (q.trim().length < 2) { setRes(null); return }
-    const t = setTimeout(() => { api<{ items: Item[] }>(`/api/admin/agenda?zoek=${encodeURIComponent(q.trim())}`).then((j) => setRes(j.items)).catch(() => setRes([])) }, 250)
+    const t = setTimeout(() => { api<{ items: Item[] }>(`/api/admin/agenda?zoek=${encodeURIComponent(q.trim())}`).then((j) => { if (geldt()) setRes(j.items) }).catch(() => { if (geldt()) setRes([]) }) }, 250)
     return () => clearTimeout(t)
-  }, [q])
+  }, [q, vraag])
   return (
     <div className="relative">
       <Chip aan={open} onClick={open ? onSluit : onOpen}><Search className="h-3.5 w-3.5" />Zoeken</Chip>

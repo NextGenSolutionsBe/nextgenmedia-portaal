@@ -60,6 +60,18 @@ test('een uitgave die ook bij de kosten staat, telt één keer', () => {
   assert.equal(m[1].kost, 5.2)
 })
 
+test('een boekjaar dat nog moet beginnen: het budget van het jaar ervoor telt niet nog eens mee', () => {
+  const maandenVan = (jaar: number) => Array.from({ length: 12 }, (_, i) => (i < 3 ? `${jaar - 1}-${i + 10}` : `${jaar}-0${i - 2}`))
+  const kosten = (maanden: string[]) => vennootBudgetKosten({
+    ...basis, maanden, lopend: '2026-12', budget: { maandbudget: 250, start_maand: '2026-11' },
+    uitgaven: [u('a', 'bram', '2026-11-05', 100), u('b', 'marco', '2026-12-02', 900)],
+  })
+  const samen = kosten([...maandenVan(2027), ...maandenVan(2028), ...maandenVan(2029)])
+  for (const jaar of [2027, 2028, 2029]) assert.deepEqual(kosten(maandenVan(jaar)), samen.filter((x) => maandenVan(jaar).includes(x.maand)), String(jaar))
+  // Oktober 2027 kost gewoon het maandbudget, ook al staat het hele vorige jaar nog open.
+  assert.deepEqual(kosten(maandenVan(2028)).filter((x) => x.maand === '2027-10').map((x) => x.kost), [250, 250, 250])
+})
+
 test('zonder budget (geen regels): niets', () => {
   assert.deepEqual(vennootBudgetKosten({ ...basis, maanden: ['2026-12'], lopend: '2026-12', budget: null, uitgaven: [] }), [])
 })

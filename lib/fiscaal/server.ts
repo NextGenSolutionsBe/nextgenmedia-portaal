@@ -4,10 +4,15 @@ import { appPersonen, deadlineVan, kiesPersoon, notitieBijAppTaak } from '@/lib/
 import { nieuweBeschrijving } from '@/lib/agenda/eigen-tekst'
 import { leesWerking, verantwoordelijkeVanDomein } from '@/lib/werking/instellingen'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { opBewaard } from '@/lib/op-bewaard'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { billingDateFor, termijnOfStandaard } from '@/lib/invoices'
+import { maandInhoud } from '@/lib/facturatie/reeks'
+import { APP_MAAKT_FACTUREN, factuurDag, vervaldagOpFactuur } from '@/lib/facturen/export'
+import { alleRijen } from '@/lib/alle-rijen'
 import {
   MODULE_START, afdrukVan, bijwerking, controleerWijziging, dimona, dividend, eindstatus, factuurOpvolging, genereer, isAfgewerkt,
-  isUboBevestiging, isVervallen, leesInstellingen, nieuweRij, spiegelSlot, spiegelVan, uboNaHeropenen, uboNaIndienen, uboWijziging, isDatum, plusDagen, UBO_WIJZIGINGEN,
+  isNietMeerVervallen, isReeksOpvolging, isUboBevestiging, isVervallen, leesInstellingen, nieuweRij, spiegelSlot, spiegelVan, uboNaHeropenen, uboNaIndienen, uboWijziging, isDatum, plusDagen, UBO_WIJZIGINGEN,
   type FactuurVoorOpvolging, type FiscaleTaak, type Instellingen, type Onderneming, type Sjabloon, type Status,
 } from '@/lib/fiscaal/model'
 
@@ -128,15 +133,18 @@ export async function alleTaken(admin: Admin): Promise<FiscaleTaak[]> {
 
 // ── Synchroniseren ───────────────────────────────────────────────────────────
 
-/** Wie standaard verantwoordelijk is: Bram voor de eenmanszaak, de verantwoordelijke van Financiën & legal voor de BV. */
+/**
+ * Wie standaard verantwoordelijk is: Bram voor de eenmanszaak, de verantwoordelijke van Financiën & legal voor de BV.
+ * Lukt het lezen niet, dan een fout: wie op een nieuwe taak komt, past de volgende synchronisatie niet meer aan.
+ */
 async function standaardWie(admin: Admin): Promise<Record<Onderneming, string | null>> {
-  const [personen, { data: w }] = await Promise.all([appPersonen(admin), admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()])
+  const [personen, w] = await Promise.all([appPersonen(admin), leesOmTeWijzigen(admin, 'werking')])
   const volledig = (naam: string | null) => {
     if (!naam) return null
     const id = kiesPersoon(personen, { naam })
     return personen.find((p) => p.id === id)?.naam ?? naam
   }
-  const bv = volledig(verantwoordelijkeVanDomein(leesWerking(w?.value), 'financien_legal') ?? 'Bram')
+  const bv = volledig(verantwoordelijkeVanDomein(leesWerking(w), 'financien_legal') ?? 'Bram')
   return { eenmanszaak: volledig('Bram'), bv, beide: bv }
 }
 
@@ -144,39 +152,52 @@ type Vervallen = Omit<FactuurVoorOpvolging, 'klant'> & { client_id: string | nul
 
 /** Maanden van een reeks die zonder eigen factuur verstuurd zijn: ze vervallen op de factuurdatum plus de betaaltermijn van de reeks. */
 async function vervallenMaanden(admin: Admin, vandaag: string): Promise<Vervallen[]> {
-  const { data } = await admin.from('recurring_invoice_months').select('recurring_id, month, billing_date, amount_incl, extern_factuurnummer')
-    .eq('status', 'verstuurd').is('invoice_id', null).is('verwijderd_op', null).is('betaald_op', null).order('month', { ascending: false }).limit(500)
-  const maanden = (data ?? []) as { recurring_id: string; month: string; billing_date: string | null; amount_incl: number | null; extern_factuurnummer: string | null }[]
+  const maanden = await alleRijen<{ recurring_id: string; month: string; status: string | null; billing_date: string | null; sent_at?: string | null; amount_incl: number | null; extern_factuurnummer: string | null; factuur_inhoud?: unknown }>((a, b) =>
+    admin.from('recurring_invoice_months').select('*').eq('status', 'verstuurd').is('invoice_id', null).is('verwijderd_op', null).is('betaald_op', null).order('id').range(a, b))
   if (!maanden.length) return []
-  const { data: rd } = await admin.from('recurring_invoices').select('id, client_id, payment_term_days, invoice_day, amount_incl').in('id', [...new Set(maanden.map((m) => m.recurring_id))])
-  const reeksen = new Map(((rd ?? []) as { id: string; client_id: string | null; payment_term_days: number | null; invoice_day: string | null; amount_incl: number | null }[]).map((r) => [r.id, r]))
+  const rd = await admin.from('recurring_invoices').select('id, client_id, payment_term_days, invoice_day, amount_incl').in('id', [...new Set(maanden.map((m) => m.recurring_id))])
+  stopBijLeesfout(rd)
+  const reeksen = new Map(((rd.data ?? []) as { id: string; client_id: string | null; payment_term_days: number | null; invoice_day: string | null; amount_incl: number | null }[]).map((r) => [r.id, r]))
   return maanden.flatMap((m): Vervallen[] => {
     const r = reeksen.get(m.recurring_id)
     if (!r) return []
-    const factuurdatum = (m.billing_date ?? billingDateFor(m.month, r.invoice_day)).slice(0, 10)
-    const vervaldag = plusDagen(factuurdatum, termijnOfStandaard(r.payment_term_days))
+    const gepland = (m.billing_date ?? billingDateFor(m.month, r.invoice_day)).slice(0, 10)
+    const factuurdatum = factuurDag(m.sent_at, gepland)
+    // De termijn die op de factuur stond, ook als de reeks intussen een andere heeft.
+    const vervaldag = vervaldagOpFactuur(m.sent_at, gepland, maandInhoud(m)?.betaaltermijn ?? termijnOfStandaard(r.payment_term_days))
     if (vervaldag < MODULE_START || vervaldag > vandaag) return []
     const bedrag = m.amount_incl ?? r.amount_incl
     return [{ id: `reeks:${r.id}:${m.month}`, reeks: true, nummer: m.extern_factuurnummer, client_id: r.client_id, vervaldag, factuurdatum, bedrag_incl: bedrag == null ? null : Number(bedrag) }]
   })
 }
 
-/** Verkoopfacturen die vervielen sinds de module bestaat (verstuurd, met een vervaldag), ook de maanden van een reeks. Facturen zelf worden nooit aangeraakt. */
-async function vervallenFacturen(admin: Admin, vandaag: string): Promise<FactuurVoorOpvolging[]> {
-  const [{ data }, maanden] = await Promise.all([
-    admin.from('invoices').select('id, extern_factuurnummer, due_date, invoice_date, amount_incl, client_id, status')
-      .eq('status', 'verstuurd').gte('due_date', MODULE_START).lte('due_date', vandaag).limit(500),
-    vervallenMaanden(admin, vandaag),
+/**
+ * Verkoopfacturen die vervielen sinds de module bestaat (verstuurd, met een vervaldag), ook de maanden van een reeks.
+ * Facturen zelf worden nooit aangeraakt. `maandenGelezen` = false: van de maanden weten we het even niet.
+ */
+async function vervallenFacturen(admin: Admin, vandaag: string): Promise<{ rijen: FactuurVoorOpvolging[]; maandenGelezen: boolean }> {
+  type Rij = { id: string; extern_factuurnummer: string | null; due_date: string | null; invoice_date: string | null; sent_at?: string | null; payment_term_days?: number | null; amount_incl: number | null; client_id: string | null }
+  const [facturen, maanden] = await Promise.all([
+    alleRijen<Rij>((a, b) => admin.from('invoices').select('id, extern_factuurnummer, due_date, invoice_date, sent_at, payment_term_days, amount_incl, client_id, status')
+      .eq('status', 'verstuurd').or(`due_date.gte.${MODULE_START},sent_at.gte.${APP_MAAKT_FACTUREN}`).order('id').range(a, b)),
+    // Even niet te lezen: de gewone facturen krijgen hun taak toch, deze volgen de volgende ronde.
+    vervallenMaanden(admin, vandaag).catch(() => null),
   ])
-  const facturen = (data ?? []) as { id: string; extern_factuurnummer: string | null; due_date: string; invoice_date: string | null; amount_incl: number | null; client_id: string | null }[]
   const rijen: Vervallen[] = [
-    ...facturen.map((r) => ({ id: r.id, nummer: r.extern_factuurnummer, client_id: r.client_id, vervaldag: r.due_date.slice(0, 10), factuurdatum: r.invoice_date?.slice(0, 10) ?? null, bedrag_incl: r.amount_incl == null ? null : Number(r.amount_incl) })),
-    ...maanden,
+    ...facturen.flatMap((r): Vervallen[] => {
+      const gepland = r.invoice_date?.slice(0, 10) ?? null
+      // De vervaldag die de klant op zijn factuur ziet: vertrok ze later dan gepland, dan heeft hij ook later tijd.
+      const vervaldag = gepland ? vervaldagOpFactuur(r.sent_at, gepland, termijnOfStandaard(r.payment_term_days), r.due_date?.slice(0, 10)) : r.due_date?.slice(0, 10)
+      if (!vervaldag || vervaldag < MODULE_START || vervaldag > vandaag) return []
+      return [{ id: r.id, nummer: r.extern_factuurnummer, client_id: r.client_id, vervaldag, factuurdatum: gepland ? factuurDag(r.sent_at, gepland) : null, bedrag_incl: r.amount_incl == null ? null : Number(r.amount_incl) }]
+    }),
+    ...(maanden ?? []),
   ]
   const ids = [...new Set(rijen.map((r) => r.client_id).filter((x): x is string => !!x))]
-  const { data: kl } = ids.length ? await admin.from('clients').select('id, company_name').in('id', ids) : { data: [] }
-  const naam = new Map(((kl ?? []) as { id: string; company_name: string }[]).map((c) => [c.id, c.company_name]))
-  return rijen.map(({ client_id, ...f }) => ({ ...f, klant: client_id ? naam.get(client_id) ?? null : null }))
+  const kl = ids.length ? await admin.from('clients').select('id, company_name').in('id', ids) : { data: [] }
+  stopBijLeesfout(kl) // anders verdwijnt de klant uit de titel van elke taak
+  const naam = new Map(((kl.data ?? []) as { id: string; company_name: string }[]).map((c) => [c.id, c.company_name]))
+  return { rijen: rijen.map(({ client_id, ...f }) => ({ ...f, klant: client_id ? naam.get(client_id) ?? null : null })), maandenGelezen: !!maanden }
 }
 
 export type SyncResultaat = { nieuw: number; bijgewerkt: number; vervallen: number; agenda: number; fouten: string[] }
@@ -188,14 +209,14 @@ export type SyncResultaat = { nieuw: number; bijgewerkt: number; vervallen: numb
 export async function synchroniseer(admin: Admin): Promise<SyncResultaat> {
   const vandaag = vandaagBrussel()
   const res: SyncResultaat = { nieuw: 0, bijgewerkt: 0, vervallen: 0, agenda: 0, fouten: [] }
-  const [inst, bestaande, wie, facturen] = await Promise.all([leesFiscaal(admin), alleTaken(admin), standaardWie(admin), vervallenFacturen(admin, vandaag).catch(() => [])])
+  const [inst, bestaande, wie, facturen] = await Promise.all([leesFiscaal(admin), alleTaken(admin), standaardWie(admin), vervallenFacturen(admin, vandaag).catch(() => null)])
   const opSleutel = new Map(bestaande.map((t) => [t.sleutel, t]))
   const goedkeuring: Record<string, string> = {}
   for (const t of bestaande) {
     const m = /^jr:bv:(\d{4}-\d{2}-\d{2}):goedkeuren$/.exec(t.sleutel)
     if (m && t.indieningsdatum) goedkeuring[m[1]] = t.indieningsdatum
   }
-  const sjablonen: Sjabloon[] = [...genereer(inst, { vandaag, goedkeuring }), ...facturen.map((f) => factuurOpvolging(f, vandaag, inst))]
+  const sjablonen: Sjabloon[] = [...genereer(inst, { vandaag, goedkeuring }), ...(facturen?.rijen ?? []).map((f) => factuurOpvolging(f, vandaag, inst))]
   const gemaakt = new Set(sjablonen.map((s) => s.sleutel))
 
   // Nieuw (in stukken van 200).
@@ -212,7 +233,9 @@ export async function synchroniseer(admin: Admin): Promise<SyncResultaat> {
     const p = bijwerking(t, s)
     if (p) updates.push({ id: t.id, patch: { ...p, updated_at: nu() } })
   }
-  for (const t of bestaande) if (isVervallen(t, gemaakt, vandaag)) { updates.push({ id: t.id, patch: { actief: false, updated_at: nu() } }); res.vervallen++ }
+  // Een factuur die we niet konden lezen, is niet "niet meer vervallen".
+  const gelezen = (t: FiscaleTaak) => (isReeksOpvolging(t.sleutel) ? !!facturen?.maandenGelezen : !!facturen)
+  for (const t of bestaande) if (isVervallen(t, gemaakt, vandaag) || (isNietMeerVervallen(t, gemaakt) && gelezen(t))) { updates.push({ id: t.id, patch: { actief: false, updated_at: nu() } }); res.vervallen++ }
   for (let i = 0; i < updates.length; i += 10) {
     const r = await Promise.all(updates.slice(i, i + 10).map((u) => admin.from('fiscale_taken').update(u.patch).eq('id', u.id)))
     for (const x of r) if (x.error) res.fouten.push(x.error.message)
@@ -251,7 +274,7 @@ const datumVelden = (sp: ReturnType<typeof spiegelVan>): ItemPatch =>
 export async function zetAgenda(admin: Admin, taken: FiscaleTaak[]): Promise<number> {
   const plek = await zorgVoorSpace(admin)
   if (!plek) return 0
-  const personen = await appPersonen(admin)
+  const personen = await appPersonen(admin).catch(() => [])
   // Zonder personen zou elke taak bij niemand komen te staan. Dan verandert er niets, de volgende ronde leest opnieuw.
   if (!personen.length) throw new Error('De personen konden niet gelezen worden.')
   const persoonVan = (naam: string | null) => (naam ? kiesPersoon(personen, { naam }) : null)
@@ -343,7 +366,7 @@ async function werkSpiegelBij(admin: Admin, t: FiscaleTaak, persoonVan: (n: stri
     const { error: ee } = await admin.from('ag_items').update({ eigenaar_id: p }).eq('id', t.ag_item_id)
     if (ee) throw new Error(ee.message)
   }
-  if (!t.actief && !oud.klaar) await notitieBijAppTaak(admin, t.ag_item_id!, `${UIT_REGEL} (instelling aangepast).`).catch(() => null)
+  if (!t.actief && !oud.klaar) await notitieBijAppTaak(admin, t.ag_item_id!, `${UIT_REGEL} (${t.sleutel.startsWith('factuur:') && !t.aangepast.includes('actief') ? 'factuur niet meer vervallen' : 'instelling aangepast'}).`).catch(() => null)
   // Weer aangezet: anders blijft bij een lopende deadline staan dat ze niet meer actief is.
   const stondUit = inTaak.lastIndexOf(UIT_REGEL) > inTaak.lastIndexOf(AAN_REGEL)
   if (t.actief && oud.klaar && !sp.klaar && stondUit && !(await notitieBijAppTaak(admin, t.ag_item_id!, `${AAN_REGEL}.`))) throw new Error('De regel onderaan de taak is niet bewaard.')
@@ -353,9 +376,10 @@ async function werkSpiegelBij(admin: Admin, t: FiscaleTaak, persoonVan: (n: stri
 /**
  * Afgevinkt of terug open in de agenda: de status van de fiscale taak volgt.
  * Aangeroepen vanuit de agenda (item.wijzig); niets als het geen fiscale taak is.
+ * Lukt het niet, dan een fout: de agenda bewaart de taak zelf pas daarna.
  */
 export async function naAgendaStatus(admin: Admin, itemId: string, klaar: boolean, door: string | null): Promise<void> {
-  const { data } = await admin.from('fiscale_taken').select(TAAK_VELDEN).eq('ag_item_id', itemId).maybeSingle()
+  const data = rijOfFout(await admin.from('fiscale_taken').select(TAAK_VELDEN).eq('ag_item_id', itemId).maybeSingle())
   if (!data) return
   const t = naarTaak(data as Record<string, unknown>)
   let status: Status | null = null
@@ -405,17 +429,19 @@ async function uboHeropend(admin: Admin, taak: FiscaleTaak): Promise<void> {
 export class FiscaalFout extends Error {}
 
 export async function wijzigTaak(admin: Admin, id: string, b: Record<string, unknown>, door: string): Promise<FiscaleTaak> {
-  const { data } = await admin.from('fiscale_taken').select(TAAK_VELDEN).eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('fiscale_taken').select(TAAK_VELDEN).eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new FiscaalFout('Deze taak bestaat niet.')
   const t = naarTaak(data as Record<string, unknown>)
   if (typeof b.versie === 'string' && Date.parse(b.versie) !== Date.parse(t.updated_at)) throw new FiscaalFout('Iemand anders paste deze taak intussen aan. Herlaad en probeer opnieuw.')
   const { patch, fout } = controleerWijziging(t, b)
   if (fout) throw new FiscaalFout(fout)
   if (!Object.keys(patch).length) return t
+  // Eerst de datum van de laatste UBO-bevestiging, zoals bij afvinken in de agenda: lukt dat niet, dan blijft de taak open staan.
+  if (patch.status === 'ingediend' && t.status !== 'ingediend') await uboIngediend(admin, { ...t, ...patch } as FiscaleTaak)
   const { data: na, error } = await admin.from('fiscale_taken').update({ ...patch, bijgewerkt_door: door, updated_at: nu() }).eq('id', id).select(TAAK_VELDEN).single()
   if (error || !na) throw new FiscaalFout(error?.message ?? 'Bewaren mislukt.')
   const taak = naarTaak(na as Record<string, unknown>)
-  if (taak.status === 'ingediend' && t.status !== 'ingediend') await uboIngediend(admin, taak)
   // Wat er van de generator afhangt (UBO, neerlegging na goedkeuring) en de agenda zelf.
   const afhankelijk = isUboBevestiging(taak) || /^jr:bv:.*:goedkeuren$/.test(taak.sleutel)
   if (afhankelijk) await synchroniseer(admin)
@@ -434,8 +460,10 @@ export async function zetHerhaling(admin: Admin, serie: string, aan: boolean): P
   await synchroniseer(admin)
 }
 
-export async function bewaarInstellingen(admin: Admin, ruw: unknown): Promise<Instellingen> {
-  const inst = leesInstellingen(ruw)
+/** `gezien` = wat het scherm toonde: enkel wat daar zelf veranderde komt erbij (de UBO-datum of het boekjaar kan intussen veranderd zijn). */
+export async function bewaarInstellingen(admin: Admin, ruw: unknown, gezien?: unknown): Promise<Instellingen> {
+  const nieuw = leesInstellingen(ruw)
+  const inst = gezien ? leesInstellingen(opBewaard(await leesFiscaal(admin), leesInstellingen(gezien), nieuw)) : nieuw
   await bewaarSetting(admin, 'fiscaal', inst)
   await synchroniseer(admin)
   return leesFiscaal(admin)
@@ -473,6 +501,6 @@ export async function actueleSleutels(admin: Admin): Promise<string[]> {
 }
 
 export async function personenNamen(admin: Admin): Promise<string[]> {
-  const p = await appPersonen(admin)
+  const p = await appPersonen(admin).catch(() => [])
   return p.map((x) => x.naam)
 }

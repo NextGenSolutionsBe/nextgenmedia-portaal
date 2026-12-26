@@ -26,7 +26,7 @@ type Gebeurtenis = {
 }
 
 const tijd = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'
+  iso ? new Date(iso).toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }) : '—'
 
 export function KoppelingClient({ basisUrl }: { basisUrl: string }) {
   const [laden, setLaden] = useState(true)

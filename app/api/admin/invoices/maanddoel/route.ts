@@ -26,8 +26,11 @@ export async function POST(req: NextRequest) {
   try {
     const p = await leesPersoon()
     if (!p?.isAdmin) return NextResponse.json({ error: 'Enkel de zaakvoerders passen de maanddoelen aan.' }, { status: 403 })
-    const doelen = leesDoelen(await req.json().catch(() => ({})))
-    const { error } = await createAdminSupabaseClient().from('app_settings').upsert({ key: SLEUTEL, value: doelen, updated_at: new Date().toISOString(), updated_by_email: p.email }, { onConflict: 'key' })
+    const b = await req.json().catch(() => null)
+    const admin = createAdminSupabaseClient()
+    // Enkel de doelen die meekomen veranderen: wat een collega intussen zette, blijft.
+    const doelen = leesDoelen({ ...leesDoelen(await leesOmTeWijzigen(admin, SLEUTEL)), ...(b && typeof b === 'object' ? b : {}) })
+    const { error } = await admin.from('app_settings').upsert({ key: SLEUTEL, value: doelen, updated_at: new Date().toISOString(), updated_by_email: p.email }, { onConflict: 'key' })
     if (error) throw new Error(error.message)
     await logAudit({ action: 'maanddoel.wijzig', entityType: 'instellingen', entityId: SLEUTEL, summary: 'Maanddoelen aangepast', actorUserId: p.userId, actorEmail: p.email, metadata: doelen, ...requestMeta(req) })
     return NextResponse.json({ doelen })

@@ -7,6 +7,7 @@ import { kijkerVan, laadZicht, itemZichtbaar, ITEM_VELDEN, type Kijker, type Ruw
 import { controleerReeks, leesReeksItemId, keren } from '@/lib/agenda/reeksen'
 import { controleerBeschikbaarheid } from '@/lib/agenda/team'
 import { eigenReeks, naarReeks, reeksZichtbaar, keerAlsItem, laadBeschikbaarheid, nieuweIcalLink, trekIcalIn, icalLinksVan } from '@/lib/agenda/team-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,12 +41,13 @@ export async function GET(req: NextRequest) {
   try {
     if (q.get('reeks')) return NextResponse.json({ reeks: await eigenReeks(admin, k, q.get('reeks')).catch(async () => {
       // Lezen mag ook wie de reeks enkel ziet (niet op de reeks staat).
-      const { data } = await admin.from('ag_reeksen').select('*').eq('id', q.get('reeks')).is('verwijderd_op', null).maybeSingle()
+      const { data, error: leesFout } = await admin.from('ag_reeksen').select('*').eq('id', q.get('reeks')).is('verwijderd_op', null).maybeSingle()
+      nietTeLezen(leesFout)
       const r = data ? naarReeks(data as Record<string, unknown>) : null
       if (!r || !reeksZichtbaar(r, await laadZicht(admin, k))) throw new Error('Deze reeks bestaat niet meer.')
       return r
     }) })
-    if (q.get('beschikbaarheid')) return NextResponse.json({ beschikbaarheid: await laadBeschikbaarheid(admin) })
+    if (q.get('beschikbaarheid')) return NextResponse.json({ beschikbaarheid: await laadBeschikbaarheid(admin, { streng: true }) })
     if (q.get('ical')) return NextResponse.json({ links: await icalLinksVan(admin, k.persoonId) })
     if (q.get('verschillen')) {
       // Items die in de app aangepast werden terwijl ClickUp ondertussen iets anders zei (de import liet de app-versie staan).
@@ -82,7 +84,9 @@ export async function POST(req: NextRequest) {
   const nu = new Date().toISOString()
   try {
     if (actie === 'reeks.nieuw' || actie === 'reeks.wijzig') {
-      const r = controleerReeks(b)
+      // Aanpassen: wat niet meekomt, blijft zoals het bewaard is.
+      const oud = actie === 'reeks.wijzig' ? await eigenReeks(admin, k, b.id) : null
+      const r = controleerReeks(oud ? { ...oud, ...b } : b)
       if (!r.ok) return fout(r.fout)
       if (r.reeks.lijst_id) {
         const z = await laadZicht(admin, k)
@@ -90,13 +94,12 @@ export async function POST(req: NextRequest) {
       }
       // Enkel jezelf, tenzij je zaakvoerder bent: wie niet mag plannen voor anderen, plant enkel voor zichzelf.
       if (!k.isAdmin && r.reeks.personen.some((p) => p !== k.persoonId)) return fout('Je kan enkel voor jezelf een reeks maken.')
-      if (actie === 'reeks.nieuw') {
+      if (!oud) {
         const { data, error } = await admin.from('ag_reeksen').insert({ ...r.reeks, eigenaar_id: k.persoonId, gemaakt_door: k.naam }).select('id').single()
         if (error || !data) throw new Error(error?.message ?? 'Bewaren mislukt')
         return NextResponse.json({ ok: true, id: (data as { id: string }).id })
       }
-      const oud = await eigenReeks(admin, k, b.id)
-      const { error } = await admin.from('ag_reeksen').update({ ...r.reeks, uitzonderingen: r.reeks.uitzonderingen ?? oud.uitzonderingen, updated_at: nu }).eq('id', oud.id)
+      const { error } = await admin.from('ag_reeksen').update({ ...r.reeks, updated_at: nu }).eq('id', oud.id)
       if (error) throw new Error(error.message)
       return NextResponse.json({ ok: true, id: oud.id })
     }
@@ -149,15 +152,17 @@ export async function POST(req: NextRequest) {
       if (persoon !== k.persoonId && !k.isAdmin) return fout('Je kan enkel je eigen beschikbaarheid aanpassen.', 403)
       const r = controleerBeschikbaarheid(b.dagen)
       if (!r.ok) return fout(r.fout)
-      // Eerst bewaren, dan pas de andere dagen weg: lukt het bewaren niet, dan blijft alles zoals het was.
+      // Eerst bewaren, dan pas de lege dagen weg: lukt het bewaren niet, dan blijft alles zoals het was.
       if (r.dagen.length) {
         const { error } = await admin.from('ag_beschikbaarheid').upsert(r.dagen.map((d) => ({ ...d, persoon_id: persoon, updated_at: nu })), { onConflict: 'persoon_id,weekdag' })
         if (error) throw new Error(error.message)
       }
-      let weg = admin.from('ag_beschikbaarheid').delete().eq('persoon_id', persoon)
-      if (r.dagen.length) weg = weg.not('weekdag', 'in', `(${r.dagen.map((d) => d.weekdag).join(',')})`)
-      const { error: wegFout } = await weg
-      if (wegFout) throw new Error(wegFout.message)
+      // Een dag die leeg meekomt gaat weg; een dag die niet meekomt blijft zoals ze was.
+      const leeg = (Array.isArray(b.dagen) ? b.dagen as { weekdag?: unknown }[] : []).map((d) => Number(d?.weekdag)).filter((n) => n >= 1 && n <= 7 && !r.dagen.some((d) => d.weekdag === n))
+      if (leeg.length) {
+        const { error } = await admin.from('ag_beschikbaarheid').delete().eq('persoon_id', persoon).in('weekdag', leeg)
+        if (error) throw new Error(error.message)
+      }
       return NextResponse.json({ ok: true })
     }
     if (actie === 'ical.nieuw') {

@@ -151,7 +151,7 @@ export async function POST(req: NextRequest) {
 
     if (actie === 'fases') {
       if (!t.zaakvoerder) return NextResponse.json({ error: 'Enkel de zaakvoerders passen de fases aan.' }, { status: 403 })
-      return NextResponse.json({ ok: true, fases: await bewaarFases(admin, b.soort, b.fases) })
+      return NextResponse.json({ ok: true, fases: await bewaarFases(admin, b.soort, b.fases, b.gezien) })
     }
     if (actie === 'nieuw') {
       // Een project zonder Pipeline: werk geven aan iemand, met of zonder klant.
@@ -165,8 +165,13 @@ export async function POST(req: NextRequest) {
       }
       if (typeof b.client_id === 'string' && !(await magKlantKoppelen(t.user.id, b.client_id))) return NextResponse.json({ error: 'Deze klant hoort bij het andere bedrijf.' }, { status: 403 })
       const id = await nieuwProject(admin, { ...b, bedrijf }, t.door)
-      if (soortF) await zetFacturatie(admin, id, { soort: soortF, [soortF === 'uren' ? 'uurtarief' : 'projectwaarde']: bedragF }, t.door)
-      return NextResponse.json({ ok: true, id })
+      // Het project staat er al: een fout hierna is een waarschuwing, anders maakt een tweede klik het nog eens.
+      let waarschuwing: string | null = null
+      if (soortF) {
+        try { await zetFacturatie(admin, id, { soort: soortF, [soortF === 'uren' ? 'uurtarief' : 'projectwaarde']: bedragF }, t.door) }
+        catch (e) { safeMessage(e, 'projecten.nieuw'); waarschuwing = 'De facturatie (per uur of vaste prijs) kon niet bewaard worden. Kijk ze na in het project.' }
+      }
+      return NextResponse.json({ ok: true, id, ...(waarschuwing ? { waarschuwing } : {}) })
     }
     // Tijd: de timer en eigen uren (de server kijkt per kaart na of je erop staat).
     if (actie === 'tijd.stop') return NextResponse.json({ ok: true, gestopt: await stopTimer(admin, t.wie, b.minuten, b.notitie) })
@@ -187,7 +192,7 @@ export async function POST(req: NextRequest) {
     if (actie === 'archiveer') { await archiveer(admin, id, b.terug === true, t.door); return NextResponse.json({ ok: true }) }
     if (actie === 'kies') return NextResponse.json({ ok: true, kaart: await kiesSoort(admin, id, b.soort, t.door) })
     const doel = { soort: 'kaart' as const, id }
-    if (actie === 'briefing') { await bewaarBriefing(admin, id, b.json, b.tekst); return NextResponse.json({ ok: true }) }
+    if (actie === 'briefing') { await bewaarBriefing(admin, id, b.json, b.tekst, b.gezien); return NextResponse.json({ ok: true }) }
     if (actie === 'bijlage.upload') return NextResponse.json({ ok: true, ...(await uploadLink(admin, doel, b.naam, b.grootte)) })
     if (actie === 'bijlage.bewaar') return NextResponse.json({ ok: true, id: await bewaarBestand(admin, doel, b, t.door) })
     if (actie === 'bijlage.link') return NextResponse.json({ ok: true, id: await bewaarLink(admin, doel, b.url, b.naam, t.door) })

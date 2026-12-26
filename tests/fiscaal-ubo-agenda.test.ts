@@ -1,6 +1,7 @@
 /**
  * UBO-bevestiging afvinken in de agenda: de laatste bevestiging volgt, zodat de taak voor
- * volgend jaar er komt; Ongedaan maken zet alles terug.
+ * volgend jaar er komt; Ongedaan maken zet alles terug. Lukt een stap niet, dan een fout en
+ * maakt opnieuw proberen het af.
  * Draaien: npx tsx --test tests/fiscaal-ubo-agenda.test.ts
  */
 import { nepDatabank, type Rij } from './hulp-nepdatabank'
@@ -8,7 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { genereer, leesInstellingen, uboNaHeropenen, uboNaIndienen } from '../lib/fiscaal/model'
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { naAgendaStatus, vandaagBrussel, leesFiscaal } = require('../lib/fiscaal/server') as typeof import('../lib/fiscaal/server')
+const { naAgendaStatus, vandaagBrussel, leesFiscaal, wijzigTaak, synchroniseer } = require('../lib/fiscaal/server') as typeof import('../lib/fiscaal/server')
 
 const vandaag = vandaagBrussel()
 const taak = (id: string, serie: string, sleutel: string): Rij => ({
@@ -87,4 +88,46 @@ test('regels: een oudere datum overschrijft nooit een nieuwere, een datum met de
   assert.equal(uboNaHeropenen(j, '2026-12-20', []), '2026-01-10')
   assert.equal(uboNaHeropenen(j, '2026-12-22', []), undefined)
   assert.equal(uboNaIndienen({ serie: 'btw:ez', sleutel: 'btw:ez:2027-Q1', indieningsdatum: null }, null, '2026-12-25'), null)
+})
+
+test('de fiscale taak is niet te lezen of te bewaren: dat is een fout, geen "geen fiscale taak"', async () => {
+  const db = wereld('2025-11-15')
+  for (const wat of ['select', 'update']) {
+    db.fout = (t, s) => (t === 'fiscale_taken' && s === wat ? 'canceling statement due to statement timeout' : undefined)
+    await assert.rejects(vink(db, 'x', true), /timeout/, wat)
+  }
+  db.fout = null
+  assert.equal(rij(db, 'x').status, 'nog_te_doen')
+  await vink(db, 'x', true)
+  assert.equal(rij(db, 'x').status, 'ingediend')
+  // Een gewone taak in de agenda is geen fiscale taak.
+  await vink(db, 'gewoon', true)
+})
+
+test('indienen in Boekhouding & Fiscaal: lukt de UBO-datum niet, dan blijft de taak open en werkt opnieuw indienen', async () => {
+  const db = wereld('2025-11-15')
+  const dienIn = () => wijzigTaak(db as never, 'j', { status: 'ingediend' }, 'Test')
+  db.fout = (t, s) => (t === 'app_settings' && s === 'upsert' ? 'canceling statement due to statement timeout' : undefined)
+  await assert.rejects(dienIn(), /timeout/)
+  assert.deepEqual([rij(db, 'j').status, await laatste(db)], ['nog_te_doen', '2025-11-15'])
+  db.fout = null
+  assert.equal((await dienIn()).status, 'ingediend')
+  assert.equal(await laatste(db), vandaag)
+})
+
+test('nieuwe taken komen bij wie in de instellingen staat, ook als die even niet te lezen waren', async () => {
+  const db = nepDatabank({
+    app_settings: [{ key: 'fiscaal', value: {} }, { key: 'werking', value: { domeinen: { financien_legal: 'Chiara' } } }],
+    ag_personen: ['Bram Voorbeeld', 'Chiara Voorbeeld'].map((naam, i) => ({ id: `p${i}`, naam, email: null, user_id: `u${i}`, actief: true })), fiscale_taken: [], user_roles: [],
+  })
+  // De tweede lezing van de instellingen: wie waarvoor verantwoordelijk is.
+  let n = 0
+  db.fout = (t, s) => (t === 'app_settings' && s === 'select' && ++n === 2 ? 'canceling statement due to statement timeout' : undefined)
+  await assert.rejects(synchroniseer(db as never), /timeout/)
+  assert.equal(db.tabellen.fiscale_taken.length, 0)
+  db.fout = null
+  await synchroniseer(db as never)
+  const bv = db.tabellen.fiscale_taken.filter((t) => t.onderneming === 'bv')
+  assert.ok(bv.length > 5)
+  assert.deepEqual([...new Set(bv.map((t) => t.verantwoordelijke))], ['Chiara Voorbeeld'])
 })

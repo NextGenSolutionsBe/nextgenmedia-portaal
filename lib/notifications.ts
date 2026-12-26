@@ -5,6 +5,7 @@ import { followUp } from '@/lib/contract-status'
 import { factuurBestaat } from '@/lib/invoices'
 import { rijenBijIds } from '@/lib/alle-rijen'
 import { brandingDekt } from '@/lib/branding/model'
+import { dealFacturenVan } from '@/lib/facturatie/contract-facturen-server'
 import { KLANT_TEKENDE_IN_APP } from '@/lib/contracten/tegenhandtekening'
 import { FEATURES } from '@/lib/features'
 import { syncGezondheid, SYNC_VEROUDERD_MIN } from '@/lib/sales/clickup-agenda-sync'
@@ -22,6 +23,7 @@ import { tegentekenSleutel } from '@/lib/contracten/tegenhandtekening-server'
 import { verlengingNodig, verlengingDeadline, verlengingVoorstel } from '@/lib/financieel/fase7'
 import { pastBijFilter, MEDIA, SOLUTIONS, type BedrijfFilter } from '@/lib/bedrijven/model'
 import { fiscaleHerinneringen, fiscaleRegel } from '@/lib/fiscaal/opvolging-server'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 // Eén bron voor meldingen + "Vandaag": alles live afgeleid uit bestaande data
 // (geen nieuwe tabel). Gelezen/niet-gelezen wordt client-side in localStorage
@@ -37,8 +39,8 @@ export type Notif = {
   href: string
 }
 
-const todayISO = () => new Date().toISOString().slice(0, 10)
-const thisMonth = () => new Date().toISOString().slice(0, 7)
+const todayISO = () => dagBrussel(new Date())
+const thisMonth = () => dagBrussel(new Date()).slice(0, 7)
 
 /** Het opslagverbruik (voor de melding vanaf 70%), een uur onthouden per serverinstantie. */
 let opslagCache: { tot: number; data: unknown } | null = null
@@ -498,7 +500,7 @@ export async function buildNotifications(): Promise<Notif[]> {
       const { nieuw, probleem } = await leadMeldingen(admin)
       if (nieuw.length === 1) out.push({ id: `meta-lead:${nieuw[0].opdracht_id}`, kind: 'project', priority: 'high', title: `Nieuwe lead uit Meta: ${nieuw[0].naam ?? 'bekijk de kaart'}`, date: nieuw[0].op.slice(0, 10), href: `/admin/opdrachten?opdracht=${nieuw[0].opdracht_id}` })
       else if (nieuw.length > 1) out.push({ id: `meta-leads:${nieuw[0].opdracht_id}:${nieuw.length}`, kind: 'project', priority: 'high', title: `${nieuw.length} nieuwe leads uit Meta in Afspraak`, date: nieuw[0].op.slice(0, 10), href: '/admin/opdrachten' })
-      for (const p of probleem) out.push({ id: `leadbron:${p.naam}:${p.tekst.slice(0, 40)}`, kind: 'leadbron', priority: 'high', title: `Leads uit Meta komen niet binnen (${p.naam}): ${p.tekst}`, date: new Date().toISOString().slice(0, 10), href: '/admin/opdrachten?leads=1' })
+      for (const p of probleem) out.push({ id: `leadbron:${p.naam}:${p.tekst.slice(0, 40)}`, kind: 'leadbron', priority: 'high', title: `Leads uit Meta komen niet binnen (${p.naam}): ${p.tekst}`, date: dagBrussel(new Date()), href: '/admin/opdrachten?leads=1' })
     } catch { /* tabel nog niet gemigreerd → geen signaal */ }
   })
 
@@ -714,7 +716,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
    * Vangnet: getekende, lopende contracten zonder één factuur of maandreeks.
    * Normaal plant de app ze bij het tekenen; lukte dat niet, dan staat het hier
    * tot iemand ze plant. Enkel zichtbaar als er iets is. Zette de brandingofferte
-   * heel het contract al klaar, dan valt er niets te plannen.
+   * of de deal heel het contract al klaar, dan valt er niets te plannen.
    */
   async function opvolgFacturenPlannen(): Promise<OpvolgGroep | null> {
     try {
@@ -735,8 +737,9 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
       const zonder = lopend.filter((c) => !met.has(c.id))
       if (!zonder.length) return null
       const { brandingFacturenVan } = await import('@/lib/branding/server')
-      const [namen, branding] = await Promise.all([klantNamen(zonder.map((c) => c.client_id ?? '')), brandingFacturenVan(admin, zonder.map((c) => c.id))])
-      const rijen = zonder.filter((c) => !/^test$/i.test((c.client_id ? namen.get(c.client_id) : '')?.trim() ?? '') && !brandingDekt(branding.get(c.id), c.contract_waarde_excl))
+      const zonderIds = zonder.map((c) => c.id)
+      const [namen, branding, deal] = await Promise.all([klantNamen(zonder.map((c) => c.client_id ?? '')), brandingFacturenVan(admin, zonderIds), dealFacturenVan(admin, zonderIds)])
+      const rijen = zonder.filter((c) => !/^test$/i.test((c.client_id ? namen.get(c.client_id) : '')?.trim() ?? '') && ![branding, deal].some((m) => brandingDekt(m.get(c.id), c.contract_waarde_excl)))
       if (!rijen.length) return null
       return {
         key: 'facturen', titel: 'Facturen plannen', totaal: rijen.length, alles: '/admin/contracts', leeg: 'Elk getekend contract heeft facturen.',
@@ -897,7 +900,7 @@ export async function buildOpvolging(modules: string[] | null, weergave: Bedrijf
   async function opvolgWerkopdrachten(): Promise<OpvolgGroep | null> {
     try {
       const { opTeVolgen } = await import('@/lib/werkopdrachten/server')
-      const lijst = await opTeVolgen(admin)
+      const lijst = await opTeVolgen(admin, strikt ? { bedrijf: weergave, userId: null } : null)
       if (!lijst.length) return null
       return {
         key: 'werkopdrachten', titel: 'Werkopdrachten', totaal: lijst.length, alles: '/admin/werkopdrachten', leeg: 'Alle werkopdrachten lopen.',

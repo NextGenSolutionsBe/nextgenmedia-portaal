@@ -2,10 +2,12 @@ import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { logAudit } from '@/lib/audit'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { zoneNaarIso } from '@/lib/meetings/model'
 import { maakAppTaak } from '@/lib/agenda/app-taken-server'
+import { agendaPersoonVan } from '@/lib/agenda/personeel-koppeling'
 import { controleerReeks } from '@/lib/agenda/reeksen'
+import { minutenVanUur } from '@/lib/personeel/tijd'
 import { eindUur, type WerkingInstellingen } from '@/lib/werking/instellingen'
 import { brusselDag, plusDagen, plusWerkdagen, teDoen, info, type OpvolgLabel } from '@/lib/opvolging-label'
 import {
@@ -43,6 +45,13 @@ async function veilig<T>(p: PromiseLike<{ data: unknown; error: { message?: stri
   try { const r = await p; return r.error ? [] : ((r.data ?? []) as T[]) } catch { return [] }
 }
 
+/** Voor wie op de lijst beslist of iets schrijft: niet te lezen is een fout, geen lege lijst. */
+async function gelezen<T>(p: PromiseLike<{ data: unknown; error: { message?: string } | null }>): Promise<T[]> {
+  const { data, error } = await p
+  stopBijLeesfout({ error: error ? { message: error.message ?? 'Lezen mislukt' } : null })
+  return (data ?? []) as T[]
+}
+
 /**
  * Een beslissing paste niets aan. Staat de gewenste stand er al, dan was het dezelfde klik
  * (twee klikken = één beslissing); anders was iemand voor en zeggen we dat.
@@ -61,11 +70,12 @@ function zelfdeBeslissing(status: string | null | undefined, gewenst: string): s
 
 export type Vennoot = { user_id: string; persoon_id: string; naam: string; email: string | null }
 
-/** De zaakvoerders (rol admin), met hun naam en persoon uit de agenda. */
-export async function laadVennoten(admin: Admin): Promise<Vennoot[]> {
+/** De zaakvoerders (rol admin), met hun naam en persoon uit de agenda. `streng`: wie beslist of toewijst, wil een fout in plaats van "niemand". */
+export async function laadVennoten(admin: Admin, streng = false): Promise<Vennoot[]> {
+  const lees = streng ? gelezen : veilig
   const [rollen, personen] = await Promise.all([
-    veilig<{ user_id: string }>(admin.from('user_roles').select('user_id').eq('role', 'admin')),
-    veilig<{ id: string; user_id: string | null; naam: string; email: string | null; actief: boolean }>(admin.from('ag_personen').select('id, user_id, naam, email, actief').not('user_id', 'is', null)),
+    lees<{ user_id: string }>(admin.from('user_roles').select('user_id').eq('role', 'admin')),
+    lees<{ id: string; user_id: string | null; naam: string; email: string | null; actief: boolean }>(admin.from('ag_personen').select('id, user_id, naam, email, actief').not('user_id', 'is', null)),
   ])
   const admins = new Set(rollen.map((r) => r.user_id))
   return personen.filter((p) => p.user_id && admins.has(p.user_id) && p.actief !== false)
@@ -88,12 +98,16 @@ type PersoneelRij = {
 const P_KOL = 'id, voornaam, achternaam, auth_user_id, actief, startdatum, created_at, een_op_een_door, een_op_een_reeks_id, verlof_goedkeurder, groeifase, groeifase_op, groeifase_door'
 const P_BASIS = 'id, voornaam, achternaam, auth_user_id, actief, startdatum, created_at'
 
-/** Personeel lezen; vóór de migratie zonder de nieuwe kolommen (die zijn dan leeg). */
+/**
+ * Personeel lezen; vóór de migratie zonder de nieuwe kolommen (die zijn dan leeg). Een andere fout is een fout:
+ * met een leeg vast gesprek of een lege goedkeurder zou de app verkeerd beslissen.
+ */
 async function leesPersoneel(admin: Admin, filter: (q: { eq: (k: string, v: string) => unknown }) => unknown): Promise<PersoneelRij[]> {
   const leeg = { een_op_een_door: null, een_op_een_reeks_id: null, verlof_goedkeurder: null, groeifase: null, groeifase_op: null, groeifase_door: null }
-  let r = await (filter(admin.from('personeel').select(P_KOL)) as PromiseLike<{ data: unknown; error: { message?: string } | null }>)
-  if (r.error) r = await (filter(admin.from('personeel').select(P_BASIS)) as PromiseLike<{ data: unknown; error: { message?: string } | null }>)
-  return ((r.data ?? []) as Partial<PersoneelRij>[]).map((x) => ({ ...leeg, ...x }) as PersoneelRij)
+  type Antwoord = { data: Partial<PersoneelRij>[] | null; error: { message: string; code?: string } | null }
+  let r = await (filter(admin.from('personeel').select(P_KOL)) as PromiseLike<Antwoord>)
+  if (r.error && /does not exist|could not find/i.test(r.error.message)) r = await (filter(admin.from('personeel').select(P_BASIS)) as PromiseLike<Antwoord>)
+  return (rijOfFout(r) ?? []).map((x) => ({ ...leeg, ...x }) as PersoneelRij)
 }
 const dossierVan = async (admin: Admin, id: string) => (await leesPersoneel(admin, (q) => q.eq('id', id)))[0] ?? null
 const dossierVanUser = async (admin: Admin, userId: string) => (await leesPersoneel(admin, (q) => q.eq('auth_user_id', userId)))[0] ?? null
@@ -108,10 +122,11 @@ async function instellingen(): Promise<{ m: MedewerkerInstellingen; w: WerkingIn
 type AanvraagRij = { id: string; soort: string; ref: string; titel: string; href: string | null; aanvrager_user_id: string; aanvrager_naam: string | null; status: string; beoordeeld_door: string | null; beoordeeld_op: string | null; opmerking: string | null; created_at: string }
 
 /** De teller per soort voor één persoon (goedkeuringen sinds de laatste keer terugzetten). */
-export async function tellers(admin: Admin, userId: string): Promise<Record<NakijkSoort, number>> {
+export async function tellers(admin: Admin, userId: string, streng = false): Promise<Record<NakijkSoort, number>> {
+  const lees = streng ? gelezen : veilig
   const [a, t] = await Promise.all([
-    veilig<AanvraagRij>(admin.from('nakijk_aanvragen').select('soort, aanvrager_user_id, status, beoordeeld_op, created_at').eq('aanvrager_user_id', userId).eq('status', 'goedgekeurd')),
-    veilig<{ auth_user_id: string; soort: string; created_at: string }>(admin.from('nakijk_terugzettingen').select('auth_user_id, soort, created_at').eq('auth_user_id', userId)),
+    lees<AanvraagRij>(admin.from('nakijk_aanvragen').select('soort, aanvrager_user_id, status, beoordeeld_op, created_at').eq('aanvrager_user_id', userId).eq('status', 'goedgekeurd')),
+    lees<{ auth_user_id: string; soort: string; created_at: string }>(admin.from('nakijk_terugzettingen').select('auth_user_id, soort, created_at').eq('auth_user_id', userId)),
   ])
   return Object.fromEntries(NAKIJK_SOORTEN.map((s) => [s.key, teller(a, t, userId, s.key)])) as Record<NakijkSoort, number>
 }
@@ -127,8 +142,9 @@ export type ControleAntwoord = { status: 409; body: { error: string; controle?: 
  * Moet dit eerst ter controle? Null = de medewerker mag het zelf. Anders het
  * antwoord voor de route (409): ofwel "zet het ter controle" (met wat de knop
  * nodig heeft), ofwel "staat al ter controle". Een goedgekeurde controle voor
- * precies dit werk (soort + ref) laat het door. Lukt het lezen niet, dan geldt
- * de oude werking (niets tegenhouden is beter dan alles blokkeren).
+ * precies dit werk (soort + ref) laat het door. Lukt het lezen niet, dan ook
+ * 409: even opnieuw proberen, er vertrekt nooit iets ongezien. Enkel vóór de
+ * migratie (geen tabel) geldt de oude werking.
  */
 export async function controleVoor(userId: string, c: Controle): Promise<ControleAntwoord | null> {
   try {
@@ -138,17 +154,18 @@ export async function controleVoor(userId: string, c: Controle): Promise<Control
       dossierVanUser(admin, userId),
       instellingen(),
     ])
-    if ((rol as { data?: unknown }).data) return null
-    const t = (await tellers(admin, userId))[c.soort]
+    if (rijOfFout(rol)) return null
+    const t = (await tellers(admin, userId, true))[c.soort]
     if (!moetNagekeken({ isZaakvoerder: false, groeifase: dossier?.groeifase }, t, m.nakijken.drempel)) return null
     const { data: al, error } = await admin.from('nakijk_aanvragen').select('id, status, created_at').eq('soort', c.soort).eq('ref', c.ref).in('status', ['wacht', 'goedgekeurd']).order('created_at', { ascending: false }).limit(5)
+    stopBijLeesfout({ error })
     if (error) return null
     const rijen = (al ?? []) as { status: string; created_at: string }[]
     if (rijen.some((r) => r.status === 'goedgekeurd')) return null
     const wacht = rijen.find((r) => r.status === 'wacht')
     if (wacht) return { status: 409, body: { error: `Dit staat ter controle sinds ${dagNl(brusselDag(wacht.created_at))}. ${voornaam(beoordelaarVoor(w, c.soort)) || 'De verantwoordelijke'} keurt het goed, daarna verstuur je het zelf.`, wacht: true } }
     return { status: 409, body: { error: nakijkTekst(c.soort, t, m.nakijken.drempel), controle: c } }
-  } catch { return null }
+  } catch { return { status: 409, body: { error: 'Nakijken of dit eerst ter controle moet, lukte even niet. Probeer het opnieuw.' } } }
 }
 
 /**
@@ -182,13 +199,14 @@ export async function trekControleIn(admin: Admin, ik: Ik, id: unknown): Promise
 /** De verantwoordelijke keurt goed of stuurt terug (met een opmerking). Voorwaardelijk op "wacht": twee klikken = één beslissing. */
 export async function beoordeel(admin: Admin, ik: Ik, b: Record<string, unknown>): Promise<{ status: string }> {
   if (typeof b.id !== 'string' || !UUID.test(b.id)) throw new MedewerkerFout('Onbekende aanvraag.')
-  const { data: rij } = await admin.from('nakijk_aanvragen').select('*').eq('id', b.id).maybeSingle()
+  const { data: rij, error: rijFout } = await admin.from('nakijk_aanvragen').select('*').eq('id', b.id).maybeSingle()
+  nietTeLezen(rijFout)
   if (!rij) throw new MedewerkerFout('Deze aanvraag bestaat niet (meer).', 404)
   const a = rij as AanvraagRij
   const goed = b.goedkeuren === true
   const status = goed ? 'goedgekeurd' : 'teruggestuurd'
   if (a.status !== 'wacht') return { status: zelfdeBeslissing(a.status, status) }
-  const [{ w }, vennoten] = await Promise.all([instellingen(), laadVennoten(admin)])
+  const [{ w }, vennoten] = await Promise.all([instellingen(), laadVennoten(admin, true)])
   const soort = a.soort as NakijkSoort
   if (!magBeoordelen(ik, beoordelaarVoor(w, soort), vennoten)) throw new MedewerkerFout(`${voornaam(beoordelaarVoor(w, soort)) || 'De verantwoordelijke'} keurt dit goed.`, 403)
   const opmerking = String(b.opmerking ?? '').trim().slice(0, 1000) || null
@@ -222,8 +240,8 @@ export async function vraagVerlof(admin: Admin, lid: { id: string; voornaam: str
   const dossier = await dossierVan(admin, lid.id)
   const goedkeurder = dossier ? goedkeurderVan(dossier) : null
   // Overlapt het met een lopende aanvraag of goedgekeurd verlof? Dan niet dubbel.
-  const { data: overlap } = await admin.from('personeel_afwezigheid').select('id').eq('personeel_id', lid.id).eq('soort', 'verlof').in('status', ['aangevraagd', 'goedgekeurd']).lte('van', tot).gte('tot', van).limit(1)
-  if ((overlap ?? []).length) throw new MedewerkerFout('Voor die dagen loopt er al een aanvraag of staat er al verlof.')
+  const overlap = await gelezen<{ id: string }>(admin.from('personeel_afwezigheid').select('id').eq('personeel_id', lid.id).eq('soort', 'verlof').in('status', ['aangevraagd', 'goedgekeurd']).lte('van', tot).gte('tot', van).limit(1))
+  if (overlap.length) throw new MedewerkerFout('Voor die dagen loopt er al een aanvraag of staat er al verlof.')
   const { data, error } = await admin.from('personeel_afwezigheid').insert({
     personeel_id: lid.id, soort: 'verlof', van, tot, notitie: String(b.notitie ?? '').trim().slice(0, 1000) || null,
     status: 'aangevraagd', goedkeurder_user_id: goedkeurder, aangevraagd_door: lid.voornaam, aangevraagd_door_user_id: lid.auth_user_id,
@@ -237,7 +255,7 @@ export async function vraagVerlof(admin: Admin, lid: { id: string; voornaam: str
 export async function mijnVerlof(admin: Admin, lid: { id: string }): Promise<{ lijst: AfwezigRij[]; goedkeurder: string | null; regels: MedewerkerInstellingen['verlof']; vandaag: string }> {
   const [lijst, dossier, { m }, vennoten] = await Promise.all([
     veilig<AfwezigRij>(admin.from('personeel_afwezigheid').select('*').eq('personeel_id', lid.id).order('van', { ascending: false }).limit(60)),
-    dossierVan(admin, lid.id), instellingen(), laadVennoten(admin),
+    dossierVan(admin, lid.id).catch(() => null), instellingen(), laadVennoten(admin),
   ])
   const g = dossier ? goedkeurderVan(dossier) : null
   return { lijst, goedkeurder: vennoten.find((v) => v.user_id === g)?.naam ?? null, regels: m.verlof, vandaag: vandaag() }
@@ -246,7 +264,8 @@ export async function mijnVerlof(admin: Admin, lid: { id: string }): Promise<{ l
 /** Zelf intrekken: een aanvraag die nog wacht, of goedgekeurd verlof dat nog niet begon. */
 export async function trekVerlofIn(admin: Admin, lid: { id: string }, id: unknown): Promise<void> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new MedewerkerFout('Onbekende aanvraag.')
-  const { data } = await admin.from('personeel_afwezigheid').select('id, status, van, soort').eq('id', id).eq('personeel_id', lid.id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('personeel_afwezigheid').select('id, status, van, soort').eq('id', id).eq('personeel_id', lid.id).maybeSingle()
+  nietTeLezen(leesFout)
   const r = data as { status: string; van: string; soort: string } | null
   if (!r || r.soort !== 'verlof') throw new MedewerkerFout('Deze aanvraag bestaat niet (meer).', 404)
   if (!(r.status === 'aangevraagd' || (r.status === 'goedgekeurd' && r.van > vandaag()))) throw new MedewerkerFout('Dit verlof is al begonnen of beslist.')
@@ -259,7 +278,8 @@ export async function trekVerlofIn(admin: Admin, lid: { id: string }, id: unknow
 
 export async function beslisVerlof(admin: Admin, ik: Ik, b: Record<string, unknown>): Promise<{ status: string }> {
   if (typeof b.id !== 'string' || !UUID.test(b.id)) throw new MedewerkerFout('Onbekende aanvraag.')
-  const { data } = await admin.from('personeel_afwezigheid').select('*').eq('id', b.id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('personeel_afwezigheid').select('*').eq('id', b.id).maybeSingle()
+  nietTeLezen(leesFout)
   const r = data as AfwezigRij | null
   if (!r || r.soort !== 'verlof') throw new MedewerkerFout('Deze aanvraag bestaat niet (meer).', 404)
   const goed = b.goedkeuren === true
@@ -302,7 +322,8 @@ export async function zetZiekte(admin: Admin, ik: Ik, b: Record<string, unknown>
 export async function wijzigZiekte(admin: Admin, ik: Ik, b: Record<string, unknown>): Promise<void> {
   if (!ik.isAdmin) throw new MedewerkerFout('Enkel een zaakvoerder past een ziekte aan.', 403)
   if (typeof b.id !== 'string' || !UUID.test(b.id)) throw new MedewerkerFout('Onbekende ziekte.')
-  const { data } = await admin.from('personeel_afwezigheid').select('id, van, soort').eq('id', b.id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('personeel_afwezigheid').select('id, van, soort').eq('id', b.id).maybeSingle()
+  nietTeLezen(leesFout)
   const r = data as { van: string; soort: string } | null
   if (!r || r.soort !== 'ziekte') throw new MedewerkerFout('Deze ziekte bestaat niet (meer).', 404)
   const tot = String(b.tot ?? '')
@@ -325,10 +346,12 @@ export async function afwezigheidInBereik(admin: Admin, vanIso: string, totIso: 
   const rijen = await lees<{ personeel_id: string; soort: string; van: string; tot: string }>(admin.from('personeel_afwezigheid').select('personeel_id, soort, van, tot').eq('status', 'goedgekeurd').lte('van', totDag).gte('tot', vanDag).limit(300))
   if (!rijen.length) return []
   const pids = [...new Set(rijen.map((r) => r.personeel_id))]
-  const [pers, { w }] = await Promise.all([lees<{ id: string; auth_user_id: string | null }>(admin.from('personeel').select('id, auth_user_id').in('id', pids)), instellingen()])
-  const users = pers.filter((p) => p.auth_user_id).map((p) => p.auth_user_id!)
-  const ag = users.length ? await lees<{ id: string; user_id: string }>(admin.from('ag_personen').select('id, user_id').in('user_id', users)) : []
-  const agVan = new Map(pers.map((p) => [p.id, ag.find((a) => a.user_id === p.auth_user_id)?.id ?? null]))
+  const [pers, ag, { w }] = await Promise.all([
+    lees<{ id: string; auth_user_id: string | null; clickup_user_id: number | null }>(admin.from('personeel').select('id, auth_user_id, clickup_user_id').in('id', pids)),
+    lees<{ id: string; user_id: string | null; clickup_id: number | null }>(admin.from('ag_personen').select('id, user_id, clickup_id').limit(1000)),
+    instellingen(),
+  ])
+  const agVan = new Map(pers.map((p) => [p.id, agendaPersoonVan(p, ag)?.id ?? null]))
   const agIds = [...new Set([...agVan.values()].filter((x): x is string => !!x))]
   const besch = agIds.length ? await lees<{ persoon_id: string; weekdag: number; van: string; tot: string }>(admin.from('ag_beschikbaarheid').select('persoon_id, weekdag, van, tot').in('persoon_id', agIds)) : []
   const uit: AfwezigBezet[] = []
@@ -361,25 +384,25 @@ export async function zetVastGesprek(admin: Admin, ik: Ik, b: Record<string, unk
   const lijst = (pers ?? []) as { id: string; user_id: string }[]
   const medewerker = lijst.find((p) => p.user_id === d.auth_user_id)?.id, met = lijst.find((p) => p.user_id === vennoot)?.id
   if (!medewerker || !met) throw new MedewerkerFout('Een van beiden staat nog niet in de agenda. Open de agenda één keer en probeer opnieuw.', 409)
-  const dag = Math.round(Number(b.dag))
-  const van = typeof b.van === 'string' ? b.van : ''
-  const duur = Math.round(Number(b.duur_min) || m.een_op_een.duur_min)
-  const interval = Math.round(Number(b.interval_weken) || m.een_op_een.interval_weken)
-  const start = typeof b.start_datum === 'string' && DATUM.test(b.start_datum) ? b.start_datum : vandaag()
+  // Wat niet meekomt, blijft zoals het in het lopende blok staat.
+  const bestaand = d.een_op_een_reeks_id ? rijOfFout(await admin.from('ag_reeksen').select('id, dagen, van, tot, interval_weken, start_datum').eq('id', d.een_op_een_reeks_id).is('verwijderd_op', null).maybeSingle()) as { id: string; dagen?: number[]; van?: string; tot?: string; start_datum?: string; interval_weken?: number } | null : null
+  const dag = Math.round(Number(b.dag ?? bestaand?.dagen?.[0]))
+  const van = typeof b.van === 'string' ? b.van : bestaand?.van ?? ''
+  const duur = Math.round(Number(b.duur_min) || (bestaand?.van && bestaand.tot ? minutenVanUur(bestaand.tot) - minutenVanUur(bestaand.van) : m.een_op_een.duur_min))
+  const interval = Math.round(Number(b.interval_weken) || bestaand?.interval_weken || m.een_op_een.interval_weken)
+  // Een lopend blok houdt zijn start: anders verdwijnen de vorige gesprekken uit de agenda en verspringt "om de 2 weken".
+  const start = typeof b.start_datum === 'string' && DATUM.test(b.start_datum) ? b.start_datum : bestaand?.start_datum ?? vandaag()
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(van)) throw new MedewerkerFout('Kies het uur, bv. 10:00.')
   if (duur < 10 || duur > 180) throw new MedewerkerFout('Een gesprek duurt tussen 10 en 180 minuten.')
   const c = controleerReeks({ soort: 'afspraak', titel: `1-op-1 ${voornaam(d.voornaam)}`, personen: [medewerker, met], dagen: [dag], interval_weken: interval, van, tot: eindUur(van, duur), start_datum: start, prive: true })
   if (!c.ok) throw new MedewerkerFout(c.fout)
   let id: string | null = null
-  if (d.een_op_een_reeks_id) {
-    const { data: bestaand } = await admin.from('ag_reeksen').select('id').eq('id', d.een_op_een_reeks_id).is('verwijderd_op', null).maybeSingle()
-    if (bestaand) {
-      const { soort: _s, ...wijzig } = c.reeks
-      void _s
-      const { error } = await admin.from('ag_reeksen').update({ ...wijzig, updated_at: nu() }).eq('id', (bestaand as { id: string }).id)
-      if (error) throw new Error(error.message)
-      id = (bestaand as { id: string }).id
-    }
+  if (bestaand) {
+    const { soort: _s, ...wijzig } = c.reeks
+    void _s
+    const { error } = await admin.from('ag_reeksen').update({ ...wijzig, updated_at: nu() }).eq('id', bestaand.id)
+    if (error) throw new Error(error.message)
+    id = bestaand.id
   }
   const nieuw = !id
   if (!id) {
@@ -387,7 +410,12 @@ export async function zetVastGesprek(admin: Admin, ik: Ik, b: Record<string, unk
     if (error) throw new Error(error.message)
     id = (data as { id: string }).id
   }
-  await admin.from('personeel').update({ een_op_een_reeks_id: id, een_op_een_door: vennoot, updated_at: nu() }).eq('id', d.id)
+  const { error: dossierFout } = await admin.from('personeel').update({ een_op_een_reeks_id: id, een_op_een_door: vennoot, updated_at: nu() }).eq('id', d.id)
+  if (dossierFout) {
+    // Een nieuw blok dat niet aan het dossier hangt, gaat naar de prullenbak: anders zet de volgende klik er een tweede naast.
+    if (nieuw) await admin.from('ag_reeksen').update({ verwijderd_op: nu() }).eq('id', id)
+    throw new Error(dossierFout.message)
+  }
   await logAudit({ action: 'een_op_een.vast', entityType: 'personeel', entityId: d.id, summary: `Vast gesprek: om de ${interval} weken op ${['ma', 'di', 'wo', 'do', 'vr', 'za', 'zo'][dag - 1]} ${van}–${eindUur(van, duur)}`, actorUserId: ik.userId, actorEmail: ik.email })
   return { reeks_id: id, nieuw }
 }
@@ -397,8 +425,10 @@ export async function stopVastGesprek(admin: Admin, ik: Ik, pid: unknown): Promi
   if (!ik.isAdmin) throw new MedewerkerFout('Enkel een zaakvoerder.', 403)
   const d = typeof pid === 'string' && UUID.test(pid) ? await dossierVan(admin, pid) : null
   if (!d?.een_op_een_reeks_id) return
-  await admin.from('ag_reeksen').update({ eind_datum: plusDagen(vandaag(), -1), updated_at: nu() }).eq('id', d.een_op_een_reeks_id)
-  await admin.from('personeel').update({ een_op_een_reeks_id: null, updated_at: nu() }).eq('id', d.id)
+  const { error } = await admin.from('ag_reeksen').update({ eind_datum: plusDagen(vandaag(), -1), updated_at: nu() }).eq('id', d.een_op_een_reeks_id)
+  if (error) throw new Error(error.message)
+  const { error: dossierFout } = await admin.from('personeel').update({ een_op_een_reeks_id: null, updated_at: nu() }).eq('id', d.id)
+  if (dossierFout) throw new Error(dossierFout.message)
 }
 
 // ── Dossier: groeifase, wie de 1-op-1's doet, wie het verlof goedkeurt ──────
@@ -454,11 +484,11 @@ export async function dossierWerking(admin: Admin, ik: Ik, pid: string) {
 type GebrokenRij = { id: string; ref: string; bron: string; item_id: string | null; persoon_user_id: string; persoon_naam: string | null; titel: string; deadline: string; status: string; nieuwe_afspraak: string | null; beslist_door: string | null; beslist_op: string; stap: number | null; stap_gedaan_op: string | null; stap_gedaan_door: string | null; stap_gedaan_door_user_id?: string | null }
 
 /** Geregistreerde gebroken afspraken van deze personen in de telperiode. */
-export async function gebrokenVan(admin: Admin, userIds: string[] | null, dagen: number): Promise<GebrokenRij[]> {
+export async function gebrokenVan(admin: Admin, userIds: string[] | null, dagen: number, streng = false): Promise<GebrokenRij[]> {
   const sinds = new Date(Date.now() - dagen * 86_400_000).toISOString()
   let q = admin.from('gebroken_afspraken').select('*').eq('status', 'geregistreerd').gte('deadline', sinds).order('deadline', { ascending: false }).limit(300)
   if (userIds) q = q.in('persoon_user_id', userIds)
-  return veilig<GebrokenRij>(q)
+  return streng ? gelezen<GebrokenRij>(q) : veilig<GebrokenRij>(q)
 }
 
 export type Voorstel = { ref: string; bron: 'agenda' | 'overleg'; item_id: string | null; userId: string; naam: string; titel: string; deadline: string; laatAf: boolean; vennoot: boolean; aantal: number }
@@ -470,9 +500,10 @@ const dagBegin = (d: string) => new Date(zoneNaarIso(d, '00:00'))
  * De voorstellen "Gebroken afspraak registreren?": deadlines in de telperiode
  * (vanaf de startdag uit Werking) die voorbij gingen zonder dat de taak af was
  * of verschoven werd, en beloftes uit het weekoverleg die te laat zijn. Wat al
- * beslist is, komt niet terug. Enkel personen met een account.
+ * beslist is, komt niet terug. Enkel personen met een account. `streng` (bij
+ * het beslissen): de hoeveelste keer het is, moet zeker zijn.
  */
-export async function gebrokenVoorstellen(admin: Admin): Promise<Voorstel[]> {
+export async function gebrokenVoorstellen(admin: Admin, streng = false): Promise<Voorstel[]> {
   const { m } = await instellingen()
   const nuD = new Date()
   const vanaf = new Date(Math.max(dagBegin(m.afspraken.vanaf).getTime(), nuD.getTime() - m.afspraken.telperiode_dagen * 86_400_000))
@@ -506,7 +537,7 @@ export async function gebrokenVoorstellen(admin: Admin): Promise<Voorstel[]> {
   }
   const gezien = new Set(beslist.map((b) => b.ref))
   const isVennoot = (u: string) => vennoten.some((v) => v.user_id === u)
-  const geregistreerd = await gebrokenVan(admin, null, m.afspraken.telperiode_dagen)
+  const geregistreerd = await gebrokenVan(admin, null, m.afspraken.telperiode_dagen, streng)
   const tel = (u: string) => telGebroken(geregistreerd, u, nuD, m.afspraken.telperiode_dagen)
   const uit: Voorstel[] = gemisteDeadlines(items, vanaf, nuD, gezien).map((x) => ({
     ref: x.ref, bron: 'agenda' as const, item_id: x.item.id, userId: x.userId, naam: naamVan.get(x.userId) ?? 'Iemand', titel: x.item.titel, deadline: x.item.deadline_op, laatAf: x.laatAf, vennoot: isVennoot(x.userId), aantal: tel(x.userId),
@@ -536,7 +567,7 @@ export async function gebrokenVoorstellen(admin: Admin): Promise<Voorstel[]> {
  */
 export async function beslisGebroken(admin: Admin, ik: Ik, b: Record<string, unknown>): Promise<{ id: string; aantal: number; stap: Stap | null }> {
   if (!ik.isAdmin) throw new MedewerkerFout('Enkel een zaakvoerder registreert een gebroken afspraak.', 403)
-  const v = (await gebrokenVoorstellen(admin)).find((x) => x.ref === b.ref)
+  const v = (await gebrokenVoorstellen(admin, true)).find((x) => x.ref === b.ref)
   if (!v) throw new MedewerkerFout('Dit voorstel bestaat niet (meer).', 404)
   const registreer = b.registreren === true
   let nieuwe: string | null = null
@@ -560,10 +591,11 @@ export async function beslisGebroken(admin: Admin, ik: Ik, b: Record<string, unk
 export async function maakGebrokenOngedaan(admin: Admin, ik: Ik, id: unknown): Promise<void> {
   if (!ik.isAdmin) throw new MedewerkerFout('Enkel een zaakvoerder.', 403)
   if (typeof id !== 'string' || !UUID.test(id)) throw new MedewerkerFout('Onbekende registratie.')
-  const { data } = await admin.from('gebroken_afspraken').select('id, stap_gedaan_op').eq('id', id).maybeSingle()
+  const data = rijOfFout(await admin.from('gebroken_afspraken').select('id, stap_gedaan_op').eq('id', id).maybeSingle())
   if (!data) return
   if ((data as { stap_gedaan_op: string | null }).stap_gedaan_op) throw new MedewerkerFout('De volgende stap is al gezet. Dit blijft bewaard.')
-  await admin.from('gebroken_afspraken').delete().eq('id', id)
+  const { error } = await admin.from('gebroken_afspraken').delete().eq('id', id)
+  if (error) throw new Error(error.message)
 }
 
 /**
@@ -575,15 +607,17 @@ export async function maakGebrokenOngedaan(admin: Admin, ik: Ik, id: unknown): P
 export async function zetStap(admin: Admin, ik: Ik, id: unknown): Promise<{ tekst: string; taak?: string | null }> {
   if (!ik.isAdmin) throw new MedewerkerFout('Enkel een zaakvoerder.', 403)
   if (typeof id !== 'string' || !UUID.test(id)) throw new MedewerkerFout('Onbekende registratie.')
-  const { data } = await admin.from('gebroken_afspraken').select('*').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('gebroken_afspraken').select('*').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   const g = data as GebrokenRij | null
   if (!g || g.status !== 'geregistreerd' || !g.stap) throw new MedewerkerFout('Hier hoort geen stap bij.', 404)
   if (g.stap_gedaan_op) return { tekst: 'Al gedaan.' }
   const stap = g.stap as Stap
-  const vennoten = await laadVennoten(admin)
+  // Wie het gesprek doet, moet zeker zijn: anders staat de taak bij niemand of bij de verkeerde.
+  const vennoten = await laadVennoten(admin, true)
   const isVennoot = vennoten.some((v) => v.user_id === g.persoon_user_id)
   const dossier = isVennoot ? null : await dossierVanUser(admin, g.persoon_user_id)
-  const laatsteMet = dossier ? (await veilig<{ met_user_id: string | null }>(admin.from('een_op_een').select('met_user_id').eq('personeel_id', dossier.id).is('verwijderd_op', null).order('datum', { ascending: false }).limit(1)))[0]?.met_user_id : null
+  const laatsteMet = dossier ? (await gelezen<{ met_user_id: string | null }>(admin.from('een_op_een').select('met_user_id').eq('personeel_id', dossier.id).is('verwijderd_op', null).order('datum', { ascending: false }).limit(1)))[0]?.met_user_id : null
   const zijnVennoot = dossier ? eenOpEenVennoot(dossier, laatsteMet) : null
   // Wie het gesprek doet: de vennoot van de 1-op-1, anders wie de stap zet; nooit de persoon zelf.
   const kandidaten = [zijnVennoot, ik.userId, ...vennoten.map((v) => v.user_id)].filter((u): u is string => !!u && u !== g.persoon_user_id)
@@ -599,8 +633,12 @@ export async function zetStap(admin: Admin, ik: Ik, id: unknown): Promise<{ teks
   } else if (stap === 2) {
     if (isVennoot) tekst = 'Staat bovenaan het volgende weekoverleg.'
     else if (dossier) {
-      const { error } = await admin.from('een_op_een_punten').insert({ personeel_id: dossier.id, tekst: `Gebroken afspraak, de tweede keer: ${wat}`, bron: 'gebroken_afspraak', bron_id: g.id, door: ik.naam })
-      if (error) throw new Error(error.message)
+      // Mislukte vorige keer enkel het afvinken van de stap, dan staat het punt er al: geen tweede keer.
+      const al = await gelezen<{ id: string }>(admin.from('een_op_een_punten').select('id').eq('bron', 'gebroken_afspraak').eq('bron_id', g.id).limit(1))
+      if (!al.length) {
+        const { error } = await admin.from('een_op_een_punten').insert({ personeel_id: dossier.id, tekst: `Gebroken afspraak, de tweede keer: ${wat}`, bron: 'gebroken_afspraak', bron_id: g.id, door: ik.naam })
+        if (error) throw new Error(error.message)
+      }
       tekst = 'Staat op de agenda van de volgende 1-op-1.'
     } else {
       taak = await maakAppTaak(admin, { bron_ref: `gebroken:${g.id}:2`, titel: `Bespreken in de volgende 1-op-1: ${naam}`, beschrijving: wat, lijst: 'algemeen', toegewezen: [persoon(eerste)].filter((x): x is string => !!x), gemaakt_door: ik.naam })
@@ -659,7 +697,8 @@ export async function verschuifDeadline(admin: Admin, ik: Ik, b: Record<string, 
     if (!itemId) throw new MedewerkerFout('Deze taak staat (nog) niet in de agenda.')
   }
   if (!itemId) throw new MedewerkerFout('Onbekende taak.')
-  const { data: item } = await admin.from('ag_items').select('id, titel, deadline_op, eind_op, start_op, status, eigenaar_id, verwijderd_op').eq('id', itemId).maybeSingle()
+  const { data: item, error: itemFout } = await admin.from('ag_items').select('id, titel, deadline_op, eind_op, start_op, status, eigenaar_id, verwijderd_op').eq('id', itemId).maybeSingle()
+  nietTeLezen(itemFout)
   const it = item as { id: string; titel: string; deadline_op: string | null; eind_op: string | null; start_op: string | null; status: string; eigenaar_id: string | null; verwijderd_op: string | null } | null
   if (!it || it.verwijderd_op) throw new MedewerkerFout('Deze taak bestaat niet meer.', 404)
   if (it.status === 'klaar') throw new MedewerkerFout('Deze taak is al af.')
@@ -708,7 +747,7 @@ export async function teBeslissen(admin: Admin, ik: Ik) {
   ])
   const geregistreerd = await gebrokenVan(admin, null, m.afspraken.telperiode_dagen)
   const pids = [...new Set(verlof.map((v) => v.personeel_id))]
-  const pers = pids.length ? await leesPersoneel(admin, (q) => (q as unknown as { in: (k: string, v: string[]) => unknown }).in('id', pids)) : []
+  const pers = pids.length ? await leesPersoneel(admin, (q) => (q as unknown as { in: (k: string, v: string[]) => unknown }).in('id', pids)).catch(() => []) : []
   const tels = new Map<string, Record<NakijkSoort, number>>()
   for (const u of [...new Set(controles.map((c) => c.aanvrager_user_id))]) tels.set(u, await tellers(admin, u))
   return {
@@ -733,7 +772,7 @@ export async function mijnWerking(admin: Admin, ik: Ik) {
     instellingen(),
     veilig<AanvraagRij>(admin.from('nakijk_aanvragen').select('*').eq('aanvrager_user_id', ik.userId).order('created_at', { ascending: false }).limit(30)),
     gebrokenVan(admin, [ik.userId], STANDAARD_TELPERIODE_MAX),
-    dossierVanUser(admin, ik.userId),
+    dossierVanUser(admin, ik.userId).catch(() => null),
   ])
   const binnen = gebroken.filter((g) => Date.parse(g.deadline) >= Date.now() - m.afspraken.telperiode_dagen * 86_400_000)
   const nakijken = !ik.isAdmin && !(dossier && (dossier.groeifase === 'daarna' || dossier.groeifase === 'op_termijn'))
@@ -769,7 +808,7 @@ export async function opvolgMedewerkers(userId: string | null): Promise<MwItem[]
     const ik = await wieBenIk(admin, { userId, isAdmin: true, naam: null, email: null })
     const [t, { m }, pers, gesprekken] = await Promise.all([
       teBeslissen(admin, ik), instellingen(),
-      leesPersoneel(admin, (q) => q.eq('actief', true as unknown as string)),
+      leesPersoneel(admin, (q) => q.eq('actief', true as unknown as string)).catch(() => []),
       veilig<{ personeel_id: string; datum: string; met_user_id: string | null }>(admin.from('een_op_een').select('personeel_id, datum, met_user_id').is('verwijderd_op', null).order('datum', { ascending: false }).limit(1000)),
     ])
     const vennoten = new Set((await laadVennoten(admin)).map((v) => v.user_id))
@@ -818,7 +857,7 @@ export async function medewerkersMeldingenVoor(admin: Admin, userId: string, isA
   }
   const [aanvragen, dossier] = await Promise.all([
     veilig<AanvraagRij>(admin.from('nakijk_aanvragen').select('*').eq('aanvrager_user_id', userId).in('status', ['goedgekeurd', 'teruggestuurd']).gte('beoordeeld_op', week)),
-    dossierVanUser(admin, userId),
+    dossierVanUser(admin, userId).catch(() => null),
   ])
   for (const a of aanvragen) uit.push({ id: `controle:${a.id}:${a.status}`, kind: 'team', priority: a.status === 'teruggestuurd' ? 'high' : 'med', title: a.status === 'goedgekeurd' ? `Goedgekeurd: ${a.titel}. Je kan het nu versturen.` : `Terug van controle: ${a.titel}`, date: a.beoordeeld_op?.slice(0, 10) ?? null, href: a.href ?? '/admin/account' })
   if (dossier) {

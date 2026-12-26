@@ -2,6 +2,8 @@ import 'server-only'
 import { verwijderPlan, VERHUIST_MEE, VERWIJZINGEN, type ContractKort, type KaartKort, type OfferteKort } from './opdrachten-verwijderen'
 import { GEEN_TABEL, agendaTakenVan, linkAgendaTaken, verhuisAfgehandeld } from './opdrachten-verhuizen-server'
 import { voegNotitieToe, type Auteur } from './opdrachten-notities'
+import { stopBijLeesfout } from './leesfout'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = any
@@ -16,11 +18,12 @@ export type VerwijderUit = { ok: true; naar: { id: string; titel: string } | nul
  * voorstel (dat staat in de bevestiging); al de rest blijft.
  */
 export async function verwijderKaart(admin: Admin, id: string, auteur: Auteur | null): Promise<VerwijderUit> {
-  const { data: k } = await admin.from('opdrachten').select(SEL).eq('id', id).maybeSingle()
+  const { data: k, error: kFout } = await admin.from('opdrachten').select(SEL).eq('id', id).maybeSingle()
+  nietTeLezen(kFout)
   const kaart = k as KaartKort | null
   if (!kaart) return { ok: false, reden: 'Deze kaart bestaat niet meer.', status: 404 }
 
-  const [{ data: andere }, { data: offs }, { data: contract, error: contractFout }] = await Promise.all([
+  const [andere, offs, { data: contract, error: contractFout }] = await Promise.all([
     kaart.client_id
       ? admin.from('opdrachten').select(SEL).eq('client_id', kaart.client_id).neq('id', id).order('created_at', { ascending: false }).limit(20)
       : Promise.resolve({ data: [] }),
@@ -29,8 +32,10 @@ export async function verwijderKaart(admin: Admin, id: string, auteur: Auteur | 
   ])
   // Zonder het bedrijf van het contract zou het op een kaart van het andere bedrijf kunnen belanden.
   if (contractFout) throw new Error(contractFout.message)
-  const lijst = (andere ?? []) as KaartKort[]
-  const plan = verwijderPlan(kaart, lijst, (offs ?? []) as OfferteKort[], contract as ContractKort | null)
+  // Niet te lezen is niet "er hangt geen offerte aan": dan verdween de kaart met haar taken en bestanden.
+  stopBijLeesfout(andere, offs)
+  const lijst = (andere.data ?? []) as KaartKort[]
+  const plan = verwijderPlan(kaart, lijst, (offs.data ?? []) as OfferteKort[], contract as ContractKort | null)
   if (!plan.ok) return { ok: false, reden: plan.reden, status: 409 }
 
   const nu = new Date().toISOString()
@@ -82,7 +87,7 @@ export async function verwijderKaart(admin: Admin, id: string, auteur: Auteur | 
 
 /** Wat de databank anders samen met de kaart wist, eerst naar de andere kaart. */
 async function verhuisMee(admin: Admin, van: string, naar: string): Promise<void> {
-  const agItems = await agendaTakenVan(admin, van)
+  await linkAgendaTaken(admin, await agendaTakenVan(admin, van), van, naar)
   for (const tabel of VERHUIST_MEE) {
     const { error } = await admin.from(tabel).update({ opdracht_id: naar }).eq('opdracht_id', van)
     if (error && !GEEN_TABEL.test(String(error.message))) throw new Error(`${tabel}: ${error.message}`)
@@ -95,5 +100,4 @@ async function verhuisMee(admin: Admin, van: string, naar: string): Promise<void
     if (error) throw new Error(`doorverwijzingen: ${error.message}`)
   }
   await verhuisAfgehandeld(admin, van, naar)
-  await linkAgendaTaken(admin, agItems, van, naar)
 }

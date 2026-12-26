@@ -18,6 +18,8 @@ import { KostenEnWinstDialoog } from '@/app/admin/invoices/kosten-en-winst'
 import { INP } from '@/app/admin/instellingen/ui'
 import { FactuurVoorstellen } from './factuur-voorstellen'
 import { SlimInvullen } from '@/app/admin/invoices/slim-invullen'
+import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 /** Andere blokken op het contract (bv. "nog geen facturen") openen hiermee hetzelfde venster. */
 export const FACTUREN_GENEREREN = 'ngm-facturen-genereren'
@@ -60,7 +62,7 @@ const STATUS_CLS: Record<AflStatus, string> = {
   te_factureren: 'bg-gray-100 text-gray-700 border-gray-200', verstuurd: 'bg-[#166534] text-white border-[#166534]', betaald: 'bg-[#166534] text-white border-[#166534]',
   geannuleerd: 'bg-gray-50 text-gray-500 border-gray-200 line-through', gecrediteerd: 'bg-red-50 text-red-700 border-red-200',
 }
-const vandaagISO = () => new Date().toISOString().slice(0, 10)
+const vandaagISO = () => dagBrussel(new Date())
 
 function Tegel({ titel, waarde, sub, toon, actie }: { titel: string; waarde: string; sub?: React.ReactNode; toon?: 'rood' | 'groen' | 'grijs' | 'sterk'; actie?: React.ReactNode }) {
   return (
@@ -138,6 +140,10 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
   const a = afl?.aflettering ?? null
   const w = afl?.winst ?? null
   const items = useMemo(() => (afl?.items ?? []).filter((i) => toonAfgesloten || isActiefItem(i.status)), [afl, toonAfgesloten])
+  // Gewerkte uren wachten niet op de handtekening: staat er niets anders open, dan is er ook niets te melden.
+  const teDoen = (afl?.items ?? []).filter((i) => i.status === 'te_factureren')
+  const metUren = teDoen.some((i) => i.uren)
+  const enkelUren = metUren && teDoen.every((i) => i.uren)
   const verborgen = (afl?.items.length ?? 0) - (afl?.items.filter((i) => isActiefItem(i.status)).length ?? 0)
   const telling = useMemo(() => {
     const t: Partial<Record<AflStatus, number>> = {}
@@ -210,11 +216,11 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
       )}
 
       {/* Facturen van een niet-getekend contract staan nog niet bij "te factureren" in Facturen. */}
-      {!isSigned && (
+      {!isSigned && !enkelUren && (
         <div className={`rounded-xl border px-3 py-2 text-sm ${nietDoorgegaan ? 'border-gray-200 bg-gray-50 text-gray-700' : 'border-blue-200 bg-blue-50 text-blue-900'}`}>
           {nietDoorgegaan
-            ? 'Dit contract ging niet door. De facturen hieronder worden niet verstuurd en tellen nergens mee.'
-            : 'Nog niet getekend: de facturen hieronder staan nog niet bij Te factureren. Ze verschijnen daar zodra het contract getekend is.'}
+            ? `Dit contract ging niet door. De facturen hieronder worden niet verstuurd en tellen nergens mee.${metUren ? ' Gewerkte uren wel.' : ''}`
+            : `Nog niet getekend: de facturen hieronder staan nog niet bij Te factureren. Ze verschijnen daar zodra het contract getekend is.${metUren ? ' Gewerkte uren staan er al.' : ''}`}
         </div>
       )}
 
@@ -374,7 +380,7 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
                           <td className="px-2 py-2 text-right whitespace-nowrap">
                             {i.invoice_id
                               ? <button type="button" className={`${knop} bg-white border-gray-200`} onClick={() => setFactuurId(i.invoice_id)}><Pencil className="h-3 w-3" />Bekijken</button>
-                              : <a href={`/admin/invoices${i.maand ? `?maand=${i.maand}` : ''}`} className={`${knop} bg-white border-gray-200`}><ExternalLink className="h-3 w-3" />Bekijken</a>}
+                              : <a href={`/admin/invoices${i.datum || i.maand ? `?maand=${(i.datum ?? i.maand)!.slice(0, 7)}` : ''}`} className={`${knop} bg-white border-gray-200`}><ExternalLink className="h-3 w-3" />Bekijken</a>}
                             <button type="button" className={`${knop} bg-white border-gray-200 ml-1`} onClick={() => setKostenVan(i)} title="Kosten en winst van deze factuur"><Wallet className="h-3 w-3" />Kosten</button>
                             {i.invoice_id && <button type="button" className={`${knop} bg-white border-gray-200 ml-1`} aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : i.sleutel)} title="Binnen contractwaarde / extra kosten"><ChevronDown className={`h-3 w-3 transition-transform ${isOpen ? '' : '-rotate-90'}`} />Verdeling</button>}
                             {i.invoice_id && <button type="button" disabled={!!bezig} className={`${knop} bg-white border-gray-200 text-gray-500 ml-1`} title="Losmaken van dit contract (de factuur blijft bestaan)" aria-label="Losmaken van dit contract" onClick={() => { if (confirm('Deze factuur losmaken van het contract? De factuur blijft bestaan als losse factuur.')) actie({ action: 'ontkoppel', invoice_id: i.invoice_id }, i.sleutel, 'Factuur losgemaakt.') }}><Unlink className="h-3 w-3" /></button>}
@@ -514,9 +520,12 @@ function VerminderingDialoog({ bestaand, facturen, bezig, onSluit, onBewaar }: {
   const [factuur, setFactuur] = useState(bestaand?.invoice_id ?? '')
   const n = leesGetal(bedrag)
   const ok = n !== null && n > 0
+  const velden = { soort, onderdeel, bedrag_excl: n, datum: datum || null, reden, notitie, invoice_id: factuur || null }
+  // Bij aanpassen enkel wat veranderde, tegenover de registratie zoals ze bewaard stond toen het venster openging.
+  const was = bestaand && { ...bestaand, onderdeel: bestaand.onderdeel ?? '', bedrag_excl: Number(bestaand.bedrag_excl), reden: bestaand.reden ?? '', notitie: bestaand.notitie ?? '' }
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" role="dialog" aria-modal="true">
-      <form onSubmit={(e) => { e.preventDefault(); if (ok && !bezig) onBewaar({ soort, onderdeel, bedrag_excl: n, datum: datum || null, reden, notitie, invoice_id: factuur || null }) }}
+      <form onSubmit={(e) => { e.preventDefault(); if (ok && !bezig) onBewaar(was ? enkelGewijzigd<Record<string, unknown>>(velden, was) : velden) }}
         className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden">
         <div className="px-5 py-4 border-b border-gray-100"><h3 className="font-semibold">{bestaand ? 'Vermindering aanpassen' : 'Vermindering registreren'}</h3></div>
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
@@ -605,7 +614,7 @@ function RegelsVerdelen({ contractId, factuur, andere, onSluit }: { contractId: 
 
 /** Meerdere facturen plannen: alles handmatig ingevuld, met een voorbeeld vóór het aanmaken. */
 function ReeksDialoog({ contractTitle, bezig, onSluit, onBevestig }: { contractTitle: string; bezig: boolean; onSluit: () => void; onBevestig: (inv: ReeksInvoer, extra: { verantwoordelijke: string; notitie: string }) => Promise<void> }) {
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = dagBrussel(new Date())
   const [type, setType] = useState<ReeksInvoer['type']>('meerdere')
   const [aantal, setAantal] = useState('3')
   const [doorlopend, setDoorlopend] = useState(true)

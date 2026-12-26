@@ -5,7 +5,7 @@
  * rolsjablonen, onboarding-checklist en vertrek (offboarding). Niets wordt
  * verwijderd; een uitnodiging vertrekt enkel na een uitdrukkelijk vinkje.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Check, Plus, ChevronLeft, ChevronRight, Mail, Pencil } from 'lucide-react'
 import { VISIBLE_ADMIN_MODULES, ADMIN_MODULES } from '@/lib/staff'
@@ -13,6 +13,7 @@ import { STAFF_ROLLEN, ROL_LABEL, type Rol } from '@/lib/instellingen/model'
 import { volledigeNaam, type Medewerker } from '@/lib/instellingen/medewerkers'
 import { BEDRIJVEN, STAPPEN, foutInStap, sjabloonToepassen, voortgang, bedrijvenLabel, type RolSjabloon, type OnboardingStap, type Bedrijf, type StaffRol } from '@/lib/team/rollen'
 import { Kop, Badge, Dialoog, INP, Laden, Veld, datumTijd } from './ui'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 const API = '/api/admin/instellingen/medewerkers'
 const moduleLabel = (k: string) => ADMIN_MODULES.find((m) => m.key === k)?.label ?? k
@@ -88,11 +89,12 @@ export function NieuwAccount({ onSluit, onKlaar }: { onSluit: () => void; onKlaa
     for (let i = 0; i < 3; i++) { const f = foutInStap(i, invoer); if (f) { setStap(i); setFout(f); return } }
     setBezig(true); setFout(null)
     try {
-      const r = await json<{ id: string }>(await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voornaam, achternaam, email: email.trim(), functie, rol, permissions: perms, bedrijven, sjabloon, start_datum: start || null, eind_datum: eind || null }) }))
+      const r = await json<{ id: string; waarschuwing?: string }>(await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voornaam, achternaam, email: email.trim(), functie, rol, permissions: perms, bedrijven, sjabloon, start_datum: start || null, eind_datum: eind || null }) }))
       if (uitnodigen) {
         try { await json(await fetch(`${API}/${r.id}/uitnodiging`, { method: 'POST' })); toast.success(`Account aangemaakt en uitnodiging verstuurd naar ${email.trim()}.`) }
         catch (e) { toast.error(`Account aangemaakt, maar de uitnodiging lukte niet: ${e instanceof Error ? e.message : 'onbekend'}. Probeer het opnieuw met het envelopje.`) }
       } else toast.success('Account aangemaakt. Verstuur de uitnodiging met het envelopje zodra de persoon mag inloggen.')
+      if (r.waarschuwing) toast.error(r.waarschuwing, { duration: 15000 })
       onKlaar()
     } catch (e) { setFout(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
@@ -245,7 +247,7 @@ type Offboarding = { punten: { tekst: string; open: boolean }[]; op: string | nu
 
 export function OffboardingVenster({ m, onSluit, onKlaar }: { m: Medewerker; onSluit: () => void; onKlaar: () => void }) {
   const [o, setO] = useState<Offboarding | null>(null)
-  const [eind, setEind] = useState(m.eindDatum ?? new Date().toISOString().slice(0, 10))
+  const [eind, setEind] = useState(m.eindDatum ?? dagBrussel(new Date()))
   const [notitie, setNotitie] = useState('')
   const [blokkeren, setBlokkeren] = useState(true)
   const [ical, setIcal] = useState(true)
@@ -333,10 +335,12 @@ function SjabloonVenster({ s, onSluit, onKlaar }: { s: RolSjabloon | null; onSlu
   const [bezig, setBezig] = useState(false)
   const [fout, setFout] = useState<string | null>(null)
   const sleutelUitNaam = (n: string) => n.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 's_$1').slice(0, 40)
+  const velden = { naam, omschrijving, rol, modules: perms, bedrijven, onboarding: onboarding.split('\n').map((x) => x.trim()).filter(Boolean), startpagina, actief, volgorde: s?.volgorde ?? 99 }
+  const begin = useRef(velden)
   const bewaar = async () => {
     setBezig(true); setFout(null)
     try {
-      await json(await fetch('/api/admin/instellingen/rollen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nieuw: !s, key: s?.key ?? (key || sleutelUitNaam(naam)), naam, omschrijving, rol, modules: perms, bedrijven, onboarding: onboarding.split('\n'), startpagina, actief, volgorde: s?.volgorde ?? 99 }) }))
+      await json(await fetch('/api/admin/instellingen/rollen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nieuw: !s, key: s?.key ?? (key || sleutelUitNaam(naam)), ...velden, gezien: s ? begin.current : undefined }) }))
       toast.success('Sjabloon bewaard.'); onKlaar()
     } catch (e) { setFout(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }

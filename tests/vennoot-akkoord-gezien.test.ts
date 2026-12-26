@@ -36,6 +36,8 @@ const vraag = async (wie: string, body: unknown): Promise<{ status: number; body
   return { status: r.status, body: await r.json() }
 }
 let status = 0
+/** Een vraag aan de databank die mislukt: "tabel soort". */
+let storing = ''
 const laad = () => laadVennotenData(db, 'chiara')
 const klaar = (m: string) => { meldingen.push(m) }
 
@@ -51,7 +53,8 @@ beforeEach(() => {
     ], vennoot_budget_extra_akkoorden: [],
     vennoot_terugkerend: [{ id: id(4), vennoot: 'bram', omschrijving: 'Fiets', doel: 'Verplaatsingen', bedrag: 80, frequentie: 'maand', start_datum: '2026-12-01', eind_datum: null, ...archief }], vennoot_terugkerend_akkoorden: [],
   }
-  db = nepDatabank(t)
+  storing = ''
+  db = nepDatabank(t, { fout: (tabel, soort) => storing === `${tabel} ${soort}` && 'databank bezet' })
   meldingen.length = 0
   server.antwoord = async (v) => { const r = await vraag('chiara', v.body); status = r.status; return r.status === 200 ? r.body : new Error(r.body.error) }
 })
@@ -120,4 +123,46 @@ test('stoppen en aanpassen tellen ook als akkoord: enkel op wat je zag, en wat j
   await stop.klik('Stoppen')
   await stop.klik('Stoppen')
   assert.deepEqual([meldingen.splice(0), t.vennoot_terugkerend[0].eind_datum, t.vennoot_terugkerend_akkoorden.at(-1)?.inhoud_tekst], [['Gestopt. Wat al betaald is, blijft meetellen.'], VANDAAG, terugkerendTekst(t.vennoot_terugkerend[0] as any)])
+})
+
+test('een uitgave aanpassen: wat een collega intussen veranderde, blijft staan, en wat je typte ook', async () => {
+  const venster = async () => { const d = await laad(); return open(h(UitgaveVenster, { u: d.uitgaven[0], beginVennoot: null, data: d, vandaag: VANDAAG, onSluit: niets, onKlaar: klaar })) }
+  const rij = () => t.vennoot_uitgaven[0], body = { actie: 'wijzig', id: id(1), vennoot: 'bram', datum: '2026-12-20', omschrijving: 'Lunch', doel: 'Klantbezoek', bedrag: '80' }
+  const oud = await venster()
+  // Bram zet het bedrag op 80, het venster van Chiara toont nog 50.
+  assert.equal((await vraag('bram', { ...body, gezien: uitgaveTekst(rij()) })).status, 200)
+  await oud.typ('Waarvoor dient het', 'Lunch met de klant')
+  await oud.klik('Wijzigingen bewaren')
+  assert.deepEqual([meldingen.splice(0), rij().bedrag, rij().doel, oud.waarde('Waarvoor dient het')], [[`fout: ${AANGEPAST}`], 80, 'Klantbezoek', 'Lunch met de klant'])
+  // Een tabblad van vóór deze versie stuurt niet mee wat het toonde: zelfde melding.
+  assert.deepEqual([await vraag('chiara', { ...body, bedrag: '50' }), rij().bedrag], [{ status: 409, body: { error: AANGEPAST } }, 80])
+  assert.equal((await vraag('chiara', { ...body, id: id(8), gezien: uitgaveTekst(rij()) })).status, 404)
+  // Lukt het nakijken niet, dan verandert er niets.
+  storing = 'vennoot_uitgaven select'
+  assert.deepEqual([(await vraag('chiara', { ...body, bedrag: '50', gezien: uitgaveTekst(rij()) })).status, rij().bedrag], [500, 80])
+  storing = ''
+  // Na herladen gaat het zoals altijd.
+  const nieuw = await venster()
+  await nieuw.typ('Waarvoor dient het', 'Lunch met de klant')
+  await nieuw.klik('Wijzigingen bewaren')
+  assert.deepEqual([meldingen.splice(0), rij().bedrag, rij().doel], [['Uitgave aangepast.'], 80, 'Lunch met de klant'])
+})
+
+test('voorstellen: lukt je eigen akkoord even niet, dan staat het er één keer en geef je het met de knop', async () => {
+  for (const [soort, tabel, body, tekst] of [
+    ['extra', 'vennoot_budget_extra', { vennoten: ['bram'], maand: '2027-02', bedrag: '100', reden: 'Laptoptas privé betaald' }, extraTekst],
+    ['terugkerend', 'vennoot_terugkerend', { vennoot: 'bram', omschrijving: 'Parking', doel: 'Klantbezoek', bedrag: '20', frequentie: 'maand', start_datum: '2026-12-01', eind_datum: '' }, terugkerendTekst],
+  ] as const) {
+    const er = t[tabel].length
+    storing = `${tabel}_akkoorden insert`
+    // Een fout zou het nog eens laten bewaren: dan telt het bedrag twee keer.
+    assert.equal((await vraag('bram', { actie: `${soort}.nieuw`, ...body })).status, 200)
+    assert.deepEqual([t[tabel].length, t[`${tabel}_akkoorden`].length], [er + 1, 0])
+    const rij = Object.assign(t[tabel][er], { id: id(9) })
+    const akkoord = () => vraag('bram', { actie: `${soort}.akkoord`, id: rij.id, gezien: (tekst as (r: any) => string)(rij) })
+    assert.equal((await akkoord()).status, 500)
+    storing = ''
+    assert.equal((await akkoord()).status, 200)
+    assert.deepEqual(t[`${tabel}_akkoorden`].map((a) => a.vennoot), ['bram'])
+  }
 })

@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { nieuweHerstelcodes } from '@/lib/twofa/kern'
-import { trekAndereSessiesIn, wachtwoordMetLimiet } from '@/lib/twofa/server'
-import { csrfFout, eigenAccount, logSecurity } from '@/lib/twofa/route'
+import { wachtwoordMetLimiet } from '@/lib/twofa/server'
+import { anderenUitloggen, csrfFout, eigenAccount, logSecurity } from '@/lib/twofa/route'
 import { stuurBeveiligingsmelding } from '@/lib/twofa/meldingen'
 
 export const dynamic = 'force-dynamic'
@@ -27,10 +27,10 @@ export async function POST(req: NextRequest) {
       herstelcode: g.rol === 'klant' && typeof b.herstelcode === 'string' ? b.herstelcode : null,
     })
     if (!r.ok) return NextResponse.json({ error: r.fout }, { status: r.status })
-    await trekAndereSessiesIn(g.sessie)
+    const waarschuwing = await anderenUitloggen(g.sessie)
     logSecurity(req, g.sessie, g.rol, 'auth.2fa.herstelcodes_vernieuwd', 'Nieuwe herstelcodes aangemaakt (vorige ongeldig)')
     if (g.rol === 'klant') void stuurBeveiligingsmelding(g.sessie.user.email, 'herstelcodes')
-    return NextResponse.json({ ok: true, herstelcodes: r.herstelcodes }, { headers: { 'Cache-Control': 'no-store' } })
+    return NextResponse.json({ ok: true, herstelcodes: r.herstelcodes, waarschuwing }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

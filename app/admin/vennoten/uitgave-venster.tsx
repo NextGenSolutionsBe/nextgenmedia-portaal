@@ -7,7 +7,7 @@ import { createClient } from '@/lib/supabase/client'
 import { leesGetal } from '@/lib/getal'
 import { alsJpeg } from '@/lib/foto-naar-jpeg'
 import {
-  FREQ, FREQUENTIES, VENNOTEN, betaaldata, delenVan, gelijkVerdeeld, isLopend, terugkerendStand, terugkerendTekst, volgendeBetaling,
+  FREQ, FREQUENTIES, VENNOTEN, betaaldata, delenVan, gelijkVerdeeld, isLopend, terugkerendStand, terugkerendTekst, uitgaveTekst, volgendeBetaling,
   type BonVoorstel, type Frequentie, type Terugkerend, type Uitgave, type Vennoot,
 } from '@/lib/vennoot-uitgaven'
 import type { VennotenData } from '@/lib/vennoot-uitgaven-server'
@@ -116,7 +116,7 @@ export function UitgaveVenster({ u, t, begin = 'eenmalig', beginVennoot, data, v
         await post({ ...gemeen, actie: t ? 'terugkerend.wijzig' : 'terugkerend.nieuw', gezien: t ? terugkerendTekst(t) : undefined, frequentie: v.frequentie, start_datum: v.start, eind_datum: v.eindAan ? v.eind : '' })
         onKlaar(t ? 'Terugkerende uitgave aangepast.' : 'Terugkerende uitgave bewaard. Elke betaling telt vanzelf mee.')
       } else {
-        await post({ ...gemeen, actie: u ? 'wijzig' : 'nieuw', datum: v.datum, vennoten: wie, verdeling: verdeeld && zelfVerdelen ? delen : undefined })
+        await post({ ...gemeen, actie: u ? 'wijzig' : 'nieuw', gezien: u ? uitgaveTekst(u) : undefined, datum: v.datum, vennoten: wie, verdeling: verdeeld && zelfVerdelen ? delen : undefined })
         onKlaar(u ? 'Uitgave aangepast.' : 'Uitgave bewaard.')
       }
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); setBezig(false) }

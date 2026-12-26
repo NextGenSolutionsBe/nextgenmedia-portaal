@@ -11,6 +11,7 @@ import { maintenanceStatus } from '@/lib/maintenance'
 import { isOnderhoudPakket } from '@/lib/werking/uitvoering'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { standVoorKlant } from '@/lib/website-onderhoud-server'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -29,7 +30,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const admin = createAdminSupabaseClient()
 
     // select('*') zodat een nog niet-gemigreerde kolom nooit de hele kaart breekt.
-    const { data: client } = await admin.from('clients').select('*').eq('id', id).maybeSingle()
+    const { data: client, error: clientFout } = await admin.from('clients').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(clientFout)
     if (!client) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
 
     let collections: unknown[] = []
@@ -82,7 +84,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const body = await req.json()
     const admin = createAdminSupabaseClient()
 
-    const { data: client } = await admin.from('clients').select('id, company_name').eq('id', id).maybeSingle()
+    const { data: client, error: clientFout } = await admin.from('clients').select('id, company_name').eq('id', id).maybeSingle()
+    nietTeLezen(clientFout)
     if (!client) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
 
     const patch: Record<string, unknown> = {}
@@ -111,10 +114,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (typeof m.database === 'boolean') patch.onderhoud_database = m.database
     }
 
-    if (Object.keys(patch).length === 0) return NextResponse.json({ ok: true })
-
-    // Veerkrachtig: een kolom die (nog) niet gemigreerd is, valt weg.
-    for (let i = 0; i < 4; i++) {
+    // Veerkrachtig: een kolom die (nog) niet gemigreerd is, valt weg. Veranderde er niets, dan halen we enkel het CMS opnieuw op.
+    for (let i = 0; i < 4 && Object.keys(patch).length > 0; i++) {
       const { error } = await admin.from('clients').update(patch).eq('id', id)
       if (!error) break
       const kol = String(error.message || '').match(/Could not find the '([^']+)' column/)?.[1]

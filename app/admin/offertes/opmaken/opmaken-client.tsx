@@ -137,6 +137,8 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
   const [toonFouten, setToonFouten] = useState(false)
   const [project, setProject] = useState<string | null>(opdrachtId)
   const [status, setStatus] = useState<string | null>(null)
+  /** Het concept zoals het hier geladen werd (updated_at): paste een collega het intussen aan, dan weigert de server. */
+  const [versie, setVersie] = useState<string | null>(null)
   // Pipeline (21 dec 2026): een nieuwe offerte zonder kaart kiest een nieuwe of bestaande kaart.
   const toonPipeline = !offerteId && !opdrachtId
   const [pipeline, setPipeline] = useState<PipelineWaarde>({ soort: 'nieuw', opdrachtId: null })
@@ -164,7 +166,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
       setProject(o.opdracht_id)
       setKlant(o.client_id ? { id: o.client_id, company_name: o.klant_naam ?? 'Klant' } : null)
       if (o.status !== 'concept') toast.message('Deze offerte is al verstuurd. Bewaren maakt een kopie met een nieuw nummer.')
-      setStatus(o.status)
+      setStatus(o.status); setVersie(o.updated_at ?? null)
     }).catch((e) => setNietGeladen(e instanceof Error ? e.message : 'Laden mislukt')).finally(() => setLaden(false))
   }, [offerteId, router])
 
@@ -237,8 +239,8 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
     setBezig(versturen ? 'verstuur' : 'bewaar')
     try {
       const { offerte } = offerteId && !verstuurd
-        ? await api<{ offerte: Rij }>(`/api/admin/offertes/${offerteId}/opmaken`, { method: 'PATCH', body: JSON.stringify(body()) })
-        : await api<{ offerte: Rij }>('/api/admin/offertes/opmaken', { method: 'POST', body: JSON.stringify(offerteId && verstuurd ? { ...body(), inhoud: { ...inhoud, algemeen: { ...inhoud.algemeen, offertenummer: '' } } } : body()) })
+        ? await api<{ offerte: Rij }>(`/api/admin/offertes/${offerteId}/opmaken`, { method: 'PATCH', body: JSON.stringify({ ...body(), versie }) })
+        : await api<{ offerte: Rij }>('/api/admin/offertes/opmaken', { method: 'POST', body: JSON.stringify(offerteId && verstuurd ? { ...body(), kopie_van: offerteId, inhoud: { ...inhoud, algemeen: { ...inhoud.algemeen, offertenummer: '' } } } : body()) })
       if (versturen) setMail(offerte)
       else { toast.success(`Offerte ${offerte.offertenummer ?? ''} bewaard als concept.`); router.push(`/admin/offertes?offerte=${offerte.id}`) }
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }

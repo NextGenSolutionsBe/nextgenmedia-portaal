@@ -6,6 +6,7 @@ import { zoneNaarIso, dag as dagVan } from '@/lib/agenda/model'
 import { appPersonen, kiesPersoon } from '@/lib/agenda/app-taken-server'
 import { leesInstellingen } from '@/lib/instellingen/laden'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
+import { rijOfFout } from '@/lib/leesfout'
 import {
   GEEN_CONTENTKALENDER, contentRef, kiesContentLijst, planContentSync,
   type AgendaTaakStand, type ContentVoorAgenda,
@@ -17,14 +18,14 @@ const vandaagBE = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Bru
 
 export type ContentLijst = { ok: true; lijstId: string; pad: string } | { ok: false; fout: string }
 
-/** Agenda → klant → contentkalender. Bestaat ze niet: de fout, nooit iets aanmaken. */
+/** Agenda → klant → contentkalender. Bestaat ze niet: de fout, nooit iets aanmaken. Niet te lezen is niet "bestaat niet": dan stopt het. */
 export async function contentkalenderVan(admin: Admin, clientId: string): Promise<ContentLijst> {
-  const { data: top } = await admin.from('ag_mappen').select('id, parent_id, naam').eq('client_id', clientId).is('verwijderd_op', null)
+  const top = rijOfFout(await admin.from('ag_mappen').select('id, parent_id, naam').eq('client_id', clientId).is('verwijderd_op', null))
   const hoofd = (top ?? []) as { id: string; parent_id: string | null; naam: string }[]
   if (!hoofd.length) return { ok: false, fout: GEEN_CONTENTKALENDER }
-  const { data: sub } = await admin.from('ag_mappen').select('id, parent_id, naam').in('parent_id', hoofd.map((m) => m.id)).is('verwijderd_op', null)
+  const sub = rijOfFout(await admin.from('ag_mappen').select('id, parent_id, naam').in('parent_id', hoofd.map((m) => m.id)).is('verwijderd_op', null))
   const mappen = [...hoofd, ...((sub ?? []) as typeof hoofd)]
-  const { data: lijsten } = await admin.from('ag_lijsten').select('id, map_id, naam, volgorde').in('map_id', mappen.map((m) => m.id)).is('verwijderd_op', null)
+  const lijsten = rijOfFout(await admin.from('ag_lijsten').select('id, map_id, naam, volgorde').in('map_id', mappen.map((m) => m.id)).is('verwijderd_op', null))
   const l = kiesContentLijst(mappen, (lijsten ?? []) as { id: string; map_id: string | null; naam: string; volgorde: number | null }[])
   if (!l) return { ok: false, fout: GEEN_CONTENTKALENDER }
   return { ok: true, lijstId: l.id, pad: `Agenda → ${hoofd[0].naam} → ${l.naam}` }
@@ -56,20 +57,25 @@ export async function syncContentNaarAgenda(admin: Admin, clientId: string): Pro
   const cu = items.map((i) => i.clickup_task_id).filter((x): x is string => !!x)
   const velden = 'id, bron_ref, clickup_id, status, start_op, eind_op, velden'
   // Lukt het opzoeken niet, dan stoppen: anders lijkt elke post nieuw en komt er een tweede taak. De planner probeert opnieuw.
-  let bestaand: AgendaTaakStand[]
+  type Taak = AgendaTaakStand & { verwijderd_op?: string | null }
+  let bestaand: Taak[]
   try {
     bestaand = (await Promise.all([
-      rijenBijIds<AgendaTaakStand>(refs, (blok, a, b) => admin.from('ag_items').select(velden).in('bron_ref', blok).is('verwijderd_op', null).order('id').range(a, b)),
-      rijenBijIds<AgendaTaakStand>(cu, (blok, a, b) => admin.from('ag_items').select(velden).in('clickup_id', blok).is('verwijderd_op', null).order('id').range(a, b)),
+      rijenBijIds<Taak>(refs, (blok, a, b) => admin.from('ag_items').select(`${velden}, verwijderd_op`).in('bron_ref', blok).order('id').range(a, b)),
+      rijenBijIds<Taak>(cu, (blok, a, b) => admin.from('ag_items').select(velden).in('clickup_id', blok).is('verwijderd_op', null).order('id').range(a, b)),
     ])).flat()
   } catch (e) { return { ok: false, fout: e instanceof Error ? e.message : 'Fout' } }
-  const taken = new Map<string, AgendaTaakStand>(bestaand.map((t) => [t.id, t]))
+  const taken = new Map<string, AgendaTaakStand>(bestaand.filter((t) => !t.verwijderd_op).map((t) => [t.id, t]))
+  // Deed iemand de taak van een post naar de prullenbak, dan maakt de app ze niet opnieuw.
+  const weggehaald = new Set(bestaand.filter((t) => t.verwijderd_op).map((t) => t.bron_ref))
 
-  const stappen = planContentSync(items, [...taken.values()], vandaag)
-  const inst = await leesInstellingen()
+  const stappen = planContentSync(items, [...taken.values()], vandaag).filter((s) => s.soort !== 'nieuw' || !weggehaald.has(contentRef(s.item.id)))
+  const inst = await leesInstellingen(true)
   const persoon = kiesPersoon(await appPersonen(admin), { naam: inst.organisatie.planning_persoon || 'Chiara' })
   const { data: klant } = await admin.from('clients').select('company_name').eq('id', clientId).maybeSingle()
   const klantNaam = (klant as { company_name?: string } | null)?.company_name ?? 'de klant'
+  /** De planningspersoon op de taak; false = niet gelukt. */
+  const wijsToe = async (id: string) => !(await admin.from('ag_toegewezen').upsert({ item_id: id, persoon_id: persoon }, { onConflict: 'item_id,persoon_id', ignoreDuplicates: true })).error
 
   const tel = { nieuw: 0, bijgewerkt: 0, ongewijzigd: 0, overgenomen: 0 }
   for (const s of stappen) {
@@ -84,11 +90,13 @@ export async function syncContentNaarAgenda(admin: Admin, clientId: string): Pro
         ...(s.item.gepubliceerd ? { afgerond_op: nu(), afgerond_door: 'Contentkalender' } : {}),
         lijst_id: lijst.lijstId, client_id: clientId, heel_dag: true, start_op: null, eind_op: zoneNaarIso(s.item.dag, '04:00'),
         labels: [], eigenaar_id: persoon, gemaakt_door: 'Contentkalender', in_app_gewijzigd_op: nu(),
-        beschrijving: `Uit de contentkalender van ${klantNaam}.`, bron_ref: contentRef(s.item.id), velden: { content_sync: s.hash },
+        beschrijving: `Uit de contentkalender van ${klantNaam}.`, bron_ref: contentRef(s.item.id), velden: {},
       }
       const { data, error: e } = await admin.from('ag_items').insert(rij).select('id').single()
       if (e || !data) continue // bv. tegelijk aangemaakt (unieke ref): de volgende ronde ziet ze
-      if (persoon) await admin.from('ag_toegewezen').insert({ item_id: (data as { id: string }).id, persoon_id: persoon }).then(() => undefined, () => undefined)
+      const id = (data as { id: string }).id
+      // Pas "bij" als er iemand op staat: zonder deze stand maakt de volgende ronde de taak af, anders bleef ze van niemand.
+      if (persoon && await wijsToe(id)) await admin.from('ag_items').update({ velden: { content_sync: s.hash } }).eq('id', id)
       tel.nieuw++
       continue
     }
@@ -97,6 +105,11 @@ export async function syncContentNaarAgenda(admin: Admin, clientId: string): Pro
       titel: s.item.titel.slice(0, 300), velden: { ...(s.taak.velden ?? {}), content_sync: s.hash }, updated_at: nu(),
       ...(s.overnemen ? { bron_ref: contentRef(s.item.id) } : {}),
       ...(s.afvinken ? { status: 'klaar', afgerond_op: nu(), afgerond_door: 'Contentkalender' } : {}),
+    }
+    // Onze eigen taak zonder stand: bij het aanmaken kwam er nog niemand op, dus nu alsnog.
+    if (persoon && !s.overnemen && !s.taak.velden?.content_sync) {
+      if (!(await wijsToe(s.taak.id))) continue
+      patch.eigenaar_id = persoon
     }
     const verschuif = (iso: string | null) => iso ? zoneNaarIso(s.item.dag, new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Brussels', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso))) : null
     const huidigeDag = s.taak.start_op ? dagVan(s.taak.start_op) : s.taak.eind_op ? dagVan(s.taak.eind_op) : null

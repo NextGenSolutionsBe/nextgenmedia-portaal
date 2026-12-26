@@ -4,6 +4,7 @@ import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { BUCKET, MAX_BYTES, SOORTEN_TEKST, bouwPad, leesbareGrootte, mimeToegestaan, typeVanBestand } from '@/lib/client-uploads'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -50,7 +51,8 @@ export async function POST(req: NextRequest) {
     const admin = createAdminSupabaseClient()
 
     // Bestaat de klant? Anders zou er materiaal in een map zonder eigenaar komen.
-    const { data: klant } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    const { data: klant, error: klantFout } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    nietTeLezen(klantFout)
     if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
 
     const pad = bouwPad(clientId, mime, randomUUID())

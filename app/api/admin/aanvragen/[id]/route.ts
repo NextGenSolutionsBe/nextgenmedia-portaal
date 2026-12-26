@@ -7,6 +7,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { teamDetail, teamActie, verwijderAanvraag, AanvraagFout, type AanvraagRij, type TeamActie } from '@/lib/aanvragen/server'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { magAanvraag, nietGevonden } from '../_toegang'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -36,7 +37,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { id } = await params
     if (!(await magAanvraag(persoon.userId, id))) return nietGevonden()
     const admin = createAdminSupabaseClient()
-    const { data } = await admin.from('klant_aanvragen').select('*').eq('id', id).maybeSingle()
+    const { data, error: leesFout } = await admin.from('klant_aanvragen').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(leesFout)
     if (!data) return NextResponse.json({ error: 'Aanvraag niet gevonden.' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as TeamActie
     // ClickUp en de audit-log ronden af na het antwoord: de knop in het scherm is meteen klaar.

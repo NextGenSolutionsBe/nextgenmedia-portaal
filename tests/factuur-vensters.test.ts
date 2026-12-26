@@ -26,6 +26,7 @@ const { FactuurEditor } = require('../app/admin/invoices/factuur-editor') as typ
 const { FacturatieItemWizard } = require('../app/admin/invoices/item-wizard') as typeof import('../app/admin/invoices/item-wizard')
 const { KilometerVenster } = require('../app/admin/invoices/kilometer-venster') as typeof import('../app/admin/invoices/kilometer-venster')
 const { ItemDetail } = require('../app/admin/invoices/item-detail') as typeof import('../app/admin/invoices/item-detail')
+const { InterneKostCheck } = require('../app/admin/invoices/interne-kost') as typeof import('../app/admin/invoices/interne-kost')
 const { Facturatieronde } = require('../app/admin/invoices/facturatieronde') as typeof import('../app/admin/invoices/facturatieronde')
 
 const klant = { id: 'k1', naam: 'Voorbeeld BV', contact: null, email: null, facturatie_email: null, telefoon: null, btw: 'BE0403170701', straat: 'Stationsstraat 1', postcode: '3600', gemeente: 'Genk', land: 'België' }
@@ -93,6 +94,26 @@ test('tijdens het opslaan en het opnieuw laden staat het formulier op slot, daar
   assert.deepEqual([opSlot, s.waarde('Referentie'), meldingen.at(-1)], [false, 'REF-8', 'Factuur opgeslagen.'])
 })
 
+test('wie snel van klant wisselt in de wizard, krijgt nooit de vorige klant op de factuur', async () => {
+  const gewoon = server.antwoord
+  let laatLos: (v?: unknown) => void = niets
+  const traag = new Promise((r) => { laatLos = r })
+  server.antwoord = async (v) => {
+    if (v.url.endsWith('/keuzes')) return { ...(await gewoon(v) as object), klanten: [{ id: 'k1', naam: klant.naam, btw: null }, { id: 'k2', naam: 'Tweede BV', btw: null }] }
+    if (v.url.includes('/klant?id=k1')) await traag
+    return v.url.includes('/klant?id=k2') ? { klant: { ...klant, id: 'k2', naam: 'Tweede BV' } } : gewoon(v)
+  }
+  try {
+    const w = await wizard({ standaardDatum: '2027-01-31' })
+    await w.klik(klant.naam)
+    await w.klik('Tweede BV')
+    laatLos(); await w.rust()
+    assert.deepEqual(meldingen, ['Tweede BV geselecteerd.'])
+    assert.match(w.tekst(), /Tweede BVGeen btw-nummer|Tweede BVBtw/)
+    assert.ok(!w.tekst().includes(klant.naam))
+  } finally { server.antwoord = gewoon }
+})
+
 test('een interne kost erbij in Kosten en winst: wat je typte en nog niet bewaarde, blijft staan', async () => {
   const s = await editor()
   await s.typ('Interne notitie', 'Vraag de bestelbon')
@@ -103,6 +124,46 @@ test('een interne kost erbij in Kosten en winst: wat je typte en nog niet bewaar
   bewaard = { ...bewaard, regels: [regel, { ...regel, id: 'r2', volgnr: 2, artikel: 'Drukwerk', prijs_excl: 100 }] }
   deel.kosten.onChanged(true); await s.rust()
   assert.match(s.tekst(), /Totaal: €\s1\.079 excl\./)
+})
+
+test('een interne kost die bewaard is terwijl de winst even niet te lezen was: het scherm haalt ze zelf op en vraagt ze niet nog eens', async () => {
+  const gewoon = server.antwoord, kosten: any[] = []
+  server.antwoord = ({ url, body }) => {
+    if (!body) return url.includes('/kosten?') ? { kosten, berekend: { status: kosten.length ? 'volledig' : 'ongecontroleerd', directeKosten: 40, winst: 939, margePct: 0.96 } } : {}
+    kosten.push({ id: 'k1', status: 'actief', omschrijving: body.omschrijving, leverancier: null, kostprijs_excl: body.kostprijs_excl })
+    return { ok: true, berekend: null, lijnen: [], kosten: [] }
+  }
+  try {
+    const s = await open(React.createElement(InterneKostCheck, { momentId: 'inv:i1', onStatus: niets }))
+    await s.typ('Waarvoor', 'Vormgeving'); await s.typ('Bedrag excl. btw', '40'); await s.klik('Toevoegen')
+    assert.deepEqual([meldingen, kosten.length], [['Interne kost toegevoegd.'], 1])
+    assert.match(s.tekst(), /Interne kost €\s40.*Vormgeving/)
+  } finally { server.antwoord = gewoon }
+})
+
+test('per mail gestuurd, maar de kopie naar Clearfacts niet: het venster zegt wat er wel en niet vertrok', async () => {
+  nep['@/lib/supabase/client'] = { createClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }) }
+  Object.assign((globalThis as any).window, { location: { origin: 'https://app.test' } })
+  const { FactuurMaken } = require('../app/admin/invoices/factuur-maken') as typeof import('../app/admin/invoices/factuur-maken')
+  const gewoon = server.antwoord
+  try {
+    for (const mislukt of [true, false]) {
+      server.antwoord = ({ url, body }) => {
+        if (url.includes('/pdf?')) return { fouten: [], waarschuwingen: [], merk: 'nextgenmedia', nummer: '2027-0021', datum: '2026-12-25', gefactureerd: false }
+        if (url.includes('/peppol?')) return { gekoppeld: false, verzending: null, clearfacts: { adres: true, kopie: null }, mails: [] }
+        if (url.includes('/mail?')) return { aan: ['jan', 'voorbeeld.test'].join('@'), onderwerp: 'Factuur', tekst: 'Beste', knop: 'Bekijk factuur' }
+        return body ? { ok: true, id: 'm1', clearfacts_mislukt: mislukt } : {}
+      }
+      const gemaild: string[] = []
+      meldingen.length = 0
+      const s = await open(React.createElement(FactuurMaken, { itemId: 'inv:i1', nummer: '2027-0021', onGemaild: (nr: string) => { gemaild.push(nr) } }))
+      await s.klik('Factuur maken')
+      await new Promise((r) => { setTimeout(r, 400) }); await s.rust()
+      await s.klik('Per mail sturen'); await s.klik('Mail versturen')
+      assert.deepEqual(gemaild, ['2027-0021'])
+      assert.deepEqual(meldingen, mislukt ? ['fout: De mail is verstuurd, maar de kopie naar Clearfacts niet. Gebruik Naar Clearfacts sturen zodra de factuur gefactureerd is.'] : [])
+    }
+  } finally { server.antwoord = gewoon }
 })
 
 test('elk venster zegt welke regels het laadde en al verstuurde, ook bij een tweede poging', async () => {
@@ -168,20 +229,31 @@ test('een factuurnummer dat je zelf typte, blijft staan als het item opnieuw gel
 })
 
 test('een factuur van 31 december over januari blijft over januari gaan, wat je er ook aan verandert', async () => {
-  const bewaarde = async (props: object) => {
+  const bewaarde = async (props: object, datum?: string) => {
     vragen.length = 0
     const s = await wizard(props)
-    for (let i = 0; i < 2; i++) await s.klik('Volgende')
+    await s.klik('Volgende')
+    if (datum) { s.velden().find((v) => v.type === 'input' && v.props.type === 'date')!.props.onChange({ target: { value: datum } }); await s.rust() }
+    await s.klik('Volgende')
     if (!('invoiceId' in props)) await s.klik('Geen interne kost')
     await s.klik('Volgende')
     await s.klik('Opslaan')
-    return vragen.filter((v) => v.body && !v.url.endsWith('/kosten')).at(-1)!.body
+    // Van een bestaande factuur gaat enkel mee wat veranderde: hier telt wat er daarna bewaard staat.
+    return 'invoiceId' in props ? bewaard.factuur : vragen.filter((v) => v.body && !v.url.endsWith('/kosten')).at(-1)!.body
   }
   bewaard = { ...bewaard, factuur: { ...factuur, invoice_date: '2026-12-31', periode: '2027-01' } }
   assert.deepEqual([(await bewaarde({ invoiceId: 'i1' })).periode, bewaard.factuur.invoice_date], ['2027-01', '2026-12-31'])
   // Gaat ze over de maand waarin ze staat, dan volgt ze haar datum zoals altijd.
   bewaard = { ...bewaard, factuur: { ...factuur, invoice_date: '2026-12-31', periode: '2026-12' } }
   assert.equal((await bewaarde({ invoiceId: 'i1' })).periode, '2026-12')
+  assert.equal((await bewaarde({ invoiceId: 'i1' }, '2027-02-05')).periode, '2027-02')
+  // De factuur van een maand van een reeks blijft over die maand gaan, ook als ze naar een andere maand verschuift: anders
+  // stond februari twee keer op de facturen van de klant en januari nooit.
+  for (const [van, naar] of [['2027-01-31', '2027-02-05'], ['2027-01-05', '2026-12-31']]) {
+    bewaard = { ...bewaard, factuur: { ...factuur, invoice_date: van, periode: '2027-01', source: 'recurring' } }
+    const b = await bewaarde({ invoiceId: 'i1' }, naar)
+    assert.deepEqual([b.invoice_date, b.periode], [naar, '2027-01'])
+  }
   // Een maand van een reeks die een eigen factuur wordt: de maand van de reeks, met de referentie van de klant.
   const maand = await bewaarde({ recurringMaand: { recurring_id: 'a', maand: '2027-02', momentId: 'rec:a:2027-02' } })
   assert.deepEqual([maand.action, maand.invoice_date, maand.periode, maand.klant_referentie], ['aanmaken', '2027-01-31', '2027-02', 'PO-77'])
@@ -206,5 +278,6 @@ test('verstuurd vlak na middernacht: het venster toont en bewaart de Belgische d
   const s = await editor()
   assert.match(s.tekst(), /verstuurd op 01\/01\/2027/)
   await s.typ('bv. 2026-09 of Q4 2026', '2027-02'); await s.klik('Opslaan')
-  assert.equal(patch().sent_at, '2027-01-01')
+  // De verzenddatum veranderde niet: ze gaat niet mee en blijft dus staan.
+  assert.deepEqual([patch().periode, 'sent_at' in patch()], ['2027-02', false])
 })

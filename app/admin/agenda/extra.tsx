@@ -20,6 +20,8 @@ import { NieuweBijlagen, bewaarWachtend, type Wachtend } from './bijlagen'
 import { BeschikbaarheidTab, AbonnementTab } from './team-instellingen'
 import { PipelineBijNieuw, zetInPipeline, KoppelFout, type PipelineStand } from './pipeline-keuze'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
+import { useLaatsteVraag } from '@/lib/laatste-vraag'
+import { Laden } from '@/components/ui/laad-fout'
 
 const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
 const isUur = (t: string) => /^\d{2}:\d{2}$/.test(t)
@@ -379,7 +381,9 @@ export function AfgevinktPaneel({ boom, onSluit, onOpen, onVernieuw }: { boom: B
   // Zoeken wacht even tot je stopt met typen.
   useEffect(() => { const t = setTimeout(() => setQ(zoek.trim().length >= 2 ? zoek.trim() : ''), 300); return () => clearTimeout(t) }, [zoek])
   const personen = useMemo(() => new Map(boom.personen.map((p) => [p.id, p])), [boom.personen])
+  const vraag = useLaatsteVraag()
   const laad = useCallback(async (na: string | null) => {
+    const geldt = vraag()
     setLaden(true)
     try {
       const p = new URLSearchParams({ klaar: '1' })
@@ -387,9 +391,10 @@ export function AfgevinktPaneel({ boom, onSluit, onOpen, onVernieuw }: { boom: B
       if (q) p.set('q', q)
       if (na) p.set('na', na)
       const j = await api<{ items: Item[]; volgende: string | null }>(`/api/admin/agenda?${p}`)
+      if (!geldt()) return
       setItems((x) => (na ? [...(x ?? []), ...j.items] : j.items)); setVolgende(j.volgende)
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { setLaden(false) }
-  }, [persoon, q])
+    } catch (e) { if (geldt()) toast.error(e instanceof Error ? e.message : 'Laden mislukt') } finally { if (geldt()) setLaden(false) }
+  }, [persoon, q, vraag])
   useEffect(() => { setItems(null); laad(null) }, [laad])
   const heropen = async (i: Item) => {
     try { await actie({ actie: 'item.wijzig', id: i.id, status: 'open' }); setItems((x) => x?.filter((y) => y.id !== i.id) ?? null); onVernieuw(); toast.success('Terug open gezet.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
@@ -445,7 +450,8 @@ export function AfgevinktPaneel({ boom, onSluit, onOpen, onVernieuw }: { boom: B
 type Weg = { id: string; naam?: string; titel?: string; verwijderd_op: string | null; verwijderd_door: string | null; soort?: string }
 export function PrullenbakPaneel({ boom, onSluit, onVernieuw }: { boom: BoomData; onSluit: () => void; onVernieuw: () => void }) {
   const [d, setD] = useState<{ spaces: Weg[]; mappen: Weg[]; lijsten: Weg[]; items: Weg[]; docs: Weg[]; bestanden?: Weg[] } | null>(null)
-  const laad = useCallback(() => { api<typeof d>('/api/admin/agenda?prullenbak=1').then(setD).catch((e) => toast.error(e instanceof Error ? e.message : 'Laden mislukt')) }, [])
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => { setMislukt(false); api<typeof d>('/api/admin/agenda?prullenbak=1').then(setD).catch((e) => { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') }) }, [])
   useEffect(() => { laad() }, [laad])
   const zetTerug = async (body: Record<string, unknown>) => {
     try { await actie(body); toast.success('Teruggezet.'); laad(); onVernieuw() } catch (e) { toast.error(e instanceof Error ? e.message : 'Terugzetten mislukt') }
@@ -461,7 +467,7 @@ export function PrullenbakPaneel({ boom, onSluit, onVernieuw }: { boom: BoomData
   const leeg = d && groepen.every((g) => !g.rijen.length)
   return (
     <Modal titel="Prullenbak" sub="Wat je verwijdert, staat hier. Terugzetten zet ook alles wat erin zat terug." onSluit={onSluit} breed>
-      {!d && <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
+      {!d && <Laden mislukt={mislukt} opnieuw={laad} />}
       {leeg && <p className="text-sm text-gray-500 py-6 text-center">De prullenbak is leeg.</p>}
       {groepen.filter((g) => g.rijen.length).map((g) => (
         <div key={g.titel}>
@@ -495,13 +501,14 @@ const PLATFORM: Record<string, string> = { teams: 'Microsoft Teams', meet: 'Goog
 
 export function MailPaneel({ boom, onSluit, onVernieuw, onOpenItem }: { boom: BoomData; onSluit: () => void; onVernieuw: () => void; onOpenItem: (id: string) => void }) {
   const [lijst, setLijst] = useState<Voorstel[] | null>(null)
-  const laad = useCallback(() => { api<{ voorstellen: Voorstel[] }>('/api/admin/agenda?mail=1').then((j) => setLijst(j.voorstellen)).catch((e) => toast.error(e instanceof Error ? e.message : 'Laden mislukt')) }, [])
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => { setMislukt(false); api<{ voorstellen: Voorstel[] }>('/api/admin/agenda?mail=1').then((j) => setLijst(j.voorstellen)).catch((e) => { setMislukt(true); toast.error(e instanceof Error ? e.message : 'Laden mislukt') }) }, [])
   useEffect(() => { laad() }, [laad])
   const open = (lijst ?? []).filter((v) => v.status === 'voorstel')
   const beslist = (lijst ?? []).filter((v) => v.status !== 'voorstel')
   return (
     <Modal titel="Uitnodigingen uit de mail" sub="Teams-, Meet- en Zoom-uitnodigingen uit de mailbox. Niets komt in de agenda zonder jouw klik." onSluit={onSluit} breed>
-      {!lijst && <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>}
+      {!lijst && <Laden mislukt={mislukt} opnieuw={laad} />}
       {lijst && !open.length && <p className="text-sm text-gray-500 py-4 text-center">Geen nieuwe uitnodigingen. De mailbox wordt elk uur nagekeken.</p>}
       {open.map((v) => <VoorstelKaart key={v.id} v={v} boom={boom} onKlaar={(itemId) => { laad(); onVernieuw(); if (itemId) onOpenItem(itemId) }} />)}
       {beslist.length > 0 && (
@@ -602,7 +609,9 @@ export function InstellingenPaneel({ boom, onSluit, onVernieuw, startTab, onOpen
       </div>
       {tab === 'labels' && <Labels boom={boom} onVernieuw={onVernieuw} />}
       {tab === 'klanten' && <KlantKleuren boom={boom} onVernieuw={onVernieuw} />}
-      {tab === 'delen' && <Delen boom={boom} onVernieuw={onVernieuw} />}
+      {/* Elke keuze bewaart de hele lijst: niet geladen = niets aan te tikken. */}
+      {tab === 'delen' && (boom.deelIkMet ? <Delen boom={boom} deelt={boom.deelIkMet} onVernieuw={onVernieuw} />
+        : <p className="text-sm text-red-700">Met wie je deelt kon niet geladen worden. Herlaad de pagina en probeer het opnieuw.</p>)}
       {tab === 'beschikbaarheid' && <BeschikbaarheidTab boom={boom} />}
       {tab === 'abonnement' && <AbonnementTab />}
     </Modal>
@@ -621,9 +630,9 @@ function Labels({ boom, onVernieuw }: { boom: BoomData; onVernieuw: () => void }
           <li key={l.id} className="flex items-center gap-2 px-3 py-2">
             <div className="relative">
               <button type="button" onClick={() => setKleurOpen(kleurOpen === l.id ? null : l.id)} className={`h-6 w-6 rounded-full border border-black/10 ${focusRing}`} style={{ background: l.kleur }} aria-label={`Kleur van ${l.naam}`} />
-              <Popover open={kleurOpen === l.id} onSluit={() => setKleurOpen(null)} className="p-3 w-64"><KleurKeuze waarde={l.kleur} onKies={(k) => { setKleurOpen(null); if (k) bewaar({ id: l.id, naam: l.naam, kleur: k }) }} leeg="—" /></Popover>
+              <Popover open={kleurOpen === l.id} onSluit={() => setKleurOpen(null)} className="p-3 w-64"><KleurKeuze waarde={l.kleur} onKies={(k) => { setKleurOpen(null); if (k) bewaar({ id: l.id, kleur: k }) }} leeg="—" /></Popover>
             </div>
-            <input defaultValue={l.naam} onBlur={(e) => { const n = e.target.value.trim(); if (n && n !== l.naam) bewaar({ id: l.id, naam: n, kleur: l.kleur }) }} className="flex-1 bg-transparent border-0 p-1 text-sm focus:ring-0 focus:outline-none" aria-label="Naam van het label" />
+            <input key={l.naam} defaultValue={l.naam} onBlur={(e) => { const n = e.target.value.trim(); if (n && n !== l.naam) bewaar({ id: l.id, naam: n }) }} className="flex-1 bg-transparent border-0 p-1 text-sm focus:ring-0 focus:outline-none" aria-label="Naam van het label" />
             <button type="button" onClick={async () => { if (!confirm(`Label "${l.naam}" verwijderen? Taken verliezen dit label.`)) return; try { await actie({ actie: 'label.verwijder', id: l.id }); onVernieuw() } catch { toast.error('Verwijderen mislukt') } }} className={`h-7 w-7 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-600 flex items-center justify-center ${focusRing}`} aria-label={`${l.naam} verwijderen`}><Trash2 className="h-3.5 w-3.5" /></button>
           </li>
         ))}
@@ -661,13 +670,13 @@ function KlantKleuren({ boom, onVernieuw }: { boom: BoomData; onVernieuw: () => 
   )
 }
 
-function Delen({ boom, onVernieuw }: { boom: BoomData; onVernieuw: () => void }) {
-  const [gekozen, setGekozen] = useState<string[]>(boom.deelIkMet)
+function Delen({ boom, deelt, onVernieuw }: { boom: BoomData; deelt: string[]; onVernieuw: () => void }) {
+  const [gekozen, setGekozen] = useState<string[]>(deelt)
   const [bezig, setBezig] = useState(false)
   const collega = boom.personen.filter((p) => p.actief && p.user_id && p.id !== boom.ik)
   const bewaar = async (nieuw: string[]) => {
     setGekozen(nieuw); setBezig(true)
-    try { await actie({ actie: 'delen', kijkers: nieuw }); onVernieuw() } catch { toast.error('Bewaren mislukt'); setGekozen(boom.deelIkMet) } finally { setBezig(false) }
+    try { await actie({ actie: 'delen', kijkers: nieuw }); onVernieuw() } catch { toast.error('Bewaren mislukt'); setGekozen(deelt) } finally { setBezig(false) }
   }
   const zie = boom.zieIkVan.map((id) => boom.personen.find((p) => p.id === id)?.naam).filter(Boolean)
   return (

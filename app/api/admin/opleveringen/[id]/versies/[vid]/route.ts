@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { magOpleveringZien } from '@/lib/opleveringen-toegang'
 import { wisBestanden } from '@/lib/opleveringen-server'
 import { nieuweVervaldatum } from '@/lib/opleveringen'
@@ -25,19 +26,20 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!(await magOpleveringZien(persoon.userId, id))) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const admin = createAdminSupabaseClient()
-    const { data: v } = await admin.from('oplevering_versies').select('id, gepubliceerd_op, verwijderd_op').eq('id', vid).eq('oplevering_id', id).maybeSingle()
+    const { data: v, error: vFout } = await admin.from('oplevering_versies').select('id, gepubliceerd_op, verwijderd_op').eq('id', vid).eq('oplevering_id', id).maybeSingle()
+    nietTeLezen(vFout)
     if (!v) return NextResponse.json({ error: 'Versie niet gevonden.' }, { status: 404 })
     const versie = v as { gepubliceerd_op: string | null; verwijderd_op: string | null }
     const patch: Record<string, unknown> = {}
     if ('bericht' in b) patch.bericht = String(b.bericht ?? '').trim().slice(0, 4000) || null
     if ('is_finaal' in b) patch.is_finaal = b.is_finaal === true
     // De bewaartermijn komt uit Instellingen → Werking → Opleveringen.
-    const bewaarDagen = b.publiceer === true || b.verleng === true ? (await leesInstellingen()).werking.opleveringen.bewaar_dagen : undefined
+    const bewaarDagen = b.publiceer === true || b.verleng === true ? (await leesInstellingen(true)).werking.opleveringen.bewaar_dagen : undefined
     if (b.publiceer === true) {
       if (versie.gepubliceerd_op) return NextResponse.json({ error: 'Deze versie is al gedeeld.' }, { status: 400 })
       // De eerste keren nakijken (versie 3, fase 4): zolang de teller van de medewerker onder de drempel staat, eerst Ter controle.
-      const { data: op } = await admin.from('opleveringen').select('titel, bedrijf').eq('id', id).maybeSingle()
-      const o = op as { titel?: string; bedrijf?: string | null } | null
+      // Welke teller telt, zegt het bedrijf: niet te lezen is dus een fout, nooit "Media".
+      const o = rijOfFout(await admin.from('opleveringen').select('titel, bedrijf').eq('id', id).maybeSingle()) as { titel?: string; bedrijf?: string | null } | null
       const controle = await controleVoor(persoon.userId, { soort: o?.bedrijf === 'nextgensolutions' ? 'solutions_oplevering' : 'media_oplevering', ref: `oplevering:${vid}`, titel: o?.titel ?? 'Oplevering', href: `/admin/opleveringen?oplevering=${id}` })
       if (controle) return NextResponse.json(controle.body, { status: controle.status })
       const { data: bs } = await admin.from('oplevering_bestanden').select('status').eq('versie_id', vid)
@@ -70,7 +72,8 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     if (!isUuid(id) || !isUuid(vid)) return NextResponse.json({ error: 'Onbekende versie.' }, { status: 400 })
     if (!(await magOpleveringZien(persoon.userId, id))) return NextResponse.json({ error: 'Oplevering niet gevonden.' }, { status: 404 })
     const admin = createAdminSupabaseClient()
-    const { data: v } = await admin.from('oplevering_versies').select('gepubliceerd_op').eq('id', vid).eq('oplevering_id', id).maybeSingle()
+    const { data: v, error: vFout } = await admin.from('oplevering_versies').select('gepubliceerd_op').eq('id', vid).eq('oplevering_id', id).maybeSingle()
+    nietTeLezen(vFout)
     if (!v) return NextResponse.json({ error: 'Versie niet gevonden.' }, { status: 404 })
     if ((v as { gepubliceerd_op: string | null }).gepubliceerd_op) return NextResponse.json({ error: 'Een gedeelde versie blijft in de geschiedenis staan.' }, { status: 400 })
     await wisBestanden(admin, { versie_id: vid })

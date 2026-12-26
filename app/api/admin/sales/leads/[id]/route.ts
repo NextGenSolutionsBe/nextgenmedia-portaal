@@ -13,6 +13,7 @@ import { listPipelines } from '@/lib/sales/pipelines'
 import { magLeadRij, vasteVerkoop } from '@/lib/sales/afscherming-server'
 import { GEEN_GEHOOR_UREN, MAX_GEEN_GEHOOR } from '@/lib/sales/focus-queue'
 import { normalizePhone, companyDedupeKey } from '@/lib/sales/dedupe'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,7 +27,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params
     const admin = createAdminSupabaseClient()
     if (req.nextUrl.searchParams.get('kort') === '1') {
-      const { data: rij } = await admin.from('sales_leads').select(`*, sales_companies ( * ), sales_contacts ( * )`).eq('id', id).maybeSingle()
+      const { data: rij, error: rijFout } = await admin.from('sales_leads').select(`*, sales_companies ( * ), sales_contacts ( * )`).eq('id', id).maybeSingle()
+      nietTeLezen(rijFout)
       if (!rij || !(await magLeadRij(actor.id, rij))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
       const r = rij as Record<string, unknown> & { stage_key: string; leadbron?: string | null; labels?: string[] | null; lost_reason?: string | null; verlies_reden?: string | null; deal_waarde_cents?: number | null }
       r.stage_key = normaliseerStage(r.stage_key)
@@ -78,7 +80,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const b = await req.json()
     const admin = createAdminSupabaseClient()
 
-    const { data: currentRow } = await admin.from('sales_leads').select('*').eq('id', id).maybeSingle()
+    const { data: currentRow, error: currentRowFout } = await admin.from('sales_leads').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(currentRowFout)
     if (!currentRow || !(await magLeadRij(actor.id, currentRow))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const current = currentRow as {
       id: string; stage_key: string; contact_id: string | null; pipeline_id: string | null
@@ -428,15 +431,17 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
     const admin = createAdminSupabaseClient()
-    const { data: lead } = await admin.from('sales_leads').select('*, sales_companies ( name, phone, website ), sales_contacts ( name, phone, email )').eq('id', id).maybeSingle()
+    const { data: lead, error: leadFout } = await admin.from('sales_leads').select('*, sales_companies ( name, phone, website ), sales_contacts ( name, phone, email )').eq('id', id).maybeSingle()
+    nietTeLezen(leadFout)
     if (!lead || !(await magLeadRij(actor.id, lead))) return NextResponse.json({ error: 'Lead niet gevonden' }, { status: 404 })
     const l = lead as Record<string, unknown> & { company_id: string | null; stage_key: string; sales_companies?: { name?: string | null } | null }
     const { error } = await admin.from('sales_leads').delete().eq('id', id)
     if (error) throw new Error(error.message)
     let bedrijfVerwijderd = false
     if (l.company_id) {
-      const { count } = await admin.from('sales_leads').select('id', { count: 'exact', head: true }).eq('company_id', l.company_id)
-      if (!count) {
+      // Niet kunnen tellen = het bedrijf blijft staan: met het bedrijf gaan ook zijn andere leads en contacten weg.
+      const { count, error: telFout } = await admin.from('sales_leads').select('id', { count: 'exact', head: true }).eq('company_id', l.company_id)
+      if (!telFout && count === 0) {
         const { error: e } = await admin.from('sales_companies').delete().eq('id', l.company_id)
         bedrijfVerwijderd = !e
       }

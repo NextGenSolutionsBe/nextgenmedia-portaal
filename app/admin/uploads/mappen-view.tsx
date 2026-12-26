@@ -16,7 +16,7 @@ export type KlantMap = {
 }
 
 const datum = (s: string) =>
-  new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' })
+  new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' })
 
 /**
  * Het mappenoverzicht: zoeken op klantnaam, alfabetisch of op jongste upload.

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createAdminSupabaseClient, getSessionUser, getUserRole, isActiveStaff } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
+import { interneRol } from '@/lib/twofa/server'
 import { safeMessage } from '@/lib/api-error'
 import { vandaagBrussel } from '@/lib/content/deadline-model'
 import { bevestigShoot, ShootFout } from '@/lib/shoots/server'
@@ -16,7 +17,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ to
   const { token } = await params
   try {
     const ik = await getSessionUser().catch(() => null)
-    if (ik && ((await getUserRole(ik.id)) === 'admin' || (await isActiveStaff(ik.id)))) {
+    // Niet te lezen of je van het team bent is een fout (hieronder): bevestigen kan maar één keer en blijft staan.
+    if (ik && (await interneRol(ik.id))) {
       return NextResponse.json({ error: 'Je bekijkt dit als team. Enkel de ontvanger kan de shoot bevestigen.' }, { status: 403 })
     }
     const r = await bevestigShoot(createAdminSupabaseClient(), token, vandaagBrussel())

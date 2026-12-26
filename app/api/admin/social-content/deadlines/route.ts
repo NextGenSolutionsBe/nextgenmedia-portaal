@@ -7,6 +7,7 @@ import { keurAllesGoed, leesDeadlines, maandTellingen, conceptenNaarKlant } from
 import { maandenTekst, valideerDeadline, isMaand, geldigeTermijn, deadlineNaDagen, vandaagBrussel, voornaam } from '@/lib/content/deadline-model'
 import { revalidatePath } from 'next/cache'
 import { contentMaandenControle } from '@/lib/team/nakijken-server'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,6 +28,12 @@ async function veerkrachtig(admin: Admin, op: 'insert' | 'update', rij: Record<s
     throw new Error(error.message)
   }
   throw new Error('Opslaan mislukt')
+}
+
+/** Een termijn, enkel als je die klant mag zien: wie aan één bedrijf vastzit komt niet aan de termijnen van het andere. */
+async function termijnVoor(admin: Admin, userId: string, id: string) {
+  const d = rijOfFout(await admin.from('content_goedkeuring_deadlines').select('*').eq('id', id).maybeSingle()) as { client_id: string; status: string; maanden: string[] | null; deadline: string } | null
+  return d && (await magKlantZien(userId, d.client_id)) ? d : null
 }
 
 /**
@@ -51,10 +58,11 @@ export async function GET(req: NextRequest) {
     if (clientId && sp.get('voorbereiding') === '1') {
       const n = new Date()
       const maanden = Array.from({ length: 8 }, (_, i) => { const d = new Date(Date.UTC(n.getFullYear(), n.getMonth() + i - 1, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}` })
-      const [{ data: k }, tellingen] = await Promise.all([
+      const [{ data: k, error: kFout }, tellingen] = await Promise.all([
         admin.from('clients').select('company_name, contact_name, email').eq('id', clientId).maybeSingle(),
         maandTellingen(admin, clientId, maanden),
       ])
+      if (kFout) throw new Error(kFout.message) // anders zegt het venster dat de klant geen e-mailadres heeft
       return NextResponse.json({
         deadlines, maanden: tellingen, vandaag: vandaagBrussel(),
         klant: k ? { naam: k.company_name ?? '', voornaam: voornaam(k.contact_name, k.company_name), email: k.email ?? '' } : null,
@@ -86,7 +94,8 @@ export async function POST(req: NextRequest) {
     const v = valideerDeadline({ maanden: b.maanden, deadline: termijn ? deadlineNaDagen(vandaagBrussel(), termijn) : b.deadline })
     if (!v.ok) return NextResponse.json({ error: v.fout }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: klant } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    const { data: klant, error: klantFout } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
+    nietTeLezen(klantFout)
     if (!klant) return NextResponse.json({ error: 'Klant niet gevonden.' }, { status: 404 })
     // De eerste keren nakijken (versie 3, fase 4): de kalender van die maanden eerst ter controle.
     const controle = await contentMaandenControle(admin, actor.id, clientId, v.maanden)
@@ -94,7 +103,8 @@ export async function POST(req: NextRequest) {
 
     const nu = new Date().toISOString()
     // Zelfde maanden al open? Dan die termijn bijwerken (één aftelklok per aanvraag).
-    const { data: open } = await admin.from('content_goedkeuring_deadlines').select('id, maanden, deadline').eq('client_id', clientId).eq('status', 'open')
+    const { data: open, error: openFout } = await admin.from('content_goedkeuring_deadlines').select('id, maanden, deadline').eq('client_id', clientId).eq('status', 'open')
+    if (openFout) throw new Error(openFout.message)
     const zelfde = ((open ?? []) as { id: string; maanden: string[]; deadline: string }[]).find((d) => [...d.maanden].sort().join(',') === v.maanden.join(','))
     let id: string
     if (zelfde) {
@@ -125,13 +135,13 @@ export async function PATCH(req: NextRequest) {
     const id = String(b.id ?? '')
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const admin = createAdminSupabaseClient()
+    const oud = await termijnVoor(admin, actor.id, id)
+    if (!oud) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
     if (b.actie === 'alles_goedkeuren') {
       const r = await keurAllesGoed(admin, id, { id: actor.id, email: actor.email ?? null })
       if (!r.ok) return NextResponse.json({ error: r.fout }, { status: 409 })
       return NextResponse.json({ ok: true, aantal: r.aantal })
     }
-    const { data: oud } = await admin.from('content_goedkeuring_deadlines').select('*').eq('id', id).maybeSingle()
-    if (!oud) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
     if ('notitie' in b) patch.notitie = notitieVan(b.notitie)
     if ('maanden' in b || 'deadline' in b) {
@@ -160,7 +170,7 @@ export async function DELETE(req: NextRequest) {
     const id = req.nextUrl.searchParams.get('id') ?? ''
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: oud } = await admin.from('content_goedkeuring_deadlines').select('client_id, maanden, deadline').eq('id', id).maybeSingle()
+    const oud = await termijnVoor(admin, actor.id, id)
     if (!oud) return NextResponse.json({ error: 'Niet gevonden' }, { status: 404 })
     const { error } = await admin.from('content_goedkeuring_deadlines').delete().eq('id', id)
     if (error) throw new Error(error.message)

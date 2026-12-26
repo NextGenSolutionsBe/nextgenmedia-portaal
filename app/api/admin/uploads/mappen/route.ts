@@ -5,6 +5,7 @@ import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { leesMapNaam } from '@/lib/client-uploads'
 import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,7 +29,8 @@ export async function POST(req: NextRequest) {
     const naam = leesMapNaam(b.naam)
     if ('fout' in naam) return NextResponse.json({ error: naam.fout }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: k } = await admin.from('clients').select('id, company_name').eq('id', clientId).maybeSingle()
+    const { data: k, error: kFout } = await admin.from('clients').select('id, company_name').eq('id', clientId).maybeSingle()
+    nietTeLezen(kFout)
     if (!k) return NextResponse.json({ error: 'Die klant bestaat niet.' }, { status: 404 })
     const ident = await leesAdminIdentiteit().catch(() => null)
     const { data, error } = await admin.from('client_upload_folders').insert({
@@ -53,7 +55,8 @@ export async function DELETE(req: NextRequest) {
     const id = req.nextUrl.searchParams.get('id') ?? ''
     if (!UUID.test(id)) return NextResponse.json({ error: 'Map niet gevonden.' }, { status: 404 })
     const admin = createAdminSupabaseClient()
-    const { data: m } = await admin.from('client_upload_folders').select('id, naam, client_id').eq('id', id).maybeSingle()
+    const { data: m, error: mFout } = await admin.from('client_upload_folders').select('id, naam, client_id').eq('id', id).maybeSingle()
+    nietTeLezen(mFout)
     if (!m || !(await magKlantZien(user.id, (m as { client_id: string }).client_id))) return NextResponse.json({ error: 'Map niet gevonden.' }, { status: 404 })
     const { error } = await admin.from('client_upload_folders').delete().eq('id', id)
     if (error) throw new Error(error.message)

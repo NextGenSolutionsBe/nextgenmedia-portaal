@@ -1,6 +1,7 @@
 import 'server-only'
 import { geldigOffertePad } from '@/lib/offertes'
 import { KLANT_JSON, klantUitAntwoord, type KlantUitDocument } from './uit-document'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = any
@@ -86,11 +87,13 @@ export async function klantUitBron(admin: Admin, bron: DocBron): Promise<KlantUi
   }
   if (bron.soort === 'algemeen_contract') {
     // Het opgeladen origineel (nooit een getekende kopie): daar staat de andere partij zoals ze het aanleverde.
-    const { data: a } = await admin.from('algemene_contracten').select('bestand_pad').eq('id', bron.id).maybeSingle()
+    const { data: a, error: aFout } = await admin.from('algemene_contracten').select('bestand_pad').eq('id', bron.id).maybeSingle()
+    nietTeLezen(aFout)
     if (!a?.bestand_pad) throw new KlantDocFout('Dit contract heeft geen pdf.', 404)
     return leesKlantUitPdf(await download(admin, 'algemene-contracten', a.bestand_pad as string), 'document')
   }
-  const { data: c } = await admin.from('contracts').select('id, pdf_path').eq('id', bron.id).maybeSingle()
+  const { data: c, error: cFout } = await admin.from('contracts').select('id, pdf_path').eq('id', bron.id).maybeSingle()
+  nietTeLezen(cFout)
   if (!c?.pdf_path) throw new KlantDocFout('Dit contract heeft geen pdf.', 404)
   return leesKlantUitPdf(await download(admin, 'contracts', c.pdf_path as string), 'contract')
 }

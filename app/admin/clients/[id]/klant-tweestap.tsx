@@ -44,18 +44,18 @@ export function KlantTweestap({ clientId }: { clientId: string }) {
               {a.naam && a.email && <div className="text-[11px] text-gray-500 truncate">{a.email}</div>}
             </div>
             <span className={`status-badge ${a.actief ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>
-              {a.actief ? `Aan${a.sinds ? ` sinds ${new Date(a.sinds).toLocaleDateString('nl-BE')}` : ''} · ${a.herstelcodesOver} codes` : 'Uit'}
+              {a.actief ? `Aan${a.sinds ? ` sinds ${new Date(a.sinds).toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels' })}` : ''} · ${a.herstelcodesOver} codes` : 'Uit'}
             </span>
             {a.actief && <button type="button" className="btn-secondary text-xs text-red-600" onClick={() => setReset(a)}>Resetten</button>}
           </li>
         ))}
       </ul>
-      {reset && <ResetDialoog clientId={clientId} account={reset} onSluit={() => setReset(null)} onKlaar={() => { setReset(null); toast.success('Tweestapsverificatie gereset. De klant kreeg een e-mail.'); laad() }} />}
+      {reset && <ResetDialoog clientId={clientId} account={reset} onSluit={() => setReset(null)} onKlaar={(waarschuwing) => { setReset(null); if (waarschuwing) toast.error(waarschuwing, { duration: 15000 }); else toast.success('Tweestapsverificatie gereset. De klant kreeg een e-mail.'); laad() }} />}
     </div>
   )
 }
 
-function ResetDialoog({ clientId, account, onSluit, onKlaar }: { clientId: string; account: Account; onSluit: () => void; onKlaar: () => void }) {
+function ResetDialoog({ clientId, account, onSluit, onKlaar }: { clientId: string; account: Account; onSluit: () => void; onKlaar: (waarschuwing?: string) => void }) {
   const [reden, setReden] = useState('')
   const [wachtwoord, setWachtwoord] = useState('')
   const [code, setCode] = useState('')
@@ -69,7 +69,7 @@ function ResetDialoog({ clientId, account, onSluit, onKlaar }: { clientId: strin
       const r = await fetch(`/api/admin/clients/${clientId}/tweestap`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ authUserId: account.authUserId, reden, wachtwoord, code: code || undefined }) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error ?? 'Resetten mislukt')
-      onKlaar()
+      onKlaar(j.waarschuwing)
     } catch (e) { setFout(e instanceof Error ? e.message : 'Resetten mislukt'); setCode('') } finally { setBezig(false) }
   }
   return (

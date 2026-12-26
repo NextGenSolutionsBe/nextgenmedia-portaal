@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { safeMessage } from '@/lib/api-error'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,7 +21,8 @@ export async function POST(req: NextRequest) {
     if (!ext) return NextResponse.json({ error: 'Enkel JPG, PNG, WEBP of HEIC.' }, { status: 400 })
     if (file.size > 8 * 1024 * 1024) return NextResponse.json({ error: 'De foto is groter dan 8 MB.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: item } = await admin.from('materiaal_items').select('id, foto_pad').eq('id', id).maybeSingle()
+    const { data: item, error: itemFout } = await admin.from('materiaal_items').select('id, foto_pad').eq('id', id).maybeSingle()
+    nietTeLezen(itemFout)
     if (!item) return NextResponse.json({ error: 'Materiaal niet gevonden.' }, { status: 404 })
     const pad = `materiaal/${id}/${Date.now()}.${ext}`
     const { error: up } = await admin.storage.from(BUCKET).upload(pad, Buffer.from(await file.arrayBuffer()), { contentType: file.type, upsert: false })
@@ -40,8 +42,13 @@ export async function DELETE(req: NextRequest) {
     const id = req.nextUrl.searchParams.get('item_id') ?? ''
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: item } = await admin.from('materiaal_items').select('foto_pad').eq('id', id).maybeSingle()
-    if (item?.foto_pad) { await admin.storage.from(BUCKET).remove([item.foto_pad]); await admin.from('materiaal_items').update({ foto_pad: null }).eq('id', id) }
+    const item = rijOfFout(await admin.from('materiaal_items').select('foto_pad').eq('id', id).maybeSingle())
+    if (item?.foto_pad) {
+      // Eerst de rij, dan pas het bestand: een item wijst nooit naar een foto die weg is.
+      const { error } = await admin.from('materiaal_items').update({ foto_pad: null }).eq('id', id)
+      if (error) throw new Error(error.message)
+      await admin.storage.from(BUCKET).remove([item.foto_pad])
+    }
     return NextResponse.json({ ok: true })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

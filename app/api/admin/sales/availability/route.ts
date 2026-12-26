@@ -1,9 +1,10 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { getOrCreateSalesOrg } from '@/lib/sales/service'
 import { magAfspraak, vasteVerkoop } from '@/lib/sales/afscherming-server'
-import { isTijdzone, leesUitzonderingen, leesWerkuren } from '@/lib/sales/werkuren'
+import { dagVeranderd, isTijdzone, leesUitzonderingen, leesWerkuren, type RegelRij, type UitzonderingRij } from '@/lib/sales/werkuren'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,20 +16,24 @@ export async function GET(req: NextRequest) {
     if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const client = (await getOrCreateSalesOrg()).id
     const admin = createAdminSupabaseClient()
-    const [{ data: rules }, { data: exceptions }, { data: c }, { data: conn }] = await Promise.all([
+    const [rules, exceptions, c, conn] = await Promise.all([
       admin.from('sales_availability_rules').select('*').eq('sales_client_id', client).order('weekday'),
       admin.from('sales_availability_exceptions').select('*').eq('sales_client_id', client).order('date'),
       admin.from('sales_clients').select('*').eq('id', client).maybeSingle(),
       admin.from('sales_calendar_connections').select('id, name, provider, account_email, status, active').eq('sales_client_id', client).order('name'),
     ])
-    return NextResponse.json({ rules: rules ?? [], exceptions: exceptions ?? [], client: c, owners: conn ?? [] })
+    // Opslaan vertrekt van wat hier staat: niet gelezen mag dus geen leeg rooster worden.
+    stopBijLeesfout(rules, exceptions, c, conn)
+    return NextResponse.json({ rules: rules.data ?? [], exceptions: exceptions.data ?? [], client: c.data, owners: conn.data ?? [] })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
 }
 
 // POST — werkuren/uitzonderingen/regels opslaan. Werkuren worden in hun geheel
-// vervangen: dat is eenvoudiger te begrijpen dan losse rijen bijwerken.
+// vervangen: dat is eenvoudiger te begrijpen dan losse rijen bijwerken. Met
+// `gezien` (wat het venster toonde) enkel de weekdagen en datums die daar
+// veranderden: wat een collega intussen op een andere dag zette, blijft.
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireStaff()
@@ -42,6 +47,8 @@ export async function POST(req: NextRequest) {
     if (werkuren && !werkuren.ok) return NextResponse.json({ error: werkuren.fout }, { status: 400 })
     const uitzonderingen = Array.isArray(b.exceptions) ? leesUitzonderingen(b.exceptions) : null
     if (uitzonderingen && !uitzonderingen.ok) return NextResponse.json({ error: uitzonderingen.fout }, { status: 400 })
+    const urenToen = Array.isArray(b.gezien?.rules) ? leesWerkuren(b.gezien.rules) : null
+    const uitzonderingenToen = Array.isArray(b.gezien?.exceptions) ? leesUitzonderingen(b.gezien.exceptions) : null
     if (b.timezone && !isTijdzone(String(b.timezone))) return NextResponse.json({ error: 'Deze tijdzone bestaat niet.' }, { status: 400 })
 
     const settings: Record<string, unknown> = {}
@@ -81,10 +88,10 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Dit geldt voor beide bedrijven. Vraag een beheerder om het aan te passen.' }, { status: 403 })
       }
     }
-    const oudeRijen = async (tabel: 'sales_availability_rules' | 'sales_availability_exceptions'): Promise<{ id: string }[] | null> => {
+    const oudeRijen = async <T,>(tabel: 'sales_availability_rules' | 'sales_availability_exceptions'): Promise<(T & { id: string })[] | null> => {
       const q = admin.from(tabel).select('*').eq('sales_client_id', client)
       const { data, error } = await (scope ? q.eq('calendar_id', scope) : q.is('calendar_id', null))
-      return error ? null : (data ?? []) as { id: string }[]
+      return error ? null : (data ?? []) as (T & { id: string })[]
     }
     const mislukt = (wat: string) => NextResponse.json({ error: `${wat} opslaan mislukt. Probeer het opnieuw.` }, { status: 500 })
 
@@ -92,9 +99,10 @@ export async function POST(req: NextRequest) {
       // Alleen de regels van dít bereik vervangen; die van andere personen
       // blijven staan. Eerst de nieuwe erbij, dan pas de oude weg: gaat er iets
       // mis, dan staat er nooit een lege week.
-      const oude = await oudeRijen('sales_availability_rules')
+      const anders = dagVeranderd(urenToen, werkuren.rijen, (r) => r.weekday)
+      const oude = (await oudeRijen<RegelRij>('sales_availability_rules'))?.filter((r) => anders(r.weekday))
       if (!oude) return mislukt('Werkuren')
-      const rows = werkuren.rijen.map((r) => ({ sales_client_id: client, calendar_id: scope, ...r }))
+      const rows = werkuren.rijen.filter((r) => anders(r.weekday)).map((r) => ({ sales_client_id: client, calendar_id: scope, ...r }))
       if (rows.length) {
         const { error } = await admin.from('sales_availability_rules').insert(rows)
         if (error) return mislukt('Werkuren')
@@ -108,13 +116,14 @@ export async function POST(req: NextRequest) {
     if (uitzonderingen) {
       // Eén uitzondering per dag en agenda (unieke index): hier moeten de oude
       // eerst weg. Lukt het toevoegen niet, dan komen ze terug.
-      const oude = await oudeRijen('sales_availability_exceptions')
+      const anders = dagVeranderd(uitzonderingenToen, uitzonderingen.rijen, (e) => e.date)
+      const oude = (await oudeRijen<UitzonderingRij>('sales_availability_exceptions'))?.filter((e) => anders(e.date.slice(0, 10)))
       if (!oude) return mislukt('Uitzonderingen')
       if (oude.length) {
         const { error } = await admin.from('sales_availability_exceptions').delete().in('id', oude.map((r) => r.id))
         if (error) return mislukt('Uitzonderingen')
       }
-      const rows = uitzonderingen.rijen.map((e) => ({ sales_client_id: client, calendar_id: scope, ...e }))
+      const rows = uitzonderingen.rijen.filter((e) => anders(e.date)).map((e) => ({ sales_client_id: client, calendar_id: scope, ...e }))
       if (rows.length) {
         const { error } = await admin.from('sales_availability_exceptions').insert(rows)
         if (error) {

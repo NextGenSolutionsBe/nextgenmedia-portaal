@@ -13,6 +13,7 @@ const db = nepDatabank({
   clients: [{ id: U(1), company_name: 'Atelier' }, { id: U(2), company_name: 'Bakkerij' }, { id: U(3), company_name: 'Zonder social media' }],
   client_services: [{ client_id: U(1), service_slug: 'social-media', active: true }],
   social_content_items: [1, 2, 2].map((klant, i) => ({ id: `p${i}`, client_id: U(klant), planned_date: '2027-01-10', platforms: ['instagram'] })),
+  social_content_interne_notities: [{ item_id: 'p1', notitie: 'Eerst bellen' }],
 }, { fout: (tabel) => tabel === mislukt && 'canceling statement due to statement timeout' })
 const Scherm = () => null
 const nep: Record<string, unknown> = {
@@ -29,8 +30,10 @@ const { default: Pagina } = require('../app/admin/services/social-media/page') a
 async function open(client?: string) {
   const zoek = (x: any): any => (Array.isArray(x) ? x.map(zoek).find(Boolean) : x?.type === Scherm ? x.props : x?.props && zoek(x.props.children))
   const p = zoek(await Pagina({ searchParams: Promise.resolve({ client }) }))
+  posts = p.initialItems
   return [p.clients.map((c: any) => c.company_name), p.initialClientId, p.initialItems.length]
 }
+let posts: any[] = []
 
 test('de kalender opent met de posts van de gekozen klant, zonder (geldige) keuze die van de eerste', async () => {
   const menu = ['Atelier', 'Bakkerij']
@@ -44,4 +47,12 @@ test('raakt er iets niet gelezen, dan geeft de pagina een fout in plaats van een
     await assert.rejects(open(U(2)), /timeout/, mislukt)
     await assert.rejects(open(), /timeout/, mislukt)
   }
+})
+
+test('de interne notitie staat er meteen bij; is ze niet te lezen, dan opent de pagina niet met een leeg vak', async () => {
+  mislukt = null
+  await open(U(2))
+  assert.deepEqual(posts.map((p) => [p.id, p.interne_notitie]), [['p1', 'Eerst bellen'], ['p2', null]])
+  mislukt = 'social_content_interne_notities'
+  await assert.rejects(open(U(2)), /timeout/)
 })

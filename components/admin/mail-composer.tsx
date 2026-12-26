@@ -57,8 +57,11 @@ export type MailContext =
   // de knop "Bekijk factuur" (persoonlijke link, aangemaakt bij het versturen), de QR-code en de voorwaarden.
   | { type: 'factuur'; itemId: string; nummer: string; merk: 'nextgenmedia' | 'nextgensolutions' }
 
-/** Resultaat van een gelukte verzending (of van een eerder gelukte, bij dezelfde verzendpoging). */
-export type MailVerstuurd = { id: string | null; verstuurd_op: string | null; al_verstuurd?: boolean }
+/**
+ * Resultaat van een gelukte verzending (of van een eerder gelukte, bij dezelfde verzendpoging).
+ * `clearfacts_mislukt`: de factuur vertrok, maar haar kopie voor Clearfacts kon niet klaargezet worden.
+ */
+export type MailVerstuurd = { id: string | null; verstuurd_op: string | null; al_verstuurd?: boolean; clearfacts_mislukt?: boolean }
 
 export function MailComposer({ context, label = 'Verstuur mail', className = 'btn-secondary text-sm', onSent, waarschuwBijSluiten, uitleg }: { context: MailContext; label?: string; className?: string; onSent?: (r: MailVerstuurd) => void; waarschuwBijSluiten?: string; uitleg?: ReactNode }) {
   const [open, setOpen] = useState(false)
@@ -214,9 +217,10 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
           if (context.deadlineId) qs.set('deadline_id', context.deadlineId)
           const ctxRes = await fetch(`/api/admin/email/context?${qs.toString()}`)
           const ctx = await ctxRes.json()
+          if (!ctxRes.ok) throw new Error(ctx.error || 'Laden mislukt')
           const vars: MailVars = ctx.vars ?? {}
           setVars(vars)
-          if (ctxRes.ok) setToEmail(ctx.toEmail ?? '')
+          setToEmail(ctx.toEmail ?? '')
           if (ctx.deadline?.mail_verstuurd_op) setEerder({ verstuurd_op: ctx.deadline.mail_verstuurd_op, deadline: ctx.deadline.mail_deadline ?? null })
           // Een soort zonder template kiest niet langer zomaar de eerste template uit de lijst.
           const suggested = list.find((t) => t.kind === context.kind) ?? (context.kind ? null : list[0])
@@ -256,7 +260,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
               if (ctxRes.ok) setToEmail(ctx.toEmail ?? '')
             } catch { /* ontvanger dan zelf invullen */ }
           }
-          const tot = context.verlooptOp ? new Date(context.verlooptOp).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' }) : ''
+          const tot = context.verlooptOp ? new Date(context.verlooptOp).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' }) : ''
           setSubject(context.formulierTitel)
           setBody(`Beste${context.clientName ? ` ${context.clientName}` : ''},\n\nMag ik je vragen om het formulier "${context.formulierTitel}" in te vullen? Zo hebben we alle informatie om voor jou aan de slag te gaan.\n\nKlik op de knop hieronder om het formulier te openen.${tot ? `\n\nDe link is geldig tot ${tot}.` : ''}\n\nMet vriendelijke groet,\nNextGenMedia`)
           setCtaText('Formulier invullen'); setCtaLink(context.link)
@@ -276,7 +280,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
               if (ctxRes.ok) setExtra(ctx.toEmail ?? '')
             } catch { /* ontvanger dan zelf invullen */ }
           }
-          const tot = context.verlooptOp ? new Date(context.verlooptOp).toLocaleString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : ''
+          const tot = context.verlooptOp ? new Date(context.verlooptOp).toLocaleString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }) : ''
           setSubject(`${context.versieLabel}: ${context.titel}`)
           setBody(`Beste [voornaam],\n\n${context.versieLabel === 'Finale versie' ? 'De finale versie' : `De ${context.versieLabel.toLowerCase()}`} van "${context.titel}" staat klaar in de klantapp. Je kan ${context.soort && context.soort !== 'video' ? 'de bestanden' : 'de video'} daar bekijken, in volle kwaliteit downloaden${context.versieLabel === 'Finale versie' ? '' : ' en je feedback geven'}.${tot ? `\n\nDe bestanden blijven beschikbaar tot ${tot}. Download ze dus tijdig.` : ''}\n\nMet vriendelijke groet,\nNextGenMedia`)
           setCtaText(context.soort && context.soort !== 'video' ? 'Bekijk de oplevering' : 'Bekijk de video'); setCtaLink(context.link)
@@ -560,7 +564,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
       }
       const j = await res.json(); if (!res.ok) throw new Error(j.error || 'Verzenden mislukt')
       setDone(true)
-      onSent?.({ id: j.id ?? null, verstuurd_op: j.verstuurd_op ?? null, al_verstuurd: j.al_verstuurd === true })
+      onSent?.({ id: j.id ?? null, verstuurd_op: j.verstuurd_op ?? null, al_verstuurd: j.al_verstuurd === true, clearfacts_mislukt: j.clearfacts_mislukt === true })
       if (context.type === 'contract') setTimeout(() => window.location.reload(), 1000)
     } catch (e) { setError(e instanceof Error ? e.message : 'Fout') } finally { setSending(false) }
   }

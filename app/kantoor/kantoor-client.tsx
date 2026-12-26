@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   Loader2, Plus, X, Check, Building2, ArrowRight, Handshake, Search, Eye, EyeOff, Pencil, Trash2,
@@ -13,9 +13,10 @@ import {
 } from '@/lib/kantoor/model'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { kantoorWerkmap } from '@/lib/excel/rapporten/kantoor'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
-/** Zoals de server ze stuurt: gefilterd per bedrijf, plus het afgeleide verwijderrecht. */
-type Opdracht = ZichtbareOpdracht & { mag_verwijderen?: boolean }
+/** Zoals de server ze stuurt: gefilterd per bedrijf, plus wie mag verwijderen en wie afrondt. */
+type Opdracht = ZichtbareOpdracht & { mag_verwijderen?: boolean; enkel_wij_ronden_af?: boolean }
 
 /**
  * Het Kantoor: waar onze bedrijven en partners elkaar werk doorgeven.
@@ -278,8 +279,8 @@ function Rij({ o, onStatus, onBewerk, onVerwijder }: {
 
         <div className="flex items-center gap-1 shrink-0 self-start">
           <select className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white"
-            value={o.status} onChange={(e) => onStatus(o, e.target.value)} aria-label="Status">
-            {STATUSSEN.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+            value={o.status} onChange={(e) => onStatus(o, e.target.value)} aria-label="Status" disabled={o.enkel_wij_ronden_af && o.status === 'afgerond'}>
+            {STATUSSEN.filter((s) => !o.enkel_wij_ronden_af || s.key !== 'afgerond' || o.status === 'afgerond').map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
           </select>
           <button onClick={() => onBewerk(o)} title="Bewerken" aria-label="Bewerken"
             className="h-7 w-7 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700">
@@ -305,7 +306,9 @@ function Rij({ o, onStatus, onBewerk, onVerwijder }: {
 function BewerkDialoog({ o, onClose, onOpgeslagen }: {
   o: Opdracht; onClose: () => void; onOpgeslagen: () => void
 }) {
-  const ikFactureer = !o.ik_ontvang
+  // De bedragen: wie factureert, en niet meer zodra wij de opdracht afrondden.
+  const vast = !!o.enkel_wij_ronden_af && o.status === 'afgerond'
+  const ikFactureer = !o.ik_ontvang && !vast
   const [titel, setTitel] = useState(o.titel)
   const [klant, setKlant] = useState(o.klant_naam ?? '')
   const [omschrijving, setOmschrijving] = useState(o.omschrijving ?? '')
@@ -315,31 +318,30 @@ function BewerkDialoog({ o, onClose, onOpgeslagen }: {
   const [vergoeding, setVergoeding] = useState<number | null>(o.vergoeding_cents / 100)
   const [zichtbaar, setZichtbaar] = useState(o.bedragen_zichtbaar)
   const [bezig, setBezig] = useState(false)
+  const velden = {
+    titel: titel.trim(), klant_naam: klant, omschrijving,
+    ...(ikFactureer ? { bedragen: { totaal: totaal ?? 0, ...(gebruikPct ? { vergoeding_pct: pct } : { vergoeding: vergoeding ?? 0 }) }, bedragen_zichtbaar: zichtbaar } : {}),
+  }
+  const begin = useRef(velden)
 
   const bewaar = async () => {
     if (!titel.trim()) { toast.error('De titel mag niet leeg zijn'); return }
-    const body: Record<string, unknown> = {
-      id: o.id, titel: titel.trim(), klant_naam: klant, omschrijving,
-    }
     if (ikFactureer) {
-      const t = totaal ?? 0
-      if (gebruikPct) {
-        if (pct === null || pct < 0 || pct > 100) { toast.error('Het percentage moet tussen 0 en 100 liggen'); return }
-        body.vergoeding_pct = pct
-      } else {
-        if ((vergoeding ?? 0) > t) { toast.error('De vergoeding kan niet hoger zijn dan het totaalbedrag'); return }
-        body.vergoeding = vergoeding ?? 0
-      }
-      body.totaal = t
-      body.bedragen_zichtbaar = zichtbaar
+      if (gebruikPct && (pct === null || pct < 0 || pct > 100)) { toast.error('Het percentage moet tussen 0 en 100 liggen'); return }
+      if (!gebruikPct && (vergoeding ?? 0) > (totaal ?? 0)) { toast.error('De vergoeding kan niet hoger zijn dan het totaalbedrag'); return }
     }
+    // Enkel wat je zelf veranderde gaat mee; het totaal en de vergoeding horen samen.
+    const { bedragen, ...rest } = enkelGewijzigd(velden, begin.current)
+    const anders = { ...rest, ...bedragen }
     setBezig(true)
     try {
-      const res = await fetch('/api/kantoor/opdrachten', {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      })
-      const j = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(j.error ?? 'Opslaan mislukt')
+      if (Object.keys(anders).length > 0) {
+        const res = await fetch('/api/kantoor/opdrachten', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: o.id, ...anders }),
+        })
+        const j = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(j.error ?? 'Opslaan mislukt')
+      }
       toast.success('Opgeslagen.')
       onOpgeslagen()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt') } finally { setBezig(false) }
@@ -395,7 +397,7 @@ function BewerkDialoog({ o, onClose, onOpgeslagen }: {
           </>
         ) : (
           <p className="text-[11px] text-gray-500 rounded-lg bg-gray-50 border border-gray-200 px-3 py-2">
-            Bedragen en zichtbaarheid past enkel {o.tegenpartij_naam} aan — dat bedrijf factureert de klant.
+            {vast ? 'Deze opdracht is afgerond, de bedragen liggen vast.' : `Bedragen en zichtbaarheid past enkel ${o.tegenpartij_naam} aan, dat bedrijf factureert de klant.`}
           </p>
         )}
 

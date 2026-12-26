@@ -7,13 +7,14 @@ import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createElement as h } from 'react'
 
-let mislukt: string | null = null
+let mislukt: string | null = null, live = true
 const bewaard: any[] = [], uploads: ((antwoord: Response) => void)[] = []
+const items: any[] = []
 const velden = [{ id: 'titel', name: 'Titel', type: 'string' }, { id: 'foto', name: 'Foto', type: 'image' }]
 const db = nepDatabank({
   clients: [{ id: 'k1', cms_enabled: true }],
   cms_collections: [{ id: 'c1', client_id: 'k1', client_editable: true, framer_collection_id: 'f1', name: 'Projecten', slug: 'projecten', fields: velden, item_count: 0 }],
-  cms_items: [],
+  cms_items: items,
 }, { fout: (tabel) => tabel === mislukt && 'canceling statement due to statement timeout' })
 Object.assign(nep, {
   'server-only': {},
@@ -24,6 +25,7 @@ const { GET } = require('../app/api/portal/cms/route') as typeof import('../app/
 const { PortalCms } = require('../app/portal/cms/portal-cms') as typeof import('../app/portal/cms/portal-cms')
 globalThis.fetch = (async (url: string, init?: any) => {
   if (url.endsWith('/upload')) return new Promise((klaar) => uploads.push(klaar))
+  if (url.endsWith('/publish')) return Response.json({ ok: true, summary: {}, published: live, publishWarning: live ? null : 'De website-publicatie is mogelijk niet voltooid.' })
   if (url.endsWith('/item')) { bewaard.push(JSON.parse(init.body)); return Response.json({ ok: true }) }
   return GET()
 }) as any
@@ -56,4 +58,22 @@ test('raakt de inhoud niet geladen, dan zegt het scherm dat en kan je opnieuw pr
     await s.klik('Opnieuw proberen')
     assert.match(s.tekst(), /Projecten/)
   }
+})
+
+test('kwam de website niet live, dan blijft dat staan en kan je nog eens publiceren zonder iets te wijzigen', async () => {
+  Object.assign(nep.sonner as any, { toast: { ...(nep.sonner as any).toast, warning: () => {} } })
+  live = false
+  items.push({ id: 'i1', collection_id: 'c1', framer_item_id: 'f1', slug: 'a', field_data: {}, status: 'synced' })
+  const s = await open(h(PortalCms))
+  // Nog eens live zetten kan altijd: na herladen, of door een collega, weet het scherm niet meer dat het vorige keer niet lukte.
+  await s.klik('Opslaan & publiceren')
+  items[0].status = 'dirty'
+  const t = await open(h(PortalCms))
+  await t.klik('Opslaan & publiceren (1)')
+  assert.match(t.tekst(), /mogelijk niet voltooid/)
+  items[0].status = 'synced'
+  await t.klik('Opslaan & publiceren (1)')
+  live = true
+  await t.klik('Opslaan & publiceren')
+  assert.doesNotMatch(t.tekst(), /mogelijk niet voltooid/)
 })

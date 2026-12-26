@@ -59,10 +59,14 @@ export type GepubliceerdeRij = { id: string; framer_item_id: string | null; slug
  * `updated_at` gaat terug zoals de databank het gaf; via Date vallen de microseconden weg.
  *
  * Geeft `true` als de klant een nieuw item intussen verwijderde: de rij is er niet meer,
- * maar het item staat wel al in Framer.
+ * maar het item staat wel al in Framer. Is niet bevestigd dat het nummer van een nieuw item
+ * bewaard is, dan een fout: bleef de rij nieuw, dan kwam het er de volgende keer nog eens bij.
+ *
+ * `status` 'dirty': Framer gaf een fout, maar het item staat er. Het nummer is dan bewaard en
+ * de volgende keer wordt het bijgewerkt.
  */
-export async function rondRijAf(admin: SupabaseClient, row: GepubliceerdeRij, slug: string, nieuwId: string | undefined): Promise<boolean> {
-  const patch: Record<string, unknown> = { status: 'synced' }
+export async function rondRijAf(admin: SupabaseClient, row: GepubliceerdeRij, slug: string, nieuwId: string | undefined, status: 'synced' | 'dirty' = 'synced'): Promise<boolean> {
+  const patch: Record<string, unknown> = { status }
   if (!row.framer_item_id && nieuwId) patch.framer_item_id = nieuwId
   if (!row.slug) patch.slug = slug
   const waarden = Object.entries((row.field_data ?? {}) as Record<string, unknown>)
@@ -72,11 +76,15 @@ export async function rondRijAf(admin: SupabaseClient, row: GepubliceerdeRij, sl
 
   if (!row.slug) await admin.from('cms_items').update({ slug }).eq('id', row.id).or('slug.is.null,slug.eq.""')
   if (!row.framer_item_id && nieuwId) {
-    await admin.from('cms_items').update({ framer_item_id: nieuwId }).eq('id', row.id).is('framer_item_id', null)
+    const { error: idFout } = await admin.from('cms_items').update({ framer_item_id: nieuwId }).eq('id', row.id).is('framer_item_id', null)
+    if (idFout) throw new Error(idFout.message)
     // Het item staat nu in Framer: de volgende keer bijwerken, niet nog eens toevoegen.
     await admin.from('cms_items').update({ status: 'dirty' }).eq('id', row.id).eq('status', 'new')
-    const { data: nogDaar, error } = await admin.from('cms_items').select('id').eq('id', row.id)
-    return !error && !nogDaar?.length
+    const { data: nogDaar, error } = await admin.from('cms_items').select('id, framer_item_id').eq('id', row.id)
+    if (error) throw new Error(error.message)
+    // Staat er een ander nummer op de rij, dan zette een andere publicatie het item net al op de website: dit is er een te veel.
+    if (nogDaar?.length && nogDaar[0].framer_item_id !== nieuwId) throw new Error('Dit item staat al op de website.')
+    return !nogDaar?.length
   }
   return false
 }

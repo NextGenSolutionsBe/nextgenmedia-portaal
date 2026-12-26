@@ -3,16 +3,18 @@ import { SocialMediaAdmin } from './social-media-admin'
 import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
 import { alleRijen } from '@/lib/alle-rijen'
 import { stopBijLeesfout } from '@/lib/leesfout'
+import { metInterneNotities } from '@/lib/content/interne-notities'
 
 export const dynamic = 'force-dynamic'
 
 /** Lukt het lezen niet, dan zegt de pagina dat (app/admin/error.tsx): een lege kalender lijkt alsof alle content weg is. */
 async function getData(clientId?: string) {
   const admin = createAdminSupabaseClient()
-  const itemsVan = (id: string) => alleRijen<Record<string, unknown>>((a, b) => admin.from('social_content_items')
+  // Met de interne notitie erbij, zoals de API: anders lijkt een notitie leeg en typ je er een nieuwe over.
+  const itemsVan = async (id: string) => metInterneNotities(admin, await alleRijen<Record<string, unknown>>((a, b) => admin.from('social_content_items')
     .select('*')
     .eq('client_id', id)
-    .order('planned_date', { ascending: true }).order('id').range(a, b))
+    .order('planned_date', { ascending: true }).order('id').range(a, b)))
 
   // Fetch all clients AND their services separately — avoids FK join failures
   const [klanten, diensten, gevraagd, contentClients] = await Promise.all([

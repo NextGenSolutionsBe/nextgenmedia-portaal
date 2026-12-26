@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams, usePathname } from 'next/navigation'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 type Period = 'month' | 'quarter' | 'fy'
 
@@ -9,7 +10,7 @@ export function PeriodFilter() {
   const router = useRouter()
   const sp = useSearchParams()
   const pathname = usePathname()
-  const now = new Date()
+  const now = vandaagAlsDatum()
 
   const year = Number(sp.get('fy')) || now.getFullYear()
   const period = (['month', 'quarter', 'fy'].includes(sp.get('period') ?? '') ? sp.get('period') : 'fy') as Period

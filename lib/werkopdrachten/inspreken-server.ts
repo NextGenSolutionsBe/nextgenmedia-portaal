@@ -6,9 +6,10 @@ import { inspraakPrompt, leesInspraakVoorstel, type InspraakContext, type Inspra
 /**
  * De ingesproken werkopdracht laten lezen door de AI. Naar de AI gaan enkel de
  * tekst, de namen en functies van de medewerkers en de klantnamen. Er wordt
- * niets bewaard: het formulier toont het voorstel, een mens bewaart.
+ * niets bewaard: het formulier toont het voorstel, een mens bewaart. Met
+ * `enkel` kent ze enkel die klanten (wie aan één bedrijf vastzit).
  */
-export async function leesInspraak(admin: SupabaseClient, tekst: unknown, spreker: string): Promise<InspraakVoorstel> {
+export async function leesInspraak(admin: SupabaseClient, tekst: unknown, spreker: string, enkel: ReadonlySet<string> | null = null): Promise<InspraakVoorstel> {
   const zin = typeof tekst === 'string' ? tekst.trim().slice(0, 20_000) : ''
   if (zin.length < 10) throw new Error('Spreek of typ eerst wat er moet gebeuren.')
   const apiKey = process.env.ANTHROPIC_API_KEY
@@ -20,7 +21,7 @@ export async function leesInspraak(admin: SupabaseClient, tekst: unknown, spreke
   const ctx: InspraakContext = {
     vandaag: new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Brussels' }),
     medewerkers: medewerkers.map((m) => ({ id: m.id, naam: `${m.voornaam} ${m.achternaam ?? ''}`.trim(), functie: m.functie })),
-    klanten: ((klanten ?? []) as { id: string; company_name: string | null }[]).filter((k) => k.company_name).map((k) => ({ id: k.id, naam: k.company_name! })),
+    klanten: ((klanten ?? []) as { id: string; company_name: string | null }[]).filter((k) => k.company_name && (!enkel || enkel.has(k.id))).map((k) => ({ id: k.id, naam: k.company_name! })),
   }
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',

@@ -5,9 +5,11 @@ import {
   AUDIT_STAPPEN, type Deal, type TaakKort,
 } from '@/lib/ngs/model'
 import { leesInstellingen } from '@/lib/instellingen/laden'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { auditPrijs, type WerkingInstellingen } from '@/lib/werking/instellingen'
 import { UITKOMSTEN } from '@/lib/abm'
 import { controleerBeslisser, waaromNietNaarFase, controleerBuitenApp, viaLabel } from './verkoop-v3'
+import { AlViaContract } from './facturatie'
 import type { KlantcontactInstellingen } from '@/lib/werking/verkoop-v3'
 
 /**
@@ -80,7 +82,8 @@ async function faseLog(admin: Admin, dealId: string, van: string | null, naar: s
 
 async function leesDeal(admin: Admin, id: string): Promise<Deal> {
   if (!UUID.test(id)) throw new NgsFout('Deal niet gevonden.', 404)
-  const { data } = await admin.from('ngs_deals').select('*').eq('id', id).is('verwijderd_op', null).maybeSingle()
+  const { data, error: leesFout } = await admin.from('ngs_deals').select('*').eq('id', id).is('verwijderd_op', null).maybeSingle()
+  nietTeLezen(leesFout)
   if (!data) throw new NgsFout('Deal niet gevonden.', 404)
   return naarDeal(data as Record<string, unknown>)
 }
@@ -187,17 +190,18 @@ export async function verplaatsDeal(admin: Admin, id: string, b: Record<string, 
     patch.vervolg_op = t.toISOString()
   }
   if (v.patch.fase === 'audit') {
-    const w = (await leesInstellingen()).werking.verkoop
+    const w = (await leesInstellingen(true)).werking.verkoop
     const a = controleerAudit(b, { max_processen: w.max_processen, presentatie_max_dagen: w.presentatie_max_dagen, prijs: (n) => auditPrijs(n, w) })
     if (!a.ok) throw new NgsFout(a.fout)
     // De klant: van het getekende contract, of zoals gekozen, of wat al op de deal stond.
     let klant = typeof b.client_id === 'string' && UUID.test(b.client_id) ? b.client_id : oud.client_id ?? null
     if (a.audit.audit_contract_id) {
-      const { data: c } = await admin.from('contracts').select('id, client_id, signed_at').eq('id', a.audit.audit_contract_id).maybeSingle()
+      const c = rijOfFout(await admin.from('contracts').select('id, client_id, signed_at').eq('id', a.audit.audit_contract_id).maybeSingle())
       if (!c) throw new NgsFout('Dat contract bestaat niet.', 404)
       if (!c.signed_at) throw new NgsFout('Dat contract is nog niet getekend.')
       klant = c.client_id ?? klant
-      await admin.from('contracts').update({ ngs_deal_id: id }).eq('id', c.id).is('ngs_deal_id', null)
+      const { error } = await admin.from('contracts').update({ ngs_deal_id: id }).eq('id', c.id).is('ngs_deal_id', null)
+      if (error) throw new Error(error.message)
     }
     if (!klant) throw new NgsFout('Aan welke klant hangt de audit? Kies of maak de klant.')
     Object.assign(patch, a.audit, { client_id: klant, audit_checklist: leesChecklist(oud.audit_checklist) })
@@ -221,8 +225,9 @@ export async function verplaatsDeal(admin: Admin, id: string, b: Record<string, 
       // Lukt het niet, dan meteen nog één keer (de sleutel maakt dat er nooit twee komen).
       await maakAuditFactuur(admin, id, door).catch(() => maakAuditFactuur(admin, id, door))
     } catch (e) {
-      console.error('[ngs:auditfactuur]', e)
-      waarschuwing = [waarschuwing, `De auditfactuur kon niet klaargezet worden. Zet de deal terug op ${faseLabel('opvolgen')} en dan weer op ${faseLabel('audit')}, dan maakt de app ze.`].filter(Boolean).join(' ')
+      const al = e instanceof AlViaContract
+      if (!al) console.error('[ngs:auditfactuur]', e)
+      waarschuwing = [waarschuwing, al ? e.message : `De auditfactuur kon niet klaargezet worden. Zet de deal terug op ${faseLabel('opvolgen')} en dan weer op ${faseLabel('audit')}, dan maakt de app ze.`].filter(Boolean).join(' ')
     }
   }
   return { deal: nieuw, waarschuwing }

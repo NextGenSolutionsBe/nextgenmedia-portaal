@@ -12,6 +12,8 @@ import { lijstMedewerkers } from '@/lib/instellingen/medewerkers-server'
 import { netteBedrijven, PROFIEL_VAN_SJABLOON } from '@/lib/team/rollen'
 import { laadSjablonen, stappenToevoegen, onboardingOverzicht } from '@/lib/team/rollen-server'
 import { zonderDealwaarden } from '@/lib/werking/medewerkers'
+import { rijOfFout } from '@/lib/leesfout'
+import { haalLoginWeg } from '@/lib/login-weg'
 
 export const dynamic = 'force-dynamic'
 
@@ -46,14 +48,14 @@ export async function POST(req: NextRequest) {
     const start_datum = datum(b.start_datum), eind_datum = datum(b.eind_datum)
     if (start_datum && eind_datum && eind_datum < start_datum) return NextResponse.json({ error: 'De einddatum ligt na de startdatum.' }, { status: 400 })
     const bedrijven = netteBedrijven(b.bedrijven)
-    const sjabloon = typeof b.sjabloon === 'string' && b.sjabloon ? (await laadSjablonen(createAdminSupabaseClient(), true)).find((x) => x.key === b.sjabloon) ?? null : null
+    const sjabloon = typeof b.sjabloon === 'string' && b.sjabloon ? (await laadSjablonen(createAdminSupabaseClient(), true, true)).find((x) => x.key === b.sjabloon) ?? null : null
     if (!voornaam) return NextResponse.json({ error: 'Voornaam is verplicht.' }, { status: 400 })
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return NextResponse.json({ error: 'Vul een geldig e-mailadres in.' }, { status: 400 })
     if (wachtwoord && wachtwoord.length < 8) return NextResponse.json({ error: 'Een wachtwoord telt minstens 8 tekens.' }, { status: 400 })
     const naam = `${voornaam} ${achternaam}`.trim()
 
     const admin = createAdminSupabaseClient()
-    const { data: bezet } = await admin.from('staff_members').select('id').eq('email', email).maybeSingle()
+    const bezet = rijOfFout(await admin.from('staff_members').select('id').eq('email', email).maybeSingle())
     if (bezet) return NextResponse.json({ error: 'Er bestaat al een medewerker met dit e-mailadres.' }, { status: 409 })
 
     const { data: created, error: authErr } = await admin.auth.admin.createUser({
@@ -74,8 +76,8 @@ export async function POST(req: NextRequest) {
     if (ins.error && /rol_sjabloon|bedrijven|start_datum|eind_datum/.test(ins.error.message)) ins = await admin.from('staff_members').insert(basis).select('id').single()
     const { data: row, error: rowErr } = ins
     if (rowErr || !row) {
-      await admin.auth.admin.deleteUser(uid).catch(() => {})
-      return NextResponse.json({ error: `Medewerker aanmaken mislukt: ${rowErr?.message ?? 'onbekend'}` }, { status: 400 })
+      const bleef = await haalLoginWeg(admin, uid)
+      return NextResponse.json({ error: `Medewerker aanmaken mislukt: ${rowErr?.message ?? 'onbekend'}.${bleef}` }, { status: 400 })
     }
 
     const meta = requestMeta(req)
@@ -84,18 +86,20 @@ export async function POST(req: NextRequest) {
       actorUserId: g.persoon.userId, actorEmail: g.persoon.email, actorRole: 'admin',
       metadata: { rol, functie, modules: permissions, wachtwoordGezet: !!wachtwoord, sjabloon: sjabloon?.key ?? null, bedrijven, start_datum, eind_datum }, ip: meta.ip, userAgent: meta.userAgent,
     })
-    // Onboarding-checklist uit het sjabloon (best-effort: het account bestaat al).
-    if (sjabloon?.onboarding.length) { try { await stappenToevoegen(admin, row.id, sjabloon.onboarding) } catch { /* */ } }
+    // Onboarding-checklist uit het sjabloon (best-effort: het account bestaat al). Wat niet lukte, zegt het scherm.
+    const mis: string[] = []
+    if (sjabloon?.onboarding.length) { try { await stappenToevoegen(admin, row.id, sjabloon.onboarding) } catch { mis.push('de onboarding-checklist (neem die over bij Onboarding)') } }
     // Werknemers en Personeel zijn één geheel: elke interne login krijgt een
     // personeelsdossier (uren, planning, documenten) op dezelfde login.
     try {
       const dossier = await dossierVoorWerknemer(admin, { id: row.id, auth_user_id: uid, email, name: naam, voornaam, achternaam: achternaam || null, functie, active: true }, g.persoon.email)
+      if (!dossier) throw new Error('Het dossier kon niet gemaakt worden.')
       // Het functieprofiel van het sjabloon (nieuwe werking), enkel als het dossier er nog geen heeft.
       const profiel = sjabloon ? PROFIEL_VAN_SJABLOON[sjabloon.key] : undefined
-      if (dossier && profiel) await admin.from('personeel').update({ functieprofiel: profiel }).eq('id', dossier.id).is('functieprofiel', null)
-    } catch { /* dossier is best-effort */ }
+      if (profiel) await admin.from('personeel').update({ functieprofiel: profiel }).eq('id', dossier.id).is('functieprofiel', null)
+    } catch { mis.push('het dossier in Personeel (maak het daar aan)') /* dossier is best-effort */ }
     try { revalidatePath('/admin/werknemers'); revalidatePath('/admin/instellingen'); revalidatePath('/admin/personeel') } catch { /* */ }
-    return NextResponse.json({ ok: true, id: row.id, uitnodigingNodig: !wachtwoord })
+    return NextResponse.json({ ok: true, id: row.id, uitnodigingNodig: !wachtwoord, ...(mis.length ? { waarschuwing: `Het account is aangemaakt, maar dit lukte niet: ${mis.join(' en ')}.` } : {}) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

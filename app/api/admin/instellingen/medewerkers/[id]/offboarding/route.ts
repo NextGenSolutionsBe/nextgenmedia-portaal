@@ -5,7 +5,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { eisHoofdbeheerder } from '@/lib/instellingen/api'
 import { isAdminId } from '@/lib/instellingen/medewerkers'
-import { offboardingVan, offboarden, BLOKKEREN_MISLUKT, UITLOGGEN_MISLUKT } from '@/lib/team/rollen-server'
+import { offboardingVan, offboarden, BLOKKEREN_MISLUKT, UITLOGGEN_MISLUKT, ICAL_MISLUKT } from '@/lib/team/rollen-server'
 
 export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f-]{36}$/i
@@ -41,7 +41,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     try { revalidatePath('/admin/instellingen') } catch { /* */ }
     // Het vertrek is dan al vastgelegd: de stand niet kunnen lezen mag daar geen fout van maken.
     const stand = await offboardingVan(admin, id).catch(() => null)
-    return NextResponse.json({ ok: true, gedaan, mislukt: gedaan.includes(BLOKKEREN_MISLUKT) || gedaan.includes(UITLOGGEN_MISLUKT), ...(stand ?? {}) })
+    return NextResponse.json({ ok: true, gedaan, mislukt: [BLOKKEREN_MISLUKT, UITLOGGEN_MISLUKT, ICAL_MISLUKT].some((x) => gedaan.includes(x)), ...(stand ?? {}) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }

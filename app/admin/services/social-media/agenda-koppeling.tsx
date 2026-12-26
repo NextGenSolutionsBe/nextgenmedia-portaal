@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { CalendarCheck, AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
+import { GEEN_CONTENTKALENDER } from '@/lib/content/agenda-sync'
 
 /**
  * Contentkalender → Agenda: waar deze kalender in de agenda staat (de lijst
@@ -38,7 +39,7 @@ export function AgendaKoppeling({ clientId }: { clientId: string }) {
     return (
       <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
         <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
-        <span>{stand.fout} Maak in de agenda bij deze klant een lijst met "Contentkalender" in de naam; daarna loopt het vanzelf.</span>
+        <span>{stand.fout}{stand.fout === GEEN_CONTENTKALENDER && ' Maak in de agenda bij deze klant een lijst met "Contentkalender" in de naam; daarna loopt het vanzelf.'}</span>
       </div>
     )
   }

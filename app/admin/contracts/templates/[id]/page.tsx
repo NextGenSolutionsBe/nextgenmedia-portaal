@@ -46,6 +46,7 @@ export default async function TemplateSetupPage({ params }: { params: Promise<{ 
           sig_height: tpl.sig_height ?? 60,
         }}
         initialOns={onsZoneVan(tpl)}
+        onsBewaard={!!tpl.ons_sig_page}
       />
     </div>
   )

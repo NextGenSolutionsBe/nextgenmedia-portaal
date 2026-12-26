@@ -25,7 +25,8 @@ export type BoomData = {
   bestanden?: BestandKort[]
   leden: Record<string, string[]>
   personen: Persoon[]; zaakvoerders: string[]; labels: Label[]; klanten: Klant[]; klantKleuren: Record<string, string>
-  deelIkMet: string[]; zieIkVan: string[]
+  /** null = kon niet gelezen worden. */
+  deelIkMet: string[] | null; zieIkVan: string[]
   clickup: ClickupBron[]
   mailVoorstellen: number
   meetings: boolean

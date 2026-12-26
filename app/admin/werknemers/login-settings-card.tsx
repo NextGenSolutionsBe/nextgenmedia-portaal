@@ -22,7 +22,7 @@ type Actie = { soort: 'uitschakelen' | 'resetten' | 'koppelen'; a: Account }
 
 const API = '/api/admin/login-settings/2fa'
 const naamVan = (a: Account) => a.name || a.email || 'dit account'
-const tot = (s: string) => new Date(s).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+const tot = (s: string) => new Date(s).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
 
 async function post<T>(body: Record<string, unknown>): Promise<T> {
   const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -193,8 +193,9 @@ function ActieDialoog({ actie, metCode, onSluit, onKlaar }: { actie: Actie; metC
     if (bezig || doelCode.length !== 6) return
     setBezig(true); setFout(null)
     try {
-      const j = await post<{ herstelcodes: string[] }>({ actie: 'koppel_bevestig', authUserId: a.authUserId, doelCode })
+      const j = await post<{ herstelcodes: string[]; waarschuwing?: string }>({ actie: 'koppel_bevestig', authUserId: a.authUserId, doelCode })
       setCodes(j.herstelcodes); toast.success(`App gekoppeld voor ${naamVan(a)}.`)
+      if (j.waarschuwing) toast.warning(j.waarschuwing, { duration: 12000 })
     } catch (e) { setFout(e instanceof Error ? e.message : 'De code is ongeldig of verlopen.'); setDoelCode('') } finally { setBezig(false) }
   }
 

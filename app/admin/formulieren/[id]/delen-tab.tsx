@@ -1,19 +1,21 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Link2, Copy, ExternalLink, Ban, Loader2, Plus, AlertTriangle, Check, Users, Globe, Pencil, Trash2 } from 'lucide-react'
 import { Dialoog, Bevestig, INP } from '@/app/admin/instellingen/ui'
 import { cn } from '@/lib/utils'
 import { MailComposer } from '@/components/admin/mail-composer'
 import { LINK_STATUS_LABEL, type LinkStatus } from '@/lib/formulieren/model'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import type { Formulier, Link as DeelLink } from './types'
+import { dagBrussel } from '@/lib/personeel/tijd'
 
 type Klant = { id: string; company_name: string }
 
 /** timestamptz → 'YYYY-MM-DD' in Belgische tijd (voor een <input type="date">). */
 const alsDag = (s: string | null) => (s ? new Date(s).toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }) : '')
-const datum = (s: string | null) => (s ? new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
+const datum = (s: string | null) => (s ? new Date(s).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Brussels' }) : '—')
 const STATUS_KLEUR: Record<LinkStatus, string> = {
   ok: 'bg-green-100 text-green-700', onbekend: 'bg-gray-100 text-gray-600', ingetrokken: 'bg-gray-200 text-gray-600',
   verlopen: 'bg-amber-100 text-amber-700', gesloten: 'bg-gray-100 text-gray-600', gebruikt: 'bg-blue-100 text-blue-700',
@@ -130,7 +132,7 @@ export function DelenTab({ formulier, links, klantId, vuil, onLinksGewijzigd, ac
           </label>
           <label className="block">
             <span className="block text-xs font-medium text-gray-600 mb-1">Geldig tot (optioneel)</span>
-            <input type="date" className="input-base" value={verloopt} min={new Date().toISOString().slice(0, 10)} onChange={(e) => setVerloopt(e.target.value)} />
+            <input type="date" className="input-base" value={verloopt} min={dagBrussel(new Date())} onChange={(e) => setVerloopt(e.target.value)} />
           </label>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -238,15 +240,21 @@ function LinkBewerken({ formulierId, link, klanten, onSluit, onBewaard }: {
   const [bezig, setBezig] = useState(false)
   const vandaag = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
   const klantWeg = !!link.client_id && !klanten.some((k) => k.id === link.client_id)
+  const velden = { client_id: klant || null, label, verloopt_op: verloopt || null, eenmalig }
+  const begin = useRef(velden)
 
   const bewaar = async () => {
     setBezig(true)
     try {
-      const r = await fetch(`/api/admin/formulieren/${formulierId}/links`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ link_id: link.id, client_id: klant || null, label, verloopt_op: verloopt || null, eenmalig }),
-      })
-      const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Opslaan mislukt')
+      // Enkel wat je hier veranderde. Niets veranderd = niets versturen: enkel een link_id trekt de link in.
+      const deel = enkelGewijzigd(velden, begin.current)
+      if (Object.keys(deel).length) {
+        const r = await fetch(`/api/admin/formulieren/${formulierId}/links`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ link_id: link.id, ...deel }),
+        })
+        const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Opslaan mislukt')
+      }
       toast.success('Link bijgewerkt')
       onBewaard()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Opslaan mislukt'); setBezig(false) }

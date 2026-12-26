@@ -3,6 +3,8 @@ import type { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
 import { kolomVan } from '@/lib/opdrachten-kanban'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { opNieuwste, zelfde } from '@/lib/op-nieuwste'
 import {
   KIEZEN, FASES_SLEUTEL, SOORTEN, BEDRIJF_NAAM, isNgsSoort, isUitvoeringBedrijf, fasesVan, faseVanKaart, beginFase, kaartenVoorProject,
   controleerFases, soortLabel, soortInfo, leesDeadline, leesWie, pipelineRegel, waaromNietNaarSoort,
@@ -47,19 +49,17 @@ export type UitvoeringNotitie = { id: string; kaart_id: string; tekst: string; s
 
 const KAART_VELDEN = 'id, opdracht_id, client_id, contract_id, klant_naam, titel, bedrijf, soort, fase, fase_sinds, wie, deadline, omschrijving, afgerond_op, gearchiveerd_op, created_at, updated_at'
 
+/** De eigen fases; niets bewaard = de standaard. Niet gelezen is een fout: anders staan kaarten in een verkeerde kolom. */
 export async function leesFaseInstellingen(admin: Admin): Promise<FaseInstellingen> {
-  try {
-    const { data } = await admin.from('app_settings').select('value').eq('key', FASES_SLEUTEL).maybeSingle()
-    const v = (data as { value?: unknown } | null)?.value
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
-    const uit: FaseInstellingen = {}
-    for (const [k, lijst] of Object.entries(v as Record<string, unknown>)) {
-      if (!soortInfo(k)) continue
-      const c = controleerFases(lijst)
-      if (c.ok) uit[k] = c.fases
-    }
-    return uit
-  } catch { return {} }
+  const v = await leesOmTeWijzigen(admin, FASES_SLEUTEL)
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
+  const uit: FaseInstellingen = {}
+  for (const [k, lijst] of Object.entries(v as Record<string, unknown>)) {
+    if (!soortInfo(k)) continue
+    const c = controleerFases(lijst)
+    if (c.ok) uit[k] = c.fases
+  }
+  return uit
 }
 
 async function systeem(admin: Admin, kaartId: string, tekst: string, door: string | null) {
@@ -69,13 +69,14 @@ async function systeem(admin: Admin, kaartId: string, tekst: string, door: strin
 type PipelineKaart = { id: string; titel: string | null; klant_vrij: string | null; client_id: string | null; contract_id: string | null; merk: string | null; bedrijf?: string | null; diensten: string[] | null; verantwoordelijke: string | null; status: string }
 
 async function pipelineKaart(admin: Admin, opdrachtId: string): Promise<(PipelineKaart & { klant_naam: string | null; ngs_soort: string | null }) | null> {
-  const { data } = await admin.from('opdrachten').select('id, titel, klant_vrij, client_id, contract_id, merk, bedrijf, diensten, verantwoordelijke, status').eq('id', opdrachtId).maybeSingle()
-  const k = data as PipelineKaart | null
+  const k = rijOfFout(await admin.from('opdrachten').select('id, titel, klant_vrij, client_id, contract_id, merk, bedrijf, diensten, verantwoordelijke, status').eq('id', opdrachtId).maybeSingle()) as PipelineKaart | null
   if (!k) return null
   const [klant, contract] = await Promise.all([
     k.client_id ? admin.from('clients').select('company_name').eq('id', k.client_id).maybeSingle() : Promise.resolve({ data: null }),
     k.contract_id ? admin.from('contracts').select('ngs_soort').eq('id', k.contract_id).maybeSingle() : Promise.resolve({ data: null }),
   ])
+  // Zonder de naam van de klant liever nog geen kaart: die naam komt er later niet meer vanzelf bij.
+  stopBijLeesfout(klant)
   return {
     ...k,
     klant_naam: ((klant as { data: { company_name?: string | null } | null }).data?.company_name ?? null) || k.klant_vrij,
@@ -83,25 +84,38 @@ async function pipelineKaart(admin: Admin, opdrachtId: string): Promise<(Pipelin
   }
 }
 
+type Gemaakt = { bedrijf: UitvoeringBedrijf; nieuw: UitvoeringKaart[]; mislukt: number }
+
 /**
- * Na een verplaatsing naar In uitvoering: de kaarten op Projecten maken (één per
- * soort, nooit dubbel dankzij de unieke index op opdracht en soort). Fouten stil:
- * de Pipeline is al juist, dit is er een gevolg van.
+ * Na een verplaatsing naar In uitvoering: de kaarten op Projecten maken. De Pipeline is
+ * al juist en het antwoord is al weg, dus een fout ziet niemand: komt er een kaart niet
+ * bij, dan staat dat in de tijdlijn van de Pipelinekaart, met hoe ze er wel komt.
  */
-export async function maakUitvoeringKaarten(admin: Admin, opdrachtId: string, door: string | null, opties: { ngsSoort?: NgsSoort } = {}): Promise<{ bedrijf: UitvoeringBedrijf; nieuw: UitvoeringKaart[] } | null> {
+export async function maakUitvoeringKaarten(admin: Admin, opdrachtId: string, door: string | null): Promise<Gemaakt | null> {
+  const nietGemaakt = () => voegNotitieToe(admin, opdrachtId, 'Een kaart op Projecten kon niet gemaakt worden. Zet deze kaart een kolom terug en dan opnieuw op In uitvoering: dan probeert de app het nog eens.', 'systeem', null).catch(() => null)
+  const uit = await maakKaarten(admin, opdrachtId, door).catch(async (e) => { await nietGemaakt(); throw e })
+  if (uit?.mislukt) await nietGemaakt()
+  return uit
+}
+
+/** De kaarten zelf: één per soort, nooit dubbel dankzij de unieke index op opdracht en soort. */
+async function maakKaarten(admin: Admin, opdrachtId: string, door: string | null, opties: { ngsSoort?: NgsSoort } = {}): Promise<Gemaakt | null> {
   if (!UUID.test(opdrachtId)) return null
   const p = await pipelineKaart(admin, opdrachtId)
   if (!p) return null
   void opties
   // Solutions: altijd eerst de wachtrij (2 dec 2026); Media: één kaart per dienst.
   const { bedrijf, soorten } = kaartenVoorProject({ merk: p.merk, bedrijf: p.bedrijf, diensten: p.diensten })
-  if (!soorten.length) return { bedrijf, nieuw: [] }
+  if (!soorten.length) return { bedrijf, nieuw: [], mislukt: 0 }
   const inst = await leesFaseInstellingen(admin)
-  const { data: al } = await admin.from('uitvoering_kaarten').select('soort').eq('opdracht_id', p.id)
+  const { data: al, error: alFout } = await admin.from('uitvoering_kaarten').select('soort').eq('opdracht_id', p.id)
+  // Niet te lezen is niet "nog geen kaart": anders krijgt een project dat al bij Audit of Implementatie staat er nog een in de wachtrij.
+  stopBijLeesfout({ error: alFout })
   const bestaand = new Set(((al ?? []) as { soort: string }[]).map((r) => r.soort))
   // Solutions: heeft het project al een kaart (wachtrij, audit of implementatie), dan niet nog eens.
   const teMaken = soorten.filter((s) => !bestaand.has(s) && !(bedrijf === 'nextgensolutions' && bestaand.size > 0))
   const nieuw: UitvoeringKaart[] = []
+  let mislukt = 0
   const nu = new Date().toISOString()
   for (const soort of teMaken) {
     const rij = {
@@ -110,7 +124,7 @@ export async function maakUitvoeringKaarten(admin: Admin, opdrachtId: string, do
       wie: p.verantwoordelijke && p.verantwoordelijke !== 'Gezamenlijke lead' ? [p.verantwoordelijke] : [],
     }
     const { data, error } = await admin.from('uitvoering_kaarten').insert(rij).select(KAART_VELDEN).single()
-    if (error || !data) { if (error && !/duplicate|unique/i.test(error.message)) console.warn('[uitvoering] kaart maken:', error.message); continue }
+    if (error || !data) { if (error && !/duplicate|unique/i.test(error.message)) { mislukt++; console.warn('[uitvoering] kaart maken:', error.message) } continue }
     const k = data as UitvoeringKaart
     nieuw.push(k)
     await systeem(admin, k.id, soort === KIEZEN ? 'Uit de Pipeline, in de wachtrij. Van hier naar audit of implementatie.' : `Uit de Pipeline, fase ${fasesVan(inst, soort)[0].label}.`, door)
@@ -118,7 +132,7 @@ export async function maakUitvoeringKaarten(admin: Admin, opdrachtId: string, do
   if (nieuw.length) {
     await voegNotitieToe(admin, p.id, pipelineRegel(bedrijf, nieuw, inst), 'systeem', door ? { id: null, email: null, naam: door } : null)
   }
-  return { bedrijf, nieuw }
+  return { bedrijf, nieuw, mislukt }
 }
 
 // ── Lezen ────────────────────────────────────────────────────────────────────
@@ -163,7 +177,7 @@ export async function laadBord(admin: Admin, bedrijf: UitvoeringBedrijf, opties:
   // Solutions (2 dec 2026): alles wat In uitvoering staat, komt vanzelf op het bord, in de wachtrij.
   // Enkel als er iets ontbreekt (meestal niets), en hoogstens 30 per keer.
   if (bedrijf === 'nextgensolutions' && kandidaten.length && !opties.archief) {
-    for (const k of kandidaten.slice(0, 30)) await maakUitvoeringKaarten(admin, k.id, null).catch(() => null)
+    for (const k of kandidaten.slice(0, 30)) await maakKaarten(admin, k.id, null).catch(() => null)
     const { data: opnieuw } = await admin.from('uitvoering_kaarten').select(KAART_VELDEN).eq('bedrijf', bedrijf).is('gearchiveerd_op', null).order('created_at', { ascending: false }).limit(1000)
     kaarten = (opnieuw ?? kaarten) as UitvoeringKaart[]
     kandidaten = []
@@ -234,7 +248,7 @@ export async function wijzigKaart(admin: Admin, id: string, b: Record<string, un
     }
   }
   if ('wie' in b) {
-    const w = leesWie(b.wie)
+    const w = leesWie(opNieuwste(leesWie(b.wie), b.wie_gezien, k.wie ?? []))
     if (w.join('|') !== (k.wie ?? []).join('|')) { patch.wie = w; regels.push(w.length ? `Wie: ${w.join(', ')}` : 'Niemand meer aangeduid') }
   }
   if ('deadline' in b) {
@@ -318,7 +332,7 @@ export async function voegLopendeToe(admin: Admin, bedrijf: UitvoeringBedrijf, o
     if (!k?.status || kolomVan(k.status) !== 'uitvoering') continue
     // Enkel kaarten die op dit bord horen (zelfde regel als de lijst waaruit je kiest).
     if (kaartenVoorProject(k).bedrijf !== bedrijf) continue
-    const uit = await maakUitvoeringKaarten(admin, id, door, isNgsSoort(ngsSoort) ? { ngsSoort } : {})
+    const uit = await maakKaarten(admin, id, door, isNgsSoort(ngsSoort) ? { ngsSoort } : {})
     if (uit) n += uit.nieuw.length
     if (bedrijf === 'nextgensolutions' && isNgsSoort(ngsSoort)) {
       const cid = k.contract_id
@@ -329,13 +343,16 @@ export async function voegLopendeToe(admin: Admin, bedrijf: UitvoeringBedrijf, o
 }
 
 /** Fases van één soort bewaren (enkel zaakvoerders; de route kijkt dat na). */
-export async function bewaarFases(admin: Admin, soort: unknown, fases: unknown): Promise<Fase[]> {
+export async function bewaarFases(admin: Admin, soort: unknown, fases: unknown, gezien?: unknown): Promise<Fase[]> {
   const s = typeof soort === 'string' ? soortInfo(soort) : null
   if (!s) throw new UitvoeringFout('Onbekende soort.')
   const c = controleerFases(fases)
   if (!c.ok) throw new UitvoeringFout(c.fout)
   const ruw = await leesOmTeWijzigen(admin, FASES_SLEUTEL)
   const huidig = await leesFaseInstellingen(admin)
+  // De lijst is één geheel: paste een andere zaakvoerder ze aan sinds dit venster openging, dan herlaad je eerst.
+  const nu = fasesVan(huidig, s.key)
+  if (gezien !== undefined && !zelfde(gezien, nu) && !zelfde(c.fases, nu)) throw new UitvoeringFout('Dit werd intussen aangepast. Herlaad de pagina.', 409)
   const waarde = { ...(ruw && typeof ruw === 'object' && !Array.isArray(ruw) ? ruw as Record<string, unknown> : {}), ...huidig, [s.key]: c.fases }
   const { error } = await admin.from('app_settings').upsert({ key: FASES_SLEUTEL, value: waarde }, { onConflict: 'key' })
   if (error) throw new Error(error.message)

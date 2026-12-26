@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Loader2, X, CalendarClock, Trash2, AlertTriangle, Save } from 'lucide-react'
 import { OutcomePanel } from './outcome-panel'
 import { LeadKiezer, type LeadOption } from './lead-kiezer'
+import { naarInvoer, vanInvoer, LAATSTE_MOMENT } from '@/lib/personeel/tijd'
 
 type Appt = {
   id: string; starts_at: string; ends_at: string
@@ -28,13 +29,6 @@ type Appt = {
 type Pipeline = { id: string; key: string; name: string }
 type Owner = { id: string; name: string; status: string; pipeline_id?: string | null }
 
-/** Datum-tijd voor een <input type="datetime-local">, in lokale tijd. */
-function forInput(iso: string | number): string {
-  const d = new Date(iso)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
 /**
  * Een bestaande afspraak bewerken: lead, merk, agenda, tijd, titel, briefing,
  * afspraken met de prospect, adres, online link en genodigde.
@@ -55,8 +49,8 @@ export function EditAppointment({ appt, pipelines, owners = [], isAdmin, onClose
   onClose: () => void
   onSaved: () => void
 }) {
-  const [start, setStart] = useState(forInput(appt.starts_at))
-  const [end, setEnd] = useState(forInput(appt.ends_at))
+  const [start, setStart] = useState(naarInvoer(appt.starts_at))
+  const [end, setEnd] = useState(naarInvoer(appt.ends_at))
   // De afspraak draagt de bedrijfs- en contactnaam zelf al mee, dus de
   // gekoppelde lead is meteen toonbaar zonder hem eerst op te halen.
   const [lead, setLead] = useState<LeadOption | null>(
@@ -88,9 +82,9 @@ export function EditAppointment({ appt, pipelines, owners = [], isAdmin, onClose
     return () => window.removeEventListener('keydown', esc)
   }, [onClose, saving])
 
-  const startMs = new Date(start).getTime()
-  const endMs = new Date(end).getTime()
-  const tijdGewijzigd = start !== forInput(appt.starts_at) || end !== forInput(appt.ends_at)
+  const startMs = Date.parse(vanInvoer(start) ?? '')
+  const endMs = Date.parse(vanInvoer(end) ?? '')
+  const tijdGewijzigd = start !== naarInvoer(appt.starts_at) || end !== naarInvoer(appt.ends_at)
   const agendaGewijzigd = !!ownerId && ownerId !== (appt.calendar_id ?? '')
   const tekstGewijzigd = (a: string, b: string | null | undefined) => a.trim() !== (b ?? '').trim()
   const detailsGewijzigd = tekstGewijzigd(titel, appt.titel) || tekstGewijzigd(notes, appt.notes)
@@ -111,10 +105,11 @@ export function EditAppointment({ appt, pipelines, owners = [], isAdmin, onClose
     if (meetUrl.trim() && !/^https?:\/\/\S+$/i.test(meetUrl.trim())) { toast.error('De online link moet met https:// beginnen.'); return }
     if (attendee.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(attendee.trim())) { toast.error('Het e-mailadres van de genodigde klopt niet.'); return }
     if (agendaGewijzigd && !confirm(`De afspraak naar de agenda van ${nieuweAgendaNaam ?? 'een andere persoon'} zetten?\n\nHet agenda-item verhuist: de prospect krijgt een annulering van het oude en een nieuwe uitnodiging.`)) return
-    const body: Record<string, unknown> = {
-      id: appt.id, startsAt: startMs, endsAt: endMs,
-      leadId: leadId || null, pipelineId: pipelineId || null,
-    }
+    const body: Record<string, unknown> = { id: appt.id }
+    if (tijdGewijzigd) Object.assign(body, { startsAt: startMs, endsAt: endMs })
+    if (leadGewijzigd) body.leadId = leadId || null
+    // Bij een andere lead geldt het merk dat hier gekozen staat, niet dat van de lead.
+    if (leadGewijzigd || pipelineId !== (appt.pipeline_id ?? '')) body.pipelineId = pipelineId || null
     if (agendaGewijzigd) body.ownerId = ownerId
     if (tekstGewijzigd(titel, appt.titel)) body.titel = titel.trim()
     if (tekstGewijzigd(notes, appt.notes)) body.notes = notes.trim()
@@ -206,11 +201,11 @@ export function EditAppointment({ appt, pipelines, owners = [], isAdmin, onClose
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
               <label className={label}>Begint om</label>
-              <input type="datetime-local" className="input-base" value={start} onChange={(e) => setStart(e.target.value)} />
+              <input type="datetime-local" max={LAATSTE_MOMENT} className="input-base" value={start} onChange={(e) => setStart(e.target.value)} />
             </div>
             <div>
               <label className={label}>Eindigt om</label>
-              <input type="datetime-local" className="input-base" value={end} onChange={(e) => setEnd(e.target.value)} />
+              <input type="datetime-local" max={LAATSTE_MOMENT} className="input-base" value={end} onChange={(e) => setEnd(e.target.value)} />
             </div>
           </div>
 

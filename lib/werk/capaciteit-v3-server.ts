@@ -3,6 +3,8 @@ import { leesWerking } from '@/lib/werking/instellingen'
 import { beschikbaarMinuten, geplandMinuten, capaciteit, type Capaciteit } from '@/lib/agenda/team'
 import { laadBeschikbaarheid } from '@/lib/agenda/team-server'
 import { appPersonen, kiesPersoon } from '@/lib/agenda/app-taken-server'
+import { alleRijen } from '@/lib/alle-rijen'
+import { rijOfFout } from '@/lib/leesfout'
 import { zelfdePersoon } from '@/lib/klanten/v3'
 import { bouwStand, wekenOpRijRood, vorigeWeken, dagenVanWeek, maandag, type BouwRij } from './capaciteit-v3'
 
@@ -10,6 +12,7 @@ import { bouwStand, wekenOpRijRood, vorigeWeken, dagenVanWeek, maandag, type Bou
  * Capaciteit en aanwerven (werking versie 3, fase 9). Enkel lezen, plus één rij
  * per bedrijf per week in `capaciteit_weken` (de stand van de bouw bij Solutions,
  * zodat "4 weken op rij rood" ook achteraf te zien is). Nooit iets ingepland.
+ * Lukt een lezing niet, dan een fout: zonder de agenda of de beschikbaarheid leek een gewone week rood.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -30,8 +33,7 @@ export async function bouwNu(admin: Admin): Promise<BouwRij[]> {
 }
 
 export async function capaciteitV3(admin: Admin): Promise<CapaciteitV3> {
-  const { data: ws } = await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle()
-  const w = leesWerking(ws?.value)
+  const w = leesWerking(rijOfFout<{ value: unknown } | null>(await admin.from('app_settings').select('value').eq('key', 'werking').maybeSingle())?.value)
   const n = w.aanwerven.rode_weken
   const weken = vorigeWeken(vandaag(), n)
   const van = weken[weken.length - 1]
@@ -39,12 +41,11 @@ export async function capaciteitV3(admin: Admin): Promise<CapaciteitV3> {
   const mediaNamen = [...new Set(Object.values(w.planning).map((x) => x.trim()).filter(Boolean))]
 
   const [wfs, personen, beschikbaarheid, items] = await Promise.all([
-    admin.from('ngs_workflows').select('naam, verantwoordelijke, fase').is('verwijderd_op', null).in('fase', ['gepland', 'bouw']).limit(2000).then((r: { data: unknown[] | null }) => r.data ?? []).catch(() => []),
-    appPersonen(admin).catch(() => []),
-    laadBeschikbaarheid(admin).catch(() => []),
-    admin.from('ag_items').select('start_op, eind_op, heel_dag, deadline_op, ag_toegewezen(persoon_id)').is('verwijderd_op', null)
-      .gte('start_op', `${van}T00:00:00Z`).lte('start_op', `${tot}T23:59:59Z`).not('eind_op', 'is', null).limit(5000)
-      .then((r: { data: unknown[] | null }) => r.data ?? []).catch(() => []),
+    alleRijen((a, b) => admin.from('ngs_workflows').select('id, naam, verantwoordelijke, fase').is('verwijderd_op', null).in('fase', ['gepland', 'bouw']).order('id').range(a, b)),
+    appPersonen(admin),
+    laadBeschikbaarheid(admin, { streng: true }),
+    alleRijen((a, b) => admin.from('ag_items').select('id, start_op, eind_op, heel_dag, deadline_op, ag_toegewezen(persoon_id)').is('verwijderd_op', null)
+      .gte('start_op', `${van}T00:00:00Z`).lte('start_op', `${tot}T23:59:59Z`).not('eind_op', 'is', null).order('id').range(a, b)),
   ])
   const bouw = bouwStand(w.capaciteit, wfs as never, w.levering.verantwoordelijke)
   const solutionsRood = bouw.some((b) => b.rood)

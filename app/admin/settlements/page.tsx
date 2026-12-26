@@ -4,27 +4,21 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { formatEuro, normalizeDirection } from '@/lib/utils'
 import { ArrowLeftRight, TrendingUp, TrendingDown, Wallet, ChevronRight, Clock } from 'lucide-react'
 import Link from 'next/link'
+import { lijstOfFout } from '@/lib/leesfout'
 
 type LedgerRow = { freelancer_id: string; status: string; amount: number; direction?: string | null }
 type PaymentRow = { freelancer_id: string; status: string; amount: number; direction: string }
 type PartnerRow = { id: string; name: string | null }
 
 async function getData() {
-  try {
-    const admin = createAdminSupabaseClient()
-    const [{ data: partnerRows }, { data: ledgerRows }, { data: paymentRows }] = await Promise.all([
-      admin.from('freelancers').select('id, name').order('name'),
-      admin.from('partner_ledger_entries').select('freelancer_id, status, amount, direction'),
-      admin.from('partner_payments').select('freelancer_id, status, amount, direction'),
-    ])
-    return {
-      partners: (partnerRows ?? []) as PartnerRow[],
-      ledger: (ledgerRows ?? []) as LedgerRow[],
-      payments: (paymentRows ?? []) as PaymentRow[],
-    }
-  } catch {
-    return { partners: [] as PartnerRow[], ledger: [] as LedgerRow[], payments: [] as PaymentRow[] }
-  }
+  // Lukt het lezen niet, dan zegt de pagina dat (error.tsx): nooit een saldo van € 0.
+  const admin = createAdminSupabaseClient()
+  const [partners, ledger, payments] = await Promise.all([
+    lijstOfFout<PartnerRow>(admin.from('freelancers').select('id, name').order('name')),
+    lijstOfFout<LedgerRow>(admin.from('partner_ledger_entries').select('freelancer_id, status, amount, direction')),
+    lijstOfFout<PaymentRow>(admin.from('partner_payments').select('freelancer_id, status, amount, direction')),
+  ])
+  return { partners, ledger, payments }
 }
 
 export default async function SettlementsPage() {

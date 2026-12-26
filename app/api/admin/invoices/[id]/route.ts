@@ -12,9 +12,9 @@ import { factuurAnders, normaliseerRegels, berekenTotalen, regelUitBedrag, regel
 import { normaliseerVerzendstatus, afgeleideBetaalstatus, magInhoudBewerken, magNaar, redenVerplicht, type Verzendstatus, type Betaalstatus } from '@/lib/facturen/status'
 import { vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { isFactuurType } from '@/lib/facturatie/item-model'
-import { verwijderFactuur } from '@/lib/facturen/verwijder'
-import { eersteVertrek, nummerAlGebruikt, uitgegevenNummer, vertrekSleutels } from '@/lib/facturatie/factuurnummer-server'
-import { alVertrokken } from '@/lib/facturen/nummer-vertrokken'
+import { verwijderFactuur, VerwijderFout } from '@/lib/facturen/verwijder'
+import { nummerAlGebruikt, nummerVanVertrek, vertrekSleutels } from '@/lib/facturatie/factuurnummer-server'
+import { alMetNummer, alVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { auditElders } from '@/lib/ngs/facturatie-server'
 import { isNummerBezet } from '@/lib/facturatie/factuurnummer'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
@@ -298,6 +298,7 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
  * wijzigingshistoriek en kostenlijnen gaan mee (cascade); een opdracht, een
  * WAM-termijn of een recurring-maand die naar deze factuur wees, wordt enkel
  * losgekoppeld. Het logboek houdt bij wie wat wanneer wiste.
+ * ?gezien= is de status die het venster toonde: intussen gefactureerd = eerst herladen.
  */
 async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -309,10 +310,10 @@ async function deleteHandler(req: NextRequest, { params }: { params: Promise<{ i
     const inv = rijOfFout(await admin.from('invoices').select('id').eq('id', id).maybeSingle())
     if (!inv || !(await magRijZien(actor.userId, 'invoices', id))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const meta = requestMeta(req)
-    const { losgemaakt } = await verwijderFactuur(admin, id, { userId: actor.userId, email: actor.email ?? null }, meta)
+    const { losgemaakt } = await verwijderFactuur(admin, id, { userId: actor.userId, email: actor.email ?? null }, meta, req.nextUrl.searchParams.get('gezien'))
     return NextResponse.json({ ok: true, losgemaakt })
   } catch (err) {
-    return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
+    return NextResponse.json({ error: safeMessage(err) }, { status: err instanceof VerwijderFout ? err.status : 400 })
   }
 }
 
@@ -347,10 +348,10 @@ async function postHandler(req: NextRequest, { params }: { params: Promise<{ id:
       // Vertrok ze al per mail of via Peppol, dan houdt ze dat nummer en die dag.
       let nummer: string | null = inv.extern_factuurnummer ?? null
       if (naar === 'verstuurd') {
-        const sleutels = await vertrekSleutels(admin, id)
-        nummer ??= await uitgegevenNummer(admin, sleutels)
-        if (nummer && !inv.extern_factuurnummer) patch.extern_factuurnummer = nummer
-        patch.sent_at = gekozenVerzend ? `${gekozenVerzend}T12:00:00Z` : (inv.sent_at ?? await eersteVertrek(admin, sleutels, nummer) ?? nu)
+        const vertrek = await nummerVanVertrek(admin, await vertrekSleutels(admin, id), nummer)
+        if (vertrek.bots) return NextResponse.json({ error: alMetNummer(vertrek.bots) }, { status: 409 })
+        if (vertrek.nummer !== nummer) patch.extern_factuurnummer = nummer = vertrek.nummer
+        patch.sent_at = gekozenVerzend ? `${gekozenVerzend}T12:00:00Z` : (inv.sent_at ?? vertrek.op ?? nu)
       }
       if ((naar === 'te_versturen' || naar === 'verstuurd') && (van === 'geannuleerd' || van === 'gecrediteerd')) { const elders = await auditElders(admin, id); if (elders) return NextResponse.json({ error: elders }, { status: 409 }) }
       if (naar === 'verstuurd') { patch.sent_by_email = actor.email ?? null; if (!inv.due_date) { const d = new Date(String(inv.invoice_date).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + termijnOfStandaard(inv.payment_term_days)); patch.due_date = d.toISOString().slice(0, 10) } }

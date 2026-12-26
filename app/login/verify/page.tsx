@@ -48,6 +48,7 @@ function VerifyForm() {
   const [nogOver, setNogOver] = useState<number | null>(null)
   const [qr, setQr] = useState<{ qrSvg: string; geheim: string } | null>(null)
   const [codes, setCodes] = useState<string[] | null>(null)
+  const [waarschuwing, setWaarschuwing] = useState<string | null>(null)
   const [bewaard, setBewaard] = useState(false)
   const [gekopieerd, setGekopieerd] = useState(false)
   const eenKeer = useRef(false)
@@ -111,7 +112,8 @@ function VerifyForm() {
     if (bezig || code.length !== 6) return
     setBezig(true); setError(null)
     try {
-      const j = await post<{ herstelcodes: string[] }>('/api/auth/2fa/totp/bevestig', { code })
+      const j = await post<{ herstelcodes: string[]; waarschuwing?: string }>('/api/auth/2fa/totp/bevestig', { code })
+      setWaarschuwing(j.waarschuwing ?? null)
       setCodes(j.herstelcodes)
     } catch (e) { setError(e instanceof Error ? e.message : 'De code is ongeldig of verlopen.'); setCode('') }
     finally { setBezig(false) }
@@ -151,6 +153,7 @@ function VerifyForm() {
       <div className="space-y-3">
         <div className="text-sm font-medium text-gray-900">Je app is gekoppeld.</div>
         <p className="text-sm text-gray-600">Bewaar deze herstelcodes op een veilige plaats. Iedere code kan slechts één keer worden gebruikt.</p>
+        {waarschuwing && <p role="alert" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{waarschuwing}</p>}
         <ul className="grid grid-cols-2 gap-1.5">
           {codes.map((c) => <li key={c} className="font-mono text-xs sm:text-sm tracking-wider bg-gray-50 border border-gray-200 rounded-lg px-2 py-1.5 text-center">{c}</li>)}
         </ul>
@@ -257,7 +260,7 @@ export default function VerifyPage() {
           </Suspense>
         </div>
 
-        <p className="text-center text-xs text-gray-400 mt-6">NextGen Agency © {new Date().getFullYear()}</p>
+        <p className="text-center text-xs text-gray-400 mt-6" suppressHydrationWarning>NextGen Agency © {new Date().getFullYear()}</p>
       </div>
     </div>
   )

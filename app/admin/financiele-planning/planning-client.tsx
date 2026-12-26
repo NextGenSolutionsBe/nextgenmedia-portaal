@@ -1,12 +1,13 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, Save, RotateCcw, CalendarRange } from 'lucide-react'
 import { paramsVoor, paramsVoorAanslagjaar } from '@/lib/financieel/planning/belgie'
 import { advies, planJaar, type PlanInstellingen } from '@/lib/financieel/planning/model'
 import type { PlanBasis } from '@/lib/financieel/planning/server'
+import { opBewaard } from '@/lib/op-bewaard'
 import type { PlanTab } from './page'
 import { Overzicht } from './overzicht'
 import { Kosten } from './kosten'
@@ -37,7 +38,13 @@ export function PlanningClient({ data, beginTab, beginMaand }: { data: PlanBasis
   const [maand, setMaand] = useState<string | null>(beginMaand)
   const [inst, setInst] = useState<PlanInstellingen>(data.instellingen)
   const [bezig, setBezig] = useState(false)
-  const gewijzigd = JSON.stringify(inst) !== JSON.stringify(data.instellingen)
+  /** Wat er bewaard stond toen dit scherm het toonde. Komen er verse gegevens, dan blijft enkel staan wat je zelf al veranderde. */
+  const [begin, setBegin] = useState<PlanInstellingen>(data.instellingen)
+  useEffect(() => {
+    setInst((i) => opBewaard(data.instellingen, begin, i))
+    setBegin(data.instellingen)
+  }, [data.instellingen]) // eslint-disable-line react-hooks/exhaustive-deps
+  const gewijzigd = JSON.stringify(inst) !== JSON.stringify(begin)
 
   // Lonen rekenen met de regels van het jaar waarin het boekjaar afsluit; de
   // vennootschapsbelasting met die van het aanslagjaar.
@@ -65,10 +72,10 @@ export function PlanningClient({ data, beginTab, beginMaand }: { data: PlanBasis
   const bewaar = async () => {
     setBezig(true)
     try {
-      const r = await fetch('/api/admin/financiele-planning', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'instellingen', instellingen: inst }) })
+      const r = await fetch('/api/admin/financiele-planning', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'instellingen', instellingen: inst, gezien: begin }) })
       const j = await r.json()
       if (!r.ok) throw new Error(j.error || 'Bewaren mislukt')
-      setInst(j.instellingen); toast.success('Bewaard.'); router.refresh()
+      setInst(j.instellingen); setBegin(j.instellingen); toast.success('Bewaard.'); router.refresh()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
 
@@ -136,7 +143,7 @@ export function PlanningClient({ data, beginTab, beginMaand }: { data: PlanBasis
         <div className="sticky bottom-3 z-20">
           <div className="mx-auto max-w-xl rounded-2xl bg-gray-900 text-white px-4 py-3 shadow-xl flex items-center gap-3 flex-wrap">
             <span className="text-sm flex-1 min-w-0">Nog niet bewaard</span>
-            <button type="button" onClick={() => setInst(data.instellingen)} disabled={bezig} className="text-sm underline inline-flex items-center gap-1"><RotateCcw className="h-3.5 w-3.5" />Terugzetten</button>
+            <button type="button" onClick={() => setInst(begin)} disabled={bezig} className="text-sm underline inline-flex items-center gap-1"><RotateCcw className="h-3.5 w-3.5" />Terugzetten</button>
             <button type="button" onClick={bewaar} disabled={bezig} className="rounded-full bg-white text-gray-900 px-4 py-1.5 text-sm font-semibold inline-flex items-center gap-1.5">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Bewaren</button>
           </div>
         </div>

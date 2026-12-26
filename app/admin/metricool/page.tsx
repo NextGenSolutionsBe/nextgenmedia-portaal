@@ -12,6 +12,7 @@ import { MetricoolClient } from './metricool-client'
 import { Overzicht, type OverzichtRij } from './overzicht'
 import { BijwerkenKnop } from './bijwerken-knop'
 import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
+import { lijstOfFout, rijOfFout } from '@/lib/leesfout'
 
 type Zoek = { tab?: string; klant?: string; periode?: string; netwerk?: string }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -59,7 +60,7 @@ export default async function MetricoolPage({ searchParams }: { searchParams: Zo
 
   // ── Eén klant: dezelfde weergave als in de klantapp ─────────────────────────
   if (searchParams.klant && UUID.test(searchParams.klant)) {
-    const { data: klant } = await admin.from('clients').select('id, company_name, metricool_blog_id').eq('id', searchParams.klant).maybeSingle()
+    const klant = rijOfFout(await admin.from('clients').select('id, company_name, metricool_blog_id').eq('id', searchParams.klant).maybeSingle())
     const blog = klant?.metricool_blog_id ? String(klant.metricool_blog_id) : null
     if (!klant || !blog) redirect('/admin/metricool')
     const data = await laadStatistieken(admin, blog)
@@ -84,9 +85,9 @@ export default async function MetricoolPage({ searchParams }: { searchParams: Zo
   }
 
   // ── Overzicht: alle klanten met een Metricool-merk ──────────────────────────
-  const { data: klanten } = await admin.from('clients').select('id, company_name, metricool_blog_id')
-    .not('metricool_blog_id', 'is', null).order('company_name')
-  const lijst = ((klanten ?? []) as { id: string; company_name: string; metricool_blog_id: string | number | null }[])
+  const klanten = await lijstOfFout<{ id: string; company_name: string; metricool_blog_id: string | number | null }>(admin.from('clients').select('id, company_name, metricool_blog_id')
+    .not('metricool_blog_id', 'is', null).order('company_name'))
+  const lijst = klanten
     .map((k) => ({ ...k, blog: String(k.metricool_blog_id ?? '').trim() })).filter((k) => k.blog)
   const blogs = Array.from(new Set(lijst.map((k) => k.blog)))
   // Vanaf de vorige periode (en een week ervoor, voor de stand van de volgers bij de start).

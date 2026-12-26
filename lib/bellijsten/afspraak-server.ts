@@ -9,13 +9,14 @@ import { GESCHAT_MIN, heeftRit, reisAdresVan, reisSleutel } from '@/lib/agenda/r
 import { afwezigheidInBereik } from '@/lib/team/medewerkers-server'
 import { lijstVoor, type LijstSoort } from '@/lib/agenda/app-taken-server'
 import { veiligeFout } from '@/lib/meetings/server'
+import { plusDagen, zoneNaarIso } from '@/lib/meetings/model'
 import type { Item } from '@/lib/agenda/model'
 import {
   aanvraagKandidaten, vrijeAanvraagMomenten, metRit, valideerAanvraag, momentKort, AANVRAAG_DUUR_MIN,
   type AanvraagInvoer, type Interval,
 } from './mail'
 import type { BelBedrijf } from './model'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 /**
  * Afspraak aanvragen (16 dec 2026). De prospect opent de persoonlijke link uit de mail
@@ -86,7 +87,7 @@ export async function publiekeStand(admin: Admin, l: LinkRij) {
 const cache = new Map<string, { tot: number; slots: string[]; teBerekenen: string[] }>()
 const CACHE_MS = 60_000
 
-type Agenda = { id: string; name: string | null; status: string; active: boolean | null; signature_email: string | null; clickup_assignee_id: string | number | null }
+type Agenda = { id: string; sales_client_id: string; name: string | null; status: string; active: boolean | null; signature_email: string | null; clickup_assignee_id: string | number | null }
 
 /**
  * Vrije momenten voor deze link in [van, tot) (standaard de hele horizon). `negeerLink` = de eigen
@@ -106,7 +107,7 @@ export async function vrijeMomenten(admin: Admin, l: LinkRij, opts: { van?: numb
   const tot = Date.parse(kandidaten[kandidaten.length - 1]) + AANVRAAG_DUUR_MIN * 60000 + 3600_000
   const vanIso = new Date(van - 86400_000).toISOString(), totIso = new Date(tot + 86400_000).toISOString()
 
-  const { data: ag } = await admin.from('sales_calendar_connections').select('id, name, status, active, signature_email, clickup_assignee_id').eq('id', l.agenda_id).maybeSingle()
+  const { data: ag } = await admin.from('sales_calendar_connections').select('id, sales_client_id, name, status, active, signature_email, clickup_assignee_id').eq('id', l.agenda_id).maybeSingle()
   const agenda = ag as Agenda | null
   if (!agenda || agenda.active === false || agenda.status !== 'connected') throw new AfspraakFout(NIET_NU, 503, 'Agenda niet (meer) gekoppeld')
 
@@ -128,14 +129,16 @@ export async function vrijeMomenten(admin: Admin, l: LinkRij, opts: { van?: numb
     // Ritten: meetings op locatie, items met een plaats in de agenda van de app, shoots.
     const ritten: Item[] = d.items.filter((i) => i.locatie).map((i) => ({ id: i.key, heel_dag: false, start_op: i.start, eind_op: i.eind, locatie: i.locatie ?? null, client_id: null } as unknown as Item))
     const email = String(agenda.signature_email ?? '').trim().toLowerCase()
-    const [appItems, shoots, afwezig, open, besch] = await Promise.all([
+    const [appItems, shoots, afwezig, open, besch, dagen] = await Promise.all([
       persoon ? appItemsMetPlaats(admin, persoon, vanIso, totIso) : Promise.resolve([] as Item[]),
       persoon ? shootsVan(admin, persoon, email, vanIso, totIso) : Promise.resolve([] as Item[]),
       persoon ? afwezigheidInBereik(admin, vanIso, totIso, { streng: true }).then((l2) => l2.filter((a) => a.personen.includes(persoon))) : Promise.resolve([]),
       admin.from('bel_afspraak_aanvragen').select('starts_at, ends_at, link_id').eq('agenda_id', agenda.id).eq('status', 'aangevraagd').lt('starts_at', totIso).gt('ends_at', vanIso),
       persoon ? admin.from('ag_beschikbaarheid').select('weekdag, van, tot').eq('persoon_id', persoon) : Promise.resolve({ data: [] }),
+      admin.from('sales_availability_exceptions').select('date, closed, start_time, end_time, calendar_id').eq('sales_client_id', agenda.sales_client_id),
     ])
-    stopBijLeesfout(open as { error?: { message: string } | null }, besch as { error?: { message: string } | null })
+    stopBijLeesfout(open as { error?: { message: string } | null }, besch as { error?: { message: string } | null }, dagen)
+    bezet.push(...dichteUren((dagen.data ?? []) as Uitzondering[], agenda.id))
     ritten.push(...appItems)
     for (const s of shoots) {
       if (s.heel_dag || !s.start_op) bezet.push({ start: Date.parse(s.eind_op ?? ''), end: Date.parse(s.eind_op ?? '') + 86400_000 })
@@ -164,6 +167,18 @@ export async function vrijeMomenten(admin: Admin, l: LinkRij, opts: { van?: numb
     if (e instanceof AfspraakFout) throw e
     throw new AfspraakFout(NIET_NU, 503, veiligeFout(e))
   }
+}
+
+type Uitzondering = { date: string; closed: boolean; start_time: string | null; end_time: string | null; calendar_id: string | null }
+/** Een dag die in Calendar dicht staat (of andere uren heeft), is dat hier ook. Eigen dagen van deze agenda gaan voor op de algemene, zoals in Calendar: daarom altijd op alle dagen beslissen, niet enkel op die van het venster. */
+function dichteUren(rijen: Uitzondering[], agendaId: string): Interval[] {
+  const eigen = rijen.filter((r) => r.calendar_id === agendaId)
+  return (eigen.length ? eigen : rijen.filter((r) => !r.calendar_id)).flatMap((r) => {
+    const om = (uur: string, dagen = 0) => Date.parse(zoneNaarIso(plusDagen(r.date.slice(0, 10), dagen), uur.slice(0, 5)))
+    const dag = { start: om('00:00'), end: om('00:00', 1) }
+    if (r.closed || !r.start_time || !r.end_time) return [dag]
+    return [{ start: dag.start, end: om(r.start_time) }, { start: om(r.end_time), end: dag.end }]
+  })
 }
 
 /** Items in de agenda van de app met een plaats, voor deze persoon (de items zelf staan al bij bezet). */
@@ -195,7 +210,9 @@ export async function vraagAan(admin: Admin, l: LinkRij, invoer: AanvraagInvoer,
   const v = valideerAanvraag(invoer, nu)
   if (!v.ok) throw new AfspraakFout(v.fout)
   const w = v.waarde
-  const { data: eerder } = await admin.from('bel_afspraak_aanvragen').select('id, status, meeting_id').eq('link_id', l.id).order('created_at', { ascending: false }).limit(1)
+  const { data: eerder, error: eerderFout } = await admin.from('bel_afspraak_aanvragen').select('id, status, meeting_id').eq('link_id', l.id).order('created_at', { ascending: false }).limit(1)
+  // Niet weten of er al een aanvraag of afspraak is: niets bewaren, anders vraagt wie al een afspraak heeft er een tweede aan.
+  if (eerderFout) throw new AfspraakFout('Aanvragen lukt nu niet. Probeer het zo opnieuw.', 500, eerderFout.message)
   const laatste = ((eerder ?? []) as { id: string; status: string; meeting_id: string | null }[])[0]
   if (laatste?.status === 'bevestigd') {
     // Staat de meeting nog? Dan niets nieuws; werd ze geannuleerd, dan mag een nieuw moment.
@@ -208,8 +225,10 @@ export async function vraagAan(admin: Admin, l: LinkRij, invoer: AanvraagInvoer,
 
   const velden = { starts_at: w.startsAt, ends_at: w.endsAt, naam: w.naam, email: w.email, telefoon: w.telefoon, bericht: w.bericht, updated_at: nu.toISOString() }
   if (laatste?.status === 'aangevraagd') {
-    const { error } = await admin.from('bel_afspraak_aanvragen').update(velden).eq('id', laatste.id).eq('status', 'aangevraagd')
+    const { data: raak, error } = await admin.from('bel_afspraak_aanvragen').update(velden).eq('id', laatste.id).eq('status', 'aangevraagd').select('id')
     if (error) throw new AfspraakFout('Aanvragen lukt nu niet. Probeer het zo opnieuw.', 500, error.message)
+    // Net op dat moment bevestigd of afgewezen: dan is het nieuwe moment niet bewaard, en dat zeggen we.
+    if (!(raak ?? []).length) throw new AfspraakFout('Over je aanvraag is net beslist. Ververs de pagina.', 409)
   } else {
     const { error } = await admin.from('bel_afspraak_aanvragen').insert({ link_id: l.id, lead_id: l.lead_id, agenda_id: l.agenda_id, bedrijf: l.bedrijf, status: 'aangevraagd', ...velden })
     if (error) {
@@ -273,7 +292,8 @@ export async function openAanvragen(admin: Admin, vast: string | null): Promise<
 
 /** Afwijzen: geen mail naar de prospect (bel of mail zelf voor een ander moment). Een regel op de lead. */
 export async function wijsAf(admin: Admin, id: string, door: { naam: string; userId: string }, vast: string | null): Promise<void> {
-  const { data } = await admin.from('bel_afspraak_aanvragen').select('id, lead_id, bedrijf, status, starts_at').eq('id', id).maybeSingle()
+  const { data, error: leesFout } = await admin.from('bel_afspraak_aanvragen').select('id, lead_id, bedrijf, status, starts_at').eq('id', id).maybeSingle()
+  nietTeLezen(leesFout)
   const a = data as { id: string; lead_id: string; bedrijf: string; status: string; starts_at: string } | null
   if (!a || (vast && a.bedrijf !== vast)) throw new AfspraakFout('Deze aanvraag bestaat niet (meer).', 404)
   if (a.status !== 'aangevraagd') throw new AfspraakFout('Over deze aanvraag is al beslist.', 409)

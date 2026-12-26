@@ -18,6 +18,8 @@ import { EenOpEenTab } from './een-op-een'
 import { WerkingTab } from './werking'
 import { EXPERTISES } from '@/lib/aanvragen/model'
 import { laadOpViaLink } from '@/lib/opladen-via-link'
+import { dagBrussel } from '@/lib/personeel/tijd'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 type Medewerker = Record<string, unknown> & {
   id: string; voornaam: string; achternaam: string | null; email: string | null; telefoon: string | null; type: string; functie: string | null; afdeling: string | null
@@ -32,7 +34,7 @@ type Log = { id: number; entiteit: string; actie: string; oud: unknown; nieuw: u
 type Dossier = {
   medewerker: Medewerker; gevoelig: { adres: string | null; geboortedatum: string | null; noodcontact: string | null; rijksregisternummer: string | null; iban: string | null } | null
   documenten: Doc[]; verborgenDocumenten: number; tarieven: TariefMet[] | null; logboek: Log[]; magFinancieel: boolean; magGevoelig: boolean
-  historiek?: { sessies: number; kostenposten: number; planning: number }
+  historiek?: { sessies: number; kostenposten: number; planning: number; overig?: number }
   intern: { gekoppeld: Intern | null; kandidaat: Intern | null }
 }
 type Intern = { id: string; email: string | null; name: string | null; rol?: string | null; permissions?: string[]; active?: boolean | null; bedrijven?: string[] | null }
@@ -53,7 +55,8 @@ export function DossierClient({ id }: { id: string }) {
   }, [id])
   useEffect(() => { laad() }, [laad])
 
-  if (fout) return <div className="card-base text-sm text-red-700">{fout}</div>
+  // Lukt herladen na het bewaren niet, dan blijft het dossier staan (met wat je in een andere kaart typte).
+  if (fout && !d) return <div className="card-base text-sm text-red-700">{fout}</div>
   if (!d) return <div className="py-16 text-center text-gray-400"><Loader2 className="h-6 w-6 animate-spin mx-auto" /></div>
   const m = d.medewerker
   const naam = [m.voornaam, m.achternaam].filter(Boolean).join(' ')
@@ -62,6 +65,7 @@ export function DossierClient({ id }: { id: string }) {
 
   return (
     <div className="space-y-5 animate-fade-in">
+      {fout && <div className="card-base text-sm text-red-700">{fout}</div>}
       <div className="flex items-start gap-3 flex-wrap">
         <Link href="/admin/personeel" className="btn-secondary px-2" title="Terug"><ChevronLeft className="h-4 w-4" /></Link>
         <Foto id={id} naam={naam} url={m.foto_url} onKlaar={laad} />
@@ -134,13 +138,18 @@ function Gegevens({ d, onKlaar }: { d: Dossier; onKlaar: () => void }) {
   })
   const [g, setG] = useState({ adres: d.gevoelig?.adres ?? '', geboortedatum: d.gevoelig?.geboortedatum ?? '', noodcontact: d.gevoelig?.noodcontact ?? '', rijksregisternummer: d.gevoelig?.rijksregisternummer ?? '', iban: d.gevoelig?.iban ?? '' })
   const [bezig, setBezig] = useState<string | null>(null)
+  // Het dossier kan al even openstaan: enkel wat je hier aanpaste gaat mee.
+  const begin = useRef(f), beginG = useRef(g)
+  // Onderaan op inactief gezet: het formulier volgt.
+  useEffect(() => { setF((x) => ({ ...x, actief: m.actief })); begin.current = { ...begin.current, actief: m.actief } }, [m.actief])
   const bewaar = async () => {
     setBezig('w')
-    try { await api(`/api/admin/personeel/${m.id}`, { method: 'PATCH', body: { ...f, ...(m.auth_user_id ? { email: undefined } : {}) } }); toast.success('Gegevens bewaard.'); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
+    const nieuw = enkelGewijzigd(f, begin.current)
+    try { await api(`/api/admin/personeel/${m.id}`, { method: 'PATCH', body: { ...nieuw, standaard_werkdagen_gezien: nieuw.standaard_werkdagen && begin.current.standaard_werkdagen, ...(m.auth_user_id ? { email: undefined } : {}) } }); begin.current = f; toast.success('Gegevens bewaard.'); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
   }
   const bewaarGevoelig = async () => {
     setBezig('g')
-    try { await api(`/api/admin/personeel/${m.id}/gevoelig`, { method: 'PUT', body: g }); toast.success('Gevoelige gegevens bewaard (versleuteld).'); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
+    try { await api(`/api/admin/personeel/${m.id}/gevoelig`, { method: 'PUT', body: enkelGewijzigd(g, beginG.current) }); beginG.current = g; toast.success('Gevoelige gegevens bewaard (versleuteld).'); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
   }
   const veld = (k: keyof typeof f, label: string, type = 'text') => <div><label className={LBL}>{label}</label><input type={type} className={INP} value={String(f[k] ?? '')} onChange={(e) => setF({ ...f, [k]: e.target.value })} disabled={k === 'email' && !!m.auth_user_id} /></div>
   return (
@@ -196,10 +205,14 @@ function Expertprofiel({ m, onKlaar }: { m: Medewerker; onKlaar: () => void }) {
   const [leden, setLeden] = useState<{ id: number; naam: string; email: string }[] | null>(null)
   const [bezig, setBezig] = useState(false)
   useEffect(() => { api<{ leden: { id: number; naam: string; email: string }[] }>('/api/admin/personeel/clickup-leden').then((j) => setLeden(j.leden)).catch(() => setLeden([])) }, [])
+  const velden = { expert_zichtbaar: zichtbaar, expert_rollen: rollen.split(',').map((r) => r.trim()).filter(Boolean), expertises, clickup_user_id: clickup ? Number(clickup) : null }
+  const begin = useRef(velden)
   const bewaar = async () => {
     setBezig(true)
+    const nieuw = enkelGewijzigd(velden, begin.current)
     try {
-      await api(`/api/admin/personeel/${m.id}`, { method: 'PATCH', body: { expert_zichtbaar: zichtbaar, expert_rollen: rollen.split(',').map((r) => r.trim()).filter(Boolean), expertises, clickup_user_id: clickup ? Number(clickup) : null } })
+      await api(`/api/admin/personeel/${m.id}`, { method: 'PATCH', body: { ...nieuw, expertises_gezien: nieuw.expertises && begin.current.expertises } })
+      begin.current = velden
       toast.success(zichtbaar ? 'Expertprofiel bewaard. Klanten zien deze persoon bij passende aanvragen.' : 'Expertprofiel bewaard. Niet zichtbaar voor klanten.')
       onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
@@ -234,14 +247,14 @@ function Expertprofiel({ m, onKlaar }: { m: Medewerker; onKlaar: () => void }) {
 
 /**
  * Definitief verwijderen kan enkel zolang er geen historiek is (uren,
- * kostenposten, planning). Anders enkel op inactief zetten.
+ * kostenposten, planning, gesprekken, verlof, werkopdrachten). Anders enkel op inactief zetten.
  */
 function Verwijderzone({ d, onKlaar }: { d: Dossier; onKlaar: () => void }) {
   const router = useRouter()
   const m = d.medewerker
   const naam = [m.voornaam, m.achternaam].filter(Boolean).join(' ')
   const h = d.historiek ?? { sessies: 1, kostenposten: 0, planning: 0 }
-  const heeftHistoriek = h.sessies > 0 || h.kostenposten > 0 || h.planning > 0
+  const heeftHistoriek = h.sessies > 0 || h.kostenposten > 0 || h.planning > 0 || !!h.overig
   const [open, setOpen] = useState(false)
   const [invoer, setInvoer] = useState('')
   const [bezig, setBezig] = useState(false)
@@ -262,7 +275,7 @@ function Verwijderzone({ d, onKlaar }: { d: Dossier; onKlaar: () => void }) {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Verwijderen mislukt'); setBezig(false) }
   }
 
-  const delen = [h.sessies && `${h.sessies} urenregistratie${h.sessies === 1 ? '' : 's'}`, h.kostenposten && `${h.kostenposten} kostenpost${h.kostenposten === 1 ? '' : 'en'}`, h.planning && `${h.planning} planningsblok${h.planning === 1 ? '' : 'ken'}`].filter(Boolean)
+  const delen = [h.sessies && `${h.sessies} urenregistratie${h.sessies === 1 ? '' : 's'}`, h.kostenposten && `${h.kostenposten} kostenpost${h.kostenposten === 1 ? '' : 'en'}`, h.planning && `${h.planning} planningsblok${h.planning === 1 ? '' : 'ken'}`, h.overig && 'gesprekken, verlof of werkopdrachten'].filter(Boolean)
   return (
     <div className="card-base p-4 space-y-2 lg:col-span-2 border-red-100">
       <h2 className="text-sm font-semibold text-red-700 flex items-center gap-1.5"><ShieldAlert className="h-4 w-4" />Dossier verwijderen</h2>
@@ -275,7 +288,7 @@ function Verwijderzone({ d, onKlaar }: { d: Dossier; onKlaar: () => void }) {
         </>
       ) : (
         <>
-          <p className="text-sm text-gray-600">Er zijn nog geen uren, kostenposten of planning. Je kan dit dossier definitief verwijderen, inclusief documenten{m.auth_user_id ? ' en de login die enkel voor dit dossier bestaat' : ''}.</p>
+          <p className="text-sm text-gray-600">Er zijn nog geen uren, kostenposten, planning, gesprekken, verlof of werkopdrachten. Je kan dit dossier definitief verwijderen, inclusief documenten{m.auth_user_id ? ' en de login die enkel voor dit dossier bestaat' : ''}.</p>
           <button type="button" onClick={() => { setInvoer(''); setOpen(true) }} className="btn-danger text-sm"><Trash2 className="h-4 w-4" />Definitief verwijderen</button>
         </>
       )}
@@ -317,7 +330,7 @@ function Documenten({ id, d, onKlaar }: { id: string; d: Dossier; onKlaar: () =>
     try { await api(`/api/admin/personeel/${id}/documenten`, { method: 'PATCH', body: { doc: doc.id, vervalt_op: v || null } }); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }
   const zichtbareMappen = DOCUMENT_MAPPEN.filter((mp) => d.magGevoelig || !['identiteit', 'payroll'].includes(mp.key))
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = dagBrussel(new Date())
   return (
     <div className="space-y-4">
       <div className="card-base p-3 flex flex-wrap items-end gap-2">
@@ -348,7 +361,7 @@ function Documenten({ id, d, onKlaar }: { id: string; d: Dossier; onKlaar: () =>
                       {doc.verplicht && <span className="text-amber-700 font-medium">Verplicht ·</span>}
                       <span>Toegevoegd door {doc.toegevoegd_door ?? '—'} op {datumNl(doc.created_at.slice(0, 10))}</span>
                       {doc.gewijzigd_door && doc.updated_at !== doc.created_at && <span>· aangepast door {doc.gewijzigd_door}</span>}
-                      <label className="inline-flex items-center gap-1">· vervalt <input type="date" className={`border rounded px-1 py-0.5 ${doc.vervalt_op && doc.vervalt_op < vandaag ? 'border-red-300 text-red-700' : 'border-gray-200'}`} defaultValue={doc.vervalt_op ?? ''} onBlur={(e) => e.target.value !== (doc.vervalt_op ?? '') && zetVervalt(doc, e.target.value)} /></label>
+                      <label className="inline-flex items-center gap-1">· vervalt <input key={doc.vervalt_op ?? ''} type="date" className={`border rounded px-1 py-0.5 ${doc.vervalt_op && doc.vervalt_op < vandaag ? 'border-red-300 text-red-700' : 'border-gray-200'}`} defaultValue={doc.vervalt_op ?? ''} onBlur={(e) => e.target.value !== (doc.vervalt_op ?? '') && zetVervalt(doc, e.target.value)} /></label>
                     </div>
                   </li>
                 ))}
@@ -374,11 +387,13 @@ function DocBewerk({ id, doc, mappen, onSluit, onKlaar }: { id: string; doc: Doc
   const [verplicht, setVerplicht] = useState(doc.verplicht)
   const [vervalt, setVervalt] = useState(doc.vervalt_op ?? '')
   const [bezig, setBezig] = useState(false)
+  const velden = { naam: naam.trim(), map, verplicht, vervalt_op: vervalt || null }
+  const begin = useRef(velden)
   const bewaar = async () => {
     if (!naam.trim()) { toast.error('De naam mag niet leeg zijn.'); return }
     setBezig(true)
     try {
-      await api(`/api/admin/personeel/${id}/documenten`, { method: 'PATCH', body: { doc: doc.id, naam: naam.trim(), map, verplicht, vervalt_op: vervalt || null } })
+      await api(`/api/admin/personeel/${id}/documenten`, { method: 'PATCH', body: { doc: doc.id, ...enkelGewijzigd(velden, begin.current) } })
       toast.success('Document bijgewerkt.')
       onKlaar()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
@@ -511,7 +526,7 @@ const ACTIE_LABEL: Record<string, string> = {
  * (bv. video editing) exact wat ze waren.
  */
 function TariefTab({ id, tarieven, onKlaar }: { id: string; tarieven: TariefMet[]; onKlaar: () => void }) {
-  const vandaag = new Date().toISOString().slice(0, 10)
+  const vandaag = dagBrussel(new Date())
   const [open, setOpen] = useState(tarieven.length === 0)
   const [v, setV] = useState({ geldig_vanaf: vandaag, basis_label: 'Brutouurloon', basis_uur: '', btw_pct: '0', opmerking: '' })
   const [lijnen, setLijnen] = useState<KostLijn[]>([])

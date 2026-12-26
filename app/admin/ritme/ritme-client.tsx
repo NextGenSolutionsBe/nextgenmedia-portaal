@@ -6,6 +6,7 @@ import { Check, ChevronLeft, ChevronRight, ListPlus, Loader2, Pencil, Plus, Tras
 import { NieuweTaak } from '@/components/admin/clickup-taken'
 import { NaarBody } from '@/components/admin/naar-body'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
+import { Laden } from '@/components/ui/laad-fout'
 import {
   OVERLEG_AGENDA, DOEL_STATUS, kleurVan, kwartaalVan, volgendKwartaal, beloftesPerPersoon, maandagVan, CIJFERS, EIGENAAR_DOMEIN, statusLabel, grootteVan, notitiesVerschil, notitiesNaLaden, leesBeslisBedrag, BEDRAG_FOUT,
   type Actiepunt, type AgendaKey, type Belofte, type Stem, type ScorecardInstellingen, type Week,
@@ -13,6 +14,7 @@ import {
 import { DOMEINEN, domeinLabel, isEigenaar, eindUur } from '@/lib/werking/instellingen'
 import { DeadlineVerschuiven } from '@/components/admin/deadline-verschuiven'
 import { zoneNaarIso } from '@/lib/meetings/model'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
 const TABS = [['scorecard', 'Scorecard'], ['overleg', 'Weekoverleg'], ['doelen', 'Kwartaaldoelen'], ['beslissingen', 'Beslissingen'], ['beloftes', 'Beloftes']] as const
 type Tab = (typeof TABS)[number][0]
@@ -22,7 +24,8 @@ function useMensen(): string[] {
   const [m, setM] = useState<string[]>(mensenCache ?? [])
   useEffect(() => {
     if (mensenCache) return
-    fetch('/api/admin/ritme?deel=mensen').then((r) => r.json()).then((j: { mensen?: string[] }) => { mensenCache = j.mensen ?? []; setM(mensenCache) }).catch(() => {})
+    // Enkel een goed antwoord onthouden: anders kan je tot het herladen niemand kiezen.
+    api<{ mensen: string[] }>('/api/admin/ritme?deel=mensen').then((j) => { mensenCache = j.mensen ?? []; setM(mensenCache) }).catch(() => {})
   }, [])
   return m
 }
@@ -66,9 +69,10 @@ type ScRij = { key: string; label: string; euro: boolean; eenheid?: '%' | 'dagen
 export function Scorecard({ compact = false }: { compact?: boolean }) {
   const [d, setD] = useState<{ weken: Week[]; rijen: ScRij[]; instellingen: ScorecardInstellingen } | null>(null)
   const [bewerk, setBewerk] = useState(false)
-  const laad = useCallback(() => { api<{ weken: Week[]; rijen: ScRij[]; instellingen: ScorecardInstellingen }>('/api/admin/ritme?deel=scorecard').then(setD).catch((e) => toast.error(e.message)) }, [])
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => { setMislukt(false); api<{ weken: Week[]; rijen: ScRij[]; instellingen: ScorecardInstellingen }>('/api/admin/ritme?deel=scorecard').then(setD).catch((e) => { setMislukt(true); toast.error(e.message) }) }, [])
   useEffect(() => { laad() }, [laad])
-  if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  if (!d) return <Laden mislukt={mislukt} opnieuw={laad} />
   const rijen = d.rijen.filter((r) => r.aan)
   const toon = (r: ScRij, v: number | null) => (v === null ? '—' : r.euro ? EUR(v) : r.eenheid === '%' ? `${v}%` : r.eenheid === 'dagen' ? `${v.toLocaleString('nl-BE')} d` : v.toLocaleString('nl-BE'))
   const laatste = d.weken.length - 1
@@ -109,6 +113,7 @@ export function Scorecard({ compact = false }: { compact?: boolean }) {
 function ScorecardInstellen({ inst, onSluit, onBewaard }: { inst: ScorecardInstellingen; onSluit: () => void; onBewaard: () => void }) {
   const MENSEN = useMensen()
   const [v, setV] = useState(inst)
+  const begin = useRef(inst)
   const [bezig, setBezig] = useState(false)
   const zet = (k: string, p: Partial<ScorecardInstellingen[keyof ScorecardInstellingen]>) => setV((x) => ({ ...x, [k]: { ...x[k as keyof ScorecardInstellingen], ...p } }))
   return (
@@ -126,7 +131,7 @@ function ScorecardInstellen({ inst, onSluit, onBewaard }: { inst: ScorecardInste
         ))}
       </div>
       <datalist id="ritme-mensen">{MENSEN.map((m) => <option key={m} value={m} />)}</datalist>
-      <button type="button" disabled={bezig} onClick={async () => { setBezig(true); try { await api('/api/admin/ritme', { actie: 'scorecard.instellingen', instellingen: v }); toast.success('Bewaard.'); onBewaard() } catch (e) { toast.error((e as Error).message) } finally { setBezig(false) } }} className="btn-primary w-full justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
+      <button type="button" disabled={bezig} onClick={async () => { setBezig(true); try { await api('/api/admin/ritme', { actie: 'scorecard.instellingen', instellingen: v, gezien: begin.current }); toast.success('Bewaard.'); onBewaard() } catch (e) { toast.error((e as Error).message) } finally { setBezig(false) } }} className="btn-primary w-full justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
     </Venster>
   )
 }
@@ -152,6 +157,7 @@ function Weekoverleg({ perWeek }: { perWeek: MutableRefObject<OverlegPerWeek> })
   const [week, setWeek] = useState(maandagVan(vandaag()))
   const [d, setD] = useState<{ overleg: Overleg; notities: Notities; vorige: Overleg | null; metTaak: string[]; moment?: Moment } | null>(null)
   const [zetBezig, setZetBezig] = useState(false)
+  const [mislukt, setMislukt] = useState(false)
   const [taakVoor, setTaakVoor] = useState<Actiepunt | null>(null)
   // De week die nu gekozen is en de week die op het scherm staat. Enkel het antwoord op de laatste vraag telt.
   const gekozen = useRef(week)
@@ -161,12 +167,14 @@ function Weekoverleg({ perWeek }: { perWeek: MutableRefObject<OverlegPerWeek> })
     const deze = ++vraag.current
     const kies = (w: string) => { gekozen.current = w; setWeek(w) }
     kies(welke)
+    setMislukt(false)
     api<{ overleg: Overleg; vorige: Overleg | null; metTaak: string[]; moment?: Moment }>(`/api/admin/ritme?deel=overleg&week=${welke}`).then((x) => {
       if (deze !== vraag.current) return
       geladen.current = welke
       setD({ ...x, ...verwerk(perWeek.current, x.overleg) })
     }).catch((e) => {
       toast.error(e.message)
+      setMislukt(true)
       // Die week kwam er niet: dan blijft de week op het scherm de gekozen week.
       if (deze === vraag.current) kies(geladen.current)
     })
@@ -183,7 +191,7 @@ function Weekoverleg({ perWeek }: { perWeek: MutableRefObject<OverlegPerWeek> })
       return true
     } catch (e) { toast.error((e as Error).message); return false }
   }
-  if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  if (!d) return <Laden mislukt={mislukt} opnieuw={() => laad()} />
   const { overleg: o, notities } = d
   const typ = (key: AgendaKey, tekst: string) => {
     const w = perWeek.current[o.week]
@@ -312,7 +320,8 @@ function Kwartaaldoelen() {
   const [perKw, setPerKw] = useState<Record<string, Doel[]>>({})
   const lijst = perKw[kw]
   const [bewerk, setBewerk] = useState<Doel | 'nieuw' | null>(null)
-  const laad = useCallback(() => { api<{ doelen: Doel[] }>(`/api/admin/ritme?deel=doelen&kwartaal=${kw}`).then((j) => setPerKw((x) => ({ ...x, [kw]: j.doelen }))).catch((e) => toast.error(e.message)) }, [kw])
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => { setMislukt(false); api<{ doelen: Doel[] }>(`/api/admin/ritme?deel=doelen&kwartaal=${kw}`).then((j) => setPerKw((x) => ({ ...x, [kw]: j.doelen }))).catch((e) => { setMislukt(true); toast.error(e.message) }) }, [kw])
   useEffect(() => { laad() }, [laad])
   const vorigKw = (k: string) => { const [j, q] = [Number(k.slice(0, 4)), Number(k.slice(6))]; return q === 1 ? `${j - 1}-Q4` : `${j}-Q${q - 1}` }
   const perEigenaar = new Map<string, Doel[]>()
@@ -326,7 +335,7 @@ function Kwartaaldoelen() {
         <span className="flex-1" />
         <button type="button" onClick={() => setBewerk('nieuw')} className="btn-primary text-sm"><Plus className="h-4 w-4" />Doel</button>
       </div>
-      {!lijst ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" /> : !lijst.length ? <p className="text-sm text-gray-500">Nog geen doelen voor dit kwartaal.</p> : (
+      {!lijst ? <Laden mislukt={mislukt} opnieuw={laad} klein /> : !lijst.length ? <p className="text-sm text-gray-500">Nog geen doelen voor dit kwartaal.</p> : (
         [...perEigenaar.entries()].map(([wie, l]) => (
           <div key={wie}>
             <div className="label-mono text-gray-500 mb-1">{wie}</div>
@@ -347,6 +356,7 @@ function Kwartaaldoelen() {
 function DoelVenster({ d, kwartaal, onSluit, onBewaard }: { d: Doel | null; kwartaal: string; onSluit: () => void; onBewaard: () => void }) {
   const MENSEN = useMensen()
   const [v, setV] = useState({ titel: d?.titel ?? '', eigenaar: d?.eigenaar ?? '', bedrijf: d?.bedrijf ?? '', status: d?.status ?? 'op_schema', notitie: d?.notitie ?? '' })
+  const begin = useRef(v)
   const [bezig, setBezig] = useState(false)
   const doe = async (b: Record<string, unknown>) => { setBezig(true); try { await api('/api/admin/ritme', b); toast.success('Bewaard.'); onBewaard() } catch (e) { toast.error((e as Error).message) } finally { setBezig(false) } }
   return (
@@ -361,7 +371,7 @@ function DoelVenster({ d, kwartaal, onSluit, onBewaard }: { d: Doel | null; kwar
       <datalist id="ritme-mensen-3">{MENSEN.map((m) => <option key={m} value={m} />)}</datalist>
       <div className="flex gap-2">
         {d && <button type="button" disabled={bezig} onClick={() => { if (confirm('Doel archiveren?')) void doe({ actie: 'doel.archiveer', id: d.id }) }} className="btn-secondary text-sm">Archiveren</button>}
-        <button type="button" disabled={bezig} onClick={() => doe({ actie: d ? 'doel.wijzig' : 'doel.nieuw', id: d?.id, kwartaal: d?.kwartaal ?? kwartaal, ...v })} className="btn-primary flex-1 justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
+        <button type="button" disabled={bezig} onClick={() => doe(d ? { actie: 'doel.wijzig', id: d.id, ...enkelGewijzigd(v, begin.current) } : { actie: 'doel.nieuw', kwartaal, ...v })} className="btn-primary flex-1 justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
       </div>
     </Venster>
   )
@@ -386,7 +396,8 @@ function Beslissingen() {
   const [domeinen, setDomeinen] = useState<Domeinen>({})
   const [drempel, setDrempel] = useState<number>(0)
   const [nieuw, setNieuw] = useState(false)
-  const laad = useCallback(() => { api<{ beslissingen: Beslissing[]; ik: string | null; domeinen: Domeinen; drempel: number }>('/api/admin/ritme?deel=beslissingen').then((j) => { setLijst(j.beslissingen); setIk(j.ik); setDomeinen(j.domeinen ?? {}); setDrempel(j.drempel ?? 0) }).catch((e) => toast.error(e.message)) }, [])
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(() => { setMislukt(false); api<{ beslissingen: Beslissing[]; ik: string | null; domeinen: Domeinen; drempel: number }>('/api/admin/ritme?deel=beslissingen').then((j) => { setLijst(j.beslissingen); setIk(j.ik); setDomeinen(j.domeinen ?? {}); setDrempel(j.drempel ?? 0) }).catch((e) => { setMislukt(true); toast.error(e.message) }) }, [])
   useEffect(() => { laad() }, [laad])
   /** Geeft terug of het gelukt is, zodat getypte tekst blijft staan als de server weigert. */
   const doe = async (body: Record<string, unknown>, ok?: string) => { try { await api('/api/admin/ritme', body); if (ok) toast.success(ok); laad(); return true } catch (e) { toast.error((e as Error).message); return false } }
@@ -394,7 +405,7 @@ function Beslissingen() {
     <div className="card-base space-y-3">
       <div className="flex items-center justify-between"><h2 className="font-semibold">Beslissingen</h2><button type="button" onClick={() => setNieuw(true)} className="btn-primary text-sm"><Plus className="h-4 w-4" />Beslissing</button></div>
       <p className="text-xs text-gray-500">Klein: de verantwoordelijke beslist. Groot{drempel ? ` (boven ${euroKort(drempel)})` : ''}: jullie drie, unaniem.</p>
-      {!lijst ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" /> : !lijst.length ? <p className="text-sm text-gray-500">Nog geen beslissingen.</p> : (
+      {!lijst ? <Laden mislukt={mislukt} opnieuw={laad} klein /> : !lijst.length ? <p className="text-sm text-gray-500">Nog geen beslissingen.</p> : (
         <ul className="divide-y divide-gray-100">
           {lijst.map((b) => <BeslissingRij key={b.id} b={b} ik={ik} doe={doe} />)}
         </ul>
@@ -483,9 +494,10 @@ function BeslissingVenster({ ik, domeinen, drempel, onSluit, onBewaard }: { ik: 
 
 function Beloftes() {
   const [d, setD] = useState<{ beloftes: Belofte[]; vandaag: string } | null>(null)
-  const laadB = useCallback(() => { api<{ beloftes: Belofte[]; vandaag: string }>('/api/admin/ritme?deel=beloftes').then(setD).catch((e) => toast.error(e.message)) }, [])
+  const [mislukt, setMislukt] = useState(false)
+  const laadB = useCallback(() => { setMislukt(false); api<{ beloftes: Belofte[]; vandaag: string }>('/api/admin/ritme?deel=beloftes').then(setD).catch((e) => { setMislukt(true); toast.error(e.message) }) }, [])
   useEffect(() => { laadB() }, [laadB])
-  if (!d) return <div className="card-base py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+  if (!d) return <Laden mislukt={mislukt} opnieuw={laadB} />
   const groepen = beloftesPerPersoon(d.beloftes, d.vandaag)
   return (
     <div className="card-base space-y-3">

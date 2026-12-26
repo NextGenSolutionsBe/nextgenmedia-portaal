@@ -4,6 +4,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { safeMessage } from '@/lib/api-error'
 import { laadAankoopActor, rechtenVoor, BEVESTIGD } from '@/lib/aankopen/rechten'
 import { bevestigAankoop, vindCertificaat, leesCertificaat } from '@/lib/aankopen/bewijs'
+import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,13 +21,15 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     if (!/^[0-9a-f-]{36}$/i.test(params.id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    const { data: p } = await admin.from('purchases').select('*').eq('id', params.id).maybeSingle()
+    const { data: p, error: pFout } = await admin.from('purchases').select('*').eq('id', params.id).maybeSingle()
+    nietTeLezen(pFout)
     if (!p) return NextResponse.json({ error: 'Aankoop niet gevonden' }, { status: 404 })
     if (!rechtenVoor(actor, p as never).bewijs) return NextResponse.json({ error: 'Je mag dit bewijsdocument niet downloaden.' }, { status: 403 })
 
     const versieParam = req.nextUrl.searchParams.get('version')
     const versie = versieParam && /^\d+$/.test(versieParam) ? Number(versieParam) : null
-    let cert = await vindCertificaat(admin, params.id, versie)
+    // Altijd van deze versie van de aanvraag: een document van een vorige versie is niet het huidige, ook niet als het nog op actueel staat.
+    let cert = await vindCertificaat(admin, params.id, versie ?? p.version)
     if (!cert && !versie && BEVESTIGD.includes(String(p.status)) && !p.deleted_at) cert = await bevestigAankoop(admin, params.id, actor.email)
     if (!cert) return NextResponse.json({ error: 'Er is geen bewijsdocument voor deze aanvraag (nog niet bevestigd).' }, { status: 404 })
 

@@ -11,7 +11,8 @@ import { logContractEvent } from '@/lib/contract-audit'
 import { revalidatePath } from 'next/cache'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
-import { NIET_NAAR_VERZONDEN } from '@/lib/contract-status'
+import { canonicalStatus, NIET_NAAR_VERZONDEN } from '@/lib/contract-status'
+import { nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -55,7 +56,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await magRijZien(user.id, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const admin = createAdminSupabaseClient()
-    const { data: contract } = await admin.from('contracts').select('*').eq('id', id).maybeSingle()
+    const { data: contract, error: contractFout } = await admin.from('contracts').select('*').eq('id', id).maybeSingle()
+    nietTeLezen(contractFout)
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     const b = await req.json()
@@ -79,6 +81,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // Optioneel: een verborgen kopie naar het eigen adres (aanvulling op het logboek, geen vervanging).
     const bcc = b.kopie_naar_mij === true && user.email && EMAIL.test(user.email) ? [user.email] : []
 
+    // Een herinnering bij een al verstuurd contract laat status en verzenddatum
+    // ongemoeid: "Geopend" blijft zichtbaar en de wachttijd telt verder.
+    const herinnering = b.herinnering === true && !!contract.sent_at
+    // Het contract op verzonden. Enkel een antwoord als het niet lukte: nog eens versturen met dezelfde sleutel stuurt
+    // geen tweede mail en zet het alsnog op verzonden.
+    const zetVerzonden = async () => {
+      const { error } = await admin.from('contracts').update({ status: 'sent', sent_at: new Date().toISOString() }).eq('id', id).not('status', 'in', NIET_NAAR_VERZONDEN)
+      if (!error) return null
+      console.error('[contractmail] status → verzonden mislukt:', error.message)
+      return NextResponse.json({ error: 'De mail is vertrokken, maar het contract staat nog niet op verzonden. Klik nog eens op Versturen: er vertrekt geen tweede mail.' }, { status: 503 })
+    }
+
     // Een sleutel per verzendpoging (zoals /api/admin/email/send): dubbelklikken of opnieuw proberen
     // na een netwerkfout stuurt nooit een tweede mail.
     const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
@@ -91,6 +105,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         else if (al.status !== 'error') {
           // Intussen aangepast in hetzelfde venster: niet doen alsof de nieuwe versie vertrok.
           if (al.to_email !== toEmail || al.subject !== subject || (al.body ?? '') !== body || (al.cc ?? '') !== cc.join(', ')) return NextResponse.json({ error: `Deze mail vertrok al naar ${al.to_email}, zonder je laatste aanpassing. Sluit het venster en open het opnieuw om nog een mail te sturen.` }, { status: 409 })
+          // De mail vertrok al, maar het contract bleef klaarstaan (de databank antwoordde toen niet): nu wel op verzonden.
+          const nogNiet = al.status === 'sent' && !herinnering && ['klaar_voor_verzenden', 'verlopen'].includes(canonicalStatus(contract.status)) ? await zetVerzonden() : null
+          if (nogNiet) return nogNiet
           return NextResponse.json({ ok: true, id: al.id, log_id: al.id, to: al.to_email, al_verstuurd: true })
         }
         if (!bezig) herprobeerId = String(al.id)
@@ -136,18 +153,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (bezig && looptNog(result)) return NextResponse.json({ error: MAIL_BEZIG }, { status: 409 })
 
     // 3. Resultaat vastleggen (status + berichtreferentie of foutmelding).
-    await veerkrachtig(admin, 'update', { status: result.ok ? 'sent' : 'error', error: result.ok ? null : result.error ?? 'Onbekende fout', provider_id: result.id || null, updated_at: nu() }, logId)
+    await veerkrachtig(admin, 'update', { status: result.ok ? 'sent' : 'error', error: result.ok ? null : result.error ?? 'Onbekende fout', provider_id: result.id || null, updated_at: nu() }, logId, result.ok ? undefined : 'bezig') // vertrok ze intussen via een andere poging, dan blijft ze verstuurd
 
     if (!result.ok) return NextResponse.json({ error: result.error, log_id: logId }, { status: 400 })
 
-    // Een herinnering bij een al verstuurd contract laat status en verzenddatum
-    // ongemoeid: "Geopend" blijft zichtbaar en de wachttijd telt verder.
-    const herinnering = b.herinnering === true && !!contract.sent_at
     // Status → verzonden (sent) + audit, tenzij al getekend/geannuleerd (ook als dat tijdens het versturen gebeurde).
+    let nogNiet: NextResponse | null = null
     if (!herinnering && !['signed', 'getekend', 'cancelled', 'geannuleerd', 'niet_geaccepteerd', 'declined'].includes(String(contract.status))) {
-      try {
-        await admin.from('contracts').update({ status: 'sent', sent_at: nu() }).eq('id', id).not('status', 'in', NIET_NAAR_VERZONDEN)
-      } catch { }
+      nogNiet = await zetVerzonden()
     }
     // Dezelfde mail nog eens (haar regel stond nog op bezig): één regel in de tijdlijn.
     const al = bezig ? (await admin.from('contract_events').select('id').eq('contract_id', id).contains('meta', { email_message_id: logId }).limit(1)).data : null
@@ -161,6 +174,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (contract.client_id) revalidatePath(`/admin/clients/${contract.client_id}`)
     } catch { }
 
+    if (nogNiet) return nogNiet
     return NextResponse.json({ ok: true, id: result.id, to: toEmail, log_id: logId })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })

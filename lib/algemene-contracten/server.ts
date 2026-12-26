@@ -2,7 +2,7 @@ import 'server-only'
 import { createHash, randomBytes, randomUUID } from 'crypto'
 import { datumRegel, leesHandtekening, controleerNaam } from '@/lib/contracten/tegenhandtekening'
 import { baseUrl, sendEmail, sendEmailMetAfzenderTerugval, EMAIL_FROM, resendKeyFor } from '@/lib/email'
-import { logPoging, MAIL_BEZIG } from '@/lib/email-poging'
+import { logPoging, looptNog, magNogEens, MAIL_BEZIG, type Poging } from '@/lib/email-poging'
 import { mailSleutel } from '@/lib/email-verzoek'
 import { buildEmailHtml, buildEmailText } from '@/lib/email-html'
 import { handtekeningVoor } from '@/lib/mail-handtekening'
@@ -20,6 +20,8 @@ import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { inBlokken } from '@/lib/alle-rijen'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { haalBestand } from '@/lib/opslag-lezen'
+import { tochBewaard } from '@/lib/toch-bewaard'
+import { isBeveiligdePdf, PDF_BEVEILIGD } from '@/lib/contracten/pdf-opgeladen-server'
 
 /**
  * Algemene contracten, de serverkant (regels in ./model.ts). Enkel de
@@ -144,8 +146,10 @@ export async function maakContract(admin: Admin, b: Record<string, unknown>, doo
   const bytes = new Uint8Array(await bestand.arrayBuffer())
   if (!bytes.length) throw new AcFout('De PDF is leeg.')
   if (Buffer.from(bytes.slice(0, 1024)).toString('latin1').indexOf('%PDF') === -1) throw new AcFout('Dit is geen PDF.')
-  let paginas = 1
-  try { paginas = (await pdfInfo(bytes)).paginas } catch { throw new AcFout('De PDF kan niet gelezen worden (beschadigd of beveiligd).') }
+  let paginas = 1, beveiligd = false
+  try { ({ paginas, beveiligd } = await pdfInfo(bytes)) } catch { throw new AcFout('De PDF kan niet gelezen worden (beschadigd of beveiligd).') }
+  // Enkel bewaren kan altijd; moet er iemand op tekenen, dan zeggen we het nu en niet pas bij het tekenen.
+  if (beveiligd && (c.velden.ons_nodig || c.velden.partij_nodig)) throw new AcFout(PDF_BEVEILIGD)
   const naam = typeof b.bestand_naam === 'string' && b.bestand_naam.trim() ? b.bestand_naam.trim().slice(0, 200) : pad.split('/').pop()
   // Dezelfde PDF nog eens (het antwoord van de eerste keer kwam niet aan): hetzelfde contract, geen tweede.
   const { data: al, error: alFout } = await admin.from('algemene_contracten').select('id, created_at, updated_at').eq('bestand_pad', pad).limit(1)
@@ -221,6 +225,11 @@ export async function wijzigContract(admin: Admin, id: string, b: Record<string,
   if ('client_id' in upd && upd.client_id) {
     const k = rijOfFout(await admin.from('clients').select('id').eq('id', upd.client_id).maybeSingle())
     if (!k) throw new AcFout('Die klant bestaat niet (meer).')
+  }
+  // Vraagt iemand er nu een handtekening bij, dan moet die ook op de PDF kunnen.
+  if (upd.ons_nodig || upd.partij_nodig) {
+    const bestand = await haalBestand(admin.storage.from(AC_BUCKET).download(c.huidig_pad ?? c.bestand_pad))
+    if (bestand && (await pdfInfo(new Uint8Array(await bestand.arrayBuffer()))).beveiligd) throw new AcFout(PDF_BEVEILIGD)
   }
   const schrijf = (u: Record<string, unknown>) => {
     const q = admin.from('algemene_contracten').update({ ...u, updated_at: new Date().toISOString() }).eq('id', id).eq('versie', c.versie)
@@ -329,6 +338,7 @@ async function stempelEnBewaar(admin: Admin, c: Volledig, wie: 'ons' | 'partij',
   const bron = new Uint8Array(await bestand.arrayBuffer())
   let g: { bytes: Uint8Array; zone: Zone }
   try { g = await stempelBlok(bron, png, zone, regels, velden) } catch (e) {
+    if (isBeveiligdePdf(e)) throw new AcFout(wie === 'ons' ? PDF_BEVEILIGD : 'Op deze PDF kan geen handtekening geplaatst worden. Er is nog niets ondertekend. Neem contact op met NextGenMedia.', 409)
     throw new AcFout(`De handtekening kon niet op de PDF gezet worden (${e instanceof Error ? e.message : 'onbekende fout'}).`, 500)
   }
   const pad = `getekend/${c.id}-${stempel(op)}-${wie}.pdf`
@@ -336,6 +346,13 @@ async function stempelEnBewaar(admin: Admin, c: Volledig, wie: 'ons' | 'partij',
   if (upFout) throw new AcFout(`Bewaren van de PDF mislukt: ${upFout.message}`, 500)
   await admin.storage.from(AC_BUCKET).upload(`handtekeningen/${c.id}-${wie}-${stempel(op)}.png`, png, { contentType: 'image/png', upsert: false }).catch(() => null)
   return { pad, zone: g.zone, voor: sha(bron), na: sha(g.bytes) }
+}
+
+/** Viel enkel het antwoord weg, dan staat de handtekening er toch en gaat alles gewoon verder; anders de fout. */
+async function zelfGetekend(admin: Admin, id: string, pad: string, fout: { message: string }): Promise<{ id: string }[]> {
+  const eigen = await tochBewaard<{ id: string }>(() => admin.from('algemene_contracten').select('id').eq('id', id).eq('huidig_pad', pad))
+  if (!eigen.length) throw new AcFout(fout.message, 500)
+  return eigen
 }
 
 /** De velden van het contract, met wat iemand bij het tekenen verplaatste, toevoegde of weghaalde. */
@@ -380,7 +397,7 @@ export async function tekenOns(admin: Admin, id: string, b: Record<string, unkno
   const tekenaars = lijst.length && !lijst.some((p) => p.toLowerCase() === persoon!.toLowerCase()) ? [...lijst, persoon!] : lijst
   const na = { ...c, ons_tekenaars: tekenaars.length ? tekenaars : null }
   const klaar = onsKlaar(na, handtekeningen)
-  const { data: gelukt, error } = await admin.from('algemene_contracten').update({
+  let { data: gelukt, error } = await admin.from('algemene_contracten').update({
     huidig_pad: r.pad, huidig_sha256: r.na, versie: c.versie + 1, ons_zone: r.zone, ons_zones: { ...(c.ons_zones ?? {}), [persoon!]: r.zone },
     ...(partijZone !== undefined ? { partij_zone: partijZone } : {}),
     ons_handtekeningen: handtekeningen, ...(tekenaars.length ? { ons_tekenaars: tekenaars } : {}),
@@ -388,7 +405,7 @@ export async function tekenOns(admin: Admin, id: string, b: Record<string, unkno
     ons_getekend_op: klaar ? c.ons_getekend_op ?? op : null, ons_getekend_door: klaar ? handtekeningen.map((x) => x.naam).join(' en ') : null,
     ...(c.ons_getekend_op ? {} : { ons_getekend_email: door.email, ons_user_id: door.userId }), updated_at: op,
   }).eq('id', id).eq('versie', c.versie).select('id')
-  if (error) throw new AcFout(error.message, 500)
+  if (error) gelukt = await zelfGetekend(admin, id, r.pad, error)
   if (!(gelukt ?? []).length) throw new AcFout('Er werd net iets anders op dit contract getekend. Herlaad de pagina.', 409)
   await logEvent(admin, id, 'ons_getekend', door.email ?? naam, { naam, persoon, zone: r.zone, sha256_voor: r.voor, sha256_na: r.na, ip: door.ip ?? null, ua: door.ua ?? null, ...(Object.keys(ingevuld.waarden).length ? { velden: ingevuld.waarden } : {}) })
   const nog = tekenaars.filter((p) => !handtekeningen.some((x) => x.persoon.toLowerCase() === p.toLowerCase()))
@@ -440,12 +457,12 @@ export async function tekenPartij(admin: Admin, token: string, b: Record<string,
   const op = new Date().toISOString()
   const r = await stempelEnBewaar(admin, c, 'partij', Buffer.from(hand.base64, 'base64'), c.partij_zone ?? standaardZone('partij', c.paginas ?? 1), blokRegels({ naam, datum: datumRegel(op) }), op,
     invulling(v.velden, ingevuld.waarden, 'partij'))
-  const { data: gelukt, error } = await admin.from('algemene_contracten').update({
+  let { data: gelukt, error } = await admin.from('algemene_contracten').update({
     huidig_pad: r.pad, huidig_sha256: r.na, versie: c.versie + 1, partij_zone: r.zone,
     partij_getekend_op: op, partij_naam: naam, partij_email: l.email, partij_ip: meta.ip, partij_ua: meta.ua?.slice(0, 300) ?? null, updated_at: op,
     ...veldKolommen(v, 'partij', ingevuld.waarden),
   }).eq('id', c.id).eq('versie', c.versie).is('partij_getekend_op', null).select('id')
-  if (error) throw new AcFout(error.message, 500)
+  if (error) gelukt = await zelfGetekend(admin, c.id, r.pad, error)
   if (!(gelukt ?? []).length) throw new AcFout('Er werd net iets anders op dit document getekend. Herlaad de pagina en probeer opnieuw.', 409)
   await logEvent(admin, c.id, 'partij_getekend', naam, { naam, email: l.email, zone: r.zone, sha256_voor: r.voor, sha256_na: r.na, ip: meta.ip, ua: meta.ua, ...(Object.keys(ingevuld.waarden).length ? { velden: ingevuld.waarden } : {}) })
   // Interne melding (geen klantmail): wie tekende wat.
@@ -476,21 +493,38 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
   if (!onderwerp) throw new AcFout('Het onderwerp is verplicht.')
   const sleutel = typeof b.verzend_sleutel === 'string' && /^[0-9a-zA-Z-]{8,64}$/.test(b.verzend_sleutel) ? b.verzend_sleutel : null
   let mislukt: string | null = null
+  let bezig: Record<string, string | null> | null = null
+  const zetVerstuurd = async (op: string) => {
+    const { error } = await admin.from('algemene_contracten').update({ laatst_verstuurd_op: op, ...(c.tegenpartij_email ? {} : { tegenpartij_email: aan }) }).eq('id', id)
+    if (error) throw new AcFout('De mail is vertrokken, maar dat staat nog niet bij het contract. Klik nog eens op Versturen: er vertrekt geen tweede mail.', 503)
+  }
   if (sleutel) {
-    const { data: al } = await admin.from('email_messages').select('id, status, created_at').eq('verzend_sleutel', sleutel).maybeSingle()
-    if (al?.status === 'sent') return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
-    if (al?.status === 'bezig') throw new AcFout(MAIL_BEZIG, 409)
+    const { data: al } = await admin.from('email_messages').select('id, status, created_at, updated_at, to_email, related_id, subject, body, html').eq('verzend_sleutel', sleutel).maybeSingle()
+    if (al?.status === 'sent') {
+      // Intussen aangepast in hetzelfde venster: niet doen alsof de nieuwe versie vertrok.
+      if (al.to_email !== aan || al.subject !== onderwerp || (al.body ?? '') !== tekst) throw new AcFout(`Deze mail vertrok al naar ${al.to_email}, zonder je laatste aanpassing. Sluit het venster en open het opnieuw om nog een mail te sturen.`, 409)
+      // Vertrokken, maar het contract zegt nog van niet (de databank antwoordde toen niet): nu wel.
+      if (!c.laatst_verstuurd_op || c.laatst_verstuurd_op < al.created_at) await zetVerstuurd(al.created_at)
+      return { id: al.id, verstuurd_op: al.created_at, al_verstuurd: true }
+    }
+    if (al?.status === 'bezig') bezig = al
     if (al?.status === 'error') mislukt = al.id
   }
   const merk = mailMerkVan(b.merk)
   const van = merk === 'nextgenmedia' ? EMAIL_FROM : MERK_STIJL[merk].van
   const knop = String(b.cta_text ?? '').trim() || 'Document bekijken'
-  const url = await maakLink(admin, id, aan, door.email)
   await laadMerkGegevens() // contactadres, website en voettekst uit Instellingen → Bedrijven
   const handtekening = handtekeningVoor(door.email, merk)
+  const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/document/(persoonlijke link)`, merk, handtekening })
+  if (bezig) {
+    // Bleef de regel op bezig staan, dan mag exact dezelfde mail nog eens (zie magNogEens), maar pas na een minuut: dan
+    // loopt de eerste poging zeker niet meer.
+    if (!(magNogEens(bezig) && bezig.related_id === id && bezig.to_email === aan && bezig.subject === onderwerp && bezig.body === tekst && bezig.html === htmlLog)) throw new AcFout(MAIL_BEZIG, 409)
+    if (!(Date.now() - Date.parse(String(bezig.updated_at ?? bezig.created_at)) >= 60_000)) throw new AcFout('Deze mail wordt al verstuurd. Wacht een minuut en klik dan nog eens op Versturen: er vertrekt geen tweede mail.', 409)
+  }
+  const url = await maakLink(admin, id, aan, door.email)
   const html = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
   const text = buildEmailText({ bodyText: tekst, ctaText: knop, ctaLink: url, merk, handtekening })
-  const htmlLog = buildEmailHtml({ bodyText: tekst, ctaText: knop, ctaLink: `${basis()}/document/(persoonlijke link)`, merk, handtekening })
 
   // Bijlage: de huidige versie (met alle handtekeningen), als ze klein genoeg is.
   let bijlage: { filename: string; content: string; contentType: string } | null = null
@@ -502,7 +536,7 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
     if (buf.length <= MAX_BIJLAGE) bijlage = { filename: downloadNaam(c), content: buf.toString('base64'), contentType: 'application/pdf' }
   }
   const t = () => new Date().toISOString()
-  const log = await logPoging(admin, mislukt, {
+  const log: Poging = bezig ? { id: bezig.id } : await logPoging(admin, mislukt, {
     to_email: aan, subject: onderwerp, body: tekst, html: htmlLog, from_email: van, kind: 'algemeen_contract', audience: 'extern',
     related_id: id, verzend_sleutel: sleutel, sent_by: door.userId, sent_by_email: door.email, updated_at: t(),
   })
@@ -513,11 +547,17 @@ export async function verstuurMail(admin: Admin, id: string, b: Record<string, u
     to: aan, subject: onderwerp, text, html, from: merk === 'nextgenmedia' ? null : van, apiKey: resendKeyFor(merk),
     idempotencyKey: mailSleutel(sleutel, [aan, onderwerp, tekst, knop, merk, b.bijlage === false ? 'zonder bijlage' : 'met bijlage']), ...(bijlage ? { attachments: [bijlage] } : {}),
   })
-  if (logId) await admin.from('email_messages').update({ status: res.ok ? 'sent' : 'error', error: res.ok ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
-  if (!res.ok) throw new AcFout(res.error || 'Verzenden mislukt')
+  // Weigert de provider de sleutel van een poging die op bezig bleef staan, dan vertrok die mail al (met de vorige link).
+  const weg = res.ok || (!!bezig && looptNog(res))
+  if (logId) {
+    const regel = admin.from('email_messages').update({ status: weg ? 'sent' : 'error', error: weg ? null : res.error ?? 'Onbekende fout', provider_id: res.id ?? null, updated_at: t() }).eq('id', logId)
+    // Vertrok ze intussen via een andere poging, dan blijft ze verstuurd.
+    await (weg ? regel : regel.eq('status', 'bezig'))
+  }
+  if (!weg) throw new AcFout(res.error || 'Verzenden mislukt')
   const op = t()
-  await admin.from('algemene_contracten').update({ laatst_verstuurd_op: op, ...(c.tegenpartij_email ? {} : { tegenpartij_email: aan }) }).eq('id', id)
   await logEvent(admin, id, 'verstuurd', door.email, { aan, bijlage: !!bijlage, ter_ondertekening: c.partij_nodig && !c.partij_getekend_op })
+  await zetVerstuurd(op)
   return { id: logId, verstuurd_op: op }
 }
 

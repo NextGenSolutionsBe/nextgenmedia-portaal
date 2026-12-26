@@ -1,4 +1,7 @@
 import 'server-only'
+import { rijOfFout } from '@/lib/leesfout'
+import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { samenIds, samenObject } from '@/lib/samen-wijzigen'
 import { controleerFaseKleuren, controleerLabel, controleerTypeKleuren, controleerWeergave, geldigeLabelIds, leegStijl, stijlUitRij, type ContentLabel, type KalenderStijl } from './kalender-stijl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -25,6 +28,21 @@ async function leesKleuren(admin: Admin, clientId: string): Promise<Record<strin
 /** Kolommen van de weergave die (nog) niet bestaan: dan een duidelijke melding. */
 const MIST_WEERGAVE = /type_kleuren|type_namen|kanaal_kleuren|kanaal_namen|blok_kleur|een_kleur/i
 
+/**
+ * Jouw wijziging op wat er nu bewaard is. Het venster stuurt mee wat het toonde (`gezien`): enkel wat jij aanpaste telt,
+ * dus een kleur of naam die de klant of een collega intussen koos, blijft.
+ */
+async function opNu(admin: Admin, clientId: string, b: Record<string, unknown>, gezien: unknown): Promise<Record<string, unknown>> {
+  if (!gezien || typeof gezien !== 'object') return b
+  const nu = stijlUitRij(rijOfFout(await admin.from('content_kalender_stijl').select('*').eq('client_id', clientId).maybeSingle()))
+  const uit = { ...b }
+  for (const k of ['faseKleuren', 'typeKleuren', 'typeNamen', 'kanaalKleuren', 'kanaalNamen'] as const) {
+    const van = (gezien as Record<string, unknown>)[k]
+    if (k in b && van && typeof van === 'object') uit[k] = samenObject(nu[k] as Record<string, string>, van as Record<string, string>, (b[k] ?? {}) as Record<string, string>)
+  }
+  return uit
+}
+
 export async function leesKalenderStijl(admin: Admin, clientId: string): Promise<KalenderStijl> {
   const [l, s] = await Promise.all([
     admin.from('content_labels').select('id, naam, kleur').eq('client_id', clientId).order('naam'),
@@ -50,10 +68,13 @@ export async function maakLabel(admin: Admin, clientId: string, b: { naam?: unkn
   return leesKalenderStijl(admin, clientId)
 }
 
-export async function wijzigLabel(admin: Admin, clientId: string, id: string, b: { naam?: unknown; kleur?: unknown }): Promise<KalenderStijl> {
+/** Naam en kleur van een label. Met `gezien` (het label zoals het venster het toonde) verandert enkel wat je aanpaste. */
+export async function wijzigLabel(admin: Admin, clientId: string, id: string, b: { naam?: unknown; kleur?: unknown; gezien?: unknown }): Promise<KalenderStijl> {
   const c = controleerLabel(b)
   if ('fout' in c) throw new StijlFout(c.fout)
-  const { data, error } = await admin.from('content_labels').update(c.label).eq('id', id).eq('client_id', clientId).select('id')
+  const gewijzigd = b.gezien && typeof b.gezien === 'object' ? enkelGewijzigd(c.label, b.gezien) : c.label
+  if (!Object.keys(gewijzigd).length) return leesKalenderStijl(admin, clientId)
+  const { data, error } = await admin.from('content_labels').update(gewijzigd).eq('id', id).eq('client_id', clientId).select('id')
   if (error) {
     if (/duplicate|unique/i.test(error.message)) throw new StijlFout('Dat label bestaat al.')
     throw new Error(error.message)
@@ -73,8 +94,8 @@ export async function verwijderLabel(admin: Admin, clientId: string, id: string)
   return leesKalenderStijl(admin, clientId)
 }
 
-export async function zetFaseKleuren(admin: Admin, clientId: string, kleuren: unknown, door: string | null): Promise<KalenderStijl> {
-  const k = controleerFaseKleuren(kleuren)
+export async function zetFaseKleuren(admin: Admin, clientId: string, kleuren: unknown, door: string | null, gezien?: unknown): Promise<KalenderStijl> {
+  const k = controleerFaseKleuren((await opNu(admin, clientId, { faseKleuren: kleuren }, gezien && { faseKleuren: gezien })).faseKleuren)
   const { error } = await admin.from('content_kalender_stijl').upsert({ client_id: clientId, fase_kleuren: k, updated_at: new Date().toISOString(), updated_by: door }, { onConflict: 'client_id' })
   if (error) throw new Error(error.message)
   return leesKalenderStijl(admin, clientId)
@@ -96,7 +117,7 @@ export async function zetTypeKleuren(admin: Admin, clientId: string, kleuren: un
  * de vakjes hun kleur krijgen. Enkel de velden die meekomen; de rest blijft.
  */
 export async function zetWeergave(admin: Admin, clientId: string, b: Record<string, unknown>, door: string | null): Promise<KalenderStijl> {
-  const c = controleerWeergave(b)
+  const c = controleerWeergave(await opNu(admin, clientId, b, b.gezien))
   if ('fout' in c) throw new StijlFout(c.fout)
   const { error } = await admin.from('content_kalender_stijl').upsert({ client_id: clientId, ...c.kolommen, updated_at: new Date().toISOString(), updated_by: door }, { onConflict: 'client_id' })
   if (error) {
@@ -106,12 +127,17 @@ export async function zetWeergave(admin: Admin, clientId: string, b: Record<stri
   return leesKalenderStijl(admin, clientId)
 }
 
-/** De labels van één post zetten (enkel labels van deze klant). Inhoud en status blijven zoals ze zijn. */
-export async function zetItemLabels(admin: Admin, clientId: string, itemId: string, ids: unknown): Promise<string[]> {
-  const { data: item } = await admin.from('social_content_items').select('id').eq('id', itemId).eq('client_id', clientId).maybeSingle()
+/**
+ * De labels van één post zetten (enkel labels van deze klant). Inhoud en status blijven zoals ze zijn. Met `gezien` (de
+ * labels die het venster toonde) komt enkel bij of gaat enkel weg wat je aantikte: klant en team doen dit tegelijk.
+ */
+export async function zetItemLabels(admin: Admin, clientId: string, itemId: string, ids: unknown, gezien?: unknown): Promise<string[]> {
+  const item = rijOfFout(await admin.from('social_content_items').select('id, labels').eq('id', itemId).eq('client_id', clientId).maybeSingle()) as { labels?: string[] | null } | null
   if (!item) throw new StijlFout('Post niet gevonden.', 404)
-  const { data: l } = await admin.from('content_labels').select('id').eq('client_id', clientId)
-  const geldig = geldigeLabelIds(ids, new Set(((l ?? []) as { id: string }[]).map((x) => x.id)))
+  const gewenst = Array.isArray(ids) && Array.isArray(gezien) ? samenIds(item.labels ?? [], gezien, ids) : ids
+  // Labels niet te lezen is een fout: anders gingen alle labels van de post eraf.
+  const l = rijOfFout(await admin.from('content_labels').select('id').eq('client_id', clientId))
+  const geldig = geldigeLabelIds(gewenst, new Set(((l ?? []) as { id: string }[]).map((x) => x.id)))
   const { error } = await admin.from('social_content_items').update({ labels: geldig }).eq('id', itemId).eq('client_id', clientId)
   if (error) throw new Error(error.message)
   return geldig
@@ -124,13 +150,13 @@ export async function stijlActie(admin: Admin, clientId: string, b: Record<strin
     case 'label_maak': return { stijl: await maakLabel(admin, clientId, b, door) }
     case 'label_wijzig': if (!id) throw new StijlFout('Ongeldige vraag.'); return { stijl: await wijzigLabel(admin, clientId, id, b) }
     case 'label_verwijder': if (!id) throw new StijlFout('Ongeldige vraag.'); return { stijl: await verwijderLabel(admin, clientId, id) }
-    case 'kleuren': return { stijl: await zetFaseKleuren(admin, clientId, b.kleuren, door) }
+    case 'kleuren': return { stijl: await zetFaseKleuren(admin, clientId, b.kleuren, door, b.gezien) }
     case 'type_kleuren': return { stijl: await zetTypeKleuren(admin, clientId, b.kleuren, door) }
     case 'weergave': return { stijl: await zetWeergave(admin, clientId, b, door) }
     case 'item_labels': {
       const item = typeof b.item === 'string' && /^[0-9a-f-]{36}$/i.test(b.item) ? b.item : null
       if (!item) throw new StijlFout('Ongeldige vraag.')
-      return { labels: await zetItemLabels(admin, clientId, item, b.labels) }
+      return { labels: await zetItemLabels(admin, clientId, item, b.labels, b.gezien) }
     }
     default: throw new StijlFout('Onbekende actie.')
   }
