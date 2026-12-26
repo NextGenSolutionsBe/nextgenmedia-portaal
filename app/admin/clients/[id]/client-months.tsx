@@ -20,6 +20,8 @@ const thisMonth = () => dagBrussel(new Date()).slice(0, 7)
 export function ClientMonths({ clientId }: { clientId: string }) {
   const [entries, setEntries] = useState<Entry[]>([])
   const [mislukt, setMislukt] = useState(false)
+  // Zonder Planning Media staat dit blok er niet.
+  const [geenRecht, setGeenRecht] = useState(false)
   const [adding, setAdding] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [bewerk, setBewerk] = useState<Entry | null>(null)
@@ -28,6 +30,7 @@ export function ClientMonths({ clientId }: { clientId: string }) {
   const load = useCallback(async () => {
     try {
       const res = await fetch(`/api/admin/month-planning-clients?client_id=${clientId}`)
+      if (res.status === 403) { setGeenRecht(true); return }
       const j = await res.json()
       setMislukt(!res.ok)
       if (res.ok) setEntries((j.entries ?? []) as Entry[])
@@ -50,6 +53,7 @@ export function ClientMonths({ clientId }: { clientId: string }) {
     } finally { setBusy(null) }
   }
 
+  if (geenRecht) return null
   return (
     <div className="card-base space-y-3">
       <div className="flex items-center justify-between">

@@ -421,7 +421,7 @@ function OfferteInstellingenTab() {
         {termijnen && (
           <p className="text-sm text-gray-700">
             Op de offerte staat de termijn van het bedrijf: NextGenMedia {termijnen.nextgenmedia} dagen, NextGenSolutions {termijnen.nextgensolutions} dagen.
-            <span className="block text-xs text-gray-500 mt-0.5">Aanpassen in <Link href="/admin/instellingen" className="underline">Instellingen → Diensten → Bedrijven</Link>.</span>
+            <span className="block text-xs text-gray-500 mt-0.5">Aanpassen in <PaginaLink href="/admin/instellingen" klik="underline">Instellingen → Diensten → Bedrijven</PaginaLink>.</span>
           </p>
         )}
         <label className="block max-w-[260px]">

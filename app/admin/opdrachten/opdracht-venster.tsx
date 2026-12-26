@@ -344,7 +344,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
 
           {/* Opvolging: wat er na een meeting, offerte of contract nog moet gebeuren (uit mails en agenda). */}
           {o && <MailOpvolging opdrachtId={o.id} onNaarFase={(k) => onVerplaats(o, k)} onGebeurtenissen={setGebeurtenissen}
-            contractOpen={o.kolom === 'contract' && !!o.contract_id} offerteOpen={o.offerte?.status === 'verstuurd'} onMail={() => setNotitieVersie((v) => v + 1)} />}
+            contractOpen={magContracten && o.kolom === 'contract' && !!o.contract_id} offerteOpen={o.offerte?.status === 'verstuurd'} onMail={() => setNotitieVersie((v) => v + 1)} />}
 
           {/* Voorstel voorbereiden (2 dec 2026): wie maakt het, wat moet erin, tegen wanneer (taak in de agenda). */}
           {o && (['potentieel', 'offerte', 'geaccepteerd'] as string[]).includes(kolom) && <VoorstelVoorbereiden opdrachtId={o.id} onGewijzigd={() => { setNotitieVersie((v) => v + 1); onVernieuw?.() }} />}

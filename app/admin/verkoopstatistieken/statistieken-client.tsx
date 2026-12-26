@@ -10,6 +10,7 @@ import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { cn } from '@/lib/utils'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 const EURO = new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 const euro = (n: number) => EURO.format(n).replace(/[  ]/g, ' ')
@@ -188,7 +189,7 @@ export function StatistiekenClient() {
                   <tbody className="divide-y divide-gray-100">
                     {data.geclosed.map((g) => (
                       <tr key={g.kaartId}>
-                        <td className="table-td font-medium">{g.clientId ? <Link href={`/admin/clients/${g.clientId}`} className="hover:underline">{g.klant}</Link> : <Link href={`/admin/opdrachten?opdracht=${g.kaartId}`} className="hover:underline">{g.klant}</Link>}</td>
+                        <td className="table-td font-medium"><PaginaLink href={g.clientId ? `/admin/clients/${g.clientId}` : `/admin/opdrachten?opdracht=${g.kaartId}`} klik="hover:underline">{g.klant}</PaginaLink></td>
                         <td className="table-td">{g.setter}</td>
                         <td className="table-td">{g.closer ?? <span className="text-gray-400">–</span>}</td>
                         <td className="table-td whitespace-nowrap">{dag(g.afspraakOp)}</td>
@@ -293,7 +294,7 @@ function DetailPaneel({ soort, periode, perPersoon, geclosed, detail, laden, onS
         <ul className="divide-y divide-gray-100">
           {geclosed.map((g) => (
             <li key={g.kaartId} className="py-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
-              <Link href={g.clientId ? `/admin/clients/${g.clientId}` : `/admin/opdrachten?opdracht=${g.kaartId}`} className="font-medium hover:underline">{g.klant}</Link>
+              <PaginaLink href={g.clientId ? `/admin/clients/${g.clientId}` : `/admin/opdrachten?opdracht=${g.kaartId}`} className="font-medium" klik="hover:underline">{g.klant}</PaginaLink>
               <span className="text-gray-600">geclosed door <b className="font-medium text-gray-900">{g.closer ?? 'onbekend'}</b></span>
               <span className="text-gray-500">afspraak gezet door {g.setter} op {dag(g.afspraakOp)}</span>
             </li>
@@ -359,7 +360,7 @@ function DetailPaneel({ soort, periode, perPersoon, geclosed, detail, laden, onS
                 {r.tekst && <div className="text-xs text-gray-500 mt-0.5">{r.tekst}</div>}
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {r.taakId && <Link href={`/admin/agenda?item=${r.taakId}`} className="btn-secondary text-xs h-8"><CalendarDays className="h-3.5 w-3.5" />In de agenda</Link>}
+                {r.taakId && <PaginaLink knop href={`/admin/agenda?item=${r.taakId}`} className="btn-secondary text-xs h-8"><CalendarDays className="h-3.5 w-3.5" />In de agenda</PaginaLink>}
                 <Link href={leadLink(r)} className="btn-primary text-xs h-8"><Phone className="h-3.5 w-3.5" />Bellen</Link>
               </div>
             </li>
@@ -491,10 +492,10 @@ function OmzetTab({ omzet, periode, isGekozen, persoon }: { omzet: { perCollega:
                     {rijen.map((r) => (
                       <tr key={r.id}>
                         <td className="table-td whitespace-nowrap">{dag(r.getekendOp)}</td>
-                        <td className="table-td font-medium">{r.clientId ? <Link href={`/admin/clients/${r.clientId}`} className="hover:underline">{r.klant}</Link> : r.klant}</td>
-                        <td className="table-td max-w-[260px]"><Link href={`/admin/contracts/${r.id}`} className="hover:underline truncate block">{r.titel}</Link></td>
+                        <td className="table-td font-medium">{r.clientId ? <PaginaLink href={`/admin/clients/${r.clientId}`} klik="hover:underline">{r.klant}</PaginaLink> : r.klant}</td>
+                        <td className="table-td max-w-[260px]"><PaginaLink href={`/admin/contracts/${r.id}`} className="truncate block" klik="hover:underline">{r.titel}</PaginaLink></td>
                         <td className="table-td">{r.wie.length ? r.wie.join(' en ') : <span className="text-gray-400">–</span>}</td>
-                        <td className="table-td text-right tabular-nums font-semibold whitespace-nowrap">{r.waarde !== null ? euro(r.waarde) : <Link href={`/admin/contracts/${r.id}`} className="text-xs font-normal text-amber-700 hover:underline">Waarde ontbreekt</Link>}</td>
+                        <td className="table-td text-right tabular-nums font-semibold whitespace-nowrap">{r.waarde !== null ? euro(r.waarde) : <PaginaLink href={`/admin/contracts/${r.id}`} className="text-xs font-normal text-amber-700" klik="hover:underline">Waarde ontbreekt</PaginaLink>}</td>
                       </tr>
                     ))}
                   </tbody>

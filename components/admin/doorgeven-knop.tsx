@@ -6,6 +6,7 @@ import { ArrowRightLeft, Check, Loader2, X } from 'lucide-react'
 import { PROJECT_VERANTWOORDELIJKEN } from '@/lib/opdrachten-kanban'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
 import { NaarBody } from '@/components/admin/naar-body'
+import { useMagPagina } from '@/components/admin/mijn-modules'
 
 /**
  * Doorgeven aan het andere bedrijf (fase 6): een klant van NextGenMedia die iets
@@ -14,6 +15,7 @@ import { NaarBody } from '@/components/admin/naar-body'
  */
 export function DoorgevenKnop({ clientId, opdrachtId, van, klein }: { clientId?: string | null; opdrachtId?: string | null; van: 'nextgenmedia' | 'nextgensolutions' | null; klein?: boolean }) {
   const [open, setOpen] = useState(false)
+  const mag = useMagPagina()
   const [naar, setNaar] = useState<'nextgenmedia' | 'nextgensolutions'>(van === 'nextgensolutions' ? 'nextgenmedia' : 'nextgensolutions')
   const [wat, setWat] = useState('')
   // Standaard de verantwoordelijke van het domein uit Instellingen → Werking.
@@ -33,7 +35,7 @@ export function DoorgevenKnop({ clientId, opdrachtId, van, klein }: { clientId?:
       const r = await fetch('/api/admin/opdrachten/doorgeven', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ naar, client_id: clientId ?? null, opdracht_id: opdrachtId ?? null, wat, verantwoordelijke: wie }) })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)
       toast.success(naar === 'nextgensolutions' ? 'Doorgegeven: staat als deal in Afspraak bij NextGenSolutions.' : 'Doorgegeven: staat als kaart in Afspraak op de Pipeline.', {
-        action: { label: 'Openen', onClick: () => { window.location.href = naar === 'nextgensolutions' ? `/admin/nextgensolutions?deal=${j.id}` : `/admin/opdrachten?opdracht=${j.id}` } },
+        action: { label: 'Openen', onClick: () => { window.location.href = naar !== 'nextgensolutions' ? `/admin/opdrachten?opdracht=${j.id}` : mag('/admin/nextgensolutions') ? `/admin/nextgensolutions?deal=${j.id}` : '/admin/opdrachten' } },
       })
       setOpen(false); setWat('')
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
