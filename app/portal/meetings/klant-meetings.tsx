@@ -164,7 +164,7 @@ function MeetingKaart({ m, met, magBeheren, onVeranderd }: { m: Meeting; met: st
       )}
       {modus === 'annuleer' && (
         <div className="space-y-2 border-t border-gray-100 pt-3">
-          <p className="text-sm">Deze meeting annuleren? Iedereen die uitgenodigd is, krijgt een annulering van Google Agenda.</p>
+          <p className="text-sm">Deze meeting annuleren? Iedereen die uitgenodigd is, krijgt daar een mail over.</p>
           <div className="flex gap-2 flex-wrap">
             <button type="button" onClick={() => { setModus('niets'); setFout(null) }} className={`btn-secondary !py-1.5 text-xs ${knop}`}>Nee, laten staan</button>
             <button type="button" disabled={bezig} onClick={() => doe({ actie: 'annuleer' }, 'Je meeting is geannuleerd.')} className={`btn-danger !py-1.5 text-xs ${knop}`}>
@@ -301,7 +301,7 @@ function Boeken({ data, onGeboekt }: { data: Overzicht; onGeboekt: () => void })
             <div className="py-2 grid grid-cols-[110px_1fr] gap-2"><dt className="text-gray-500">Uitnodiging</dt><dd className="break-words">{naam.trim()} &lt;{email.trim()}&gt;{extraGeldig.map((x) => <div key={x.email}>{x.naam.trim() ? `${x.naam.trim()} ` : ''}&lt;{x.email.trim()}&gt;</div>)}</dd></div>
             {onderwerp.trim() && <div className="py-2 grid grid-cols-[110px_1fr] gap-2"><dt className="text-gray-500">Onderwerp</dt><dd className="whitespace-pre-wrap break-words">{onderwerp.trim()}</dd></div>}
           </dl>
-          <p className="text-xs text-gray-500">Na bevestigen krijgt iedereen een uitnodiging van Google Agenda. De dag ervoor sturen we een korte herinnering.</p>
+          <p className="text-xs text-gray-500">Na bevestigen krijgt iedereen een mail met de uitnodiging voor de agenda. De dag ervoor sturen we een korte herinnering.</p>
           <div className="flex gap-2 flex-wrap">
             <button type="button" onClick={() => setStap('gegevens')} className={`btn-secondary ${knop}`}><ArrowLeft className="h-4 w-4" />Terug</button>
             <button type="button" disabled={bezig} onClick={boek} className={`btn-primary ${knop}`}>{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}<span>Bevestigen en boeken</span></button>
@@ -314,7 +314,7 @@ function Boeken({ data, onGeboekt }: { data: Overzicht; onGeboekt: () => void })
           <p className="flex items-center gap-2 font-medium"><Check className="h-5 w-5" />Je meeting staat vast</p>
           <p className="text-sm"><Wanneer m={klaar} /><span> (Belgische tijd)</span>{gekozenLid ? <> met <b>{gekozenLid.naam}</b></> : null}</p>
           {klaar.meetUrl && <a href={klaar.meetUrl} target="_blank" rel="noreferrer" className={`flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium hover:border-gray-400 ${knop}`}><Video className="h-4 w-4" />{klaar.meetUrl.replace(/^https?:\/\//, '')}</a>}
-          <p className="text-sm text-gray-600">{klaar.bevestigingVerstuurd ? `De bevestiging is verstuurd naar ${email.trim()}.` : 'De meeting staat vast, maar de bevestigingsmail kon niet vertrekken. De uitnodiging van Google Agenda komt wel aan; wij sturen de bevestiging opnieuw.'}</p>
+          <p className="text-sm text-gray-600">{klaar.bevestigingVerstuurd ? `De bevestiging is verstuurd naar ${email.trim()}, met de uitnodiging voor je agenda.` : 'De meeting staat vast, maar de bevestigingsmail kon niet vertrekken. Wij sturen ze opnieuw.'}</p>
           <button type="button" onClick={opnieuw} className={`btn-secondary ${knop}`}>Nog een meeting boeken</button>
         </div>
       )}

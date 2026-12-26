@@ -20,6 +20,7 @@ async function getData() {
     id: t.id,
     name: t.name,
     category: t.category ?? null,
+    bedrijf: t.bedrijf ?? null,
     active: t.active ?? true,
     pdf_path: t.pdf_path ?? null,
     field_count: Array.isArray(t.detected_fields) ? t.detected_fields.length : 0,
@@ -33,7 +34,7 @@ export default async function ContractTemplatesPage() {
   return (
     <TemplatesClient
       initialTemplates={templates as Array<{
-        id: string; name: string; category: string | null; active: boolean
+        id: string; name: string; category: string | null; bedrijf: string | null; active: boolean
         pdf_path: string | null; field_count: number; created_at: string
       }>}
       clients={clients as Array<{ id: string; company_name: string; contact_name: string | null; email: string | null; archived_at: string | null }>}

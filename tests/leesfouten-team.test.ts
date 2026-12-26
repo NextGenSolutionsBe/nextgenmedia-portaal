@@ -208,7 +208,7 @@ const RIJEN: [naam: string, lezingen: string[], roep: () => Promise<unknown>][] 
   ['agenda: taken verplaatsen', ['ag_items', 'ag_toegewezen'], () => route('admin/agenda', 'POST', { body: { actie: 'item.verplaats', wijzigingen: [{ id: TAAK, deadline_op: straks(1) }] } })],
   ['agenda: een bestand bewaren', ['ag_bestanden'], () => route('admin/agenda', 'POST', { body: { actie: 'bestand.bewaar', soort: 'lijst', id: LIJST, pad: `bestanden/${U(97)}/nieuw.pdf` } })],
   ['agenda: een shoot afvinken waar je bij bent', ['shoot_briefings?select=created_by'], alsJan(() => { vast = 'nextgensolutions'; rijen('shoot_briefings')[0].created_by = JAN; return route('admin/agenda', 'POST', { body: { actie: 'shoot.klaar', id: SHOOT, klaar: true } }) })],
-  ['takenlijst als pdf', ['ag_personen', 'ag_labels', 'klant_meetings'], () => route('admin/agenda/print', 'GET', { zoek: `?dag=${dag(0)}` })],
+  ['takenlijst als pdf', ['ag_personen', 'ag_labels', 'klant_meetings', 'shoot_briefings', 'ag_reeksen'], () => route('admin/agenda/print', 'GET', { zoek: `?dag=${dag(0)}` })],
   ['verschillen met ClickUp', ['ag_items', 'ag_toegewezen'], () => { rijen('ag_items')[0].clickup_verschil_op = straks(-1); return route('admin/agenda/team', 'GET', { zoek: '?verschillen=1' }) }],
   ['een verschil met ClickUp overnemen', ['ag_items', 'ag_toegewezen'], () => { rijen('ag_items')[0].clickup_verschil = { bijgewerkt: straks(-1), titel: 'Montage 3', status: 'open' }; return route('admin/agenda/team', 'POST', { body: { actie: 'verschil.overnemen', id: TAAK } }) }],
   ['agenda-abonnement', ['ag_reeksen', 'ag_items?reeks_id=in.'], () => route('agenda/ical/[token]', 'GET', { id: ICAL })],

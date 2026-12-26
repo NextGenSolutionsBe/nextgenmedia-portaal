@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
-import { vandaag, plusDagen, zoneNaarIso, plaatsVan, isUuid, type Item } from '@/lib/agenda/model'
-import { kijkerVan, laadZicht, metToegewezen, meetingsInBereik, meetingsVoorKijker, itemsInBereik, alleRijen, ITEM_VELDEN, type RuwItem } from '@/lib/agenda/server'
+import { vandaag, plusDagen, zoneNaarIso, plaatsVan, opDag, isUuid, type Item } from '@/lib/agenda/model'
+import { kijkerVan, laadZicht, metToegewezen, meetingsInBereik, meetingsVoorKijker, shootsInBereik, itemsInBereik, alleRijen, ITEM_VELDEN, type RuwItem } from '@/lib/agenda/server'
+import { reeksenInBereik } from '@/lib/agenda/team-server'
 import { maakTakenlijstPdf, type PdfRegel } from '@/lib/agenda/pdf'
 import { stopBijLeesfout } from '@/lib/leesfout'
 import { safeMessage } from '@/lib/api-error'
@@ -37,6 +38,7 @@ async function takenlijst(req: NextRequest) {
   const vroeger = zoneNaarIso(plusDagen(d, -60), '00:00')
 
   const magMeetings = !!(await magIk('meetings', 'bekijken')) || !!(await magIk('sales', 'bekijken'))
+  const magShoots = !!(await magIk('shoots', 'bekijken'))
   const V = `"${vroeger}"`, D = `"${van}"`
   const [z, ruw, laat, dl, pers, lab] = await Promise.all([
     laadZicht(admin, k),
@@ -47,18 +49,24 @@ async function takenlijst(req: NextRequest) {
     // Deadlines van die dag, ook van taken die op een andere dag gepland staan.
     alleRijen<RuwItem>((a, b) => admin.from('ag_items').select(ITEM_VELDEN).is('verwijderd_op', null).eq('status', 'open')
       .gte('deadline_op', van).lt('deadline_op', tot).order('id').range(a, b), 1000),
-    admin.from('ag_personen').select('id, naam, email'),
+    admin.from('ag_personen').select('id, naam, email, user_id'),
     admin.from('ag_labels').select('id, naam'),
   ])
   // Zonder de personen staat er niemand op een meeting en lijkt een lijst voor één persoon er een voor iedereen.
   stopBijLeesfout(pers, lab)
-  const personen = new Map(((pers.data ?? []) as { id: string; naam: string; email: string | null }[]).map((p) => [p.id, p]))
+  const personen = new Map(((pers.data ?? []) as { id: string; naam: string; email: string | null; user_id: string | null }[]).map((p) => [p.id, p]))
+  const opEmail = new Map([...personen.values()].filter((p) => p.email).map((p) => [p.email!.toLowerCase(), p.id]))
+  const opAccount = new Map([...personen.values()].filter((p) => p.user_id).map((p) => [p.user_id!, p.id]))
   const labels = new Map(((lab.data ?? []) as { id: string; naam: string }[]).map((l) => [l.id, l.naam]))
-  const mt = magMeetings
-    ? await meetingsInBereik(admin, van, tot, new Map([...personen.values()].filter((p) => p.email).map((p) => [p.email!.toLowerCase(), p.id])))
-    : { items: [] as Item[], clickupIds: new Set<string>() }
+  // Net als in de agenda: ook shoots, vaste blokken en herhalende taken staan op de lijst van die dag.
+  const [mt, alleShoots, reeksen] = await Promise.all([
+    magMeetings ? meetingsInBereik(admin, van, tot, opEmail) : { items: [] as Item[], clickupIds: new Set<string>() },
+    magShoots ? shootsInBereik(admin, van, tot, opEmail, opAccount, { streng: true }) : [] as Item[],
+    reeksenInBereik(admin, z, van, tot),
+  ])
+  const shoots = alleShoots.filter((s) => opDag(s, d) && (!k.vast || s.bedrijf === k.vast || s.toegewezen.includes(k.persoonId)))
   const metDeadline = [...ruw, ...dl.filter((r) => !ruw.some((x) => x.id === r.id))]
-  const vandaagItems = [...await metToegewezen(admin, metDeadline.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z), ...meetingsVoorKijker(k, mt.items)]
+  const vandaagItems = [...await metToegewezen(admin, metDeadline.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z), ...meetingsVoorKijker(k, mt.items), ...shoots, ...reeksen]
   const teLaatItems = await metToegewezen(admin, laat, z)
   const voorWie = (i: Item) => !wie.length || i.toegewezen.some((p) => wie.includes(p))
 

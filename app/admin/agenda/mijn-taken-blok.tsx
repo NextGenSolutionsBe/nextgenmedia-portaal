@@ -19,8 +19,8 @@ const wanneerTekst = (t: MijnTaak) => {
   if (!t.wanneer) return null
   const d = new Date(t.wanneer)
   const dag = d.toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })
-  const uur = d.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })
-  return `${t.soortDatum === 'deadline' ? 'Deadline ' : ''}${dag}${uur !== '00:00' ? ` ${uur}` : ''}`
+  const uur = t.metUur ? ` ${d.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}` : ''
+  return `${t.soortDatum === 'deadline' ? 'Deadline ' : ''}${dag}${uur}`
 }
 
 /** `begin` null = niet te lezen: dan staat dat er, nooit "geen open taken". */

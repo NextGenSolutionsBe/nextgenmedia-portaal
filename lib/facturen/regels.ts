@@ -124,6 +124,19 @@ export function nieuweRegel(deel: Partial<FactuurRegel> = {}, btw = 21): Factuur
   }
 }
 
+type OpgeslagenArtikel = { naam: string; beschrijving: string | null; eenheid: string; prijs_excl: number | null; btw_pct: number; soort: 'dienst' | 'doorgerekende_kost' }
+
+/** Een opgeslagen artikel op de regel zetten. Koos je er eerder een ander (`vorig`), dan gaan zijn prijs en beschrijving weg; wat je zelf typte, blijft. */
+export function metArtikel(r: FactuurRegel, a: OpgeslagenArtikel, vorig: OpgeslagenArtikel | null): FactuurRegel {
+  const doorgerekend = a.soort === 'doorgerekende_kost'
+  return {
+    ...r, artikel: a.naam, eenheid: a.eenheid, btw_pct: a.btw_pct,
+    omschrijving: a.beschrijving ?? (vorig?.beschrijving && r.omschrijving === vorig.beschrijving ? '' : r.omschrijving),
+    prijs_excl: a.prijs_excl ?? (vorig?.prijs_excl != null && r.prijs_excl === vorig.prijs_excl ? 0 : r.prijs_excl),
+    is_extra: doorgerekend, classificatie: doorgerekend ? 'doorgerekende_kost' : 'dienst',
+  }
+}
+
 /** Eén regel die een bestaand totaalbedrag vertegenwoordigt (facturen van vóór de regels). */
 export function regelUitBedrag(omschrijving: string, bedragExcl: number, btw: number): FactuurRegel {
   return nieuweRegel({ artikel: omschrijving.slice(0, 80), omschrijving, aantal: 1, eenheid: 'forfait', prijs_excl: Math.round(bedragExcl * 100) / 100 }, btw)

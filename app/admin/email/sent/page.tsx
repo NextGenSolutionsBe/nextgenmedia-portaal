@@ -1,8 +1,10 @@
 export const dynamic = 'force-dynamic'
 
 import { KaartTabel } from '@/components/ui/kaart-tabel'
-import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
+import Link from 'next/link'
+import { createAdminSupabaseClient, getSessionUser, requireAdmin } from '@/lib/supabase/server'
 import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
+import { rijOfFout } from '@/lib/leesfout'
 import { formatDate } from '@/lib/utils'
 import { Send } from 'lucide-react'
 
@@ -12,24 +14,30 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   error: { label: 'Fout', cls: 'bg-red-100 text-red-700' },
 }
 
-export default async function SentMailsPage() {
-  let rows: Array<{
-    id: string; created_at: string; to_email: string; subject: string; template_name: string | null
-    sent_by_email: string | null; status: string; error: string | null
-  }> = []
-  try {
-    const admin = createAdminSupabaseClient()
-    let vraag = admin.from('email_messages').select('*').eq('audience', 'client')
-    // Wie aan één bedrijf vastzit: enkel mails naar klanten van dat bedrijf, en wat hij zelf verstuurde.
-    const ik = await getSessionUser()
-    const vast = await vastVoor(ik?.id)
-    if (ik && vast) {
-      const mijn = [...(await klantenVoor(ik.id, vast))]
-      vraag = vraag.or(`sent_by.eq.${ik.id}${mijn.length ? `,to_client_id.in.(${mijn.join(',')})` : ''}`)
-    }
-    const { data } = await vraag.order('created_at', { ascending: false }).limit(200)
-    rows = (data ?? []) as typeof rows
-  } catch { /* tabel ontbreekt */ }
+type Mail = {
+  id: string; created_at: string; to_email: string; subject: string; template_name: string | null
+  sent_by_email: string | null; status: string; error: string | null
+}
+const PER_KEER = 200, HOOGSTENS = 1000
+
+export default async function SentMailsPage({ searchParams }: { searchParams?: Promise<{ aantal?: string }> }) {
+  const aantal = Math.min(HOOGSTENS, Math.max(PER_KEER, Number((await searchParams)?.aantal) || PER_KEER))
+  const admin = createAdminSupabaseClient()
+  const [ik, zaakvoerder] = await Promise.all([getSessionUser(), requireAdmin().then((u) => !!u).catch(() => false)])
+  // Naar klanten en naar buiten (shootplan, auditrapport, contractbibliotheek); wat naar ons gaat, staat bij Interne meldingen.
+  let vraag = admin.from('email_messages').select('id, created_at, to_email, subject, template_name, sent_by_email, status, error').in('audience', ['client', 'extern'])
+  // De contractbibliotheek is enkel voor de zaakvoerders, haar mails dus ook.
+  if (!zaakvoerder) vraag = vraag.or('kind.is.null,kind.neq.algemeen_contract')
+  // Wie aan één bedrijf vastzit: enkel mails naar klanten van dat bedrijf, en wat hij zelf verstuurde.
+  const vast = await vastVoor(ik?.id)
+  if (ik && vast) {
+    const mijn = [...(await klantenVoor(ik.id, vast))]
+    vraag = vraag.or(`sent_by.eq.${ik.id}${mijn.length ? `,to_client_id.in.(${mijn.join(',')})` : ''}`)
+  }
+  // Eén meer dan we tonen: zo weten we of er oudere zijn. Niet te lezen is een fout, nooit "nog geen mails".
+  const gelezen = (rijOfFout(await vraag.order('created_at', { ascending: false }).limit(Math.min(HOOGSTENS, aantal + 1))) ?? []) as Mail[]
+  const rows = gelezen.slice(0, aantal)
+  const ouder = gelezen.length > aantal
 
   return (
     <div className="card-base">
@@ -69,6 +77,9 @@ export default async function SentMailsPage() {
               })}
             </tbody>
           </table></KaartTabel>
+          {ouder && (
+            <p className="pt-3 text-xs text-gray-500">Dit zijn de {aantal} recentste mails. <Link href={`/admin/email/sent?aantal=${aantal + PER_KEER}`} scroll={false} className="underline">Oudere tonen</Link></p>
+          )}
         </div>
       )}
     </div>

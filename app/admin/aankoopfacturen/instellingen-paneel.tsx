@@ -14,12 +14,16 @@ export function InstellingenPaneel({ data, deel, onSluit, onRegimes, onClearfact
   data: Data; deel: InstellingenDeel; onSluit: () => void
   onRegimes: (r: Regimes) => void; onClearfacts: (c: ClearfactsInstellingen) => void; onKlaar: () => void; meld: (m: Melding) => void
 }) {
+  // Enkel bij het openen naar het gevraagde deel: anders sprong het paneel bij elke wijziging terug.
   useEffect(() => {
     const t = setTimeout(() => document.getElementById(`instelling-${deel}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60)
+    return () => clearTimeout(t)
+  }, [deel])
+  useEffect(() => {
     const toets = (e: KeyboardEvent) => { if (e.key === 'Escape') onSluit() }
     window.addEventListener('keydown', toets)
-    return () => { clearTimeout(t); window.removeEventListener('keydown', toets) }
-  }, [deel, onSluit])
+    return () => window.removeEventListener('keydown', toets)
+  }, [onSluit])
 
   return (
     <NaarBody>

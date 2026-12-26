@@ -19,7 +19,7 @@ M._load = function (req: string, ...r: unknown[]) {
   return vorige.call(this, req, ...r)
 }
 let routeDb: ReturnType<typeof nepDatabank> | null = null
-const { klassificeer, zetBedrijfOfDienst, vergeetCatalogus } = require('../lib/bedrijven/server') as typeof import('../lib/bedrijven/server')
+const { klassificeer, zetBedrijfOfDienst, vergeetCatalogus, klassificatieLijst, aantalTeClassificeren } = require('../lib/bedrijven/server') as typeof import('../lib/bedrijven/server')
 const route = require('../app/api/admin/bedrijven/route') as { GET: (r: unknown) => Promise<Response>; POST: (r: unknown) => Promise<Response> }
 const { betaaltermijnVan } = require('../lib/bedrijven/betaaltermijn-server') as typeof import('../lib/bedrijven/betaaltermijn-server')
 
@@ -41,6 +41,17 @@ const wereld = () => {
   }
   return db
 }
+
+test('te classificeren: het aantal op het Command Center is het aantal in de lijst', async () => {
+  const db = wereld()
+  const vraag = (id: string, tabel: string, rij_id: string, x: Rij = {}) => ({ id, tabel, rij_id, veld: 'bedrijf', opgelost_op: null, aangemaakt_op: '2026-12-20T10:00:00Z', ...x })
+  db.tabellen.te_classificeren = [vraag('v', 'contracts', 'c'), vraag('w', 'invoices', 'f1'), vraag('x', 'invoices', 'f1', { veld: 'dienst' }),
+    // Verwijderd, al beantwoord, of een soort dat de app niet kent: niets om te beslissen.
+    vraag('y', 'contracts', 'weg'), vraag('z', 'invoices', 'f3', { opgelost_op: '2026-12-21T10:00:00Z' }), vraag('q', 'onbekend', 'c')]
+  assert.deepEqual([await aantalTeClassificeren(db as never), (await klassificatieLijst(db as never)).length], [3, 3])
+  db.fout = (t) => (t === 'invoices' ? STORING : undefined)
+  assert.equal(await aantalTeClassificeren(db as never), 0)
+})
 
 test('een bedrijf kiezen: mislukt een van de stappen, dan blijft de vraag open en maakt opnieuw kiezen het af', async () => {
   for (const stuk of ['invoices', 'recurring_invoices', 'invoice_lines', 'contracts']) {

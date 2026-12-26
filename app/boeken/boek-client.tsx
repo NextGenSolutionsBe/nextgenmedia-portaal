@@ -107,7 +107,7 @@ export function BoekClient() {
             <label className={lbl} htmlFor="kb-email">E-mailadres</label>
             <input id="kb-email" type="email" inputMode="email" autoComplete="email" className={`${INP} ${mailFout ? 'border-red-300' : ''}`} value={email} onChange={(e) => setEmail(e.target.value)} aria-invalid={mailFout} />
             {mailFout && <p className="text-xs text-red-700 mt-1">Dit e-mailadres is niet geldig.</p>}
-            <p className="text-xs text-gray-500 mt-1">Hierop krijg je de bevestiging, de uitnodiging van Google Agenda en de herinnering.</p>
+            <p className="text-xs text-gray-500 mt-1">Hierop krijg je de bevestiging, met de uitnodiging voor je agenda, en de herinnering.</p>
           </div>
           <div><label className={lbl} htmlFor="kb-bedrijf">Bedrijf <span className="font-normal text-gray-500">(optioneel)</span></label><input id="kb-bedrijf" className={INP} value={bedrijf} maxLength={160} autoComplete="organization" onChange={(e) => setBedrijf(e.target.value)} /></div>
           <div><label className={lbl} htmlFor="kb-reden">Waarover wil je praten? <span className="font-normal text-gray-500">(optioneel)</span></label><textarea id="kb-reden" rows={3} className={INP} value={reden} maxLength={1000} onChange={(e) => setReden(e.target.value)} /></div>
@@ -146,8 +146,8 @@ export function BoekClient() {
           <p className="text-sm first-letter:uppercase">{`${datumLang(res.startsAt)} om ${uur(res.startsAt)} (Belgische tijd), 30 minuten.`}</p>
           {res.meetUrl && <p className="text-sm">Google Meet: <a className="underline break-all" href={res.meetUrl} target="_blank" rel="noreferrer">{res.meetUrl}</a></p>}
           <p className="text-sm text-gray-600">
-            {res.bevestigingVerstuurd ? <>We stuurden een bevestiging naar <strong>{email.trim().toLowerCase()}</strong>. </> : <>De bevestigingsmail kon niet verstuurd worden; we nemen zelf contact op. </>}
-            <span>Je krijgt ook een uitnodiging van Google Agenda en de dag ervoor een korte herinnering.</span>
+            {res.bevestigingVerstuurd ? <>We stuurden een bevestiging naar <strong>{email.trim().toLowerCase()}</strong>, met de uitnodiging voor je agenda. </> : <>De bevestigingsmail kon niet verstuurd worden; we nemen zelf contact op. </>}
+            <span>De dag ervoor krijg je een korte herinnering.</span>
           </p>
           {res.beheerUrl && <p className="text-sm"><a className="underline" href={res.beheerUrl}>Verplaatsen of annuleren</a> <span className="text-gray-500">(deze link staat ook in je mail)</span></p>}
         </section>

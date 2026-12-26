@@ -17,6 +17,7 @@ import {
 } from '@/lib/offerte-fiche'
 import type { OfferteContact } from '@/lib/offerte-afzender'
 import { PersoonKnop } from '@/components/admin/persoon-foto'
+import { useMagModule } from '@/components/admin/mijn-modules'
 import { pakketInOfferte, pakketUitFiche } from '@/lib/offerte-pakket'
 import { heeftAds, losItemInOfferte } from '@/lib/offerte-presets'
 import type { MediaInstellingen } from '@/lib/werking/instellingen'
@@ -123,6 +124,11 @@ const PRESET_FICHES: PresetFiche[] = ['website', 'ads', 'consultancy']
 
 export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVanaf = null, media = null, presets = null }: { beginKlant: string | null; opdrachtId: string | null; offerteId: string | null; migratieVanaf?: number | null; media?: MediaInstellingen | null; presets?: PresetInstellingen | null }) {
   const router = useRouter()
+  // Wie Offertes niet heeft (enkel Pipeline of Klanten), gaat terug naar de kaart of de klant waar hij vandaan kwam.
+  const magOffertes = useMagModule()('offertes')
+  const terug = magOffertes ? '/admin/offertes' : opdrachtId ? `/admin/opdrachten?opdracht=${opdrachtId}` : beginKlant ? `/admin/clients/${beginKlant}` : '/admin'
+  const naarOfferte = (id: string) => router.push(magOffertes ? `/admin/offertes?offerte=${id}` : terug)
+  const terugLabel = magOffertes ? 'Terug naar Offertes' : 'Terug'
   const [klanten, setKlanten] = useState<KlantOptie[] | null>(null)
   const [klant, setKlant] = useState<KlantOptie | null>(null)
   const [merk, setMerk] = useState<MailMerk>('nextgenmedia')
@@ -161,7 +167,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
   useEffect(() => {
     if (!offerteId) return
     api<{ offerte: Rij }>(`/api/admin/offertes/${offerteId}`).then(({ offerte: o }) => {
-      if (o.bron !== 'opgemaakt') { toast.error('Deze offerte is een pdf en kan je hier niet aanpassen.'); router.push('/admin/offertes'); return }
+      if (o.bron !== 'opgemaakt') { toast.error('Deze offerte is een pdf en kan je hier niet aanpassen.'); router.push(terug); return }
       setInhoud(leesInhoud(o.inhoud)); setMerk(o.merk); setWie(isVerantwoordelijke(o.verantwoordelijke) ? o.verantwoordelijke : null)
       setProject(o.opdracht_id)
       setKlant(o.client_id ? { id: o.client_id, company_name: o.klant_naam ?? 'Klant' } : null)
@@ -243,7 +249,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
         ? await api<{ offerte: Rij }>(`/api/admin/offertes/${offerteId}/opmaken`, { method: 'PATCH', body: JSON.stringify({ ...body(), versie }) })
         : await api<{ offerte: Rij }>('/api/admin/offertes/opmaken', { method: 'POST', body: JSON.stringify(offerteId && verstuurd ? { ...body(), kopie_van: offerteId, inhoud: { ...inhoud, algemeen: { ...inhoud.algemeen, offertenummer: '' } } } : body()) })
       if (versturen) setMail(offerte)
-      else { toast.success(`Offerte ${offerte.offertenummer ?? ''} bewaard als concept.`); router.push(`/admin/offertes?offerte=${offerte.id}`) }
+      else { toast.success(`Offerte ${offerte.offertenummer ?? ''} bewaard als concept.`); naarOfferte(offerte.id) }
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
   }
 
@@ -252,7 +258,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
     <div className="card-base text-center py-10 space-y-3">
       <p className="text-sm text-gray-700">Deze offerte kon niet geladen worden. {nietGeladen}</p>
       <div className="flex justify-center gap-2">
-        <Link href="/admin/offertes" className="btn-secondary">Terug naar Offertes</Link>
+        <Link href={terug} className="btn-secondary">{terugLabel}</Link>
         <button type="button" onClick={() => window.location.reload()} className="btn-primary">Opnieuw proberen</button>
       </div>
     </div>
@@ -264,7 +270,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] items-start pb-24 lg:pb-0">
       <div className="space-y-4 min-w-0">
-        <Link href="/admin/offertes" className="text-xs text-gray-500 hover:text-black inline-flex items-center gap-1"><ArrowLeft className="h-3.5 w-3.5" />Terug naar Offertes</Link>
+        <Link href={terug} className="text-xs text-gray-500 hover:text-black inline-flex items-center gap-1"><ArrowLeft className="h-3.5 w-3.5" />{terugLabel}</Link>
 
         <InsprekenBlok vulIn={vulInUitInspraak} ongedaan={inspraakOngedaan} kanOngedaan={!!voorInspraak} />
 
@@ -464,8 +470,8 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
       {mail && (
         <MailDialog
           context={{ type: 'offerte', offerteId: mail.id, titel: mail.titel, link: mail.link, klant: mail.klant_naam, contact: mail.ontvanger_naam, email: mail.ontvanger_email, geldigTot: mail.geldig_tot, merk: mail.merk }}
-          onClose={() => { toast.message('Niet verstuurd. De offerte staat als concept in Offertes.'); router.push(`/admin/offertes?offerte=${mail.id}`) }}
-          onSent={() => { toast.success('Offerte verstuurd. Je ziet in Offertes wanneer de klant ze opent.'); router.push(`/admin/offertes?offerte=${mail.id}`) }}
+          onClose={() => { toast.message(magOffertes ? 'Niet verstuurd. De offerte staat als concept in Offertes.' : 'Niet verstuurd. De offerte is bewaard als concept.'); naarOfferte(mail.id) }}
+          onSent={() => { toast.success(magOffertes ? 'Offerte verstuurd. Je ziet in Offertes wanneer de klant ze opent.' : 'Offerte verstuurd.'); naarOfferte(mail.id) }}
         />
       )}
     </div>

@@ -145,11 +145,19 @@ export async function klassificatieLijst(admin: Admin = createAdminSupabaseClien
     })
 }
 
-/** Aantal open vragen (voor het Command Center, zonder de hele lijst te laden). */
+/** Aantal open vragen (voor het Command Center, zonder de hele lijst te laden). Zoals de lijst: een vraag over iets dat weg is, telt niet. */
 export async function aantalTeClassificeren(admin: Admin = createAdminSupabaseClient()): Promise<number> {
   try {
-    const { count } = await admin.from('te_classificeren').select('id', { count: 'exact', head: true }).is('opgelost_op', null)
-    return count ?? 0
+    const perTabel = new Map<string, string[]>()
+    for (const r of await lijstOfFout<{ tabel: string; rij_id: string }>(admin.from('te_classificeren').select('tabel, rij_id')
+      .is('opgelost_op', null).order('aangemaakt_op', { ascending: true }).limit(500))) {
+      if (r.tabel in KLASSIFICATIE_TABELLEN) perTabel.set(r.tabel, [...(perTabel.get(r.tabel) ?? []), r.rij_id])
+    }
+    const tellingen = await Promise.all([...perTabel].map(async ([tabel, ids]) => {
+      const er = new Set((await lijstOfFout<{ id: string }>(admin.from(tabel).select('id').in('id', ids))).map((x) => x.id))
+      return ids.filter((id) => er.has(id)).length
+    }))
+    return tellingen.reduce((n, x) => n + x, 0)
   } catch { return 0 }
 }
 

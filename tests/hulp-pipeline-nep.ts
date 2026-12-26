@@ -29,6 +29,7 @@ export function maakAdmin() {
           else { const vs = String(v).replace(/^\(|\)$/g, '').split(',').map((s) => s.replace(/"/g, '')); filters.push((r) => !vs.includes(String(r[k]))) }
           return q
         },
+        like(k: string, p: string) { const [begin, ...rest] = p.split('%'); filters.push((r) => (rest.length ? String(r[k] ?? '').startsWith(begin) : String(r[k] ?? '') === p)); return q },
         ilike(k: string, p: string) { const s = p.replace(/%/g, '').toLowerCase(); filters.push((r) => String(r[k] ?? '').toLowerCase().includes(s)); return q },
         gte() { return q }, lte() { return q }, or() { return q }, order() { return q },
         limit(n: number) { tot = n - 1; return q },

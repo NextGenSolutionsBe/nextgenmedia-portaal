@@ -161,6 +161,9 @@ export async function nieuweTaak(admin: Admin, d: WerkDoel, b: Record<string, un
   const wie = leesWie(b.wie)
   // Niemand gelezen: de taak zou van niemand zijn, terwijl er staat dat ze in iemands agenda komt.
   if (wie.length && !personen.length) throw new UitvoeringFout('De personen konden niet gelezen worden. Probeer het opnieuw.', 500)
+  // Wie geen account heeft, heeft geen agenda: dan zou er staan dat de taak daar staat, terwijl niemand ze ziet.
+  const zonder = wie.filter((naam) => !kiesPersoon(personen, { naam }))
+  if (zonder.length) throw new UitvoeringFout(`${zonder.join(' en ')} ${zonder.length === 1 ? 'heeft' : 'hebben'} geen account in de app, dus ook geen agenda. Kies iemand anders.`)
   const toegewezen = wie.map((naam) => kiesPersoon(personen, { naam })).filter((x): x is string => !!x)
   const beschrijving = [typeof b.beschrijving === 'string' ? b.beschrijving.trim().slice(0, 4000) : '', ctx.klant ? `Project: ${ctx.klant}` : ''].filter(Boolean).join('\n\n')
   return maakAppTaak(admin, {
@@ -242,6 +245,7 @@ export async function zetVoorstel(admin: Admin, opdrachtId: string, invoer: Reco
   // Niemand gelezen is niet hetzelfde als "heeft geen account": anders ging wie het voorstel maakt van zijn taak.
   if (!personen.length) throw new UitvoeringFout('De personen konden niet gelezen worden. Probeer het opnieuw.', 500)
   const persoon = kiesPersoon(personen, { naam: wie })
+  if (!persoon && wie !== oud?.door) throw new UitvoeringFout(`${wie} heeft geen account in de app, dus ook geen agenda. Kies iemand anders.`)
   // De link is de vaste laatste regel: alles daaronder typte iemand zelf (metEigenTekst).
   const link = `Pipelinekaart: /admin/opdrachten?opdracht=${opdrachtId}`
   const tekstVoor = (tekst: string | null) => [tekst, link].filter(Boolean).join('\n\n')

@@ -50,7 +50,7 @@ export function BeheerClient() {
     try {
       const r = await api<{ boeking: Boeking }>({ token, actie, start: nieuw })
       setB(r.boeking); setModus('bekijk'); setNieuw(null)
-      setMelding(actie === 'annuleer' ? 'Je meeting is geannuleerd.' : 'Je meeting is verplaatst. Je krijgt een nieuwe bevestiging en een bijgewerkte uitnodiging van Google Agenda.')
+      setMelding(actie === 'annuleer' ? 'Je meeting is geannuleerd.' : 'Je meeting is verplaatst. Je krijgt een nieuwe bevestiging, met de bijgewerkte uitnodiging voor je agenda.')
     } catch (e) {
       setFout(e instanceof Error ? e.message : 'Er ging iets mis.')
       if ((e as { status?: number }).status === 409) { setNieuw(null); await tijden() }

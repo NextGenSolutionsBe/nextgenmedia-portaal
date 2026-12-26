@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Plus, Ban, Trash2, RefreshCw, CalendarCheck, CalendarPlus, Users, Send } from 'lucide-react'
 import { Dialoog } from '@/app/admin/instellingen/ui'
@@ -323,6 +323,19 @@ function BeschikbaarheidDialoog({ b, naam, onSluit, onKlaar, onInboeken }: { b: 
   )
 }
 
+/** Eén link per regel. Wat je typt, blijft hier staan zoals je het typt: anders verdween een Enter meteen weer en lukte een tweede link niet. */
+function LinksVak({ links, onChange }: { links: LinkItem[]; onChange: (l: LinkItem[]) => void }) {
+  const begin = useRef(links)
+  const [tekst, setTekst] = useState(() => links.map((l) => l.url ?? '').filter(Boolean).join('\n'))
+  return (
+    <textarea rows={2} className={INP} value={tekst} placeholder="https://drive.google.com/…" onChange={(e) => {
+      setTekst(e.target.value)
+      // Een link die er al stond, houdt haar naam.
+      onChange(e.target.value.split('\n').map((u) => u.trim()).filter(Boolean).map((u) => begin.current.find((l) => l.url === u) ?? { naam: u, url: u }))
+    }} />
+  )
+}
+
 /** Gedeelde velden: klant, project, taak, briefing, locatie… */
 function Details({ v, zet, data }: { v: Record<string, unknown>; zet: (k: string, w: unknown) => void; data: Data }) {
   const opdr = data.opdrachten.filter((o) => !v.client_id || o.client_id === v.client_id)
@@ -339,7 +352,7 @@ function Details({ v, zet, data }: { v: Record<string, unknown>; zet: (k: string
       <div><label className={LBL}>Locatie</label><div className="flex gap-2 items-center"><input className={INP} value={String(v.locatie ?? '')} onChange={(e) => zet('locatie', e.target.value)} disabled={!!v.thuiswerk} placeholder="bv. kantoor Hasselt" /><label className="text-xs whitespace-nowrap flex items-center gap-1"><input type="checkbox" checked={!!v.thuiswerk} onChange={(e) => zet('thuiswerk', e.target.checked)} />Thuiswerk</label></div></div>
       <div className="col-span-2"><label className={LBL}>Briefing</label><textarea rows={4} className={INP} value={String(v.briefing ?? '')} onChange={(e) => zet('briefing', e.target.value)} /></div>
       <div className="col-span-2"><label className={LBL}>Concrete deliverables</label><textarea rows={2} className={INP} value={String(v.deliverables ?? '')} onChange={(e) => zet('deliverables', e.target.value)} /></div>
-      <div className="col-span-2"><label className={LBL}>Links (één per regel)</label><textarea rows={2} className={INP} value={links.map((l) => l.url ?? '').filter(Boolean).join('\n')} onChange={(e) => zet('links', e.target.value.split('\n').map((u) => u.trim()).filter(Boolean).map((u) => ({ naam: u, url: u })))} placeholder="https://drive.google.com/…" /></div>
+      <div className="col-span-2"><label className={LBL}>Links (één per regel)</label><LinksVak links={links} onChange={(l) => zet('links', l)} /></div>
     </div>
   )
 }

@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Bookmark, Check, Plus, X } from 'lucide-react'
 import { DIENST_LABELS } from '@/lib/omzet/diensten'
@@ -8,7 +8,7 @@ import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { INP } from '@/app/admin/instellingen/ui'
 import { formatEuro } from '@/lib/utils'
 import { NaarBody } from '@/components/admin/naar-body'
-import { berekenRegel, EENHEDEN, EENHEID_LABEL, nieuweRegel, type FactuurRegel } from '@/lib/facturen/regels'
+import { berekenRegel, EENHEDEN, EENHEID_LABEL, metArtikel, nieuweRegel, type FactuurRegel } from '@/lib/facturen/regels'
 
 export type OpgeslagenArtikel = { id: string; naam: string; beschrijving: string | null; eenheid: string; prijs_excl: number | null; btw_pct: number; soort: 'dienst' | 'doorgerekende_kost' }
 
@@ -45,8 +45,10 @@ export function ArtikelVenster({ regel, start, btw, artikelen, onArtikel, onBewa
 
   const zoek = r.artikel.trim().toLowerCase()
   const lijst = useMemo(() => artikelen.filter((a) => !zoek || a.naam.toLowerCase().includes(zoek)).slice(0, 8), [artikelen, zoek])
+  const vorig = useRef<OpgeslagenArtikel | null>(null)
   const kies = (a: OpgeslagenArtikel) => {
-    zet({ artikel: a.naam, omschrijving: a.beschrijving ?? r.omschrijving, eenheid: a.eenheid, prijs_excl: a.prijs_excl ?? r.prijs_excl, btw_pct: a.btw_pct, is_extra: a.soort === 'doorgerekende_kost', classificatie: a.soort === 'doorgerekende_kost' ? 'doorgerekende_kost' : 'dienst' })
+    setR(metArtikel(r, a, vorig.current))
+    vorig.current = a
     setVoorstel(false)
   }
 

@@ -1,6 +1,6 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { BUCKET, isVideo } from '@/lib/client-uploads'
+import { BUCKET, weergaveVan } from '@/lib/client-uploads'
 import type { MapRij } from './mappen-overzicht'
 
 /**
@@ -42,12 +42,12 @@ async function link(
   return data?.signedUrl ?? null
 }
 
-/** Eerste afbeelding uit een reeks, als kaartvoorbeeld. Video's slaan we over:
- *  daar valt geen miniatuur uit te halen zonder het bestand te verwerken. */
+/** Eerste foto uit een reeks, als kaartvoorbeeld. Een video, pdf, Word-bestand of
+ *  iPhone-foto (heic) toont de browser niet als prentje: die slaan we over. */
 async function voorbeeldVan(
   admin: ReturnType<typeof createAdminSupabaseClient>, rijen: UploadRij[],
 ): Promise<string | null> {
-  const eerste = rijen.find((r) => !isVideo(r.mimetype))
+  const eerste = rijen.find((r) => weergaveVan(r.mimetype) === 'foto')
   return eerste ? link(admin, eerste.bestandspad) : null
 }
 

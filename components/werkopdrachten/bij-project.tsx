@@ -6,6 +6,7 @@ import { ClipboardList, Plus } from 'lucide-react'
 import { deadlineTekst, type WoStatus } from '@/lib/werkopdrachten/model'
 import { Gezicht, MENS_RING, StatusLabel, maakApi, type MensOp } from './gedeeld'
 import { NieuwVenster } from '@/app/admin/werkopdrachten/nieuw-venster'
+import { useMagModule } from '@/components/admin/mijn-modules'
 import { LaadFout } from '@/components/ui/laad-fout'
 
 const API = maakApi('/api/admin/werkopdrachten')
@@ -20,13 +21,14 @@ export function WerkopdrachtenBijProject({ opdrachtId, clientId, contractId, tit
   const [lijst, setLijst] = useState<Wo[] | null>(null)
   const [mislukt, setMislukt] = useState(false)
   const [nieuw, setNieuw] = useState(false)
+  const mag = useMagModule()('werkopdrachten')
   const laad = useCallback(() => {
     API.get<{ werkopdrachten: Wo[] }>(`?opdracht=${opdrachtId}`).then((j) => { setLijst(j.werkopdrachten); setMislukt(false) })
       // Wie werkopdrachten niet mag zien, krijgt een lege lijst. Lukt het lezen even niet, dan staat dat er.
       .catch((e: { status?: number }) => { if (e.status === 403) setLijst([]); else { setLijst(null); setMislukt(true) } })
   }, [opdrachtId])
-  useEffect(() => { laad() }, [laad])
-  if (lijst === null && !mislukt) return null
+  useEffect(() => { if (mag) laad() }, [laad, mag])
+  if (!mag || (lijst === null && !mislukt)) return null
   return (
     <section className="px-5 py-4 space-y-3 border-b border-gray-100">
       <div className="flex items-center gap-2">

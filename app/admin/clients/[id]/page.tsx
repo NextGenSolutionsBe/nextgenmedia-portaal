@@ -5,6 +5,7 @@ import { notFound, redirect } from 'next/navigation'
 import { statusInfo } from '@/lib/contract-status'
 import { createAdminSupabaseClient, getSessionUser, requireAdmin } from '@/lib/supabase/server'
 import { vastVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { magIk } from '@/lib/instellingen/laden'
 import { formatDate, formatEuro, SERVICE_LABELS, daysUntil } from '@/lib/utils'
 import Link from 'next/link'
 import { ChevronDown, ChevronLeft, Globe, Calendar, FileText } from 'lucide-react'
@@ -76,11 +77,13 @@ async function getClient(id: string) {
 
 export default async function ClientDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const [{ client, services: allServices, contracts: alleContracten, scontracts }, ik, zaakvoerder, metOmzet] = await Promise.all([
+  const [{ client, services: allServices, contracts: alleContracten, scontracts }, ik, zaakvoerder, metOmzet, magContract, magPipeline] = await Promise.all([
     getClient(id),
     getSessionUser(),
     requireAdmin().then((u) => !!u).catch(() => false),
     magOmzetZien(),
+    magIk('contracts', 'toevoegen'),
+    magIk('opdrachten', 'bekijken'),
   ])
 
   if (!client) notFound()
@@ -174,13 +177,16 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
               Kalender
             </Link>
           )}
+          {/* Enkel de knoppen die je ook mag gebruiken: de rest gaf "Geen toegang" of bracht je naar het Command Center. */}
           {volledig && (<>
-          <Link href="/admin/contracts/new" className="btn-primary">
+          {magContract && (
+          <Link href={`/admin/contracts/new?client=${id}`} className="btn-primary">
             <FileText className="h-4 w-4" />
             Nieuw contract
           </Link>
-          <DoorgevenKnop clientId={id} van={null} />
-          <DeleteClientButton clientId={id} companyName={client.company_name} />
+          )}
+          {magPipeline && <DoorgevenKnop clientId={id} van={null} />}
+          {zaakvoerder && <DeleteClientButton clientId={id} companyName={client.company_name} />}
           </>)}
         </div>
       </div>
@@ -215,8 +221,9 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
             )}
           </div>
 
-          {/* Klantapp en toegang: account, login, gebruikers, rechten en tweestap. Ingeklapt: niet dagelijks nodig. */}
-          {volledig && (<>
+          {/* Klantapp en toegang: account, login, gebruikers, rechten en tweestap. Ingeklapt: niet dagelijks nodig.
+              Enkel de zaakvoerders, zoals op de server. */}
+          {volledig && zaakvoerder && (<>
           <OpenBijAnker id="gebruikers" />
           <details id="gebruikers" className="group scroll-mt-20">
             <summary className="card-base !py-3 cursor-pointer list-none flex items-center gap-2">
@@ -229,14 +236,11 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
               {/* Klantaccount: aanmaken en de login doorsturen (activatielink, zelf wachtwoord kiezen, 2FA). */}
               <KlantAccountKaart clientId={id} clientName={client.company_name} emailVoorstel={client.email ?? null} />
               {/* Login credentials */}
-              {volledig && (
               <CredentialsCard
                 endpoint={`/api/admin/clients/${id}/credentials`}
                 email={client.email ?? null}
               />
-              )}
-              {/* Subaccounts & rechten: enkel de zaakvoerders, zoals op de server. */}
-              {zaakvoerder && <ClientUsers clientId={id} clientName={client.company_name} ownerEmail={client.email ?? null} />}
+              <ClientUsers clientId={id} clientName={client.company_name} ownerEmail={client.email ?? null} />
               <KalenderRolInstelling clientId={id} />
               <KlantTweestap clientId={id} />
             </PasBijOpenen>
@@ -365,7 +369,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           </div>
 
           {/* Portal access management */}
-          {portalAccessServices.length > 0 && (
+          {zaakvoerder && portalAccessServices.length > 0 && (
             <PortalAccessCard clientId={id} services={portalAccessServices} />
           )}
           </>)}
@@ -374,7 +378,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
         {/* Right: Contracts + edit */}
         <div className="lg:col-span-2 space-y-6">
           {/* Contracten: klantovereenkomsten en (zaakvoerders) de contractbibliotheek, samen of apart. */}
-          <ClientContracten clientId={id} klant={klantRijen} bibliotheek={bibRijen} toonBibliotheek={zaakvoerder && !vast} nieuwContract={volledig} />
+          <ClientContracten clientId={id} klant={klantRijen} bibliotheek={bibRijen} toonBibliotheek={zaakvoerder && !vast} nieuwContract={volledig && !!magContract} />
 
           {volledig && (<>
           {/* Offertes: versturen vanuit de klant, met wanneer de klant opende of accepteerde. */}
