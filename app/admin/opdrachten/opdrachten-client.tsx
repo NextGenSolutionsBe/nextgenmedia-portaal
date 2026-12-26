@@ -123,7 +123,8 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   // maar niet nog eens zodra het bord de eerste keer binnenkomt.
   useEffect(() => {
     if (versie === 1) return
-    fetch('/api/admin/mail-opvolging?lijst=1', { cache: 'no-store' }).then((r) => r.json()).then((j: { items?: { opdracht_id: string; dringend: boolean; tekst: string; telt: boolean }[] }) => {
+    fetch('/api/admin/mail-opvolging?lijst=1', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j: { items?: { opdracht_id: string; dringend: boolean; tekst: string; telt: boolean }[] } | null) => {
+      if (!j) return // even niet te lezen: wat er stond, blijft staan
       setOpvolging(Object.fromEntries((j.items ?? []).map((x) => [x.opdracht_id, { dringend: x.dringend, tekst: x.tekst, telt: x.telt }])))
     }).catch(() => { /* kaartjes zijn een extra */ })
   }, [versie])

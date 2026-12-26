@@ -99,6 +99,26 @@ test('de betaaltermijn even niet te lezen: de facturen komen er toch, met de gew
   assert.deepEqual(db.tabellen.invoices.map((f) => f.payment_term_days), [30, 30, 30])
 })
 
+test('de instellingen even niet te lezen: het schema dat op de offerte staat telt, de facturen komen er toch', async () => {
+  db.fout = (tabel) => (tabel === 'app_settings' ? 'canceling statement due to statement timeout' : undefined)
+  assert.equal((await na()).aantal, 3)
+  assert.deepEqual(standen(), ALLE.map((k) => `${k} te_versturen`))
+})
+
+test('een offerte zonder branding heeft de instellingen niet nodig; een brandingofferte zonder eigen schema wel', async () => {
+  db.fout = (tabel) => (tabel === 'app_settings' ? 'canceling statement due to statement timeout' : undefined)
+  const o = db.tabellen.offertes[0], metBranding = o.inhoud
+  o.inhoud = { ...metBranding, extra: [] }
+  assert.equal((await na()).aantal, 0)
+  const zonder = structuredClone(metBranding)
+  const wis = (x: any): void => { if (x && typeof x === 'object') for (const k of Object.keys(x)) { if (/schema/i.test(k)) delete x[k]; else wis(x[k]) } }
+  wis(zonder); o.inhoud = zonder
+  const heeft = require('../lib/offerte-presets').brandingUitInhoud(require('../lib/offerte-fiche').leesInhoud(zonder)) // eslint-disable-line @typescript-eslint/no-require-imports
+  assert.ok(heeft && !heeft.schema, 'proef: branding zonder schema')
+  await assert.rejects(na())
+  assert.equal(db.tabellen.invoices.length, 0)
+})
+
 test('Voorschot ontvangen: enkel bij een verstuurde, onbetaalde voorschotfactuur, en daarna heeft het traject een startdag', async () => {
   await na()
   db.tabellen.formulier_inzendingen = [{ client_id: KLANT, created_at: '2026-12-01T10:00:00Z', formulieren: { titel: 'Intake huisstijl & logo', doel: null } }]

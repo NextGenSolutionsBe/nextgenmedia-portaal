@@ -4,17 +4,19 @@
 // de andere facturen gaan op geannuleerd met een verwijzing naar de hoofdfactuur.
 
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { rijenBijIds } from '@/lib/alle-rijen'
 import { stopBijLeesfout } from '@/lib/leesfout'
 import { btwOfStandaard } from '@/lib/invoices'
 import { regelUitBedrag } from '@/lib/facturen/regels'
 import { laadFactuurItem } from '@/lib/facturatie/item-server'
 import { alVertrokken } from '@/lib/facturen/nummer-vertrokken'
+import { metReeksContract, zonderWachtend } from '@/lib/facturen/wacht-op-contract'
 import { tabVan, type PlannerStatus } from '@/lib/facturatie/planner-model'
 import { bundelFout, bundelTitel, bundelTotalen, isOpen, kiesHoofd, regelsUitRijen, samenvoegTitel, standaardMee, waaromNietBundelen, waaromNietSamen, type BundelFactuur } from '@/lib/facturen/bundel'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
-const KOL = 'id, client_id, contract_id, bedrijf, status, gebundeld_in, wacht_op, invoice_date, description, amount_excl, vat_pct'
-type Rij = BundelFactuur & { vat_pct: number | string | null }
+const KOL = 'id, client_id, contract_id, bedrijf, status, gebundeld_in, wacht_op, invoice_date, description, amount_excl, vat_pct, voorstel_sleutel'
+type Rij = BundelFactuur & { vat_pct: number | string | null; voorstel_sleutel?: string | null }
 
 export class BundelFout extends Error {
   constructor(bericht: string, public status = 409) { super(bericht) }
@@ -41,6 +43,14 @@ const datumVan = (r: Pick<Rij, 'invoice_date'>) => String(r.invoice_date ?? '').
 async function eisNietVertrokken(admin: Admin, rijen: Rij[]) {
   const nummers = await alVertrokken(admin, rijen.map((r) => r.id))
   for (const r of rijen) if (nummers.has(r.id)) throw new BundelFout(`${titelVan(r)} vertrok al als ${nummers.get(r.id)} en kan niet meer samengevoegd of apart gezet worden.`)
+}
+
+/** Van deze facturen: die van een contract dat niet getekend is. Ze staan niet bij Te factureren en komen dus ook niet op een andere factuur. */
+async function wachtOpHandtekening(admin: Admin, rijen: Rij[]): Promise<Set<string>> {
+  const maanden = await rijenBijIds<{ recurring_id: string; invoice_id: string | null }>(rijen.filter((r) => !r.contract_id).map((r) => r.id), (ids, a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, invoice_id').in('invoice_id', ids).order('id').range(a, b))
+  const reeksen = await rijenBijIds<{ id: string; contract_id: string | null }>(maanden.map((m) => m.recurring_id), (ids, a, b) => admin.from('recurring_invoices').select('id, contract_id').in('id', ids).order('id').range(a, b))
+  const vrij = new Set((await zonderWachtend(admin, metReeksContract(rijen, reeksen, maanden))).map((r) => r.id))
+  return new Set(rijen.filter((r) => !vrij.has(r.id)).map((r) => r.id))
 }
 
 async function teFactureren(admin: Admin, id: string): Promise<boolean> {
@@ -71,10 +81,11 @@ export async function bundelStand(admin: Admin, invoiceId: string): Promise<Bund
   if (nummers.has(invoiceId)) return leeg
   const { data: met } = ids.length ? await admin.from('invoices').select('gebundeld_in').in('gebundeld_in', ids) : { data: [] }
   const metBundel = new Set(((met ?? []) as { gebundeld_in: string }[]).map((r) => r.gebundeld_in))
+  const nietGetekend = await wachtOpHandtekening(admin, rijen)
   const mogelijk: Rij[] = []
   let anders = 0
   for (const r of rijen) {
-    if (nummers.has(r.id)) continue
+    if (nummers.has(r.id) || nietGetekend.has(r.id)) continue
     const reden = waaromNietBundelen(hoofd, { ...r, heeft_bundel: metBundel.has(r.id) })
     if (reden) { if (!r.wacht_op) anders++; continue }
     mogelijk.push(r)
@@ -149,6 +160,8 @@ export async function bundel(admin: Admin, o: { hoofd: string; andere: string[];
     if (reden) throw new BundelFout(`${titelVan(r)}: ${reden}`)
   }
   await eisNietVertrokken(admin, [hoofd, ...rijen])
+  const wacht = await wachtOpHandtekening(admin, rijen)
+  for (const r of rijen) if (wacht.has(r.id)) throw new BundelFout(`${titelVan(r)}: het contract is niet getekend.`)
   const volgorde = andere.map((id) => rijen.find((r) => r.id === id)!)
   for (const f of [hoofd, ...volgorde]) await zorgVoorRegel(admin, f)
 

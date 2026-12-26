@@ -17,6 +17,7 @@ export function WachtOpKlant() {
   const openklappen = () => {
     setOpen(!open)
     if (rijen || open) return
+    setFout(null)
     fetch('/api/admin/clients/wacht', { cache: 'no-store' }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setRijen(j.rijen ?? []) })
       .catch((e) => setFout(e instanceof Error ? e.message : 'Laden mislukt'))
   }

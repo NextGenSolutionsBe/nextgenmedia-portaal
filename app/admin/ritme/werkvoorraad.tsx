@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { LaadFout } from '@/components/ui/laad-fout'
 import { BAND_TEKST } from '@/lib/ritme/model'
 import { weekdagenTekst } from '@/lib/werk/capaciteit-v3'
 
@@ -22,13 +23,21 @@ export function WerkvoorraadBlok() {
   const [rijen, setRijen] = useState<Rij[] | null>(null)
   const [bouw, setBouw] = useState<Bouw[]>([])
   const [media, setMedia] = useState<MediaWeek[]>([])
-  useEffect(() => {
-    fetch('/api/admin/ritme?deel=werkvoorraad', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null))
-      .then((j) => { setRijen(j?.werkvoorraad ?? []); setBouw(j?.bouw ?? []); setMedia(j?.media ?? []) }).catch(() => setRijen([]))
+  const [mislukt, setMislukt] = useState(false)
+  const laad = useCallback(async () => {
+    setMislukt(false)
+    try {
+      const r = await fetch('/api/admin/ritme?deel=werkvoorraad', { cache: 'no-store' })
+      if (!r.ok) throw new Error('Laden mislukt')
+      const j = await r.json()
+      setRijen(j.werkvoorraad ?? []); setBouw(j.bouw ?? []); setMedia(j.media ?? [])
+    } catch { setMislukt(true) }
   }, [])
+  useEffect(() => { void laad() }, [laad])
   const bouwZichtbaar = bouw.filter((c) => c.inBouw > 0 || c.wachtrij > 0 || c.tegelijk !== null)
   const rood = { nextgensolutions: bouwZichtbaar.some((c) => c.rood), nextgenmedia: !!media[0]?.rood }
   const zichtbaar = (rijen ?? []).filter((r) => r.weken !== null || r.teFactureren > 0 || (r.bedrijf === 'nextgensolutions' && bouwZichtbaar.length > 0) || (r.bedrijf === 'nextgenmedia' && (media[0]?.beschikbaar ?? 0) > 0))
+  if (mislukt) return <section className="card-base"><h2 className="font-semibold text-sm">Werkvoorraad</h2><LaadFout opnieuw={laad} klein /></section>
   if (!zichtbaar.length) return null
   return (
     <section className="card-base">
