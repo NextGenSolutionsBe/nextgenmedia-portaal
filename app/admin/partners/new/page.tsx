@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronLeft, Loader2 } from 'lucide-react'
+import { GEEN_BEDRAG, isGeenBedrag, leesGetal } from '@/lib/getal'
+import { kopieer } from '@/lib/kopieer'
 
 const ROLES = [
   { slug: 'photographer', label: 'Fotograaf' },
@@ -47,6 +49,7 @@ export default function NewPartnerPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (form.roles.length === 0) { setError('Selecteer minstens één rol'); return }
+    if (isGeenBedrag(form.hourly_rate)) { setError(GEEN_BEDRAG); return }
     setLoading(true)
     setError(null)
     try {
@@ -55,7 +58,7 @@ export default function NewPartnerPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...form,
-          hourly_rate: form.hourly_rate ? parseFloat(form.hourly_rate) : null,
+          hourly_rate: leesGetal(form.hourly_rate),
           default_commission_pct: 10, // auto-calculated from tenure; year 1 = 10%
         }),
       })
@@ -90,7 +93,7 @@ export default function NewPartnerPage() {
         </div>
         <div className="flex gap-3 justify-center">
           <button
-            onClick={() => navigator.clipboard.writeText(inviteLink)}
+            onClick={() => void kopieer(inviteLink, 'Link gekopieerd.')}
             className="btn-secondary"
           >
             Kopiëren
@@ -108,7 +111,7 @@ export default function NewPartnerPage() {
           <ChevronLeft className="h-4 w-4" />
         </Link>
         <div>
-          <h1 className="text-2xl font-bold">Partner toevoegen</h1>
+          <h1 className="text-xl sm:text-2xl font-semibold">Partner toevoegen</h1>
           <p className="text-sm text-gray-500">Maak een partneraccount aan</p>
         </div>
       </div>
@@ -116,7 +119,7 @@ export default function NewPartnerPage() {
       <form onSubmit={handleSubmit} className="space-y-6">
         <div className="card-base space-y-4">
           <h2 className="font-semibold">Persoonsgegevens</h2>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className={lbl}>Volledige naam *</label>
               <input required className={inp} value={form.full_name} onChange={(e) => setForm((p) => ({ ...p, full_name: e.target.value }))} />
@@ -156,7 +159,7 @@ export default function NewPartnerPage() {
           <h2 className="font-semibold">Expertise & tarieven</h2>
           <div>
             <label className={lbl}>Rollen / expertise *</label>
-            <div className="grid grid-cols-4 gap-2 mt-1">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-1">
               {ROLES.map((r) => (
                 <button
                   key={r.slug}
@@ -164,7 +167,7 @@ export default function NewPartnerPage() {
                   onClick={() => toggleRole(r.slug)}
                   className={`px-3 py-2 rounded-lg border text-xs font-medium transition-colors ${
                     form.roles.includes(r.slug)
-                      ? 'border-[#fff848] bg-[#fff848]/10 text-black'
+                      ? 'border-gray-900 bg-gray-100 text-black'
                       : 'border-gray-200 text-gray-500 hover:border-gray-300'
                   }`}
                 >
@@ -173,10 +176,10 @@ export default function NewPartnerPage() {
               ))}
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className={lbl}>Uurtarief (€)</label>
-              <input type="number" min="0" className={inp} value={form.hourly_rate} onChange={(e) => setForm((p) => ({ ...p, hourly_rate: e.target.value }))} placeholder="75" />
+              <input type="text" inputMode="decimal" autoComplete="off" className={inp} value={form.hourly_rate} onChange={(e) => setForm((p) => ({ ...p, hourly_rate: e.target.value }))} placeholder="75" />
             </div>
             <div>
               <label className={lbl}>Commissietrap (automatisch)</label>

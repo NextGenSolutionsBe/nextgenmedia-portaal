@@ -1,0 +1,25 @@
+-- Terugdraaien: Solutions-deals als kaarten op Projecten (29 nov 2026).
+-- Back-up van vóór de wijziging: backup_voor_verbeterplan.opdrachten_20261129,
+-- opdracht_notities_20261129, ngs_deals_20261129, ngs_deal_notities_20261129, opdracht_taken_20261129.
+--
+-- 1) Kaarten die de app voor een deal maakte (status_bron = 'ngs' en niet in de back-up) weghalen:
+-- DELETE FROM public.opdracht_notities WHERE opdracht_id IN (
+--   SELECT id FROM public.opdrachten WHERE ngs_deal_id IS NOT NULL AND id NOT IN (SELECT id FROM backup_voor_verbeterplan.opdrachten_20261129));
+-- DELETE FROM public.opdrachten WHERE ngs_deal_id IS NOT NULL AND id NOT IN (SELECT id FROM backup_voor_verbeterplan.opdrachten_20261129);
+--
+-- 2) Bestaande kaarten terug zoals ze waren (status, koppeling, bedrag):
+-- UPDATE public.opdrachten o SET status = b.status, status_bron = b.status_bron, status_gewijzigd_op = b.status_gewijzigd_op,
+--   ngs_deal_id = b.ngs_deal_id, bedrag_excl = b.bedrag_excl, client_id = b.client_id, diensten = b.diensten, merk = b.merk, bedrijf = b.bedrijf,
+--   stop_reden = b.stop_reden, ngs_fase = NULL, ngs_waarde = NULL
+-- FROM backup_voor_verbeterplan.opdrachten_20261129 b WHERE b.id = o.id;
+--
+-- 3) Gekopieerde notities van deals weg:
+-- DELETE FROM public.opdracht_notities WHERE ngs_notitie_id IS NOT NULL
+--   AND id NOT IN (SELECT id FROM backup_voor_verbeterplan.opdracht_notities_20261129);
+--
+-- 4) Kolommen (enkel als je alles terug wil):
+-- DROP INDEX IF EXISTS public.opdracht_notities_ngs_uniek;
+-- DROP INDEX IF EXISTS public.opdrachten_ngs_deal_uniek;
+-- ALTER TABLE public.opdracht_notities DROP COLUMN IF EXISTS ngs_notitie_id;
+-- ALTER TABLE public.opdrachten DROP COLUMN IF EXISTS ngs_waarde;
+-- ALTER TABLE public.opdrachten DROP COLUMN IF EXISTS ngs_fase;

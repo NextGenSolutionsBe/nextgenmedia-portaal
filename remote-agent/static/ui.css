@@ -1,0 +1,115 @@
+:root {
+  --achter: #f4f4f4;
+  --vlak: #ffffff;
+  --tekst: #0f0f0f;
+  --zacht: #4b4b4b;
+  --rand: #e0e0e0;
+  --knop: #0f0f0f;
+  --knop-tekst: #ffffff;
+  --ok: #1f7a3f;
+  --fout: #b3261e;
+  --ok-vlak: #e7f4ec;
+  --fout-vlak: #fbe9e7;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --achter: #0a0a0a;
+    --vlak: #141414;
+    --tekst: #ececec;
+    --zacht: #a3a3a3;
+    --rand: rgba(255, 255, 255, 0.09);
+    --knop: #ececec;
+    --knop-tekst: #0f0f0f;
+    --ok: #7fd19b;
+    --fout: #f2a29b;
+    --ok-vlak: rgba(127, 209, 155, 0.12);
+    --fout-vlak: rgba(242, 162, 155, 0.12);
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  background: var(--achter);
+  color: var(--tekst);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+main {
+  margin: 16px;
+  padding: 22px 22px 16px;
+  background: var(--vlak);
+  border: 1px solid var(--rand);
+  border-radius: 16px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.06);
+}
+header { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.ster { border-radius: 10px; background: #0f0f0f; }
+h1 { font-size: 20px; line-height: 1.2; margin: 0; font-weight: 700; letter-spacing: -0.01em; }
+.label-mono {
+  margin: 0 0 2px;
+  font: 500 11px/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--zacht);
+}
+.uitleg { color: var(--zacht); margin: 0 0 16px; }
+.uitleg.klein { font-size: 13px; margin-top: 12px; }
+label { display: block; font-weight: 600; margin: 14px 0 6px; }
+.veld {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--rand);
+  background: var(--achter);
+  color: var(--tekst);
+  font: inherit;
+  outline: none;
+}
+.veld:focus { border-color: var(--tekst); }
+.veld.code {
+  font: 600 20px/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.knop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: 18px;
+  padding: 11px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--knop);
+  background: var(--knop);
+  color: var(--knop-tekst);
+  font: 600 14px/1 inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.knop:disabled { opacity: 0.6; cursor: default; }
+.knop-tweede { background: transparent; color: var(--tekst); border-color: var(--rand); margin-top: 0; }
+.knop-klein { width: auto; margin: 0; padding: 7px 12px; font-size: 13px; }
+.melding { min-height: 20px; margin: 12px 0 0; font-weight: 500; }
+.melding[data-soort="fout"] { color: var(--fout); }
+.melding[data-soort="ok"] { color: var(--ok); }
+.rechten { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rechten li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--rand);
+}
+.rechten li div { display: flex; flex-direction: column; }
+.rechten .stand { font-size: 13px; color: var(--fout); }
+.rechten li[data-ok="ja"] { background: var(--ok-vlak); }
+.rechten li[data-ok="ja"] .stand { color: var(--ok); }
+.rechten li[data-ok="nee"] { background: var(--fout-vlak); }
+.rij { display: flex; gap: 8px; margin-top: 16px; }
+.rij .knop { margin-top: 0; }
+footer { margin-top: 14px; text-align: center; }
+[hidden] { display: none !important; }

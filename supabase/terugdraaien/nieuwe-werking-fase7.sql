@@ -1,0 +1,9 @@
+-- Terugdraaien nieuwe werking fase 7 (28 nov 2026). Enkel uitvoeren als het echt moet.
+-- 1. Stil akkoord stoppen (wat al goedgekeurd is, blijft goedgekeurd; zie stil_goedgekeurd_op):
+-- SELECT cron.unschedule('media-stil-akkoord');
+-- UPDATE clients SET stil_akkoord = false WHERE stil_akkoord;
+-- 2. De deadline per post en het tellen van rondes stoppen:
+-- DROP TRIGGER IF EXISTS social_content_goedkeuring_stempel ON social_content_items;
+-- 3. De startdatum van de kwartaalcyclus die uit het contract kwam weghalen (dan gelden weer enkel de reeksen):
+-- UPDATE clients SET media_start = NULL, media_start_bron = NULL WHERE media_start_bron = 'contract';
+-- Alle kolommen en de tabel media_kwartaal_shoots zijn additief en mogen blijven staan; oude schermen lezen ze niet.
