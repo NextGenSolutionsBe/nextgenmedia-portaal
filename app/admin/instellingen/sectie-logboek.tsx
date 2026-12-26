@@ -95,7 +95,7 @@ export function SectieLogboek() {
           </div>
         )}
 
-      {data && (
+      {data && !mislukt && (
         <div className="flex items-center justify-between gap-3 pt-3 mt-2 border-t border-gray-100 text-xs text-gray-500">
           <span>{data.totaal} regel{data.totaal === 1 ? '' : 's'} · pagina {pagina} van {paginas}</span>
           <div className="flex gap-1">

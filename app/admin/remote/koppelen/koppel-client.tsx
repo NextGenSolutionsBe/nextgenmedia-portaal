@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Apple, ArrowLeft, Check, Copy, Download, Link2, Loader2, Monitor, RefreshCw } from 'lucide-react'
+import { kopieer } from '@/lib/kopieer'
 
 type Os = 'mac' | 'windows' | 'anders'
 type Code = { code: string; leesbaar: string; id: string; verloopt_op: string; link: string }
@@ -81,9 +82,9 @@ export function KoppelClient({ naam, vanAgent, beschikbaar }: { naam: string; va
     } catch (e) { setFout((e as Error).message) } finally { setBezig(false) }
   }
 
-  const kopieer = async () => {
-    if (!code) return
-    try { await navigator.clipboard.writeText(code.leesbaar); setGekopieerd(true); setTimeout(() => setGekopieerd(false), 2000) } catch { /* */ }
+  const kopieerCode = async () => {
+    if (!code || !(await kopieer(code.leesbaar, 'Code gekopieerd.'))) return
+    setGekopieerd(true); setTimeout(() => setGekopieerd(false), 2000)
   }
 
   const klaar = stand?.gebruikt && stand.apparaat
@@ -156,7 +157,7 @@ export function KoppelClient({ naam, vanAgent, beschikbaar }: { naam: string; va
                 </p>
                 <div className="flex items-center justify-center gap-3 rounded-2xl bg-gray-900 py-5">
                   <span className="font-mono text-3xl font-bold tracking-[0.2em] text-white sm:text-4xl">{code.leesbaar}</span>
-                  <button type="button" onClick={kopieer} aria-label="Kopiëren" className="rounded-lg p-2 text-gray-300 hover:bg-white/10">
+                  <button type="button" onClick={kopieerCode} aria-label="Kopiëren" className="rounded-lg p-2 text-gray-300 hover:bg-white/10">
                     {gekopieerd ? <Check className="h-5 w-5" /> : <Copy className="h-5 w-5" />}
                   </button>
                 </div>

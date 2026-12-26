@@ -1124,7 +1124,7 @@ export function DetailVenster({ id, opties, onSluit, onWijzig, onAnnuleer, onVer
                 }}
                 onGekoppeld={() => { laad(); onVeranderd() }} />
             ) : d.kaart ? (
-              <a href={kaartLink(d.kaart.id)} className="underline underline-offset-2">{d.kaart.naam}</a>
+              <PaginaLink href={kaartLink(d.kaart.id)} klik="underline underline-offset-2">{d.kaart.naam}</PaginaLink>
             ) : null}
             {d.kaart && <div className="text-[11px] text-gray-500">{d.kaart.fase}{d.kaart.verantwoordelijke ? ` · ${d.kaart.verantwoordelijke}` : ''}</div>}
           </div>

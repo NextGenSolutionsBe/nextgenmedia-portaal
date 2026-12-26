@@ -90,6 +90,9 @@ test('logboek: opnieuw proberen na een andere filter vraagt pagina 1, niet de pa
   stuk = true
   s.velden().find((x) => x.type === 'select')!.props.onChange({ target: { value: 'login' } }); await wacht(s)
   assert.equal(telt(s), 1)
+  // De pijlen tellen verder vanaf de pagina van de vorige filter: zolang er niets geladen is, staan ze er niet.
+  assert.equal(s.velden().filter((x) => x.type === 'button' && x.props.className?.includes('h-7 w-7')).length, 0)
+  assert.doesNotMatch(s.tekst(), /pagina \d van/)
   stuk = false
   await s.klik(OPNIEUW); await wacht(s)
   assert.match(vragen[vragen.length - 1].url, /pagina=1&actie=login/)

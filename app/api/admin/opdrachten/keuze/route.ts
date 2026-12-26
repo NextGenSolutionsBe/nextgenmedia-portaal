@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
       klantVoorKaart(admin, clientId),
       kaartenVoorKeuze(admin, { clientId, voor, q: alles ? s.get('q') : null, mag: (id) => magKaartZien(persoon.userId, id) }),
     ])
-    return NextResponse.json({ klant, kaarten })
+    return NextResponse.json({ klant, kaarten, zoeken: !!alles })
   } catch (e) {
     return NextResponse.json({ error: safeMessage(e, 'opdrachten.keuze.GET') }, { status: 500 })
   }

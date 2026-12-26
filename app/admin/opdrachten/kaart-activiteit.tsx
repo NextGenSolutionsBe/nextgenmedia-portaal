@@ -15,6 +15,7 @@ import { bouwActiviteit, relatief, volledig, type ActiviteitItem, type Activitei
 import type { Gebeurtenis } from '@/lib/mail-opvolging/regels'
 import type { Notitie } from './types'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /**
  * Bovenaan het kaartvenster van de Pipeline (2 dec 2026): **Taken** (open
@@ -180,7 +181,7 @@ export function KaartTaken({ opdrachtId, taken, setTaken, statusFout, mislukt, l
                         {t.clickup_assignee_naam ? <><PersoonFoto naam={t.clickup_assignee_naam.split(',')[0]} maat={16} />{t.clickup_assignee_naam}</> : 'Nog niemand'}
                       </button>
                     )}
-                    {t.clickup_url && t.sync_status === 'ok' && <a href={t.clickup_url} className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:text-black">Agenda<ExternalLink className="h-3 w-3" /></a>}
+                    {t.clickup_url && t.sync_status === 'ok' && <PaginaLink knop href={t.clickup_url} className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:text-black">Agenda<ExternalLink className="h-3 w-3" /></PaginaLink>}
                   </div>
                   {t.notitie && <p className="mt-1 text-[12px] text-gray-600 whitespace-pre-line break-words line-clamp-3">{t.notitie}</p>}
                   {t.sync_status === 'fout' && (

@@ -15,6 +15,7 @@ import { bereikVan } from '@/lib/financieel/rapport'
 import { RapportOverzicht } from './overzicht'
 import { KostenOverzicht } from './kosten-overzicht'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /**
  * Omzetrapportage — live uit de facturenmodule. Bedragen excl. btw, in centen
@@ -411,7 +412,7 @@ function DrillPaneel({ drill, feiten, P, klantNaam, onSluit, onGewijzigd }: { dr
                   <div className="text-[11px] text-gray-500">{datumKort(r.datum)}{r.ref ? ` · ${r.ref}` : ''} · {klantNaam(r.client_id ?? '—')} · {STATUS_LABEL[r.status]}</div>
                 </div>
                 <div className="text-right text-xs tabular-nums"><div className="font-medium text-sm">{eur(r.bedrag)}</div>{r.open > 0 && <div className="text-gray-500">open {eur(r.open)}</div>}</div>
-                <a href={link(r)} className="text-gray-400 hover:text-black" title="Factuur openen" aria-label="Factuur openen"><ExternalLink className="h-4 w-4" /></a>
+                <PaginaLink knop href={link(r)} className="text-gray-400 hover:text-black" title="Factuur openen" aria-label="Factuur openen"><ExternalLink className="h-4 w-4" /></PaginaLink>
               </li>
             ))}{!lijst.length && <li className="px-3 py-2 text-sm text-gray-400">Geen facturen.</li>}</ul>
           </section>

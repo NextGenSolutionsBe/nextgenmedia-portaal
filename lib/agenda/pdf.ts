@@ -3,6 +3,7 @@ import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
 import { merkFonts, merkLogo, MERK_ZWART } from '@/lib/pdf-merk'
 import { wikkel } from '@/lib/shoot-document'
 import { plaatsVan, uur, TZ, type Item } from '@/lib/agenda/model'
+import { laatsteDag } from '@/lib/agenda/dag-afsluiten'
 
 /**
  * De takenlijst van één dag als pdf om af te drukken: afspraken op uur, taken
@@ -20,7 +21,7 @@ export type PdfRegel = { item: Item; pad: string; wie: string[]; labels: string[
 
 const hm = (n: number) => `${String(Math.floor(n / 60) % 24).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`
 
-export async function maakTakenlijstPdf(p: { dag: string; voor: string; deadlines?: PdfRegel[]; afspraken: PdfRegel[]; taken: PdfRegel[]; teLaat: PdfRegel[]; klaar: PdfRegel[] }): Promise<Uint8Array> {
+export async function maakTakenlijstPdf(p: { dag: string; voor: string; deadlines?: PdfRegel[]; afspraken: PdfRegel[]; taken: PdfRegel[]; teLaat: PdfRegel[]; teLaatTotaal?: number; klaar: PdfRegel[] }): Promise<Uint8Array> {
   const pdf = await PDFDocument.create()
   pdf.setTitle(`Takenlijst ${p.dag}`)
   pdf.setProducer('NextGen Agency')
@@ -52,10 +53,10 @@ export async function maakTakenlijstPdf(p: { dag: string; voor: string; deadline
   tekst(p.voor, M, y, { size: 10, kleur: GRIJS })
   y -= 24
 
-  const sectie = (titel: string, regels: PdfRegel[], o: { uur?: boolean; laat?: boolean; klaar?: boolean } = {}) => {
+  const sectie = (titel: string, regels: PdfRegel[], o: { uur?: boolean; laat?: boolean; klaar?: boolean; totaal?: number } = {}) => {
     if (!regels.length) return
     ruimte(40)
-    tekst(`${titel.toUpperCase()} · ${regels.length}`, M, y, { size: 8, f: mono, kleur: GRIJS })
+    tekst(`${titel.toUpperCase()} · ${regels.length}${o.totaal && o.totaal > regels.length ? ` van ${o.totaal}`.toUpperCase() : ''}`, M, y, { size: 8, f: mono, kleur: GRIJS })
     y -= 6
     page.drawLine({ start: { x: M, y }, end: { x: A4.w - M, y }, thickness: 0.6, color: LICHT })
     y -= 14
@@ -64,7 +65,7 @@ export async function maakTakenlijstPdf(p: { dag: string; voor: string; deadline
       const links = M + (o.uur ? 62 : 18)
       const tbreed = breedte - (links - M)
       const titelRegels = wikkel(vet, schoon(i.titel), 10.5, tbreed)
-      const sub = [r.pad, r.wie.length ? r.wie.join(', ') : '', r.labels.join(', '), i.locatie ?? '', o.laat && (i.eind_op ?? i.deadline_op) ? `was voor ${new Date((i.eind_op ?? i.deadline_op)!).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })}` : ''].filter(Boolean).join('  ·  ')
+      const sub = [r.pad, r.wie.length ? r.wie.join(', ') : '', r.labels.join(', '), i.locatie ?? '', o.laat && laatsteDag(i) ? `was voor ${new Date(`${laatsteDag(i)}T12:00:00Z`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : ''].filter(Boolean).join('  ·  ')
       const subRegels = sub ? wikkel(font, schoon(sub), 8.5, tbreed) : []
       const h = titelRegels.length * 13 + subRegels.length * 11 + 8
       ruimte(h)
@@ -123,7 +124,7 @@ export async function maakTakenlijstPdf(p: { dag: string; voor: string; deadline
 
   sectie('Afspraken', p.afspraken, { uur: true })
   sectie('Taken vandaag', p.taken)
-  sectie('Nog open van eerder', p.teLaat, { laat: true })
+  sectie('Nog open van eerder', p.teLaat, { laat: true, totaal: p.teLaatTotaal })
   sectie('Al afgevinkt', p.klaar, { klaar: true })
   if (!deadlines.length && !p.afspraken.length && !p.taken.length && !p.teLaat.length && !p.klaar.length) tekst('Niets gepland voor deze dag.', M, y, { size: 11, kleur: GRIJS })
 
