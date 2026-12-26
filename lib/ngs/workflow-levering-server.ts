@@ -137,7 +137,7 @@ export async function overnemenUitRapport(admin: Admin, projectIdIn: unknown, do
     const { error } = await admin.from('ngs_workflows').update({ klant_gekozen: false, updated_at: nu() }).eq('deal_id', dealId).is('project_id', null).is('klant_gekozen', null).not('id', 'in', `(${gekozen.join(',')})`)
     if (error) throw new Error(error.message)
   }
-  const inst = await leesInstellingen()
+  const inst = await leesInstellingen(true) // de bouwer hieruit wordt bewaard
   const { data, error } = await admin.from('ngs_workflows')
     .update({ project_id: projectId, fase: 'gepland', fase_sinds: nu(), verantwoordelijke: inst.werking.levering.verantwoordelijke, updated_at: nu() })
     .eq('deal_id', dealId).is('project_id', null).is('verwijderd_op', null).or('klant_gekozen.is.null,klant_gekozen.eq.true').select('id')
@@ -157,7 +157,7 @@ export async function nieuweWorkflow(admin: Admin, projectIdIn: unknown, naamIn:
   if (!p) throw new WfFout('Project niet gevonden.', 404)
   const [max, inst] = await Promise.all([
     lijstOfFout(admin.from('ngs_workflows').select('volgorde').eq('project_id', projectId).order('volgorde', { ascending: false }).limit(1)),
-    leesInstellingen(),
+    leesInstellingen(true),
   ])
   const volgorde = Number((max[0] as { volgorde: number } | undefined)?.volgorde ?? 0) + 1
   const dealId = (p as { deal_id: string | null }).deal_id

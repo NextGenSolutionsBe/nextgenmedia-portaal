@@ -31,7 +31,7 @@ const team = require('../app/api/admin/uploads/route') as typeof import('../app/
 beforeEach(() => {
   weg = []; opslagFout = ''; console.error = () => {}
   bank = nepDatabank({ clients: [{ id: KLANT }], client_uploads: [], client_upload_folders: [{ id: MAP, client_id: KLANT }] })
-  bank.storage = { from: () => ({ list: async () => ({ data: [{ name: NAAM, metadata: { size: 10 } }] }), remove: async (p: string[]) => { if (opslagFout) return { error: { message: opslagFout } }; weg.push(...p); return { error: null } } }) }
+  bank.storage = { from: () => ({ list: async () => (opslagFout ? { data: null, error: { message: opslagFout } } : { data: [{ name: NAAM, metadata: { size: 10 } }], error: null }), remove: async (p: string[]) => { if (opslagFout) return { error: { message: opslagFout } }; weg.push(...p); return { error: null } } }) }
 })
 
 for (const [wie, route] of [['klantapp', klantapp], ['team', team]] as const) {
@@ -51,6 +51,14 @@ for (const [wie, route] of [['klantapp', klantapp], ['team', team]] as const) {
     assert.deepEqual([weg, bank.tabellen.client_uploads.length], [[PAD], 0])
     assert.equal((await bevestig(MAP)).status, 200)
     assert.equal(bank.tabellen.client_uploads[0].map_id, MAP)
+  })
+
+  test(`${wie}: is de opslag even niet na te kijken, dan zegt de app niet dat het bestand niet aankwam`, async () => {
+    opslagFout = 'The connection to the database timed out'
+    const r = await route.POST(new NextRequest('http://app.test/api', { method: 'POST', body: JSON.stringify({ client_id: KLANT, pad: PAD, titel: 'Foto', bestandsnaam: 'foto.jpg', mimetype: 'image/jpeg' }) }))
+    assert.ok(r.status >= 400)
+    assert.doesNotMatch((await r.json()).error, /niet aangekomen/)
+    assert.deepEqual([weg, bank.tabellen.client_uploads.length], [[], 0])
   })
 
   test(`${wie}: bestand verwijderen terwijl de opslag weigert`, async () => {

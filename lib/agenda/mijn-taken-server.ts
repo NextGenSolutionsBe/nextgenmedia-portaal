@@ -1,7 +1,7 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
-import { lijstOfFout } from '@/lib/leesfout'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import type { Notif } from '@/lib/notifications'
 import { GROEPEN, groepVan, wanneerVan, type MijnTaak } from './mijn-taken'
 
@@ -39,9 +39,10 @@ export async function mijnTaken(admin: Admin, userId: string, nu: Date = new Dat
   const lijstIds = [...new Set(rijen.map((r) => r.lijst_id).filter(Boolean))] as string[]
   const kaartIds = [...new Set(rijen.map((r) => /^project:([0-9a-f-]{36}):/i.exec(r.bron_ref ?? '')?.[1]).filter(Boolean))] as string[]
   const [lj, kaarten] = await Promise.all([
-    lijstIds.length ? admin.from('ag_lijsten').select('id, naam, map_id').in('id', lijstIds) : Promise.resolve({ data: [] }),
-    kaartIds.length ? admin.from('uitvoering_kaarten').select('id, bedrijf, klant_naam, titel').in('id', kaartIds) : Promise.resolve({ data: [] }),
+    lijstIds.length ? admin.from('ag_lijsten').select('id, naam, map_id').in('id', lijstIds) : Promise.resolve({ data: [], error: null }),
+    kaartIds.length ? admin.from('uitvoering_kaarten').select('id, bedrijf, klant_naam, titel').in('id', kaartIds) : Promise.resolve({ data: [], error: null }),
   ])
+  stopBijLeesfout(lj, kaarten)
   const lijsten = (lj.data ?? []) as { id: string; naam: string; map_id: string | null }[]
   const mapIds = [...new Set(lijsten.map((l) => l.map_id).filter(Boolean))] as string[]
   const { data: mp } = mapIds.length ? await admin.from('ag_mappen').select('id, naam').in('id', mapIds) : { data: [] }

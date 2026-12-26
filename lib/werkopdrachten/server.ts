@@ -170,7 +170,7 @@ export async function overzicht(admin: Admin, opties: { archief?: boolean; opdra
     ids.length ? admin.from('werkopdracht_updates').select('werkopdracht_id').in('werkopdracht_id', ids).eq('feedback', 'gevraagd').is('verwijderd_op', null) : leeg,
   ])
   // Wie erop staat, de taken, de uren en de vragen: niet te lezen is nooit "niemand" of 0.
-  stopBijLeesfout(mensen, taken, uren, urenPersoon, vragen)
+  stopBijLeesfout(mensen, taken, uren, klanten, projecten, urenPersoon, vragen)
   const vragenPer = new Map<string, number>()
   for (const v of (vragen.data ?? []) as { werkopdracht_id: string }[]) vragenPer.set(v.werkopdracht_id, (vragenPer.get(v.werkopdracht_id) ?? 0) + 1)
   const m = (mensen.data ?? []) as MensRij[]

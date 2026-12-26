@@ -36,17 +36,16 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const nu = vandaagAlsDatum()
 
-    const [core, vesting, stats, payouts, statistieken] = await Promise.all([
+    const [core, vesting, stats, payouts, statistieken, kostenlaag] = await Promise.all([
       loadCore(year),
       // Vesting: dezelfde data en berekening als het scherm (inkomsten en kosten via registraties).
       laadVestingData(admin),
       statsFor(monthPeriod(nu)),
       payoutsFor(nu),
       laadStatistieken({ periode: { van: new Date(year, 0, 1), tot: new Date(year, 11, 31, 23, 59, 59) } }),
+      directeKostenPerJaar(admin, year),
     ])
 
-    let kostenlaag = null
-    try { kostenlaag = await directeKostenPerJaar(admin, year) } catch { kostenlaag = null }
     const delen: Werkmap[] = [financienWerkmap({ core, year, period, quarter, month, kosten: kostenlaag })]
 
     const v = vesting.v

@@ -200,7 +200,8 @@ const RIJEN: [naam: string, tabellen: string[], doe: () => Promise<unknown>][] =
   ['uren per maand', ['invoices', 'project_uren'], () => lib('uitvoering/tijd-server').urenFacturenVan(db, { clientId: KLANT })],
   // Bellijsten en leads uit Meta
   ['mails uit de bellijst', ['bel_afspraak_links', 'email_messages'], () => lib('bellijsten/mail-server').mailsVan(db, BELLEAD)],
-  ['mail uit de bellijst voorbereiden', ['bel_afspraak_links|onderwerp', 'bel_afspraak_links=id'], () => lib('bellijsten/mail-server').belMailContext(db, lead, baas, null)],
+  ['een lead openen of een uitkomst invullen', ['abm_lijsten'], () => lib('bellijsten/server').laadLead(db, BELLEAD, null)],
+  ['mail uit de bellijst voorbereiden', ['bel_afspraak_links|onderwerp', 'bel_afspraak_links=id', 'sales_calendar_connections'], () => lib('bellijsten/mail-server').belMailContext(db, lead, baas, null)],
   ['mail uit de bellijst versturen', ['bel_afspraak_links|lead_id'], () => lib('bellijsten/mail-server').verstuurBelMail(db, lead, baas, { aan: adres('jan'), onderwerp: 'Dag', tekst: 'Hallo', merk: 'nextgenmedia', verzend_sleutel: U(97) }, null)],
   ['aangevraagde afspraken', ['bel_afspraak_aanvragen'], () => lib('bellijsten/afspraak-server').openAanvragen(db, null)],
   ['ander moment vragen na een bevestigde afspraak', ['klant_meetings=status'], async () => {
@@ -314,4 +315,31 @@ test('notities van een deal komen pas op de kaart als te lezen is welke er al st
   assert.equal(await doe(kopieer), 1)
   db.fout = null
   assert.equal(await doe(kopieer), 1)
+})
+
+test('bord van de Pipeline: is een stuk even niet te lezen, dan ontbreekt enkel dat stuk en staat er niets onwaars', async () => {
+  const bord = async () => {
+    Object.assign(db.tabellen.opdrachten[0], { contract_id: null, ngs_deal_id: null })
+    // De taak is al afgevinkt in de agenda; de rij op de kaart weet dat nog niet.
+    db.tabellen.opdracht_taken = [{ id: U(56), opdracht_id: KAART, omschrijving: 'Opvolgen', deadline: dag(-3).slice(0, 10), afgerond_op: null, clickup_status_type: 'open', ag_item_id: U(44) }]
+    db.tabellen.ag_items[0].status = 'klaar'
+    const o = ((await (await route('GET opdrachten')).json()).opdrachten as any[]).find((x) => x.id === KAART)
+    return { taak: o.opvolgtaak ?? null, facturatie: o.facturatie }
+  }
+  haper('ag_items')
+  assert.equal((await doe(bord) as any).taak, null)
+  haper('uitvoering_kaarten')
+  assert.equal((await doe(bord) as any).facturatie, null)
+  db.fout = null
+  const heel: any = await doe(bord)
+  assert.deepEqual([heel.taak, heel.facturatie.bron, heel.facturatie.totaal], [null, 'contract', 1000])
+})
+
+test('taak toevoegen: de lijst in de agenda even niet te lezen is niet "er is geen lijst"', async () => {
+  const media = async () => (await lib('sales/lead-taken-server').leadTaakOpties(db)).lijsten[0].probleem as string
+  haper('sales_pipelines')
+  assert.match(await doe(media) as string, /even niet gelezen/)
+  db.fout = null
+  db.tabellen.sales_pipelines = []
+  assert.match(await media(), /geen lijst in de Agenda/)
 })

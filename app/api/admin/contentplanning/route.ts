@@ -95,7 +95,7 @@ export async function GET(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const ruimVan = plusDagen(van, -200)
     const maandVanaf = plusMaanden(maandVan(van), -6), maandTot = plusMaanden(maandVan(tot), 3)
-    const [inst, { data: batches }, { data: klanten, error: klantFout }, { data: cpKlanten, error: cpFout }, { data: cycli, error: cycliFout }, { data: taken, error: takenFout }, { data: notities, error: notitieFout }, { data: checks, error: checkFout }, { data: fases, error: faseFout }, { data: staff }, { data: admins }, { data: bord, error: bordFout }, { data: social, error: socialFout }, { data: meetings, error: meetingFout }, content, { data: meetingsExtra, error: extraFout }] = await Promise.all([
+    const [inst, { data: batches, error: batchFout }, { data: klanten, error: klantFout }, { data: cpKlanten, error: cpFout }, { data: cycli, error: cycliFout }, { data: taken, error: takenFout }, { data: notities, error: notitieFout }, { data: checks, error: checkFout }, { data: fases, error: faseFout }, { data: staff }, { data: admins }, { data: bord, error: bordFout }, { data: social, error: socialFout }, { data: meetings, error: meetingFout }, content, { data: meetingsExtra, error: extraFout }] = await Promise.all([
       leesInstellingenCp(admin),
       admin.from('batches').select('*').order('sort_order').order('name'),
       admin.from('clients').select('id, company_name, batch_id, contact_name, email').is('archived_at', null).order('company_name'),
@@ -121,7 +121,7 @@ export async function GET(req: NextRequest) {
     ])
     // De klantfiche en de reeksen bewaren wat ze hier kregen, met de wijziging erbij: een lege lezing zou wissen wat er staat.
     // Zonder de klanten, de dienst social media of de reeksen klopt het advies niet ("nog niet in reeks 1").
-    stopBijLeesfout({ error: cpFout }, { error: faseFout }, { error: klantFout }, { error: socialFout }, { error: bordFout })
+    stopBijLeesfout({ error: cpFout }, { error: faseFout }, { error: klantFout }, { error: socialFout }, { error: bordFout }, { error: batchFout })
     // Taken, notities (ook ideeën en feedback) en vinkjes: niet te lezen is nooit "er staat niets" of "nog niet afgevinkt".
     stopBijLeesfout({ error: cycliFout }, { error: takenFout }, { error: notitieFout }, { error: checkFout }, { error: extraFout })
     // Niet te lezen wat er al gepland staat = null: dan stelt het scherm niemand voor reeks 1 voor, in plaats van iedereen.

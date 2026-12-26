@@ -174,7 +174,7 @@ const RIJEN: [wat: string, doe: () => Promise<unknown>, lezingen: string[], norm
   // Sparrapporten
   ['sparrapporten: klantapp', pagina('portal/consultancy/page', { searchParams: { tab: 'sparrapporten' } }), ['sparrapporten', 'klant_meetings']],
   ['sparrapporten: pdf in de klantapp', route('portal/sparrapporten', 'GET', q({ pdf: RAPPORT })), ['sparrapporten']],
-  ['sparrapporten: mail opstellen', lib('sparrapport/server', 'mailVoorstel', 'admin', RAPPORT, 'Team'), ['clients']],
+  ['sparrapporten: mail opstellen', lib('sparrapport/server', 'mailVoorstel', 'admin', RAPPORT, 'Team'), ['clients', 'klant_meetings']],
   ['sparrapporten: verstuurd aanduiden', lib('sparrapport/server', 'markeerVerstuurd', 'admin', RAPPORT, MAIL, 'Team'), ['email_messages']],
   ['sparrapporten: op te volgen', lib('sparrapport/server', 'sparOpvolging', 'admin'), ['sparrapporten']],
   // Content
@@ -189,7 +189,7 @@ const RIJEN: [wat: string, doe: () => Promise<unknown>, lezingen: string[], norm
   ['contentkalender: genereren', route('admin/social-content/generate', 'GET', q({ clientId: KLANT })), ['clients', 'service_contracts', 'cp_notities', 'client_services']],
   ['contentkalender: terugvinden', route('admin/social-content/recover', 'GET'), ['social_content_items']],
   ['contentkalender: stand in Metricool', route('admin/social-content/metricool', 'GET', q({ item: ITEM })), ['social_content_items']],
-  ['planning: openen', route('admin/contentplanning', 'GET', q({ van: vandaag, tot: vandaag })), ['cp_cycli', 'cp_taken', 'cp_notities', 'cp_routine_checks', 'cp_meeting_planning_extra']],
+  ['planning: openen', route('admin/contentplanning', 'GET', q({ van: vandaag, tot: vandaag })), ['cp_cycli', 'cp_taken', 'cp_notities', 'cp_routine_checks', 'cp_meeting_planning_extra', 'batches']],
   ['planning: taak op een dag zetten', route('admin/contentplanning', 'POST', { body: { actie: 'taak.wijzig', id: U(92), werkdatum: vandaag } }), ['cp_taken']],
   ['kwartaalcyclus: klanten', lib('contentplanning/kwartaal-server', 'mediaKlanten', 'admin'), ['clients']],
   ['kwartaalcyclus: shoots', lib('contentplanning/kwartaal-server', 'kwartaalShootsTeLaat', 'admin'), ['shoot_briefings', 'media_kwartaal_shoots']],

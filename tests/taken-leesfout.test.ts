@@ -260,11 +260,12 @@ test('facturen: kan de stand van een contract niet gelezen worden, dan komt er g
   db.fout = (t, s) => (t === 'contracts' && s === 'select' ? FOUTEN[0] : undefined)
   await assert.rejects(syncFactuurTaken(db as never), { message: FOUTEN[0] })
   assert.deepEqual(db.tabellen.ag_items, [])
-  // Het scherm van Facturen toont de factuur ook dan, enkel zonder de titel van het contract.
-  const { momenten } = await laadMomenten(db as never, dag(0), dag(30), dag(0))
-  assert.deepEqual(momenten.map((m) => [m.invoice_id, m.contract_titel]), [[U(30), null]])
-  // Getekend: dan komt de taak er wel.
+  // Het scherm van Facturen zegt dan ook dat het niet lukte: zonder de contracten leek deze factuur gewoon te factureren.
+  const scherm = () => laadMomenten(db as never, dag(0), dag(30), dag(0))
+  await assert.rejects(scherm(), { message: FOUTEN[0] })
   db.fout = null
+  assert.deepEqual((await scherm()).momenten.map((m) => [m.invoice_id, m.contract_titel, m.status]), [[U(30), 'Nog niet getekend', 'wacht_op_contract']])
+  // Getekend: dan komt de taak er wel.
   db.tabellen.contracts[0].status = 'signed'
   assert.deepEqual(await syncFactuurTaken(db as never), { ...nul, gemaakt: 1 })
 })

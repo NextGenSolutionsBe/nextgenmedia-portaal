@@ -85,9 +85,8 @@ export async function belMailContext(admin: Admin, lead: BelLead & { lijst: BelL
   const merk: BelBedrijf = voorkeur ?? (isBelBedrijf(lead.lijst?.bedrijf) ? lead.lijst!.bedrijf : isBelBedrijf(lead.bedrijf) ? lead.bedrijf : 'nextgenmedia')
   const sinds = new Date(Date.now() - 24 * 3600_000).toISOString()
   const [media, solutions, eerderRes, telRes] = await Promise.all([
-    // Enkel voor het voorbeeld: bij het versturen kijken we opnieuw.
-    afspraakAgenda(admin, ik.email, 'nextgenmedia').catch(() => null),
-    afspraakAgenda(admin, ik.email, 'nextgensolutions').catch(() => null),
+    afspraakAgenda(admin, ik.email, 'nextgenmedia'),
+    afspraakAgenda(admin, ik.email, 'nextgensolutions'),
     admin.from('bel_afspraak_links').select('verstuurd_op, afzender_naam, onderwerp, ontvanger_email').eq('lead_id', lead.id).not('verstuurd_op', 'is', null)
       .gte('verstuurd_op', new Date(Date.now() - BEL_MAIL_EERDER_DAGEN * 86400_000).toISOString()).order('verstuurd_op', { ascending: false }).limit(1),
     admin.from('bel_afspraak_links').select('id', { count: 'exact', head: true }).eq('afzender_id', ik.userId).gte('verstuurd_op', sinds),

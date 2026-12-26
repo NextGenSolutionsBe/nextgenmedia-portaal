@@ -665,13 +665,11 @@ export async function haalFacturenOp(admin: Admin, msBudget = RONDE_PLANNER_MS):
       ...(gmails ? [] : [{ naam: 'Gmail', werk: async () => { throw new Error('Kon nu niet gelezen worden.') } }]),
     ]
     // Elke mailbox ruimt na het einde van de ronde zelf op (bladwijzer, bezig_tot); wie daar te lang over doet, wachten we niet af.
-    const uit = await Promise.all(taken.map(async (tk) => {
-      try {
-        const r = await hoogstens(tk.werk(), t.hardTot + 8_000 - Date.now())
-        return r ?? { mailbox: tk.naam, gelezen: 0, pdfs: 0, nieuw: 0, fout: null, klaar: false, tijdOp: true }
-      } catch (e) {
-        return { mailbox: tk.naam, gelezen: 0, pdfs: 0, nieuw: 0, fout: e instanceof Error ? e.message.slice(0, 200) : 'Lezen lukte niet.', klaar: false }
-      }
+    const uit = await Promise.all(taken.map(async (tk): Promise<ScanUitkomst> => {
+      const leeg = { mailbox: tk.naam, gelezen: 0, pdfs: 0, nieuw: 0, klaar: false }
+      // De fout hier al vangen: `hoogstens` maakt er anders "tijd op" van, en dan staat er "geen nieuwe facturen".
+      const werk = tk.werk().catch((e): ScanUitkomst => ({ ...leeg, fout: e instanceof Error ? e.message.slice(0, 200) : 'Lezen lukte niet.' }))
+      return await hoogstens(werk, t.hardTot + 8_000 - Date.now()) ?? { ...leeg, fout: null, tijdOp: true }
     }))
     // Nieuwe facturen van een bedrijf met een Clearfacts-adres meteen doormailen (enkel als vanzelf doormailen aan staat).
     await hoogstens(clearfactsRonde(admin, t.hardTot + 4_000), t.hardTot + 12_000 - Date.now())

@@ -113,6 +113,9 @@ export async function laadLijsten(admin: Admin, vast: string | null): Promise<Li
   return ((data ?? []) as BelLijst[]).filter((l) => magLijst(l, vast)).map((l) => ({ ...l, tellingen: t.get(l.id) ?? LEEG }))
 }
 
+/** Een lijst die weg is of niet van jouw bedrijf: geen lijst. Niet te lezen is een fout, anders komt de terugbeltaak in de verkeerde agendalijst. */
+const geenLijst = (e: unknown): null => { if (e instanceof BelFout) return null; throw e }
+
 export async function laadLijstRij(admin: Admin, id: string, vast: string | null): Promise<BelLijst> {
   const { data, error: leesFout } = await admin.from('abm_lijsten').select('id, naam, bedrijf, created_by, created_at').eq('id', id).is('verwijderd_op', null).maybeSingle()
   nietTeLezen(leesFout)
@@ -336,7 +339,7 @@ export async function laadLead(admin: Admin, id: string, vast: string | null): P
   nietTeLezen(leesFout)
   if (!data) throw new BelFout('Deze lead bestaat niet (meer).', 404)
   const lead = data as unknown as BelLead
-  const lijst = lead.lijst_id ? await laadLijstRij(admin, lead.lijst_id, vast).catch(() => null) : null
+  const lijst = lead.lijst_id ? await laadLijstRij(admin, lead.lijst_id, vast).catch(geenLijst) : null
   if (vast && (!lijst || lijst.bedrijf !== vast)) throw new BelFout('Deze lead bestaat niet (meer).', 404)
   return { ...lead, gebeld_aantal: Number(lead.gebeld_aantal ?? 0), lijst }
 }
@@ -1152,7 +1155,7 @@ export async function leadVoorMeeting(admin: Admin, meetingId: string, vast: str
   const { data } = await admin.from('abm_bedrijven').select(LEAD_VELDEN).eq('meeting_id', meetingId).is('verwijderd_op', null).order('afspraak_op', { ascending: false }).limit(1)
   const lead = ((data ?? []) as unknown as BelLead[])[0]
   if (!lead) return null
-  const lijst = lead.lijst_id ? await laadLijstRij(admin, lead.lijst_id, vast).catch(() => null) : null
+  const lijst = lead.lijst_id ? await laadLijstRij(admin, lead.lijst_id, vast).catch(geenLijst) : null
   if (vast && !lijst) return null
   const { data: n } = await admin.from('abm_notities').select('tekst, uitkomst, door, created_at').eq('abm_id', lead.id).order('created_at', { ascending: false }).limit(10)
   const leeg = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null)

@@ -55,20 +55,19 @@ export async function GET(req: NextRequest) {
     // Kosten en "wie maakte ze aan" hangen enkel van de momenten af: tegelijk.
     await Promise.all([
       // Per factuur de interne kosten erbij (Facturen → Kosten en winst), zodat de
-      // lijst omzet, kosten en winst per factuur toont. Best-effort.
+      // lijst omzet, kosten en winst per factuur toont. Niet te lezen is een fout: zonder kosten
+      // stond er € 0 en was de winst gelijk aan de omzet.
       (async () => {
-        try {
-          const inv = r.momenten.filter((m) => m.bron === 'invoice').map((m) => m.bronId)
-          const rec = r.momenten.filter((m) => m.bron === 'recurring').map((m) => ({ recurring_id: m.bronId, maand: m.maand }))
-          const per = await kostenPerFactuur(admin, inv, rec)
-          for (const m of r.momenten) {
-            const f = per.get(m.bron === 'invoice' ? rijSleutel({ invoice_id: m.bronId }) : m.bron === 'recurring' ? rijSleutel({ recurring_id: m.bronId, maand: m.maand }) : '')
-            if (!f) continue
-            m.kosten = f.berekend.directeKosten
-            m.kostenAantal = f.berekend.aantalKosten + f.berekend.kostenOnbekend
-            m.kostenOnbekend = f.berekend.kostenOnbekend
-          }
-        } catch { /* lijst werkt ook zonder kosten */ }
+        const inv = r.momenten.filter((m) => m.bron === 'invoice').map((m) => m.bronId)
+        const rec = r.momenten.filter((m) => m.bron === 'recurring').map((m) => ({ recurring_id: m.bronId, maand: m.maand }))
+        const per = await kostenPerFactuur(admin, inv, rec)
+        for (const m of r.momenten) {
+          const f = per.get(m.bron === 'invoice' ? rijSleutel({ invoice_id: m.bronId }) : m.bron === 'recurring' ? rijSleutel({ recurring_id: m.bronId, maand: m.maand }) : '')
+          if (!f) continue
+          m.kosten = f.berekend.directeKosten
+          m.kostenAantal = f.berekend.aantalKosten + f.berekend.kostenOnbekend
+          m.kostenOnbekend = f.berekend.kostenOnbekend
+        }
       })(),
       // Wie maakte de factuur aan? Best-effort.
       (async () => {

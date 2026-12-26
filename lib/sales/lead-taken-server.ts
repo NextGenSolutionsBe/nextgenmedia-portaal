@@ -82,8 +82,8 @@ export async function leadTaakOpties(admin: Admin, mijnEmail: string | null = nu
   const [personen, lijsten] = await Promise.all([
     appPersonen(admin),
     Promise.all(['nextgenmedia', 'nextgensolutions'].map(async (k) => {
-      const id = await lijstVoor(admin, k as 'nextgenmedia' | 'nextgensolutions').catch(() => null)
-      const probleem = lijstProbleem(k, id)
+      const id = await lijstVoor(admin, k as 'nextgenmedia' | 'nextgensolutions').catch(() => undefined)
+      const probleem = id === undefined ? 'De lijst in de Agenda kon even niet gelezen worden. Open dit venster opnieuw.' : lijstProbleem(k, id)
       return { merk: k, naam: merkNaam(k), ok: !probleem, probleem }
     })),
   ])

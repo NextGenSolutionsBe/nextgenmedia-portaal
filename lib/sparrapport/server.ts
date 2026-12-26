@@ -53,6 +53,7 @@ function naarRapport(r: Record<string, unknown>): Sparrapport {
 async function leesSparMeeting(admin: Admin, id: string): Promise<SparMeeting> {
   const { data, error } = await admin.from('klant_meetings').select(MEETING_KOL).eq('id', moetId(id, 'Meeting')).maybeSingle()
   if (error && /meeting_soort/.test(error.message ?? '')) throw new SparFout('Het sparrapport is er pas na de migratie van 28 november 2026.', 503)
+  nietTeLezen(error)
   if (!data) throw new SparFout('Meeting niet gevonden.', 404)
   return data as SparMeeting
 }

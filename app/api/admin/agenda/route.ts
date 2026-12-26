@@ -139,7 +139,7 @@ async function boom(c: Ctx) {
     // De takenlijst van elk bedrijf (2 dec 2026): standaard bij Nieuwe taak in de weergave Media of Solutions.
     Promise.all([lijstVoor(admin, 'nextgenmedia'), lijstVoor(admin, 'nextgensolutions')]).catch(() => [null, null] as (string | null)[]),
   ])
-  stopBijLeesfout(klanten)
+  stopBijLeesfout(klanten, kleuren, bronnen, rollen)
   // Eén van de drie niet gelezen: dan bij niemand een bedrijf (die staan overal), anders lijkt een klant van beide er maar bij één te horen.
   const klantBedrijf = bd.some((r) => r.error) ? {} : enkelBedrijfPerKlant(bd.flatMap((r) => (r.data ?? []) as { client_id: string | null; bedrijf: string | null }[]))
   // Vast aan één bedrijf: enkel de klanten van dat bedrijf in de keuzelijsten.

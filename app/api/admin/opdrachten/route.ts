@@ -96,14 +96,15 @@ async function laadFacturatie(admin: Admin, rijen: Rij[], koppelingen: Map<strin
  * Per uur (9 dec 2026): een kaart zonder eigen contract waarvan het project op Projecten wel
  * een contract heeft (bv. een onderaanneming), toont het balkje van dat contract. Enkel om te
  * tonen: de status van de kaart volgt dit niet, dus de werking van de Pipeline blijft dezelfde.
+ * Niet te lezen = null: dan toont zo'n kaart geen balkje, nooit "Gefactureerd € 0".
  */
-async function facturatieViaProject(admin: Admin, rijen: Rij[]): Promise<Map<string, Facturatie>> {
+async function facturatieViaProject(admin: Admin, rijen: Rij[]): Promise<Map<string, Facturatie> | null> {
   const uit = new Map<string, Facturatie>()
   const zonder = new Set(rijen.filter((r) => !r.contract_id).map((r) => r.id))
   if (!zonder.size) return uit
   try {
     const { data, error } = await admin.from('uitvoering_kaarten').select('opdracht_id, contract_id').not('contract_id', 'is', null).not('opdracht_id', 'is', null).limit(2000)
-    if (error) return uit
+    if (error) throw new Error(error.message)
     const paren = ((data ?? []) as { opdracht_id: string; contract_id: string }[]).filter((p) => zonder.has(p.opdracht_id))
     if (!paren.length) return uit
     const m = await laadAflettering(admin, [...new Set(paren.map((p) => p.contract_id))])
@@ -111,7 +112,7 @@ async function facturatieViaProject(admin: Admin, rijen: Rij[]): Promise<Map<str
       const a = m.get(p.contract_id)
       if (a && !uit.has(p.opdracht_id)) uit.set(p.opdracht_id, facturatieVan({ contractId: p.contract_id, aflettering: { effectiefCent: a.aflettering.effectiefCent, gefactureerdCent: a.aflettering.gefactureerdCent } }))
     }
-  } catch (e) { console.warn('[opdrachten] balkje via project:', e instanceof Error ? e.message : e) }
+  } catch (e) { console.warn('[opdrachten] balkje via project:', e instanceof Error ? e.message : e); return null }
   return uit
 }
 
@@ -252,7 +253,7 @@ async function solutionsEnTaken(admin: Admin): Promise<{ fase: Map<string, strin
       if (k) per.set(k, [...(per.get(k) ?? []), { ...t, kaart: k }])
     }
     const alle = [...per.values()].flat()
-    const standen = await appTaakStanden(admin as unknown as Parameters<typeof appTaakStanden>[0], alle.map((t) => t.ag_item_id ?? '').filter(Boolean)).catch(() => new Map())
+    const standen = await appTaakStanden(admin as unknown as Parameters<typeof appTaakStanden>[0], alle.map((t) => t.ag_item_id ?? '').filter(Boolean))
     for (const [kaart, lijst] of per) {
       const t = eersteOpenTaak(lijst.map((r): TaakVoorKaart => {
         const s = r.ag_item_id ? standen.get(r.ag_item_id) : null
@@ -408,7 +409,7 @@ export async function GET() {
         merk: bedrijfVanKaart({ merk: o.merk as string | null | undefined, bedrijf: (o as { bedrijf?: string | null }).bedrijf, diensten: Array.isArray(o.diensten) ? o.diensten as string[] : [] }),
         datum: (o.datum as string | null | undefined) || String(o.created_at ?? '').slice(0, 10),
         // Zonder eigen contract of facturen: het balkje van het contract van het project (enkel tonen).
-        facturatie: f && f.bron ? f : (viaProject.get(o.id) ?? f),
+        facturatie: f?.bron ? f : viaProject ? viaProject.get(o.id) ?? f : null,
         notities_aantal: notities.get(o.id)?.aantal ?? 0,
         laatste_notitie: notities.get(o.id)?.laatste ?? null,
         offerte: offerteVan.get(o.id) ?? null,

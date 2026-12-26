@@ -232,6 +232,7 @@ const GEVALLEN: [naam: string, lezingen: string[], doe: () => Promise<unknown>][
   ['facturatie-item', ['invoice_bijlagen'], () => lib('facturatie/item-server').laadFactuurItem(db, `inv:${FACTUUR}`)],
   ['facturen samen op één factuur', ['invoices #1', 'invoices #2', 'invoices #4', 'invoices =gebundeld_in'], () => lib('facturen/bundel-server').bundelStand(db, FACTUUR)],
   ['factuur in Clearfacts', ['factuur_clearfacts #1', 'factuur_clearfacts #2'], () => lib('facturen/clearfacts-verkoop-server').clearfactsStand(db, { nummer: '2027-0001', itemIds: [`inv:${FACTUUR}`] })],
+  ['factuur maken', ['factuur_links =nummer, item_id, invoice_id', 'factuur_peppol =nummer, item_id, invoice_id'], () => lib('facturen/factuur-server').bereidFactuur(db, { id: `inv:${FACTUUR}`, veld: '2027-0001', merk: 'nextgenmedia' })],
   ['mails van een factuur', ['factuur_links'], () => lib('facturen/factuur-mail-server').factuurMails(db, [`inv:${FACTUUR}`])],
   ['factuurmail', ['factuur_links #1'], async () => { const r = await lib('facturen/factuur-mail-server').verstuurFactuurMail(db, { id: `inv:${FACTUUR}`, nummer: '2027-0001', merk: 'nextgenmedia', aan: mail('klant'), onderwerp: 'Factuur', tekst: 'Dag Jan', knop: 'Bekijk', sleutel: 'sleutel-0003', magUitreiken: true, door: { id: IK, email: null } }); if (r.status !== 200) throw new Error(r.body.error); return r }],
   ['staat dit factuurnummer al ergens', ['recurring_invoice_months =recurring_id, month'], () => lib('facturatie/factuurnummer-server').nummerAlGebruikt(db, '2027-0001', { invoice_id: FACTUUR })],
