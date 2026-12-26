@@ -1,5 +1,6 @@
 import 'server-only'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
+import { lijstOfFout } from '@/lib/leesfout'
 import { maandIsGefactureerd, normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice } from '@/lib/invoices'
 import { maandInhoud } from '@/lib/facturatie/reeks'
 import { isAfgesloten, normaliseerVerzendstatus } from './status'
@@ -317,5 +318,5 @@ export async function logKost(admin: Admin, r: {
 /** Hangt deze factuur (via haar contract) aan een vestingcontract? Dan raakt een kost de vesting. */
 export async function raaktVesting(admin: Admin, contractId: string | null): Promise<boolean> {
   if (!contractId) return false
-  try { const { data } = await admin.from('vesting_contracten').select('id').eq('contract_id', contractId).limit(1); return ((data ?? []) as unknown[]).length > 0 } catch { return false }
+  return (await lijstOfFout(admin.from('vesting_contracten').select('id').eq('contract_id', contractId).limit(1))).length > 0
 }

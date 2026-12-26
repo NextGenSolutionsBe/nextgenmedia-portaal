@@ -9,6 +9,7 @@ import { normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice }
 import { kantoorPerMaand } from '@/lib/kantoor/finance'
 import { directeKostenPerJaar } from '@/lib/facturen/kosten-data'
 import { alleRijen } from '@/lib/alle-rijen'
+import { rijOfFout } from '@/lib/leesfout'
 import { vandaagAlsDatum } from '@/lib/personeel/tijd'
 
 /**
@@ -224,7 +225,7 @@ export async function loadCore(year: number): Promise<FinanceCore> {
   const admin = createAdminSupabaseClient()
   // Per 1000 gelezen, en een leesfout is een fout: een half boekjaar toont verkeerde cijfers.
   type MaandRij = { recurring_id: string; month: string; status: string; invoice_id: string | null; verwijderd_op: string | null } & MaandBedrag
-  const [entries, clients, costs, { data: fiscalRow }, invoices, recurring, recMonths] = await Promise.all([
+  const [entries, clients, costs, fiscaal, invoices, recurring, recMonths] = await Promise.all([
     alleRijen<RevenueEntry>((a, b) => admin.from('revenue_entries').select('*').order('created_at', { ascending: false }).order('id').range(a, b)).catch(() => [] as RevenueEntry[]),
     // ALLE klanten (ook gearchiveerde) zodat de klantnaam bij een prognose altijd
     // getoond wordt — anders lijkt een correct gekoppelde prognose "ontkoppeld".
@@ -237,7 +238,7 @@ export async function loadCore(year: number): Promise<FinanceCore> {
     alleRijen<RecurringInvoice>((a, b) => admin.from('recurring_invoices').select('*').order('id').range(a, b)),
     alleRijen<MaandRij>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status, invoice_id, verwijderd_op, amount_excl, vat_pct, amount_incl').like('month', `${year}-%`).order('id').range(a, b)),
   ])
-  const settings = mergeFiscalSettings(year, fiscalRow)
+  const settings = mergeFiscalSettings(year, rijOfFout(fiscaal))
   const clientMap = new Map(clients.map((c) => [c.id, c.company_name]))
   const recStatus = new Map(
     recMonths

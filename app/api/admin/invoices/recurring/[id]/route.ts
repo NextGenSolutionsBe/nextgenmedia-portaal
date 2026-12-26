@@ -37,16 +37,18 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await magRijZien(actor.id, 'recurring_invoices', id))) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const vast = await vastVoor(actor.id)
-    const [{ data: rec }, { data: maanden, error: maandFout }, { data: alleKlanten }, { data: alleContracten }, mijnKlanten] = await Promise.all([
+    const [{ data: rec, error: recFout }, { data: maanden, error: maandFout }, { data: alleKlanten, error: klantFout }, { data: alleContracten, error: contractFout }, mijnKlanten] = await Promise.all([
       admin.from('recurring_invoices').select('*').eq('id', id).maybeSingle(),
       admin.from('recurring_invoice_months').select('month, status, invoice_id').eq('recurring_id', id),
       admin.from('clients').select('id, company_name').order('company_name').limit(2000),
       admin.from('contracts').select('id, title, client_id, bedrijf, created_by').order('created_at', { ascending: false }).limit(1000),
       vast ? klantenVoor(actor.id, vast) : null,
     ])
+    nietTeLezen(recFout)
     if (!rec) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
-    // Zonder de maanden zou het scherm "nog niets verstuurd" tonen.
+    // Zonder de maanden zou het scherm "nog niets verstuurd" tonen, zonder de lijsten "geen klant" en "geen contract".
     if (maandFout) throw new Error(maandFout.message)
+    stopBijLeesfout({ error: klantFout }, { error: contractFout })
     const uitgevoerd = (maanden ?? []).filter((m) => normalizeInvoiceStatus(m.status) === 'verstuurd' || m.invoice_id).length
     const klanten = (alleKlanten ?? []).filter((k) => !mijnKlanten || mijnKlanten.has(k.id))
     const contracten = (alleContracten ?? []).filter((c) => rijVanVast(vast, actor.id, c)).map((c) => ({ id: c.id, title: c.title, client_id: c.client_id }))

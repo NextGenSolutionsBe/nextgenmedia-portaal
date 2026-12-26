@@ -76,19 +76,19 @@ async function getContract(id: string) {
     // Nieuwste archiefversie (certificaatnummer, datum) — enkel relevant als getekend.
     isSigned ? laatsteArchief(admin, contract.id).catch(() => null) : Promise.resolve(null),
   ])
-  const [{ data: klantenLijst }, kaart] = await Promise.all([
+  const [klantenLijst, kaart] = await Promise.all([
     admin.from('clients').select('id, company_name, contact_name, email, archived_at').order('company_name').limit(2000),
     // De verantwoordelijke van het contract = die van zijn projectkaart.
     admin.from('opdrachten').select('verantwoordelijke').eq('contract_id', id).maybeSingle(),
   ])
   // Anders vraagt de pagina om een klant of een verantwoordelijke te kiezen terwijl die er al is.
-  stopBijLeesfout(clientRowResult, kaart)
+  stopBijLeesfout(clientRowResult, klantenLijst, kaart)
   const aangemaaktDoor = contract.created_by ? (await leesActorNamen(admin, [contract.created_by]))[contract.created_by]?.naam ?? null : null
 
   return {
     contract,
     aangemaaktDoor,
-    klantenLijst: (klantenLijst ?? []) as { id: string; company_name: string; contact_name: string | null; email: string | null; archived_at: string | null }[],
+    klantenLijst: (klantenLijst.data ?? []) as { id: string; company_name: string; contact_name: string | null; email: string | null; archived_at: string | null }[],
     clientName: clientRowResult.data?.company_name ?? null,
     clientId: clientRowResult.data?.id ?? null,
     clientBtw: (clientRowResult.data as { btw_nummer?: string | null } | null)?.btw_nummer ?? null,

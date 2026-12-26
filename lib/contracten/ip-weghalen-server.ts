@@ -17,8 +17,9 @@ export type IpUitkomst = { ok: boolean; toegepast: boolean; bestanden: IpBestand
  */
 export async function ipVanContractPdf(admin: Admin, contractId: string, opts: { toepassen: boolean; door?: string | null }): Promise<IpUitkomst> {
   const { data: c, error } = await admin.from('contracts').select('id, signed_pdf_path, klant_getekend_pdf_path').eq('id', contractId).maybeSingle()
-  if (error || !c) return { ok: false, toegepast: false, bestanden: [], fout: 'Contract niet gevonden.' }
-  const { data: sig } = await admin.from('contract_signatures').select('signer_name, ip_address').eq('contract_id', contractId).order('signed_at', { ascending: false }).limit(1).maybeSingle()
+  if (error || !c) return { ok: false, toegepast: false, bestanden: [], fout: error ? 'Het contract kon niet gelezen worden. Probeer het opnieuw.' : 'Contract niet gevonden.' }
+  const { data: sig, error: sigFout } = await admin.from('contract_signatures').select('signer_name, ip_address').eq('contract_id', contractId).order('signed_at', { ascending: false }).limit(1).maybeSingle()
+  if (sigFout) return { ok: false, toegepast: false, bestanden: [], fout: 'De handtekening kon niet gelezen worden. Probeer het opnieuw.' }
   const ip = String(sig?.ip_address ?? '').trim()
   const naam = String(sig?.signer_name ?? '').trim()
   if (!ip || !naam) return { ok: false, toegepast: false, bestanden: [], fout: 'Geen handtekening met IP-adres gevonden.' }

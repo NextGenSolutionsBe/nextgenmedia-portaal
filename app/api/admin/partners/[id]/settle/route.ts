@@ -2,7 +2,7 @@ import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -126,12 +126,12 @@ export async function PATCH(
     const admin = createAdminSupabaseClient()
 
     // Scope to this partner so one partner's settlement can't be touched via another.
-    const { data: existing } = await admin
+    const existing = rijOfFout(await admin
       .from('partner_settlements')
       .select('id')
       .eq('id', settlement_id)
       .eq('freelancer_id', id)
-      .maybeSingle()
+      .maybeSingle())
     if (!existing) return NextResponse.json({ error: 'Afrekening niet gevonden' }, { status: 404 })
 
     const nowIso = new Date().toISOString()
@@ -179,12 +179,12 @@ export async function DELETE(
 
     const admin = createAdminSupabaseClient()
 
-    const { data: existing } = await admin
+    const existing = rijOfFout(await admin
       .from('partner_settlements')
       .select('*')
       .eq('id', settlementId)
       .eq('freelancer_id', id)
-      .maybeSingle()
+      .maybeSingle())
     if (!existing) return NextResponse.json({ error: 'Afrekening niet gevonden' }, { status: 404 })
 
     if (existing.status !== 'paid') {

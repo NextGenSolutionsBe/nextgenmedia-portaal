@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireAdmin } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { leadSoortVoorstel } from '@/lib/ngs/levering'
 
 export const dynamic = 'force-dynamic'
@@ -19,12 +20,13 @@ export async function GET(req: NextRequest) {
     const id = req.nextUrl.searchParams.get('contract')
     if (!id || !UUID.test(id)) return NextResponse.json({ voorstel: null })
     const admin = createAdminSupabaseClient()
-    const [{ data: c }, { data: k }] = await Promise.all([
+    const [c, k] = await Promise.all([
       admin.from('contracts').select('bedrijf').eq('id', id).maybeSingle(),
       admin.from('opdrachten').select('bron, verantwoordelijke, merk').eq('contract_id', id).maybeSingle(),
     ])
-    const bedrijf = (c as { bedrijf?: string | null } | null)?.bedrijf ?? null
-    const kaart = k as { bron?: string | null; verantwoordelijke?: string | null; merk?: string | null } | null
+    stopBijLeesfout(c, k) // een voorstel op de helft van de gegevens is er geen
+    const bedrijf = (c.data as { bedrijf?: string | null } | null)?.bedrijf ?? null
+    const kaart = k.data as { bron?: string | null; verantwoordelijke?: string | null; merk?: string | null } | null
     const voorstel = leadSoortVoorstel(bedrijf ?? kaart?.merk ?? null, kaart?.bron ?? null, kaart?.verantwoordelijke ?? null)
     return NextResponse.json({ voorstel, bron: kaart?.bron ?? null, bedrijf, verantwoordelijke: kaart?.verantwoordelijke ?? null })
   } catch (e) { return NextResponse.json({ error: safeMessage(e) }, { status: 400 }) }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
+import { stopBijLeesfout } from '@/lib/leesfout'
 import { bedrijfVanKaart, projectNaam } from '@/lib/opdrachten-kanban'
 import { magKlantZien, vanVast, vastVoor } from '@/lib/bedrijven/afscherming-server'
 
@@ -20,13 +21,14 @@ export async function GET(req: NextRequest) {
     const vast = await vastVoor(actor.id)
     if (vast && !(await magKlantZien(actor.id, id))) return NextResponse.json({ projecten: [] })
     const admin = createAdminSupabaseClient()
-    const [{ data }, { data: k }] = await Promise.all([
+    const [kaarten, klant] = await Promise.all([
       admin.from('opdrachten').select('id, titel, diensten, status, merk, bedrijf, created_at').eq('client_id', id).order('created_at', { ascending: false }).limit(50),
       admin.from('clients').select('company_name').eq('id', id).maybeSingle(),
     ])
-    const projecten = ((data ?? []) as { id: string; titel: string | null; diensten: string[] | null; status: string | null; merk: string | null; bedrijf: string | null }[])
+    stopBijLeesfout(kaarten, klant)
+    const projecten = ((kaarten.data ?? []) as { id: string; titel: string | null; diensten: string[] | null; status: string | null; merk: string | null; bedrijf: string | null }[])
       .filter((p) => vanVast(vast, vast && bedrijfVanKaart(p)))
-      .map((p) => ({ id: p.id, naam: projectNaam(k?.company_name ?? null, p.diensten, p.titel), status: p.status }))
+      .map((p) => ({ id: p.id, naam: projectNaam(klant.data?.company_name ?? null, p.diensten, p.titel), status: p.status }))
     return NextResponse.json({ projecten })
   } catch (e) { return NextResponse.json({ error: safeMessage(e) }, { status: 400 }) }
 }

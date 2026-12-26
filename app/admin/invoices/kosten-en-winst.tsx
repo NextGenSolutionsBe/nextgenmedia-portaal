@@ -11,6 +11,7 @@ import {
   CLASSIFICATIE_LABEL, KOSTEN_STATUS_LABEL, KOSTEN_CATEGORIEEN, stelClassificatieVoor,
   type Classificatie, type KostenStatus, type Lijn, type Kost, type FactuurKostenWinst,
 } from '@/lib/facturen/kosten-winst'
+import { LaadFout, Laden } from '@/components/ui/laad-fout'
 import { dagBrussel } from '@/lib/personeel/tijd'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 
@@ -118,7 +119,7 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto text-sm">
-          {laden || !data || !b ? <div className="py-8 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div> : (
+          {laden || !data || !b ? <Laden mislukt={!laden} opnieuw={() => { setLaden(true); laad() }} /> : (
             <>
               {/* Samenvatting */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
@@ -315,6 +316,7 @@ function Vak({ label, waarde, sub, kleur }: { label: string; waarde: string; sub
 export function KostenSamenvatting({ invoiceId, versie, onOpen }: { invoiceId: string; versie?: number; onOpen: () => void }) {
   const [data, setData] = useState<Antwoord | null>(null)
   const [laden, setLaden] = useState(true)
+  const [poging, setPoging] = useState(0)
 
   useEffect(() => {
     let weg = false
@@ -325,7 +327,7 @@ export function KostenSamenvatting({ invoiceId, versie, onOpen }: { invoiceId: s
       .catch(() => { /* stil: de knop blijft werken */ })
       .finally(() => { if (!weg) setLaden(false) })
     return () => { weg = true }
-  }, [invoiceId, versie])
+  }, [invoiceId, versie, poging])
 
   const b = data?.berekend
   const actief = (data?.kosten ?? []).filter((k) => k.status === 'actief')
@@ -341,9 +343,9 @@ export function KostenSamenvatting({ invoiceId, versie, onOpen }: { invoiceId: s
         <button type="button" onClick={onOpen} className="btn-secondary text-xs whitespace-nowrap"><Wallet className="h-3.5 w-3.5" />Kosten beheren</button>
       </div>
 
-      {laden || !b ? (
+      {laden ? (
         <div className="py-3 text-center text-gray-300"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></div>
-      ) : (
+      ) : !b ? <LaadFout klein opnieuw={() => setPoging((n) => n + 1)} /> : (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <Vak label="Verkoop excl. btw" waarde={formatEuro(b.omzetExcl)} sub={`btw ${formatEuro(b.btw)} · incl. ${formatEuro(b.omzetIncl)}`} />

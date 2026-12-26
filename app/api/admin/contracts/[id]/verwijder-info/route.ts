@@ -2,16 +2,15 @@ import { NextRequest, NextResponse } from 'next/server'
 import { safeMessage } from '@/lib/api-error'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
-/** Aantal rijen dat naar dit contract verwijst; 0 als de tabel of kolom (nog) niet bestaat. */
+/** Aantal rijen dat naar dit contract verwijst; 0 als de tabel of kolom (nog) niet bestaat. Niet kunnen tellen is een fout. */
 async function tel(admin: ReturnType<typeof createAdminSupabaseClient>, tabel: string, contractId: string): Promise<number> {
-  try {
-    const { count, error } = await admin.from(tabel).select('id', { count: 'exact', head: true }).eq('contract_id', contractId)
-    return error ? 0 : (count ?? 0)
-  } catch { return 0 }
+  const { count, error } = await admin.from(tabel).select('id', { count: 'exact', head: true }).eq('contract_id', contractId)
+  stopBijLeesfout({ error })
+  return count ?? 0
 }
 
 /**

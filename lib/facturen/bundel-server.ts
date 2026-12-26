@@ -4,7 +4,7 @@
 // de andere facturen gaan op geannuleerd met een verwijzing naar de hoofdfactuur.
 
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { btwOfStandaard } from '@/lib/invoices'
 import { regelUitBedrag } from '@/lib/facturen/regels'
 import { laadFactuurItem } from '@/lib/facturatie/item-server'
@@ -50,27 +50,28 @@ async function teFactureren(admin: Admin, id: string): Promise<boolean> {
 }
 
 export async function bundelStand(admin: Admin, invoiceId: string): Promise<BundelStand | null> {
-  const { data: h } = await admin.from('invoices').select(KOL).eq('id', invoiceId).maybeSingle()
+  const h = rijOfFout(await admin.from('invoices').select(KOL).eq('id', invoiceId).maybeSingle())
   if (!h) return null
   const hoofd = h as Rij
-  const [{ data: kinderen }, { data: ouder }] = await Promise.all([
+  const [kinderenVan, ouderVan] = await Promise.all([
     admin.from('invoices').select(KOL).eq('gebundeld_in', invoiceId).order('invoice_date'),
-    hoofd.gebundeld_in ? admin.from('invoices').select(KOL).eq('id', hoofd.gebundeld_in).maybeSingle() : Promise.resolve({ data: null }),
+    hoofd.gebundeld_in ? admin.from('invoices').select(KOL).eq('id', hoofd.gebundeld_in).maybeSingle() : Promise.resolve({ data: null, error: null }),
   ])
-  const gebundeld = ((kinderen ?? []) as Rij[]).map((r) => ({ id: r.id, titel: titelVan(r), datum: datumVan(r), bedrag_excl: Number(r.amount_excl) || 0 }))
+  stopBijLeesfout(kinderenVan, ouderVan)
+  const ouder = ouderVan.data
+  const gebundeld = ((kinderenVan.data ?? []) as Rij[]).map((r) => ({ id: r.id, titel: titelVan(r), datum: datumVan(r), bedrag_excl: Number(r.amount_excl) || 0 }))
   const leeg: BundelStand = { kan: false, titel: titelVan(hoofd), kandidaten: [], anders: 0, gebundeld, in: ouder ? { id: (ouder as Rij).id, titel: titelVan(ouder as Rij), datum: datumVan(ouder as Rij) } : null }
   if (!hoofd.client_id || !isOpen(hoofd) || !(await teFactureren(admin, invoiceId))) return leeg
 
-  const { data: open } = await admin.from('invoices').select(KOL)
+  const rijen = await lijstOfFout(admin.from('invoices').select(KOL)
     .eq('client_id', hoofd.client_id).neq('id', invoiceId).is('gebundeld_in', null)
     .not('status', 'in', '("verstuurd","gefactureerd","betaald","geannuleerd","gecrediteerd")')
-    .order('invoice_date').limit(60)
-  const rijen = (open ?? []) as Rij[]
+    .order('invoice_date').limit(60)) as Rij[]
   const ids = rijen.map((r) => r.id)
   const nummers = await alVertrokken(admin, [invoiceId, ...ids])
   if (nummers.has(invoiceId)) return leeg
-  const { data: met } = ids.length ? await admin.from('invoices').select('gebundeld_in').in('gebundeld_in', ids) : { data: [] }
-  const metBundel = new Set(((met ?? []) as { gebundeld_in: string }[]).map((r) => r.gebundeld_in))
+  const met = ids.length ? await lijstOfFout(admin.from('invoices').select('gebundeld_in').in('gebundeld_in', ids)) : []
+  const metBundel = new Set((met as { gebundeld_in: string }[]).map((r) => r.gebundeld_in))
   const mogelijk: Rij[] = []
   let anders = 0
   for (const r of rijen) {

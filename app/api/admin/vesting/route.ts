@@ -381,7 +381,7 @@ async function factureerTermijn(admin: Admin, termijnId: string, actorId: string
   // Klantnaam: uit het klantenbestand als de WAM-klant gekoppeld is, anders de vrije naam.
   let klantnaam = String(wam.klant ?? 'WAM-klant')
   if (wam.client_id) {
-    const { data: c } = await admin.from('clients').select('company_name').eq('id', wam.client_id).maybeSingle()
+    const c = rijOfFout(await admin.from('clients').select('company_name').eq('id', wam.client_id).maybeSingle())
     if (c?.company_name) klantnaam = String(c.company_name)
   }
 
@@ -496,8 +496,8 @@ async function postMetAkkoord(req: NextRequest) {
       if (t.invoice_id) return NextResponse.json({ error: 'Aan deze termijn hangt al een factuur. Ontkoppel ze eerst om te splitsen.' }, { status: 409 })
       const totaal = Number(t.bedrag_excl) || 0
       if (deel === null || deel <= 0 || deel >= totaal) return NextResponse.json({ error: `Kies een bedrag tussen €0 en ${totaal.toFixed(2)}.` }, { status: 400 })
-      const { data: nrs } = await admin.from(TABEL.contracttermijn).select('volgnr').eq('contract_id', t.contract_id)
-      const volgnr = Math.max(0, ...((nrs ?? []) as { volgnr: number }[]).map((x) => Number(x.volgnr) || 0)) + 1
+      const nrs = await lijstOfFout<{ volgnr: number }>(admin.from(TABEL.contracttermijn).select('volgnr').eq('contract_id', t.contract_id))
+      const volgnr = Math.max(0, ...nrs.map((x) => Number(x.volgnr) || 0)) + 1
       const nu = new Date().toISOString()
       const rest = Math.round((totaal - deel) * 100) / 100
       const datumRest = datum(b.factuurdatum_rest) ?? String(t.factuurdatum).slice(0, 10)

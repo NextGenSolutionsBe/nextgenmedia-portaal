@@ -196,6 +196,7 @@ function OvergeslagenLijst({ aantal }: { aantal: number }) {
     const nieuw = !open
     setOpen(nieuw)
     if (!nieuw || lijst) return
+    setFout(null)
     try {
       const r = await fetch(`${API}?overgeslagen=1`, { cache: 'no-store' })
       const j = await r.json().catch(() => null)

@@ -1,6 +1,7 @@
 import 'server-only'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { stageLabel } from '@/lib/sales/stages'
+import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import {
   domeinVanEmail, domeinVanWebsite, normaliseerKbo, schoonEmail, uniek,
   type HarrieContact,
@@ -31,12 +32,12 @@ export type ContactPagina = {
   nextCursor: string | null
 }
 
-/** De enige instelling die overblijft: waar landen nieuwe prospects van Harrie? */
+/** De enige instelling die overblijft: waar landen nieuwe prospects van Harrie? Niet te lezen is een fout, geen "niets gekozen". */
 export async function harrieInstellingen(): Promise<{ pipelineId: string | null }> {
   const admin = createAdminSupabaseClient()
-  const { data } = await admin.from('harrie_instellingen')
-    .select('pipeline_id').eq('id', true).maybeSingle()
-  return { pipelineId: (data as { pipeline_id: string | null } | null)?.pipeline_id ?? null }
+  const rij = rijOfFout(await admin.from('harrie_instellingen')
+    .select('pipeline_id').eq('id', true).maybeSingle())
+  return { pipelineId: (rij as { pipeline_id: string | null } | null)?.pipeline_id ?? null }
 }
 
 /**
@@ -266,7 +267,8 @@ export async function haalContacten(opties: {
       q = q.or(`created_at.gt.${cursor.op},and(created_at.eq.${cursor.op},id.gt.${cursor.id})`)
     }
 
-    const { data } = await q
+    const { data, error } = await q
+    stopBijLeesfout({ error }) // anders denkt Harrie dat hij klaar is en benadert hij een partner
     type KantoorRij = { id: string; naam: string; email: string | null; is_eigen: boolean; created_at: string }
     const rijen = (data ?? []) as KantoorRij[]
     const meer = rijen.length > over

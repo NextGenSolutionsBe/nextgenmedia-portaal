@@ -46,11 +46,11 @@ export default async function ReceiptPage({ params }: { params: { token: string 
   // Fetch client name
   let companyName: string | null = null
   if (contract.client_id) {
-    const { data: clientRow } = await admin
+    const clientRow = rijOfFout(await admin
       .from('clients')
       .select('company_name')
       .eq('id', contract.client_id)
-      .maybeSingle()
+      .maybeSingle())
     companyName = clientRow?.company_name ?? null
   }
 

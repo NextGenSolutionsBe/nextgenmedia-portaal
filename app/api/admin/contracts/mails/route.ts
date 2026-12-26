@@ -5,7 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { mijnContractIds } from '@/lib/contracten/zicht-server'
 import { getEmailStatus } from '@/lib/email'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,12 +41,13 @@ export async function GET(req: NextRequest) {
     const rijen = ((data ?? []) as Record<string, unknown>[]).filter((r) => !mijn || mijn.has(String(r.contract_id)))
     const cids = [...new Set(rijen.map((r) => r.contract_id).filter(Boolean))] as string[]
     const kids = [...new Set(rijen.map((r) => r.to_client_id).filter(Boolean))] as string[]
-    const [{ data: contracten }, { data: klanten }] = await Promise.all([
-      cids.length ? admin.from('contracts').select('id, title, client_id').in('id', cids) : Promise.resolve({ data: [] }),
-      kids.length ? admin.from('clients').select('id, company_name').in('id', kids) : Promise.resolve({ data: [] }),
+    // Zonder deze namen staat er bij elke mail "Geen klant" en "niet aan een contract gekoppeld".
+    const [contracten, klanten] = await Promise.all([
+      cids.length ? lijstOfFout<{ id: string; title: string }>(admin.from('contracts').select('id, title, client_id').in('id', cids)) : [],
+      kids.length ? lijstOfFout<{ id: string; company_name: string }>(admin.from('clients').select('id, company_name').in('id', kids)) : [],
     ])
-    const cMap = new Map(((contracten ?? []) as { id: string; title: string }[]).map((c) => [c.id, c.title]))
-    const kMap = new Map(((klanten ?? []) as { id: string; company_name: string }[]).map((k) => [k.id, k.company_name]))
+    const cMap = new Map(contracten.map((c) => [c.id, c.title]))
+    const kMap = new Map(klanten.map((k) => [k.id, k.company_name]))
     let mails: (Record<string, unknown> & { contract_titel: string | null; klant: string | null })[] = rijen.map((r) => ({ ...r, contract_titel: r.contract_id ? cMap.get(String(r.contract_id)) ?? null : null, klant: r.to_client_id ? kMap.get(String(r.to_client_id)) ?? null : null }))
     const zoek = (sp.get('q') ?? '').trim().toLowerCase()
     if (zoek) mails = mails.filter((m) => [m.to_email, m.cc, m.subject, m.contract_titel, m.klant].some((x) => String(x ?? '').toLowerCase().includes(zoek)))

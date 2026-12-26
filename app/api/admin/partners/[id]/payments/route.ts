@@ -136,8 +136,9 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (!paymentId) return NextResponse.json({ error: 'payment_id vereist' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: existing } = await admin.from('partner_payments')
+    const { data: existing, error: existingFout } = await admin.from('partner_payments')
       .select('id, status, amount, direction, proof_path').eq('id', paymentId).eq('freelancer_id', id).maybeSingle()
+    nietTeLezen(existingFout)
     if (!existing) return NextResponse.json({ error: 'Betaling niet gevonden' }, { status: 404 })
     if (existing.status === 'approved') {
       return NextResponse.json({ error: 'Een goedgekeurde betaling telt mee in het saldo. Annuleer ze eerst; daarna kun je ze verwijderen.' }, { status: 409 })

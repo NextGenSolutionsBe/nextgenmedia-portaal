@@ -1,5 +1,6 @@
 import { leesGetal } from '@/lib/getal'
 import { safeMessage } from '@/lib/api-error'
+import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/supabase/server'
 
@@ -23,7 +24,8 @@ type Admin = { from: (t: string) => any }
 async function validateClient(admin: Admin, clientId: unknown): Promise<{ ok: true; id: string; name: string } | { ok: false; error: string }> {
   const id = typeof clientId === 'string' ? clientId.trim() : ''
   if (!id) return { ok: false, error: 'Selecteer een klant voor deze prognose.' }
-  const { data } = await admin.from('clients').select('id, company_name').eq('id', id).maybeSingle()
+  const { data, error } = await admin.from('clients').select('id, company_name').eq('id', id).maybeSingle()
+  nietTeLezen(error)
   if (!data) return { ok: false, error: 'Selecteer een geldige klant voor deze prognose.' }
   return { ok: true, id: data.id as string, name: (data.company_name as string) ?? '' }
 }
@@ -47,11 +49,12 @@ export async function GET() {
     if (!user) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
 
     const admin = createAdminSupabaseClient()
-    const [{ data, error }, { data: clients }] = await Promise.all([
+    const [{ data, error }, { data: clients, error: klantFout }] = await Promise.all([
       admin.from('revenue_entries').select('*').order('created_at', { ascending: false }),
       admin.from('clients').select('id, company_name'),
     ])
     if (error) throw error
+    stopBijLeesfout({ error: klantFout })
     // Klantnaam joinen voor de UI (client_id blijft de bron van waarheid).
     const nameById = new Map((clients ?? []).map((c: { id: string; company_name: string }) => [c.id, c.company_name]))
     const entries = (data ?? []).map((e: Record<string, unknown>) => ({ ...e, company_name: e.client_id ? (nameById.get(e.client_id as string) ?? null) : null }))

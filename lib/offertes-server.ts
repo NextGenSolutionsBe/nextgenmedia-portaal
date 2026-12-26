@@ -207,8 +207,7 @@ export async function maakOfferte(admin: Admin, b: Record<string, unknown>, door
 }
 
 export async function leesOfferte(admin: Admin, id: string): Promise<Offerte | null> {
-  const { data } = await admin.from('offertes').select('*').eq('id', id).maybeSingle()
-  return (data ?? null) as Offerte | null
+  return rijOfFout<Offerte | null>(await admin.from('offertes').select('*').eq('id', id).maybeSingle())
 }
 
 export async function offertesLijst(admin: Admin, f: { opdracht_id?: string; client_id?: string; limiet?: number } = {}): Promise<Offerte[]> {

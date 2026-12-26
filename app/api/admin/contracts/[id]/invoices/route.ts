@@ -4,7 +4,7 @@ import { createClient, createAdminSupabaseClient , isActiveStaff } from '@/lib/s
 import { magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { revalidatePath } from 'next/cache'
-import { nietTeLezen } from '@/lib/leesfout'
+import { lijstOfFout, nietTeLezen } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -32,8 +32,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!contract) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     // select('*') zodat contract_id ontbreken (pre-migratie) nooit breekt.
-    const [{ data: all }, vast] = await Promise.all([admin.from('invoices').select('*').order('invoice_month', { ascending: false }).limit(2000), vastVoor(user.id)])
-    const rows = (all ?? []) as Inv[]
+    const [rows, vast] = await Promise.all([lijstOfFout<Inv>(admin.from('invoices').select('*').order('invoice_month', { ascending: false }).limit(2000)), vastVoor(user.id)])
     const linked = rows.filter((r) => r.contract_id === id)
     // Kandidaten: niet gekoppeld + (zelfde klant als contract, of contract zonder klant → enkel losse facturen).
     const candidates = rows.filter((r) => !r.contract_id && rijVanVast(vast, user.id, r) && (

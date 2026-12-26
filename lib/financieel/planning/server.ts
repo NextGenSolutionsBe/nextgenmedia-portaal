@@ -3,9 +3,9 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { loadCore, type FactuurKostRegel, type FinanceCore } from '@/lib/finance-data'
 import type { CostEntry } from '@/lib/finance'
 import { leesFiscaal, bewaarInstellingen } from '@/lib/fiscaal/server'
-import { boekjaren, leesInstellingen, aanslagjaarVan, vennootschapsbijdrageDag, vennootschapsbijdrageVrijAangevraagd, BV_OPRICHTING, type Boekjaar, type Instellingen } from '@/lib/fiscaal/model'
+import { boekjaren, aanslagjaarVan, vennootschapsbijdrageDag, vennootschapsbijdrageVrijAangevraagd, BV_OPRICHTING, type Boekjaar, type Instellingen } from '@/lib/fiscaal/model'
 import { leesActorNamen } from '@/lib/actor-namen'
-import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { opBewaard } from '@/lib/op-bewaard'
 import { paramsVoor } from './belgie'
@@ -83,7 +83,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
   const vandaag = vandaagBrussel()
   const [{ data: rij, error }, fiscaal] = await Promise.all([
     admin.from('app_settings').select('value').eq('key', SLEUTEL).maybeSingle(),
-    leesFiscaal(admin).catch(() => leesInstellingen({})),
+    leesFiscaal(admin),
   ])
   // Nooit de beginwaarden tonen bij een leesfout: wie dan bewaart, zou de eigen doelen en lonen overschrijven.
   if (error) throw new Error(error.message)
@@ -97,7 +97,7 @@ export async function laadPlanning(gevraagd: number | null): Promise<PlanBasis> 
     Promise.all(jaren.map((j) => loadCore(j))),
     laadBvBronnen(boekjaar),
     laadPotentieel(vandaag),
-    laadVennotenData(admin, null).catch(() => null),
+    laadVennotenData(admin, null), // niet te lezen = een fout: zonder hun budget leek de winst hoger
   ])
   const coreVan = (maand: string): FinanceCore => cores[jaren.indexOf(Number(maand.slice(0, 4)))]
 
@@ -217,6 +217,8 @@ async function laadBvBronnen(boekjaar: Boekjaar): Promise<BvBronnen> {
     admin.from('financiele_planning_facturen').select('id, factuurnummer, factuurdatum, klant, omschrijving, bedrag_excl, btw_pct')
       .is('verwijderd_op', null).gte('factuurdatum', boekjaar.start).lte('factuurdatum', boekjaar.einde),
   ])
+  // Hieruit volgt welke facturen meetellen: niet te lezen mag geen andere omzet geven.
+  stopBijLeesfout(peppol, inv, rec, hand)
   // Bij welk contract hoort elke factuur en reeks (enkel om de titel te tonen).
   const invRijen = (inv.data ?? []) as { id: string; contract_id?: string | null }[]
   const reeksIds = Array.from(new Set(((rec.data ?? []) as { recurring_id: string }[]).map((r) => r.recurring_id)))
@@ -256,7 +258,7 @@ async function laadPotentieel(vandaag: string): Promise<PotentieelContract[]> {
   const { data, error } = await admin.from('contracts')
     .select('id, title, client_id, status, sent_at, created_at, expires_at, enkel_ons, klant_geopend_op, contract_waarde_excl, contract_waarde_voorstel, start_date, end_date, duration_type, invoice_frequency, expected_invoice_count, expected_invoice_amount_excl, service_slug, contract_type')
     .in('status', ['sent', 'viewed', 'verstuurd', 'bekeken']).limit(200)
-  if (error) return []
+  stopBijLeesfout({ error })
   const getal = (v: unknown) => { const n = Number(v); return v !== null && v !== undefined && v !== '' && Number.isFinite(n) ? n : null }
   return ((data ?? []) as (ContractVelden & { id: string; title: string | null; client_id: string | null; status: string | null; sent_at: string | null; created_at: string | null; expires_at: string | null; enkel_ons: boolean | null; klant_geopend_op: string | null; contract_waarde_voorstel: unknown })[])
     .filter((c) => isPotentieel(c, vandaag))
@@ -325,10 +327,10 @@ export async function bewaarHandFactuur(id: string | null, ruw: unknown, door: {
 export async function zetHandFactuurWeg(id: string, weg: boolean, door: string | null): Promise<void> {
   const admin = createAdminSupabaseClient()
   if (!weg) {
-    const { data: rij } = await admin.from('financiele_planning_facturen').select('factuurnummer').eq('id', id).maybeSingle()
+    const rij = rijOfFout(await admin.from('financiele_planning_facturen').select('factuurnummer').eq('id', id).maybeSingle())
     if (rij) {
-      const { data: bezet } = await admin.from('financiele_planning_facturen').select('id').ilike('factuurnummer', rij.factuurnummer.replace(/[\\%_]/g, (t: string) => `\\${t}`)).is('verwijderd_op', null).neq('id', id)
-      if ((bezet ?? []).length) throw new Error(`${rij.factuurnummer} staat intussen opnieuw in de lijst.`)
+      const bezet = await lijstOfFout(admin.from('financiele_planning_facturen').select('id').ilike('factuurnummer', rij.factuurnummer.replace(/[\\%_]/g, (t: string) => `\\${t}`)).is('verwijderd_op', null).neq('id', id))
+      if (bezet.length) throw new Error(`${rij.factuurnummer} staat intussen opnieuw in de lijst.`)
     }
   }
   const { error } = await admin.from('financiele_planning_facturen')
