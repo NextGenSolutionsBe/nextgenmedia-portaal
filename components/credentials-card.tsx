@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { KeyRound, Eye, EyeOff, Loader2, Check, Copy, Mail } from 'lucide-react'
+import { kopieer } from '@/lib/kopieer'
 
 /**
  * Admin-only login credentials card for a client or partner.
@@ -26,8 +27,8 @@ export function CredentialsCard({
 
   const [form, setForm] = useState({ email: email ?? '', password: '' })
 
-  const copy = (text: string, what: 'email' | 'pw') => {
-    navigator.clipboard.writeText(text)
+  const copy = async (text: string, what: 'email' | 'pw') => {
+    if (!(await kopieer(text))) return
     setCopied(what)
     setTimeout(() => setCopied(null), 1500)
   }

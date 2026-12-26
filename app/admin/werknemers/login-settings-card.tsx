@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, ShieldCheck, ShieldOff, Smartphone, RotateCcw, QrCode, Copy, Download, Check } from 'lucide-react'
 import { CodeInvoer } from '@/components/ui/code-invoer'
+import { kopieer } from '@/lib/kopieer'
 import { Dialoog, INP } from '@/app/admin/instellingen/ui'
 import { LaadFout } from '@/components/ui/laad-fout'
 
@@ -214,7 +215,7 @@ function ActieDialoog({ actie, metCode, onSluit, onKlaar }: { actie: Actie; metC
             {codes.map((c) => <li key={c} className="font-mono text-sm tracking-wider bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-center">{c}</li>)}
           </ul>
           <div className="flex gap-2 flex-wrap">
-            <button type="button" className="btn-secondary" onClick={() => navigator.clipboard.writeText(tekst).then(() => toast.success('Gekopieerd'))}><Copy className="h-4 w-4" />Kopiëren</button>
+            <button type="button" className="btn-secondary" onClick={() => void kopieer(tekst)}><Copy className="h-4 w-4" />Kopiëren</button>
             <button type="button" className="btn-secondary" onClick={() => {
               const url = URL.createObjectURL(new Blob([tekst], { type: 'text/plain' }))
               const el = document.createElement('a'); el.href = url; el.download = 'nextgen-herstelcodes.txt'; el.click(); URL.revokeObjectURL(url)

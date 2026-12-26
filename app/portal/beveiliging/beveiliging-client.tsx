@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, ShieldCheck, Smartphone, KeyRound, Copy, Download, Check, RefreshCcw, ShieldOff } from 'lucide-react'
 import { CodeInvoer } from '@/components/ui/code-invoer'
+import { kopieer } from '@/lib/kopieer'
 import { Dialoog, INP } from '@/app/admin/instellingen/ui'
 
 /**
@@ -149,7 +150,7 @@ function Instellen({ setup, email, onAnnuleer, onKlaar }: { setup: Setup; email:
           <div className="text-xs text-gray-500">Kan je niet scannen? Voer deze sleutel handmatig in:</div>
           <div className="flex items-center gap-2 flex-wrap">
             <code className="font-mono text-sm sm:text-base tracking-wider bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 break-all">{setup.geheim}</code>
-            <button type="button" className="btn-secondary !px-2.5" aria-label="Sleutel kopiëren" onClick={() => navigator.clipboard.writeText(setup.geheim.replace(/\s/g, '')).then(() => toast.success('Sleutel gekopieerd'))}><Copy className="h-4 w-4" /></button>
+            <button type="button" className="btn-secondary !px-2.5" aria-label="Sleutel kopiëren" onClick={() => void kopieer(setup.geheim.replace(/\s/g, ''), 'Sleutel gekopieerd')}><Copy className="h-4 w-4" /></button>
           </div>
           <p className="text-[11px] text-gray-400">Account: {email ?? 'je e-mailadres'} · uitgever: NextGen · type: tijdgebaseerd. Deze sleutel wordt maar één keer getoond.</p>
         </div>
@@ -179,7 +180,7 @@ function Herstelcodes({ codes, onKlaar }: { codes: string[]; onKlaar: () => void
         {codes.map((c) => <li key={c} className="font-mono text-sm tracking-wider bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-center">{c}</li>)}
       </ul>
       <div className="flex gap-2 flex-wrap">
-        <button type="button" className="btn-secondary" onClick={() => navigator.clipboard.writeText(tekst).then(() => toast.success('Gekopieerd'))}><Copy className="h-4 w-4" />Kopiëren</button>
+        <button type="button" className="btn-secondary" onClick={() => void kopieer(tekst)}><Copy className="h-4 w-4" />Kopiëren</button>
         <button type="button" className="btn-secondary" onClick={() => {
           const url = URL.createObjectURL(new Blob([tekst], { type: 'text/plain' }))
           const a = document.createElement('a'); a.href = url; a.download = 'nextgenmedia-herstelcodes.txt'; a.click(); URL.revokeObjectURL(url)

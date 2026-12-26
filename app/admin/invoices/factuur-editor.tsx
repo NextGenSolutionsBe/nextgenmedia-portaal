@@ -10,6 +10,7 @@ import { X, Plus, Trash2, Copy, ArrowUp, ArrowDown, Loader2, Save, Send, Ban, Ro
 import { KilometerCheck } from './kilometer-check'
 import { InterneKostCheck } from './interne-kost'
 import { SlimInvullen } from './slim-invullen'
+import { useMagModule } from '@/components/admin/mijn-modules'
 import { formatEuro } from '@/lib/utils'
 import { DEFAULT_VAT } from '@/lib/invoices'
 import { factuurdagVan, reeksLijnen } from '@/lib/facturatie/reeks'
@@ -169,7 +170,9 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
   })
   // Slim invullen uit het contract (enkel bij een nieuwe factuur met een contract).
   // Geopend vanuit een contract: meteen het contract lezen, zoals het voorstel voor de contractwaarde.
-  const [slim, setSlim] = useState(() => !invoiceId && !!standaard?.contract_id)
+  // Slim invullen leest het contract: enkel met Klantovereenkomsten.
+  const magContract = useMagModule()('contracts')
+  const [slim, setSlim] = useState(() => !invoiceId && !!standaard?.contract_id && magContract)
   // Enkel bij een nieuwe factuur: eenmalig of maandelijks doorlopend (terugkerende definitie).
   const [herhaling, setHerhaling] = useState<'eenmalig' | 'maandelijks'>('eenmalig')
   /** Het nummer waarmee de klant deze factuur al kreeg (per mail of via Peppol). */
@@ -342,7 +345,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
                     const c = contracten.find((x) => x.id === e.target.value)
                     setKop((k) => ({ ...k, contract_id: e.target.value, client_id: k.client_id || c?.client_id || '', klant_referentie: k.klant_referentie || c?.bestelbon || '' }))
                   }}><option value="">— Losse factuur, geen contract —</option>{contractOpties.map((c) => <option key={c.id} value={c.id}>{c.titel} · {c.label}</option>)}</select>
-                  {nieuw && kop.contract_id && !slim && (
+                  {nieuw && kop.contract_id && !slim && magContract && (
                     <button type="button" onClick={() => setSlim(true)} className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-violet-700 hover:text-violet-900">
                       <Sparkles className="h-3.5 w-3.5" />Slim invullen uit het contract
                     </button>

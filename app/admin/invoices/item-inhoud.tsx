@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { Copy, Check, AlertTriangle, Info, StickyNote, Paperclip, Receipt } from 'lucide-react'
 import { formatEuro } from '@/lib/utils'
+import { kopieer } from '@/lib/kopieer'
 import { berekenRegel, berekenTotalen, eenheidTekst } from '@/lib/facturen/regels'
 import { adresRegels, kopieerTekst, prestatieTekst, prijsTekst, regelKopie, FACTUUR_TYPES, type ItemDetail } from '@/lib/facturatie/item-model'
 import type { PlannerStatus } from '@/lib/facturatie/planner-model'
@@ -34,19 +35,10 @@ export async function laadItem(id: string): Promise<ItemData> {
   return j as ItemData
 }
 
-export async function kopieer(tekst: string, melding = 'Gekopieerd.'): Promise<void> {
-  try { await navigator.clipboard.writeText(tekst) } catch {
-    // Oudere browsers / geen toestemming: via een tijdelijk tekstvak.
-    const t = document.createElement('textarea'); t.value = tekst; t.style.position = 'fixed'; t.style.opacity = '0'
-    document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove()
-  }
-  toast.success(melding)
-}
-
 export function KopieerKnop({ tekst, label, klein, melding }: { tekst: string; label?: string; klein?: boolean; melding?: string }) {
   const [ok, setOk] = useState(false)
   return (
-    <button type="button" onClick={async () => { await kopieer(tekst, melding); setOk(true); setTimeout(() => setOk(false), 1500) }}
+    <button type="button" onClick={async () => { if (await kopieer(tekst, melding)) { setOk(true); setTimeout(() => setOk(false), 1500) } }}
       className={klein ? 'h-7 px-2 inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white text-[11px] text-gray-700 hover:border-gray-400 shrink-0' : 'btn-secondary text-sm'}
       title={label ?? 'Kopiëren'} aria-label={label ?? 'Kopiëren'}>
       {ok ? <Check className="h-3.5 w-3.5 text-green-700" /> : <Copy className="h-3.5 w-3.5" />}{label && <span>{label}</span>}
