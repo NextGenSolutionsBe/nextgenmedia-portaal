@@ -32,6 +32,8 @@ beforeEach((t) => {
   ;(t as any).mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-28T10:00:00Z').getTime() })
   leegDb(); console.warn = () => {}
   db.tabellen = {
+    // De kosten van de setters hangen aan de ene verkooporganisatie; hier zonder setters, dus zonder kosten.
+    sales_clients: [{ id: 'verkoop', name: 'NextGenMedia', status: 'active', created_at: '2026-01-01T00:00:00Z' }],
     app_settings: [
       { key: 'fiscaal', value: { bv: { eerste_boekjaar_start: '2026-10-01', eerste_boekjaar_einde: '2027-09-30', boekjaar_einde: '09-30' } } },
       { key: 'financiele_planning', value: { doel_winst_jaar: { 2027: 12000 }, lonen: {} } },

@@ -26,6 +26,8 @@ beforeEach((t) => {
   ;(t as any).mock.timers.enable({ apis: ['Date'], now: nu })
   leegDb(); console.warn = () => {}
   db.tabellen = {
+    // De kosten van de setters hangen aan de ene verkooporganisatie; hier zonder setters, dus zonder kosten.
+    sales_clients: [{ id: 'verkoop', name: 'NextGenMedia', status: 'active', created_at: '2026-01-01T00:00:00Z' }],
     app_settings: [{ key: 'fiscaal', value: { bv: { eerste_boekjaar_start: '2026-10-01', eerste_boekjaar_einde: '2027-09-30', boekjaar_einde: '09-30' } } }],
     clients: [{ id: 'k1', company_name: 'Bakkerij Voorbeeld' }],
     contracts: [{ id: 'c-getekend', title: 'Website', status: 'signed' }, { id: 'c-verstuurd', title: 'Social media 2027', status: 'sent', client_id: 'k1', contract_waarde_excl: 1000, sent_at: '2026-12-20T10:00:00Z' }, { id: 'c-weg', title: 'Oud voorstel', status: 'cancelled' }],
