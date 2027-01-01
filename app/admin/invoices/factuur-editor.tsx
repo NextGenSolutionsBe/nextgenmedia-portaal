@@ -213,13 +213,13 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
   const nietGelezen = nieuw ? !!laadFout : !factuur
   const btw = getal(kop.vat_pct, DEFAULT_VAT)
   // Nederlands bedrijf: de btw is verlegd (0%). Een factuur die de klant al kreeg, blijft zoals ze was.
-  const verlegd = !nietGelezen && !vertrokken && (nieuw || normaliseerVerzendstatus(factuur?.status) !== 'verstuurd') && isBtwVerlegd(klanten.find((k) => k.id === kop.client_id))
-  const wasVerlegd = useRef(false)
+  const verlegd = !nietGelezen && !vertrokken && (nieuw || normaliseerVerzendstatus(factuur?.status) === 'te_versturen') && isBtwVerlegd(klanten.find((k) => k.id === kop.client_id))
+  /** De klant waarvoor alles op 0% staat: enkel wie daarna een andere klant kiest, krijgt het gewone tarief terug (nooit door te markeren of te versturen). */
+  const verlegdVoor = useRef('')
   useEffect(() => {
-    if (verlegd) { setRegels(regelsVerlegd); setKop((k) => (getal(k.vat_pct, DEFAULT_VAT) === 0 ? k : { ...k, vat_pct: '0' })) }
-    else if (wasVerlegd.current) { setRegels((l) => l.map((r) => (r.btw_pct === 0 ? { ...r, btw_pct: DEFAULT_VAT } : r))); setKop((k) => ({ ...k, vat_pct: String(DEFAULT_VAT) })) }
-    wasVerlegd.current = verlegd
-  }, [verlegd, regels, kop.vat_pct])
+    if (verlegd) { verlegdVoor.current = kop.client_id; setRegels(regelsVerlegd); setKop((k) => (getal(k.vat_pct, DEFAULT_VAT) === 0 ? k : { ...k, vat_pct: '0' })) }
+    else if (verlegdVoor.current && kop.client_id && kop.client_id !== verlegdVoor.current) { verlegdVoor.current = ''; setRegels((l) => l.map((r) => (r.btw_pct === 0 ? { ...r, btw_pct: DEFAULT_VAT } : r))); setKop((k) => ({ ...k, vat_pct: String(DEFAULT_VAT) })) }
+  }, [verlegd, regels, kop.vat_pct, kop.client_id])
   const totalen = useMemo(() => berekenTotalen(regels), [regels])
   const vuil = nieuw || JSON.stringify({ k: kop, r: regels, v: verzendDatum }) !== origineel
   const magInhoud = nieuw || (factuur?.magInhoud ?? false)
