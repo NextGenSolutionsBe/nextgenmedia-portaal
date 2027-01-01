@@ -14,7 +14,7 @@ let huidig: Db | null = null
 const M = Module as any
 const vorige = M._load
 M._load = function (req: string, parent: unknown, isMain: boolean) {
-  if (/lib\/supabase\/server(\.ts)?$/.test(req)) return { createAdminSupabaseClient: () => huidig, requireStaff: async () => ({ id: U(11), email: null }) }
+  if (/lib\/supabase\/server(\.ts)?$/.test(req)) return { createAdminSupabaseClient: () => huidig, getUserRole: async () => 'admin', requireStaff: async () => ({ id: U(11), email: null }) }
   if (req === '@vercel/functions') return { waitUntil: () => undefined }
   // `cache` bestaat enkel in de serverversie van React.
   if (req === 'react') return { ...vorige.call(this, req, parent, isMain), cache: (f: unknown) => f }
