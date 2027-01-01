@@ -130,8 +130,8 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     if (!inv || !(await magRijZien(actor.userId, 'invoices', id))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const status = normaliseerVerzendstatus(inv.status)
     const inhoudOk = magInhoudBewerken(status)
-    // Nederlands bedrijf: de btw is verlegd. Een factuur die de klant al kreeg, houdt haar btw.
-    if (status !== 'verstuurd' && b.al_vertrokken !== true && ['regels', 'amount_excl', 'vat_pct'].some((k) => k in b) && await klantBtwVerlegd(admin, 'client_id' in b ? b.client_id : inv.client_id)) zetInvoerVerlegd(b)
+    // Nederlands bedrijf: de btw is verlegd. Een factuur die de klant al kreeg, houdt haar btw (ook gecrediteerd of geannuleerd).
+    if (status === 'te_versturen' && b.al_vertrokken !== true && ['regels', 'amount_excl', 'vat_pct'].some((k) => k in b) && await klantBtwVerlegd(admin, 'client_id' in b ? b.client_id : inv.client_id)) zetInvoerVerlegd(b)
 
     const patch: Record<string, unknown> = {}
     // Altijd aanpasbaar.

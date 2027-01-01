@@ -281,3 +281,39 @@ test('verstuurd vlak na middernacht: het venster toont en bewaart de Belgische d
   // De verzenddatum veranderde niet: ze gaat niet mee en blijft dus staan.
   assert.deepEqual([patch().periode, 'sent_at' in patch()], ['2027-02', false])
 })
+
+test('Nederlands bedrijf: 0% in de editor en de wizard, en markeren als verstuurd zet de btw nooit terug', async () => {
+  const gewoon = server.antwoord, nl = { ...klant, btw: 'NL857398957B01', land: 'Nederland' }
+  server.antwoord = async (v) => {
+    if (v.url.endsWith('/keuzes')) return { ...(await gewoon(v) as object), klanten: [nl, { ...klant, id: 'k2', naam: 'Tweede BV' }] }
+    return v.url.includes('/klant?') ? { klant: nl } : gewoon(v)
+  }
+  const totaal = (s: { tekst: () => string }) => /Totaal: €\s([\d.,]+) excl\. · €\s([\d.,]+) incl/.exec(s.tekst())?.slice(1)
+  try {
+    const s = await editor()
+    assert.deepEqual(totaal(s), ['979', '979'])
+    await s.klik('Opslaan')
+    assert.deepEqual([patch().vat_pct, patch().regels.map((r: any) => r.btw_pct)], ['0', [0]])
+    // De factuur wordt verstuurd terwijl het venster openstaat: ze blijft op 0%, en er valt niets op te slaan.
+    for (const status of ['verstuurd', 'gecrediteerd', 'geannuleerd']) {
+      bewaard = { ...bewaard, factuur: { ...factuur, vat_pct: 0, status: 'te_versturen' }, regels: [{ ...regel, btw_pct: 0 }] }
+      const e = await editor()
+      await e.typ('Referentie', 'REF-9')
+      bewaard.factuur = { ...bewaard.factuur, status, verzendstatus: status }
+      await e.klik('Opslaan')
+      assert.deepEqual(totaal(e), ['979', '979'], status)
+      await assert.rejects(() => e.klik('Opslaan'), /staat uit/, status)
+    }
+    // Wat de klant met btw kreeg, blijft met btw, ook na openen.
+    for (const status of ['verstuurd', 'gecrediteerd', 'geannuleerd']) {
+      bewaard = { factuur: { ...factuur, status, verzendstatus: status }, regels: [regel], wijzigingen: [] }
+      assert.deepEqual(totaal(await editor()), ['979', '1.184,59'], status)
+      assert.match((await wizard()).tekst(), /1\.184,59/, status)
+    }
+    // Kies je een andere klant, dan komt het gewone tarief terug.
+    bewaard = { factuur: { ...factuur, vat_pct: 0, status: 'te_versturen' }, regels: [{ ...regel, btw_pct: 0 }], wijzigingen: [] }
+    const w = await editor()
+    w.velden().find((v) => v.type === 'select' && v.props.value === 'k1')!.props.onChange({ target: { value: 'k2' } }); await w.rust()
+    assert.deepEqual(totaal(w), ['979', '1.184,59'])
+  } finally { server.antwoord = gewoon }
+})

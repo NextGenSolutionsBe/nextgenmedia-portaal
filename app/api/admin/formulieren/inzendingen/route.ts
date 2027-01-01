@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { formulierGuard, migratieAntwoord, isUuid } from '@/lib/formulieren/server'
+import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
@@ -16,6 +17,7 @@ export async function GET(req: NextRequest) {
     if (!g.ok) return g.response
     const klant = req.nextUrl.searchParams.get('klant')
     if (!isUuid(klant)) return NextResponse.json({ error: 'Klant ontbreekt' }, { status: 400 })
+    if (!(await magKlantZien(g.actor.userId, klant))) return NextResponse.json({ error: 'Klant niet gevonden' }, { status: 404 })
     const admin = createAdminSupabaseClient()
     const { data, error } = await admin.from('formulier_inzendingen')
       .select('id, formulier_id, naam, email, status, created_at')

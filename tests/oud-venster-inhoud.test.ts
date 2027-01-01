@@ -50,7 +50,7 @@ Object.assign(nep, {
   },
   '@/lib/meetings/rechten': { plannerRechten: async () => ({ persoon: ik }), magMeeting: () => true }, '@/lib/meetings/kalender-server': {}, '@/lib/meetings/klantboeking-server': {},
   '@/lib/sales/google-calendar': {}, '@/lib/sales/service': { getOrCreateSalesOrg: async () => ({ id: U(9) }) }, '@/lib/sales/afscherming-server': { vasteVerkoop: async () => ({ vast: null }) },
-  '@/lib/agenda/pipeline-server': {}, '@/lib/bellijsten/server': {}, '@/lib/bedrijven/afscherming-server': { magMeetingZien: async () => true, magKlantZien: async () => true },
+  '@/lib/agenda/pipeline-server': {}, '@/lib/bellijsten/server': {}, '@/lib/bedrijven/afscherming-server': { magMeetingZien: async () => true, magKlantZien: async () => true, magKlantKoppelen: async () => true, mijnKlanten: async () => null },
   '@/components/admin/mail-composer': { MailComposer: leeg, MailDialog: leeg }, '@/components/admin/persoon-foto': { PersoonFoto: leeg, PersoonKnop: (p: Rij) => h('button', { onClick: p.onClick }, p.label) }, '@/components/admin/sparrapport': { SparrapportVenster: leeg },
 })
 // De databank uit de hulp heeft eigen vervangers: die van hierboven gaan voor.

@@ -106,14 +106,14 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const [notitie, setNotitie] = useState('')
   const [bijlagen, setBijlagen] = useState<File[]>([])
   // Nederlands bedrijf: de btw is verlegd, dus elk artikel staat op 0%. Kies je daarna een andere klant, dan komt het gewone tarief terug.
-  const verlegd = isBtwVerlegd(klant) && !vertrokken
+  const [afgesloten, setAfgesloten] = useState(false) // gecrediteerd of geannuleerd: die blijft zoals ze was
+  const verlegd = isBtwVerlegd(klant) && !vertrokken && !afgesloten
   const btw = verlegd ? 0 : inst.standaard_btw_pct
-  const wasVerlegd = useRef(false)
+  const verlegdVoor = useRef('')
   useEffect(() => {
     if (laden) return
-    if (verlegd) setRegels(regelsVerlegd)
-    else if (wasVerlegd.current && klant) setRegels((l) => l.map((r) => (r.btw_pct === 0 ? { ...r, btw_pct: inst.standaard_btw_pct } : r)))
-    wasVerlegd.current = verlegd
+    if (verlegd) { verlegdVoor.current = klant!.id; setRegels(regelsVerlegd) }
+    else if (verlegdVoor.current && klant && klant.id !== verlegdVoor.current) { verlegdVoor.current = ''; setRegels((l) => l.map((r) => (r.btw_pct === 0 ? { ...r, btw_pct: inst.standaard_btw_pct } : r))) }
   }, [verlegd, regels, laden, klant, inst.standaard_btw_pct])
 
   // ── Laden: keuzes, artikelen en (bij aanpassen) het bestaande item ──
@@ -134,6 +134,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
           const r = await fetch(`/api/admin/invoices/${invoiceId}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
           const f = j.factuur
           setVertrokken(j.vertrokken || f.verzendstatus === 'verstuurd' ? { nummer: j.vertrokken ?? f.extern_factuurnummer ?? null } : null)
+          setAfgesloten(f.verzendstatus === 'gecrediteerd' || f.verzendstatus === 'geannuleerd')
           if (f.client_id) {
             const kr = await fetch(`/api/admin/invoices/klant?id=${f.client_id}`, { cache: 'no-store' }); const kj = await kr.json()
             if (kr.ok) setKlant(kj.klant)
