@@ -37,6 +37,7 @@ const shoots = require('../app/api/admin/shoots/route') as any
 const shoot = require('../app/api/admin/shoots/[id]/route') as any
 const briefings = require('../app/api/admin/clients/[id]/shoot-briefings/route') as any
 const content = require('../app/api/admin/social-content/route') as any
+const [formulier, inzendingen, perKlant, inzending] = ['[id]', '[id]/inzendingen', 'inzendingen', '[id]/inzendingen/[inzendingId]'].map((x) => require(`../app/api/admin/formulieren/${x}/route`) as any)
 
 const vraag = (pad: string, body?: unknown, method = 'POST') => new NextRequest(`https://app.test${pad}`, body === undefined ? {} : { method, body: JSON.stringify(body) })
 const lees = async (r: Response) => ({ status: r.status, tekst: JSON.stringify(await r.json()) })
@@ -124,4 +125,34 @@ test('niets nieuws bij een klant van het andere bedrijf, wel bij een eigen of ee
   assert.equal((await shoot.PATCH(vraag('/x', { ...shootPlan(B), versie: 1 }, 'PATCH'), params(id(92)))).status, 200)
   ik = SOFIE
   for (const [naam, , doe] of poging) assert.equal((await doe(B)).status, 200, naam)
+})
+
+test('Planning Media: een klant die er pas op gezet werd, blijft zichtbaar, ook zonder project of dienst', async () => {
+  rijen('clients').find((k) => k.id === NIEUW)!.created_by = BAAS
+  assert.doesNotMatch((await plan()).tekst, /Net aangemaakt/)
+  rijen('cp_klanten').push({ client_id: NIEUW, actief: true })
+  assert.match((await plan()).tekst, /Net aangemaakt/)
+})
+
+test('Formulieren: geen link, antwoord of inzending van een klant van Solutions, wel die zonder klant', async () => {
+  const F = id(101), stuk = (n: number, client_id: string | null, naam: string) => ({ id: id(n), formulier_id: F, client_id, link_id: null, naam, status: 'nieuw', antwoorden: {}, velden_snapshot: [], created_at: `2026-12-0${n - 110}T10:00:00Z` })
+  Object.assign(db.tabellen, {
+    formulieren: [{ id: F, titel: 'Intake', status: 'actief', velden: [], instellingen: {} }],
+    formulier_links: [A, B, null].map((client_id, i) => ({ id: id(105 + i), formulier_id: F, client_id, token: `token-${i}`, eenmalig: false, created_at: '2026-12-01T10:00:00Z' })),
+    formulier_inzendingen: [stuk(111, A, 'Van A'), stuk(112, B, 'Van B'), stuk(113, null, 'Zonder klant')],
+  })
+  const p = (x: object) => ({ params: Object.assign(Promise.resolve(x), x) })
+  const beeld = async () => {
+    const [f, i] = await Promise.all([formulier.GET(vraag('/x'), p({ id: F })), inzendingen.GET(vraag('/x'), p({ id: F }))])
+    return [(await f.json()).links.map((l: any) => l.token).sort().join(), (await i.json()).inzendingen.map((x: any) => x.naam).sort().join()]
+  }
+  assert.deepEqual(await beeld(), ['token-0,token-2', 'Van A,Zonder klant'])
+  const open = async (n: number) => (await inzending.GET(vraag('/x'), p({ id: F, inzendingId: id(n) }))).status
+  assert.deepEqual([await open(111), await open(112), await open(113)], [200, 404, 200])
+  assert.equal((await inzending.PATCH(vraag('/x', { status: 'verwerkt' }, 'PATCH'), p({ id: F, inzendingId: id(112) }))).status, 404)
+  assert.equal(rijen('formulier_inzendingen')[1].status, 'nieuw')
+  assert.equal((await perKlant.GET(vraag(`/x?klant=${B}`))).status, 404)
+  ik = SOFIE
+  assert.deepEqual(await beeld(), ['token-0,token-1,token-2', 'Van A,Van B,Zonder klant'])
+  assert.equal(await open(112), 200)
 })
