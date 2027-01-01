@@ -114,6 +114,10 @@ export type PlanFactuur = {
   maand: string
   /** Factuurdatum (JJJJ-MM-DD), als die gekend is. */
   datum: string | null
+  /** Maand van een reeks (JJJJ-MM). Twee maanden van één reeks kunnen in dezelfde kalendermaand vallen. */
+  reeksMaand?: string
+  /** JJJJ-MM waarin de btw hoort: de maand van de datum op de factuur zelf. Leeg = `maand`. */
+  btwMaand?: string
   client_id: string | null
   /** Klantnaam zoals ingevuld (zelf ingevoerd); anders via client_id. */
   klant: string | null
@@ -126,7 +130,12 @@ export type PlanFactuur = {
   /** Enkel bij zelf ingevoerd: het gekozen btw-tarief. */
   btwPct?: number
   gefactureerd: boolean
+  /** Wacht op een goedkeuring in Opleveringen (branding). */
+  wacht?: boolean
 }
+
+/** Unieke sleutel voor een lijst. */
+export const factuurSleutel = (f: PlanFactuur) => `${f.bron}-${f.id}-${f.reeksMaand ?? f.maand}`
 
 export const VIA_LABEL: Record<PlanFactuurVia, string> = { peppol: 'Via Peppol', app: 'Uit de app', open: 'Te factureren', hand: 'Zelf ingevoerd' }
 
@@ -209,6 +218,18 @@ export type PotentieelContract = {
   waardeIsVoorstel: boolean
   /** De facturen als het vandaag getekend wordt (uit de contractgegevens); leeg = nog niet te verdelen. */
   facturen: PotentieelFactuur[]
+  /** Er vertrok al een factuur van dit contract: na het tekenen plant de app dan niets meer bij. */
+  deelGefactureerd: boolean
+  /** Nog niet verstuurd om te tekenen (klaar voor verzenden). */
+  nietVerstuurd?: boolean
+}
+
+/**
+ * Een contract dat nog niet verstuurd is, hoort er enkel bij als er al facturen klaarstaan: die tellen nog niet bij Nog te
+ * factureren, en zonder dit stonden ze nergens.
+ */
+export function nogTeVersturen(c: { status: string | null; enkel_ons?: boolean | null }): boolean {
+  return !c.enkel_ons && ['draft', 'klaar_voor_verzenden'].includes(String(c.status ?? '').toLowerCase())
 }
 
 /** Een verstuurd contract telt als potentieel zolang het niet getekend, geannuleerd of verlopen is. */

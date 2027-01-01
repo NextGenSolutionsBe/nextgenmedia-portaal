@@ -32,7 +32,7 @@ async function factuurKosten(admin: Admin, van: string, tot: string): Promise<Aa
         const bedrag = Number(k.kostprijs_excl) || 0
         if (!bedrag) return
         uit.push({
-          id: `factuurkost:${f.kop.ref.invoice_id ?? f.kop.ref.recurring_id ?? 'x'}:${maand}:${i}`, bron: 'factuurkosten', datum,
+          id: `factuurkost:${f.kop.ref.invoice_id ?? f.kop.ref.recurring_id ?? 'x'}:${f.kop.ref.maand ?? maand}:${i}`, bron: 'factuurkosten', datum,
           leverancier: k.leverancier ?? null, omschrijving: k.omschrijving || f.kop.omschrijving || null,
           bedrag_excl: Math.round(bedrag * 100) / 100, bedrag_incl: null, categorie: k.categorie ?? null,
         })

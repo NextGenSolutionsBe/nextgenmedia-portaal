@@ -11,6 +11,7 @@ import { ExportKnop } from '@/components/admin/export-knop'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { directeKostenPerJaar } from '@/lib/facturen/kosten-data'
 import { KOSTEN_STATUS_LABEL } from '@/lib/facturen/kosten-winst'
+import { isAfgesloten, normaliseerVerzendstatus } from '@/lib/facturen/status'
 
 // Omzet is GEEN prognose meer: het zijn de feiten uit je facturen. Hier log je
 // enkel kosten (tab Kosten); winst = omzet (facturen) − kosten.
@@ -39,7 +40,7 @@ export default async function FinanceOverviewPage({ searchParams }: { searchPara
   // Omzet per dienst, uit de facturen van dit boekjaar.
   const perService: Record<string, number> = {}
   for (const i of c.invoices) {
-    if ((i.status ?? '') === 'geannuleerd') continue
+    if (isAfgesloten(normaliseerVerzendstatus(i.status))) continue // geannuleerd of gecrediteerd, zoals in de omzet erboven
     const slug = i.service_slug || 'overig'
     perService[slug] = (perService[slug] ?? 0) + Number(i.amount_excl ?? 0)
   }

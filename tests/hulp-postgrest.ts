@@ -17,7 +17,7 @@ export const db = {
   /** Krijgt elke rij die geschreven wordt (en hoeveel er in dat pakket zitten). */
   weiger: null as ((tabel: string, rij: Rij, aantal: number) => Weiger) | null,
   /** Een lezing die mislukt, per tabel. */
-  leesfout: null as ((tabel: string) => Exclude<Weiger, 'weg'>) | null,
+  leesfout: null as ((tabel: string, vraag: string) => Exclude<Weiger, 'weg'>) | null,
   /** Elke schrijfactie: tabel en aantal rijen. */
   geschreven: [] as { tabel: string; aantal: number }[],
   /** Alles wat niet naar de databank gaat (AI …). Standaard gaat er niets naar buiten. */
@@ -94,11 +94,11 @@ async function databank(url: URL, init: RequestInit): Promise<Response> {
   let geraakt: Rij[] = []
 
   if (methode === 'HEAD') {
-    const f = db.leesfout?.(tabel)
+    const f = db.leesfout?.(tabel, decodeURIComponent(url.search))
     return f ? fout(f, 500) : new Response(null, { status: 200, headers: { 'content-range': `*/${rijen(tabel).filter(past).length}` } })
   }
   if (methode === 'GET') {
-    const f = db.leesfout?.(tabel)
+    const f = db.leesfout?.(tabel, decodeURIComponent(url.search))
     if (f) return fout(f, 500)
     // Zoals Postgres: wat gelijk staat, heeft geen vaste volgorde. Hier wisselt ze bij elke vraag.
     const alle = rijen(tabel).filter(past)

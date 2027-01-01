@@ -2,9 +2,10 @@
 
 import { useState } from 'react'
 import type { JaarPlan, PlanMaand } from '@/lib/financieel/planning/model'
-import { Info, Legende, MAANDEN, Schakelaar, Spark, Tegel, Kaart, e0, eKort, maandLabel, maandKort, datumKort, pct } from './gedeeld'
+import { Info, Legende, MAANDEN, Schakelaar, Spark, Tegel, Kaart, e0, eAs, eKort, maandLabel, maandKort, datumKort, pct, stap } from './gedeeld'
 import { OpbouwPaneel, type Ctx, type Soort } from './opbouw'
 import { DubbelLoon } from './kosten'
+import { DoelGrafiek } from './doel-grafiek'
 
 export function Overzicht({ c }: { c: Ctx }) {
   return c.maand ? <MaandOverzicht c={c} /> : <JaarOverzicht c={c} />
@@ -20,7 +21,8 @@ function JaarOverzicht({ c }: { c: Ctx }) {
   const kies = (s: Soort) => setOpen((x) => (x === s ? null : s))
   const ms = plan.maanden
   const tot = nu.tot
-  const isNu = stand === 'nu'
+  // Een boekjaar dat nog moet beginnen, heeft geen "tot nu".
+  const isNu = stand === 'nu' && !!tot
   const reeks = isNu ? ms.filter((m) => !!tot && m.maand <= tot) : ms
   const later = ms.map((m) => !tot || m.maand > tot)
   const budget = som(reeks, (m) => m.budgetVennoten ?? 0)
@@ -34,7 +36,7 @@ function JaarOverzicht({ c }: { c: Ctx }) {
   return (
     <div className="space-y-5">
       <DubbelLoon c={c} />
-      <DoelMeter plan={plan} openNa={() => { setStand('nu'); setOpen((x) => (x === 'na' && isNu ? null : 'na')) }} naOpen={open === 'na' && isNu} />
+      <DoelMeter plan={plan} kiesMaand={c.kiesMaand} openNa={() => { setStand('nu'); setOpen((x) => (x === 'na' && (isNu || !tot) ? null : 'na')) }} naOpen={open === 'na' && (isNu || !tot)} />
 
       <section>
         <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
@@ -47,7 +49,7 @@ function JaarOverzicht({ c }: { c: Ctx }) {
               <p>Gefactureerd + nog te factureren − kosten = winst of verlies, vóór vennootschapsbelasting. Klik op een blokje voor de opbouw.</p>
             </Info>
           </div>
-          <Schakelaar label="Periode" waarde={stand} onKies={(k) => { setStand(k); setOpen(null) }} opties={[{ key: 'nu', label: tot ? `Tot ${maandKort(tot)}` : 'Tot nu' }, { key: 'jaar', label: 'Heel het boekjaar' }]} />
+          {tot && <Schakelaar label="Periode" waarde={stand} onKies={(k) => { setStand(k); setOpen(null) }} opties={[{ key: 'nu', label: `Tot ${maandKort(tot)}` }, { key: 'jaar', label: 'Heel het boekjaar' }]} />}
         </div>
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
           <Tegel titel="Gefactureerd" cijfer={e0(s.gef)} toon={s.gef > 0 ? 'goed' : undefined} voet="excl. btw"
@@ -78,8 +80,8 @@ function JaarOverzicht({ c }: { c: Ctx }) {
   )
 }
 
-/** Het winstdoel van het boekjaar: de winst van de maanden tot nu opgeteld, tegenover het doel. */
-function DoelMeter({ plan, openNa, naOpen }: { plan: JaarPlan; openNa: () => void; naOpen: boolean }) {
+/** Het winstdoel van het boekjaar: elke maand de kosten dekken en het doel overhouden, en de winst tot nu opgeteld. */
+function DoelMeter({ plan, kiesMaand, openNa, naOpen }: { plan: JaarPlan; kiesMaand: (m: string) => void; openNa: () => void; naOpen: boolean }) {
   const d = plan.doel
   const nu = plan.nu
   const deel = d.jaar > 0 ? Math.max(0, Math.min(1, d.totNu / d.jaar)) : 1
@@ -94,6 +96,7 @@ function DoelMeter({ plan, openNa, naOpen }: { plan: JaarPlan; openNa: () => voi
             <span className="label-mono">Doel boekjaar {plan.jaar}</span>
             <Info titel="Winstdoel">
               <p>Winst = omzet (excl. btw) min kosten, budget vennoten en lonen, vóór vennootschapsbelasting.</p>
+              <p>Elk vak in de grafiek is wat die maand nodig heeft: de kosten plus {e0(d.perMaand)} winst. Wat binnenkomt dekt eerst de kosten (tot aan de zwarte lijn), al wat erboven komt is winst. Lichter is wat nog bij Te factureren staat. Klik op een maand voor alles van die maand.</p>
               <p>Tot nu = de maanden tot en met {nu.tot ? maandLabel(nu.tot) : 'nu'} opgeteld. Een maand die voorbij is telt enkel wat gefactureerd is; deze maand telt ook wat nog te factureren is.</p>
               <p>De lichte balk is de raming voor heel het boekjaar, met wat nog gepland staat. Het doel pas je aan bij Instellingen.</p>
             </Info>
@@ -104,13 +107,19 @@ function DoelMeter({ plan, openNa, naOpen }: { plan: JaarPlan; openNa: () => voi
           </div>
           <div className="text-xs text-gray-500 mt-1.5">winst {nu.tot ? `t.e.m. ${maandKort(nu.tot)}` : 'tot nu'}</div>
         </div>
-        <div className="flex items-start gap-5 sm:gap-8">
-          <Stat label="Raming" waarde={e0(plan.winst)} sub={`${pct(raming)} van het doel`} />
+        {/* Onderaan uitgelijnd: op de gsm breekt een label soms in twee, dan staan de cijfers toch op één lijn. */}
+        <div className="flex items-end gap-5 sm:gap-8">
+          <Stat label="Raming" waarde={e0(plan.winst)} sub={d.jaar > 0 ? `${pct(Math.max(0, plan.winst / d.jaar))} van het doel` : undefined} />
           {gehaald ? <Stat label="Erboven" waarde={e0(d.totNu - d.jaar)} goed /> : <Stat label="Nodig per maand" waarde={nodig !== null ? e0(nodig) : '—'} sub={nodig !== null ? `nog ${d.restMaanden} mnd` : undefined} />}
-          <Stat label="Na belasting" waarde={e0(nu.venb.naBelasting)} sub="tot nu" onClick={openNa} actief={naOpen} />
+          <Stat label="Na belasting" waarde={e0((nu.tot ? nu : plan).venb.naBelasting)} sub={nu.tot ? 'tot nu' : 'raming'} onClick={openNa} actief={naOpen} />
         </div>
       </div>
-      <div className="mt-5">
+      <div className="mt-6"><DoelGrafiek plan={plan} kiesMaand={kiesMaand} lopend={nu.tot} /></div>
+      <div className="mt-6 border-t border-gray-100 pt-5">
+        <div className="flex items-baseline justify-between gap-3 mb-2 text-sm">
+          <span className="font-medium text-gray-900">Heel het boekjaar</span>
+          <span className="tabular-nums text-gray-500">{e0(d.totNu)} van {e0(d.jaar)}</span>
+        </div>
         <div className="relative h-3 rounded-full bg-gray-100 overflow-hidden" role="progressbar" aria-valuenow={Math.round(deel * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Winst tot nu tegenover het doel">
           <div className="absolute inset-y-0 left-0 rounded-full bg-gray-300" style={{ width: `${raming * 100}%` }} />
           <div className={`absolute inset-y-0 left-0 rounded-full ${gehaald ? 'bg-green-600' : 'bg-gray-900'}`} style={{ width: `${deel * 100}%` }} />
@@ -128,7 +137,7 @@ function Stat({ label, waarde, sub, goed, onClick, actief }: { label: string; wa
     <>
       <div className="label-mono">{label}</div>
       <div className={`text-lg sm:text-xl font-bold tabular-nums mt-1 ${goed ? 'text-green-700' : 'text-gray-900'} ${onClick ? 'underline decoration-dotted decoration-gray-300 underline-offset-4' : ''}`}>{waarde}</div>
-      {sub && <div className="text-[11px] text-gray-500 tabular-nums">{sub}</div>}
+      <div className="text-[11px] text-gray-500 tabular-nums">{sub ?? '\u00a0'}</div>
     </>
   )
   if (!onClick) return <div className="text-right">{inhoud}</div>
@@ -142,6 +151,8 @@ function MaandOverzicht({ c }: { c: Ctx }) {
   const deel = doel > 0 ? Math.max(0, Math.min(1, m.winst / doel)) : 1
   const deelJaar = c.plan.doel.jaar > 0 ? Math.max(0, Math.min(1, m.cumulatief / c.plan.doel.jaar)) : 1
   const btw = m.btwGefactureerd + m.btwTeFactureren - m.btwAftrekbaar
+  // Een maand die voorbij is telt enkel wat gefactureerd is, maar er kan nog iets openstaan.
+  const nogOpen = c.data.facturen.filter((f) => !f.gefactureerd && f.maand === m.maand).length
   const naar = (s: Soort) => document.getElementById(`opbouw-${s}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   const q = Math.ceil(Number(m.maand.slice(5, 7)) / 3)
   return (
@@ -175,12 +186,12 @@ function MaandOverzicht({ c }: { c: Ctx }) {
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
         <Tegel titel="Gefactureerd" cijfer={e0(m.omzetGefactureerd)} toon={m.omzetGefactureerd > 0 ? 'goed' : undefined} voet="excl. btw" onClick={() => naar('omzet')}
           info={<p>Wat effectief gefactureerd is, excl. btw.</p>} />
-        <Tegel titel="Nog te factureren" teken="+" cijfer={e0(m.omzetTeFactureren)} voet={m.omzetTeFactureren ? 'excl. btw' : 'alles gefactureerd'} onClick={() => naar('omzet')}
+        <Tegel titel="Nog te factureren" teken="+" cijfer={e0(m.omzetTeFactureren)} voet={m.omzetTeFactureren ? 'excl. btw' : nogOpen ? `${nogOpen} nog open, telt niet mee` : 'alles gefactureerd'} onClick={() => naar('omzet')}
           info={<p>Wat deze maand nog bij Te factureren staat. Een maand die voorbij is telt enkel wat gefactureerd is: daar staat hier € 0.</p>} />
         <Tegel titel="Kosten" teken="−" cijfer={e0(m.kosten + m.loonkost)} voet={`${e0(m.loonkost)} lonen · ${e0(m.budgetVennoten ?? 0)} budget vennoten`} onClick={() => naar('kosten')}
           info={<p>Alles wat de BV deze maand kost, excl. btw: {e0(m.vasteKosten + m.eenmaligeKosten + m.andereKosten)} kosten{m.vbijdrage ? `, ${e0(m.vbijdrage)} vennootschapsbijdrage` : ''}, {e0(m.budgetVennoten ?? 0)} budget vennoten en {e0(m.loonkost)} lonen ({e0(m.lonen.reduce((t, l) => t + l.netto, 0))} netto).</p>} />
         <Tegel titel="Btw" periode={`Q${q}`} cijfer={e0(Math.abs(btw))} voet={btw < 0 ? 'terug te krijgen' : 'door te storten'} onClick={() => naar('btw')}
-          info={<p>Btw op de facturen van deze maand min de btw op de kosten. Telt mee in de aangifte van Q{q}.</p>} />
+          info={<p>Btw op de facturen die deze maand vertrokken en op wat nog te factureren is, min de btw op de kosten. Telt mee in de aangifte van Q{q}.</p>} />
       </div>
 
       <Verdeling titel={`Waar de omzet van ${MAANDEN[Number(m.maand.slice(5, 7)) - 1]} naartoe gaat`} omzet={m.omzet} kosten={m.kosten - (m.budgetVennoten ?? 0)} budget={m.budgetVennoten ?? 0} lonen={m.loonkost} rest={m.winst} winst={m.winst} />
@@ -206,15 +217,6 @@ function Balk({ label, deel, goed }: { label: string; deel: number; goed: boolea
 
 type Modus = 'winst' | 'omzet' | 'kosten'
 type Stuk = { v: number; klasse: string }
-
-/** Een mooi rond getal voor de stappen op de as. */
-function stap(bereik: number) {
-  if (!(bereik > 0)) return 1
-  const ruw = bereik / 4
-  const macht = 10 ** Math.floor(Math.log10(ruw))
-  const f = ruw / macht
-  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * macht
-}
 
 const PIXEL = { backgroundImage: 'repeating-linear-gradient(to top, currentColor 0 5px, transparent 5px 7px)' }
 
@@ -265,7 +267,7 @@ function MaandGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesMaand: 
       <div className="flex" onMouseLeave={() => setActief(null)}>
         <div className="relative w-14 shrink-0 h-60 sm:h-72" aria-hidden>
           {lijnen.map((v) => (
-             <span key={v} className="absolute right-2 translate-y-1/2 whitespace-nowrap font-mono text-[10px] text-gray-400 tabular-nums" style={{ bottom: `${y(v)}%` }}>{eKort(v)}</span>
+             <span key={v} className="absolute right-2 translate-y-1/2 whitespace-nowrap font-mono text-[10px] text-gray-400 tabular-nums" style={{ bottom: `${y(v)}%` }}>{eAs(v)}</span>
           ))}
         </div>
         <div className="relative flex-1 min-w-0">

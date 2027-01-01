@@ -102,6 +102,22 @@ export function billingDateFor(ym: string, day: string | null | undefined): stri
   return lastDayOfMonth(ym)
 }
 
+/**
+ * De maanden van reeksen die in dit jaar tellen, met de maand waarin: die van hun factuurdatum, zoals in Facturen
+ * (januari kan op 31 december gefactureerd worden). `bewaard` = de maanden met een eigen rij, en dus een eigen datum.
+ */
+export function reeksMaandenVanJaar<R extends { id: string; invoice_day?: string | null }>(
+  reeksen: R[], bewaard: { recurring_id: string; month: string; billing_date?: string | null }[], jaar: number,
+): { r: R; maand: string; telt: string }[] {
+  const eigen = new Map<string, Map<string, string | null>>()
+  for (const m of bewaard) eigen.set(m.recurring_id, (eigen.get(m.recurring_id) ?? new Map()).set(m.month, m.billing_date ?? null))
+  const venster = Array.from({ length: 14 }, (_, k) => shiftYM(`${jaar}-01`, k - 1))
+  return reeksen.flatMap((r) => {
+    const datums = eigen.get(r.id)
+    return [...new Set([...venster, ...(datums?.keys() ?? [])])].map((maand) => ({ r, maand, telt: (datums?.get(maand) ?? billingDateFor(maand, r.invoice_day)).slice(0, 7) }))
+  }).filter((x) => x.telt.startsWith(`${jaar}-`))
+}
+
 // ── Omzet → maandbedragen ────────────────────────────────────────────────────
 export type RevenueEntry = {
   id: string

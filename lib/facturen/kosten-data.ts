@@ -1,7 +1,7 @@
 import 'server-only'
 import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { lijstOfFout } from '@/lib/leesfout'
-import { maandIsGefactureerd, normalizeInvoiceStatus, recurringActiveInMonth, type RecurringInvoice } from '@/lib/invoices'
+import { maandIsGefactureerd, normalizeInvoiceStatus, recurringActiveInMonth, reeksMaandenVanJaar, type RecurringInvoice } from '@/lib/invoices'
 import { maandInhoud } from '@/lib/facturatie/reeks'
 import { isActiefItem, itemsUitReeks, type RuweMaand, type RuweReeks } from '@/lib/contracten/aflettering'
 import { laatsteMaand } from '@/lib/contracten/looptijd'
@@ -310,20 +310,24 @@ export async function directeKostenPerJaar(admin: Admin, year: number): Promise<
   const [inv, rec, maanden] = await Promise.all([
     alleRijen<{ id: string; kind: string | null }>((a, b) => admin.from('invoices').select('id, invoice_month, kind, status').like('invoice_month', `${year}-%`).order('id').range(a, b)),
     alleRijen<RecurringInvoice>((a, b) => admin.from('recurring_invoices').select('*').order('id').range(a, b)),
-    alleRijen<{ recurring_id: string; month: string; status: string | null; invoice_id: string | null; verwijderd_op: string | null }>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, status, invoice_id, verwijderd_op').like('month', `${year}-%`).order('id').range(a, b)),
+    // Elk jaar: een maand telt in de maand van haar factuurdatum, en die kan in een ander jaar liggen.
+    alleRijen<{ recurring_id: string; month: string; billing_date: string | null; status: string | null; invoice_id: string | null; verwijderd_op: string | null }>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, billing_date, status, invoice_id, verwijderd_op').order('id').range(a, b)),
   ])
   // Wat al gefactureerd is, telt ook als de reeks later korter werd.
   const gefactureerd = new Set(maanden.filter(maandIsGefactureerd).map((m) => `${m.recurring_id}:${m.month}`))
   // Een maand met een eigen factuur telt via die factuur, een weggehaalde maand niet (zoals loadCore in lib/finance-data.ts).
   const nietViaReeks = new Set(maanden.filter((m) => m.invoice_id || m.verwijderd_op).map((m) => `${m.recurring_id}:${m.month}`))
   const invoiceIds = inv.filter((i) => (i.kind ?? 'client') === 'client').map((i) => i.id)
-  const refs: { recurring_id: string; maand: string }[] = []
-  for (const r of rec) for (let mi = 0; mi < 12; mi++) { const maand = `${year}-${String(mi + 1).padStart(2, '0')}`; if (!nietViaReeks.has(`${r.id}:${maand}`) && (recurringActiveInMonth(r, maand) || gefactureerd.has(`${r.id}:${maand}`))) refs.push({ recurring_id: r.id, maand }) }
+  const refs = reeksMaandenVanJaar(rec, maanden, year)
+    .filter(({ r, maand }) => !nietViaReeks.has(`${r.id}:${maand}`) && (recurringActiveInMonth(r, maand) || gefactureerd.has(`${r.id}:${maand}`)))
+    .map(({ r, maand, telt }) => ({ recurring_id: r.id, maand, telt }))
+  const teltIn = new Map(refs.map((x) => [`${x.recurring_id}:${x.maand}`, x.telt]))
   const per = await kostenPerFactuur(admin, invoiceIds, refs)
   const perMaand = Array(12).fill(0) as number[]; const omzetPerMaand = Array(12).fill(0) as number[]
   const statusTelling: Record<KostenStatus, number> = { volledig: 0, voorlopig: 0, controle_vereist: 0, geen_directe_kosten: 0, ongecontroleerd: 0 }
   const facturen: FactuurMetKosten[] = []
   for (const f of per.values()) {
+    f.kop.invoice_month = teltIn.get(`${f.kop.ref.recurring_id}:${f.kop.ref.maand}`) ?? f.kop.invoice_month
     facturen.push(f)
     if (f.berekend.geannuleerd) continue
     const mi = Number((f.kop.invoice_month ?? '').slice(5, 7)) - 1
