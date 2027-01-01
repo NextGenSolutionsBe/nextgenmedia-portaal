@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Loader2, Trash2 } from 'lucide-react'
@@ -176,7 +177,7 @@ export function DealVenster({ deal, ik, namen, onSluit, onKlaar, onVerplaats, on
     try { await post({ actie: 'notitie', id: deal.id, tekst: nieuweNotitie }); setNieuweNotitie(''); await laadNotities() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setNotitieBezig(false) }
   }
   const verwijder = async () => {
-    if (!deal || !confirm(`${deal.bedrijf} uit de pipeline en de cijfers halen?`)) return
+    if (!deal || !(await zekerWeten(`${deal.bedrijf} uit de pipeline en de cijfers halen?`))) return
     try { await post({ actie: 'verwijder', id: deal.id }); onKlaar('Deal verwijderd.') } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }
 

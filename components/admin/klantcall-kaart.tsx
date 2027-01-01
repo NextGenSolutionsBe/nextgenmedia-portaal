@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Loader2, PhoneCall, Trash2 } from 'lucide-react'
@@ -54,7 +55,7 @@ export function KlantcallKaart({ clientId }: { clientId: string }) {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const haalWeg = async (id: string) => {
-    if (!window.confirm('Deze call weghalen?')) return
+    if (!(await zekerWeten('Deze call weghalen?'))) return
     try { await post({ actie: 'weg', id }); laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }
 

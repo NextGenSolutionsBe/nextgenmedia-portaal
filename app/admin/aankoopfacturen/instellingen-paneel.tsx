@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useState } from 'react'
 import { Check, ChevronDown, ExternalLink, Loader2, Mail, Pencil, Plus, ShieldCheck, X } from 'lucide-react'
 import { NaarBody } from '@/components/admin/naar-body'
@@ -136,7 +137,7 @@ function ClearfactsInstelling({ clearfacts, onClearfacts, meld }: { clearfacts: 
 function Bronnen({ data, onKlaar, meld }: { data: Data; onKlaar: () => void; meld: (m: Melding) => void }) {
   const [open, setOpen] = useState<string | null>(null)
   const ontkoppel = async (adres: string) => {
-    if (!window.confirm(`${adres} niet meer lezen? De facturen die er al uit kwamen blijven staan.`)) return
+    if (!(await zekerWeten(`${adres} niet meer lezen? De facturen die er al uit kwamen blijven staan.`))) return
     try { await post({ actie: 'gmail-ontkoppel', adres }); onKlaar(); meld({ tekst: `${adres} wordt niet meer gelezen.` }) } catch (err) { meld({ tekst: err instanceof Error ? err.message : 'Niet gelukt.', fout: true }) }
   }
   return (
@@ -250,7 +251,7 @@ function Portalen({ data, onKlaar, meld }: { data: Data; onKlaar: () => void; me
     } catch (e) { meld({ tekst: e instanceof Error ? e.message : 'Niet gelukt.', fout: true }) } finally { setBezig(false) }
   }
   const verberg = async (p: Portaal) => {
-    if (!window.confirm(`${p.naam} niet meer opvolgen?`)) return
+    if (!(await zekerWeten(`${p.naam} niet meer opvolgen?`))) return
     try { await post({ actie: 'portaal-weg', id: p.id }); onKlaar(); meld({ tekst: `${p.naam} wordt niet meer opgevolgd.` }) } catch (e) { meld({ tekst: e instanceof Error ? e.message : 'Niet gelukt.', fout: true }) }
   }
   return (

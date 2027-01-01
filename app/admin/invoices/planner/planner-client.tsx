@@ -31,6 +31,7 @@ import { SamenvoegBalk, SamenvoegVenster } from './samenvoegen'
 import { PeppolTellerKaart } from './peppol-teller'
 import { DatumInvoer } from '@/components/ui/datum-invoer'
 import { vloei } from '@/lib/beweging'
+import { DoelBalk } from '@/components/ui/streepjes'
 import { RolCijfer } from '@/components/ui/rol-cijfer'
 
 /**
@@ -322,6 +323,18 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
     </div>
   )
 
+  // Nog niets geladen: een laadscherm in dezelfde vorm, nooit € 0 of "geen items" terwijl we het nog niet weten.
+  if (!data) return (
+    <div className="skelet space-y-4" aria-busy="true" aria-label="Facturen laden">
+      <div className="flex gap-3 flex-wrap">
+        <div className="card-base flex-1 min-w-[280px] h-[300px] space-y-4"><div className="h-4 w-48 rounded bg-gray-200" /><div className="h-12 w-64 max-w-full rounded-lg bg-gray-200" /><div className="h-7 w-full rounded-md bg-gray-200" /><div className="h-4 w-72 max-w-full rounded bg-gray-100" /></div>
+        <div className="flex flex-col gap-2 w-full sm:w-[230px]">{[0, 1, 2].map((k) => <div key={k} className="card-base flex-1 min-h-[72px]"><div className="h-4 w-32 rounded bg-gray-200" /></div>)}</div>
+      </div>
+      <div className="card-base h-[150px]"><div className="h-9 w-80 max-w-full rounded-xl bg-gray-100" /></div>
+      <div className="card-base space-y-4">{[0, 1, 2, 3, 4, 5].map((k) => <div key={k} className="h-9 rounded-lg bg-gray-100" />)}</div>
+    </div>
+  )
+
   return (
     <div className="space-y-4">
       {/* ── Bovenaan: het maandelijkse omzetdoel van de geselecteerde maand + acties ── */}
@@ -333,23 +346,20 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
             {meter.gefactureerd >= MAAND_DOEL && MAAND_DOEL > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-[#166534] text-white px-2.5 py-0.5 text-[11px] font-semibold"><CheckCircle2 className="h-3 w-3" />Doel bereikt</span>}
           </div>
           <div className="flex items-baseline gap-2 flex-wrap mt-1">
-            <span className="text-2xl font-bold tabular-nums"><RolCijfer tekst={euro2(meter.gefactureerd)} /></span>
+            <span className="groot-cijfer tabular-nums"><RolCijfer tekst={euro2(meter.gefactureerd)} /></span>
             <span className="text-sm text-gray-500 tabular-nums">gefactureerd van {euro(MAAND_DOEL)}</span>
             {MAAND_DOEL > 0 && <span className="text-sm font-semibold tabular-nums">· {Math.round((meter.gefactureerd / MAAND_DOEL) * 100)}%</span>}
           </div>
-          <div className="mt-2 h-3 rounded-full bg-gray-200 overflow-hidden flex" role="img" aria-label={`${euro2(meter.gefactureerd)} gefactureerd en ${euro2(meter.open)} nog te factureren van ${euro(MAAND_DOEL)}`}>
-            <div className="h-full bg-[#166534]" style={{ width: `${meter.vulGefactureerd}%` }} />
-            <div className="h-full bg-gray-300" style={{ width: `${meter.vulOpen}%` }} />
-          </div>
-          <p className="mt-1.5 text-xs text-gray-600 tabular-nums">
-            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-gray-300" />Nog te factureren deze maand: <b className="text-gray-900"><RolCijfer tekst={euro2(meter.open)} /></b></span>
+          <DoelBalk gefactureerd={meter.gefactureerd} open={meter.open} doel={MAAND_DOEL} label={`${euro2(meter.gefactureerd)} gefactureerd en ${euro2(meter.open)} nog te factureren van ${euro(MAAND_DOEL)}`} />
+          <p className="mt-2.5 text-[13px] text-gray-600 tabular-nums">
+            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-orange-500" />Nog te factureren deze maand: <b className="text-gray-900"><RolCijfer tekst={euro2(meter.open)} /></b></span>
             {meter.gefactureerd < MAAND_DOEL && (
               <span className="text-gray-500"> · {meter.verwacht >= MAAND_DOEL ? 'als alles vertrokken is, is het doel bereikt' : `ook dan nog ${euro2(MAAND_DOEL - meter.verwacht)} te kort`}</span>
             )}
           </p>
           <MaanddoelPerBedrijf rijen={perBedrijf} doelen={doelen.doelen} kanAanpassen={doelen.kanAanpassen} onDoelen={doelen.zet} />
           {eerderAchterstallig.length > 0 && (
-            <button type="button" onClick={() => { setAnker(eerderAchterstallig[0].datum); setTab('te_factureren') }} className="mt-2 inline-flex items-center gap-1 rounded-full bg-orange-500 text-white px-2.5 py-0.5 text-[11px] font-medium hover:bg-orange-600">
+            <button type="button" onClick={() => { setAnker(eerderAchterstallig[0].datum); setTab('te_factureren') }} className="mt-2 inline-flex items-center gap-1 rounded-full bg-orange-700 text-white px-2.5 py-0.5 text-[11px] font-medium hover:bg-orange-600">
               <AlertTriangle className="h-3 w-3" />{eerderAchterstallig.length} achterstallig in eerdere maanden — bekijken
             </button>
           )}
@@ -369,7 +379,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
           <div role="tablist" aria-label="Facturen" className="inline-flex max-w-full overflow-x-auto no-scrollbar rounded-xl border border-gray-200 bg-gray-50 p-1">
             {TABS.map((t) => (
               <button key={t.key} role="tab" aria-selected={tab === t.key} type="button" onClick={() => { setTab(t.key); setSortering(null); if (weergave !== 'lijst') setWeergave('lijst') }}
-                className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${tab === t.key && weergave === 'lijst' ? 'bg-black text-white' : 'text-gray-700 hover:bg-white'}`}>
+                className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${tab === t.key && weergave === 'lijst' ? 'm-pil' : 'text-gray-700 hover:bg-white'}`}>
                 {t.label} <span className={`ml-1 tabular-nums text-xs ${tab === t.key && weergave === 'lijst' ? 'text-gray-400' : 'text-gray-500'}`}>{tellingen[t.key]}</span>
               </button>
             ))}
@@ -378,7 +388,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
             <div className="relative"><Search className="h-3.5 w-3.5 text-gray-400 absolute left-2 top-1/2 -translate-y-1/2" /><input {...zoekVeld()} className={`${sel} pl-7 w-44 sm:w-52`} placeholder="Zoek klant, project…" value={filters.project} onChange={(e) => zet('project', e.target.value)} aria-label="Zoeken" /></div>
             <div className="inline-flex rounded-lg border border-gray-200 p-0.5 bg-gray-50">
               {([['lijst', List, 'Lijst'], ['maand', CalendarDays, 'Kalender'], ['week', CalendarRange, 'Week']] as const).map(([w, Icon, label]) => (
-                <button key={w} type="button" onClick={() => setWeergave(w)} className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium ${weergave === w ? 'bg-black text-white' : 'text-gray-600 hover:bg-white'}`}><Icon className="h-3.5 w-3.5" />{label}</button>
+                <button key={w} type="button" onClick={() => setWeergave(w)} className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium ${weergave === w ? 'm-pil' : 'text-gray-600 hover:bg-white'}`}><Icon className="h-3.5 w-3.5" />{label}</button>
               ))}
             </div>
             <button type="button" onClick={() => setToonFilters((v) => !v)} className={`btn-secondary text-xs ${filtersActief(filters) ? 'ring-1 ring-black' : ''}`}><Filter className="h-3.5 w-3.5" />Filters{filtersActief(filters) ? ' •' : ''}</button>
@@ -531,7 +541,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
             </tbody>
           </table>
           {/* Totaalbalk: de zichtbare lijst + het volledige maandoverzicht */}
-          <div className="border-t-2 border-gray-900 bg-gray-50 px-4 py-3 flex flex-col lg:flex-row lg:items-center gap-3 lg:gap-6">
+          <div className="border-t border-gray-200 bg-gray-50 px-4 py-3 flex flex-col lg:flex-row lg:items-center gap-3 lg:gap-6">
             <div className="flex items-baseline gap-4 flex-wrap">
               <div><div className="text-[11px] text-gray-500">Te factureren items</div><div className="text-xl font-bold tabular-nums">{zichtbaarOpen.length}</div></div>
               <div><div className="text-[11px] text-gray-500">Totaal nog te factureren — excl. btw</div><div className="text-xl font-bold tabular-nums">{euro2(zichtbaarOpenTotaal)}</div></div>

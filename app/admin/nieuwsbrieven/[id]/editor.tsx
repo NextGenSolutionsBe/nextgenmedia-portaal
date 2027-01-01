@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -97,8 +98,8 @@ export function NieuwsbriefEditor({ id, magAanpassen, magVerwijderen }: { id: st
     <div className="space-y-4 animate-fade-in">
       {/* Kopbalk */}
       <div className="sticky top-14 z-20 -mx-4 md:-mx-6 lg:-mx-8 px-4 md:px-6 lg:px-8 py-2.5 bg-white/95 backdrop-blur border-b border-gray-200 flex flex-wrap items-center gap-2">
-        <Link href="/admin/nieuwsbrieven" className="btn-secondary !px-2" aria-label="Terug naar nieuwsbrieven" onClick={(e) => { if (gewijzigd && !confirm('Je hebt wijzigingen die nog niet bewaard zijn. Toch weggaan?')) e.preventDefault() }}><ChevronLeft className="h-4 w-4" /></Link>
-        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${gepubliceerd ? 'bg-green-600 text-white' : 'bg-gray-100 text-gray-700'}`}>{gepubliceerd ? 'Gepubliceerd' : 'Concept'}</span>
+        <Link href="/admin/nieuwsbrieven" className="btn-secondary !px-2" aria-label="Terug naar nieuwsbrieven" onClick={async (e) => { if (!gewijzigd) return; e.preventDefault(); if (await zekerWeten('Je hebt wijzigingen die nog niet bewaard zijn. Toch weggaan?', { knop: 'Toch weggaan' })) router.push('/admin/nieuwsbrieven') }}><ChevronLeft className="h-4 w-4" /></Link>
+        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${gepubliceerd ? 'bg-green-700 text-white' : 'bg-gray-100 text-gray-700'}`}>{gepubliceerd ? 'Gepubliceerd' : 'Concept'}</span>
         {gewijzigd && <span className="text-xs text-amber-700">Niet bewaard</span>}
         <div className="flex gap-1.5 lg:hidden ml-auto" role="tablist">
           <button type="button" role="tab" aria-selected={weergave === 'bewerk'} onClick={() => setWeergave('bewerk')} className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border ${weergave === 'bewerk' ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200'}`}><Pencil className="h-3.5 w-3.5 inline mr-1" />Bewerken</button>
@@ -215,7 +216,7 @@ function CoverInvoer({ c, zet }: { c: Concept; zet: <K extends keyof Concept>(k:
       <p className={LBL}>Cover <span className="font-normal text-gray-400">(bovenaan het artikel en, als het uitgelicht is, groot bovenaan de feed)</span></p>
       <div className="inline-flex rounded-lg border border-gray-200 p-0.5 bg-gray-50" role="tablist" aria-label="Soort cover">
         {([['foto', 'Foto'], ['youtube', 'YouTube-video'], ['post', 'Social post']] as const).map(([k, l]) => (
-          <button key={k} type="button" role="tab" aria-selected={soort === k} onClick={() => setSoort(k)} className={`px-2.5 py-1 rounded-md text-xs font-medium ${soort === k ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-white'}`}>{l}</button>
+          <button key={k} type="button" role="tab" aria-selected={soort === k} onClick={() => setSoort(k)} className={`px-2.5 py-1 rounded-md text-xs font-medium ${soort === k ? 'm-pil' : 'text-gray-600 hover:bg-white'}`}>{l}</button>
         ))}
       </div>
       {soort === 'foto' && (

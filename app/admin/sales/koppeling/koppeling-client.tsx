@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -76,7 +77,7 @@ export function KoppelingClient({ basisUrl }: { basisUrl: string }) {
   }
 
   const trekIn = async (t: Token) => {
-    if (!confirm(`Sleutel "${t.naam}" intrekken?\n\nHarrie kan daarna niets meer ophalen of melden tot je een nieuwe sleutel instelt.`)) return
+    if (!(await zekerWeten(`Sleutel "${t.naam}" intrekken?\n\nHarrie kan daarna niets meer ophalen of melden tot je een nieuwe sleutel instelt.`))) return
     try {
       const r = await fetch(`/api/admin/sales/harrie?token=${t.id}`, { method: 'DELETE' })
       const j = await r.json(); if (!r.ok) throw new Error(j.error)

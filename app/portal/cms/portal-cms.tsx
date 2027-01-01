@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Plus, Save, X, Trash2, Rocket, Pencil, Database, RefreshCw, Upload, ImageIcon, Settings2, Check } from 'lucide-react'
 import { toast } from 'sonner'
@@ -79,7 +80,7 @@ export function PortalCms({ magVeldVerwijderen = true }: { magVeldVerwijderen?: 
   }
 
   const remove = async (item: Item) => {
-    if (!confirm('Dit item verwijderen?')) return
+    if (!(await zekerWeten('Dit item verwijderen?'))) return
     try {
       const res = await fetch(`/api/portal/cms/item?id=${item.id}`, { method: 'DELETE' })
       if (!res.ok) throw new Error((await res.json()).error)
@@ -253,7 +254,7 @@ function FieldManager({ collection, magVerwijderen, onClose, onChanged }: {
   }
 
   const deleteField = async (f: Field) => {
-    if (!confirm(`Veld "${f.name}" verwijderen? De inhoud van dit veld verdwijnt bij alle items op je website.`)) return
+    if (!(await zekerWeten(`Veld "${f.name}" verwijderen? De inhoud van dit veld verdwijnt bij alle items op je website.`))) return
     setBusy(true)
     try {
       const res = await fetch(`/api/portal/cms/field?collectionId=${collection.id}&fieldId=${encodeURIComponent(f.id)}`, { method: 'DELETE' })

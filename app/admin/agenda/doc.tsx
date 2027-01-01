@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { toast } from 'sonner'
@@ -117,7 +118,7 @@ export function DocWeergave({ id, boom, onVerwijderd, onVernieuw, onOpenItem }: 
   useEffect(() => { dicht.current = false; return () => { dicht.current = true; void bewaar() } }, [bewaar])
 
   const verwijder = async () => {
-    if (!doc || !confirm(`"${doc.titel}" naar de prullenbak? Je kan het daar terugzetten.`)) return
+    if (!doc || !(await zekerWeten(`"${doc.titel}" naar de prullenbak? Je kan het daar terugzetten.`))) return
     try {
       await actie({ actie: 'doc.verwijder', id })
       toast.success('Naar de prullenbak', { action: { label: 'Ongedaan maken', onClick: () => { actie({ actie: 'doc.herstel', id }).then(onVernieuw).catch(() => toast.error('Terugzetten mislukt')) } } })

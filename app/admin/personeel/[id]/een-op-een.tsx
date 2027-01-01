@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Plus, Trash2, Repeat, Check } from 'lucide-react'
@@ -48,7 +49,7 @@ export function EenOpEenTab({ id }: { id: string }) {
       {!lijst.length && !bewerk && !fout && <div className="card-base text-sm text-gray-500 text-center py-6">Nog geen 1-op-1's.</div>}
       {lijst.map((g) => (
         <div key={g.id} className="card-base space-y-1.5">
-          <div className="flex items-center gap-2"><span className="font-semibold text-sm flex-1 capitalize">{dag(g.datum)}</span><span className="text-xs text-gray-500">{g.met_naam}</span><button type="button" onClick={() => setBewerk(g)} className="btn-secondary !py-1 text-xs">Aanpassen</button><button type="button" onClick={() => { if (confirm('Dit gesprek verbergen?')) void bewaar({ id: g.id, weg: true }) }} className="h-7 w-7 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-400" aria-label="Verbergen"><Trash2 className="h-3.5 w-3.5" /></button></div>
+          <div className="flex items-center gap-2"><span className="font-semibold text-sm flex-1 capitalize">{dag(g.datum)}</span><span className="text-xs text-gray-500">{g.met_naam}</span><button type="button" onClick={() => setBewerk(g)} className="btn-secondary !py-1 text-xs">Aanpassen</button><button type="button" onClick={async () => { if ((await zekerWeten('Dit gesprek verbergen?'))) void bewaar({ id: g.id, weg: true }) }} className="h-7 w-7 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-400" aria-label="Verbergen"><Trash2 className="h-3.5 w-3.5" /></button></div>
           {g.notities && <p className="text-sm whitespace-pre-wrap text-gray-800">{g.notities}</p>}
           {g.afspraken.length > 0 && <ul className="text-sm list-disc pl-5">{g.afspraken.map((a) => <li key={a.id}>{a.tekst} <span className="text-gray-500">· {a.wie}{a.aan_wie ? ` aan ${a.aan_wie}` : ''}{a.tegen ? ` · tegen ${a.tegen.split('-').reverse().join('/')}` : ''}</span></li>)}</ul>}
         </div>
@@ -136,7 +137,7 @@ function VastGesprek({ id }: { id: string }) {
           {d.eenOpEen.teLaat && <span className="block text-xs text-red-700">Al meer dan {d.instellingen.een_op_een.max_dagen_zonder} dagen geen 1-op-1{d.eenOpEen.laatste ? ` (laatste ${dag(d.eenOpEen.laatste)})` : ''}.</span>}
         </span>
         <button type="button" onClick={() => setOpen(!open)} className={r ? 'btn-secondary !py-1 text-xs' : 'btn-primary !py-1 text-xs'}>{r ? 'Aanpassen' : 'Vast gesprek instellen'}</button>
-        {r && <button type="button" disabled={bezig} onClick={() => { if (confirm('Het vaste gesprek stoppen? Wat voorbij is, blijft in de agenda.')) void post({ actie: 'een_op_een.stop', personeel: id }, 'Vast gesprek gestopt.') }} className="text-xs text-gray-500 hover:text-gray-900">Stoppen</button>}
+        {r && <button type="button" disabled={bezig} onClick={async () => { if ((await zekerWeten('Het vaste gesprek stoppen? Wat voorbij is, blijft in de agenda.'))) void post({ actie: 'een_op_een.stop', personeel: id }, 'Vast gesprek gestopt.') }} className="text-xs text-gray-500 hover:text-gray-900">Stoppen</button>}
       </div>
       {open && (
         <div className="rounded-xl border border-gray-100 p-3 space-y-2">

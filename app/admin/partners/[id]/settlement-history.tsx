@@ -1,5 +1,7 @@
 'use client'
 
+import { toast } from 'sonner'
+import { zekerWeten } from '@/lib/bevestig'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, Check, Trash2 } from 'lucide-react'
@@ -38,14 +40,14 @@ export function SettlementHistory({
       if (!res.ok) throw new Error(json.error)
       router.refresh()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout')
+      toast.error(err instanceof Error ? err.message : 'Fout')
     } finally {
       setBusy(null)
     }
   }
 
   const remove = async (s: Settlement) => {
-    if (!confirm('Deze afrekening definitief verwijderen? De bijbehorende afgerekende posten verdwijnen ook uit de ledger.')) return
+    if (!(await zekerWeten('Deze afrekening definitief verwijderen? De bijbehorende afgerekende posten verdwijnen ook uit de ledger.'))) return
     setBusy(s.id)
     try {
       const res = await fetch(`/api/admin/partners/${partnerId}/settle?settlement_id=${s.id}`, { method: 'DELETE' })
@@ -53,7 +55,7 @@ export function SettlementHistory({
       if (!res.ok) throw new Error(json.error)
       router.refresh()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout')
+      toast.error(err instanceof Error ? err.message : 'Fout')
     } finally {
       setBusy(null)
     }

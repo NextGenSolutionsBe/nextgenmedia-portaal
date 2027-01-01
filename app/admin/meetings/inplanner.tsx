@@ -37,7 +37,7 @@ export function MeetingInplanner({ tabs, startTab, agenda }: { tabs: InplannerTa
             const I = LABEL[t].icoon
             return (
               <button key={t} role="tab" aria-selected={tab === t} type="button" onClick={() => kies(t)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap ${tab === t ? 'bg-black text-white' : 'text-gray-700 hover:bg-white'} ${focusRing}`}>
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap ${tab === t ? 'm-pil' : 'text-gray-700 hover:bg-white'} ${focusRing}`}>
                 <I className="h-4 w-4" aria-hidden />{LABEL[t].label}
               </button>
             )

@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -171,7 +172,7 @@ export function GetekendBuitenApp(p: {
   }
 
   const verwijder = async (b: ContractBijlage) => {
-    if (!confirm(`Bijlage "${b.naam}" verwijderen?`)) return
+    if (!(await zekerWeten(`Bijlage "${b.naam}" verwijderen?`))) return
     setBezig(b.id)
     try {
       await readJson(await fetch(`${basis}/bijlagen?bijlage=${b.id}`, { method: 'DELETE' }))
@@ -182,7 +183,7 @@ export function GetekendBuitenApp(p: {
   }
 
   const ongedaan = async () => {
-    if (!confirm('Dit contract niet langer op getekend zetten? De bijlagen blijven bewaard.')) return
+    if (!(await zekerWeten('Dit contract niet langer op getekend zetten? De bijlagen blijven bewaard.'))) return
     setBezig('ongedaan')
     try {
       await readJson(await fetch(basis, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'manueel_getekend_ongedaan' }) }))

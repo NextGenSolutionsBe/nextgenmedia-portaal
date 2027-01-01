@@ -52,7 +52,7 @@ export function NieuwsbrievenLijst({ magMaken }: { magMaken: boolean }) {
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       {beeld ? <img src={beeld} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" /> : <ImageIcon className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-8 w-8 text-gray-300" />}
                       {r.cover_youtube_id && <span className="absolute left-3 bottom-3 h-8 w-8 rounded-full bg-white/90 flex items-center justify-center"><Play className="h-4 w-4" fill="currentColor" /></span>}
-                      <span className={`absolute right-3 top-3 rounded-full px-2 py-0.5 text-[11px] font-semibold ${r.status === 'gepubliceerd' ? 'bg-green-600 text-white' : 'bg-white text-gray-700'}`}>{r.status === 'gepubliceerd' ? 'Gepubliceerd' : 'Concept'}</span>
+                      <span className={`absolute right-3 top-3 rounded-full px-2 py-0.5 text-[11px] font-semibold ${r.status === 'gepubliceerd' ? 'bg-green-700 text-white' : 'bg-white text-gray-700'}`}>{r.status === 'gepubliceerd' ? 'Gepubliceerd' : 'Concept'}</span>
                     </div>
                     <div className="p-4 space-y-1.5 flex-1">
                       <p className="text-xs text-gray-500 flex items-center gap-1.5">{r.uitgelicht && <Star className="h-3.5 w-3.5 text-amber-500" fill="currentColor" />}{categorieLabel(r.categorie, r.categorie_label)} · {r.status === 'gepubliceerd' ? datum(r.gepubliceerd_op) : `bewerkt ${datum(r.updated_at)}`}</p>

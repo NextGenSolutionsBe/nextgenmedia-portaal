@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useVuilMelder } from '@/lib/vuil-register'
 import { useRouter } from 'next/navigation'
@@ -40,7 +41,7 @@ export function ContractLinkManager({
   useVuilMelder(`tekenlink:${contractId}`, 'Vervaldatum tekenlink', expiresAt !== bewaard, saveExpiry)
 
   const regenerate = async () => {
-    if (!confirm('Nieuwe tekenlink genereren? De oude link werkt dan niet meer.')) return
+    if (!(await zekerWeten('Nieuwe tekenlink genereren? De oude link werkt dan niet meer.'))) return
     setRegenerating(true)
     try {
       const res = await fetch(`/api/admin/contracts/${contractId}`, {

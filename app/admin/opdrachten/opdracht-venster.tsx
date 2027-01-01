@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { bronNaam } from '@/lib/sales/bronnen'
 import { DoorgevenKnop } from '@/components/admin/doorgeven-knop'
 import { DoorverwezenDoor } from '@/components/admin/doorverwezen-door'
@@ -204,8 +205,8 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
   ].filter(Boolean).join(' · ')
   const factuurTekst = (f: FactuurOptie) => `${datumKort(f.invoice_date)} · ${formatEuro(Number(f.amount_incl) || 0)} · ${FACTUUR_LABEL[f.status] ?? f.status}${f.description ? ` · ${f.description}` : ''}${!c.client_id && f.klant_naam ? ` · ${f.klant_naam}` : ''}`
 
-  const sluit = useCallback(() => {
-    if (vuil && !confirm('Je wijzigingen zijn nog niet bewaard. Toch sluiten?')) return
+  const sluit = useCallback(async () => {
+    if (vuil && !(await zekerWeten('Je wijzigingen zijn nog niet bewaard. Toch sluiten?'))) return
     onClose()
   }, [vuil, onClose])
 

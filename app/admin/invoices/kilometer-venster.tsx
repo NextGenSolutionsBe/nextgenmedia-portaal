@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Car, X, Plus, Trash2, Loader2, MapPin, Building2, RotateCcw, ArrowRight, Check, Minus, Repeat } from 'lucide-react'
@@ -172,7 +173,7 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
   }
 
   const weghalen = async () => {
-    if (!item?.invoice_id || !confirm('De kilometervergoeding van deze factuur halen?')) return
+    if (!item?.invoice_id || !(await zekerWeten('De kilometervergoeding van deze factuur halen?'))) return
     setBezig(true)
     try {
       await zetOpFactuur(item.invoice_id, zonderKmRegel(item.detail.regels), null)

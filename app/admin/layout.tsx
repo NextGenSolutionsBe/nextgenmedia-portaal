@@ -4,7 +4,8 @@ import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
 import { AdminSidebar } from '@/components/admin/sidebar'
 import { AdminTopBar } from '@/components/admin/admin-topbar'
 import { MijnModules } from '@/components/admin/mijn-modules'
-import { Toaster } from 'sonner'
+import { Meldingen } from '@/components/ui/meldingen'
+import { AppGevoel } from '@/components/app-gevoel'
 import { SnelLaden } from '@/components/snel-laden'
 import { leesInstellingen, leesPersoon, leesVoorkeuren } from '@/lib/instellingen/laden'
 import { moduleBeschikbaar, magActie, openModules, MODULE_INSTELLINGEN_KEY } from '@/lib/instellingen/model'
@@ -49,7 +50,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <div className="flex min-h-screen">
       {/* Eerst: zo vangt het de eerste vragen van de pagina op (zie lib/snel-laden.ts). */}
       <SnelLaden wie={ik.userId} />
-      <Toaster richColors position="top-right" />
+      <Meldingen />
+      <AppGevoel />
       <AdminSidebar
         allowedModules={allowedModules}
         isEmployee={role === 'employee'}
@@ -65,7 +67,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         bedrijfFilter={bedrijfFilter}
         bedrijfVast={!!bedrijfVast}
       />
-      <main className="flex-1 min-w-0 md:ml-[var(--sidebar-width)] min-h-screen overflow-x-clip">
+      <main className="relative flex-1 min-w-0 md:ml-[var(--sidebar-width)] min-h-screen overflow-x-clip">
         <div className="max-w-[1400px] mx-auto px-4 pb-8 pt-0 md:pt-6 md:px-6 lg:px-8">
           {/* Zoeken (Cmd/Ctrl+K) en het belletje voor iedereen van het team (3 dec 2026): de API's tonen
               een medewerker enkel wat hij mag zien (meldingen per module en per bedrijf). De snelknoppen

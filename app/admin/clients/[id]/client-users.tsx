@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useState } from 'react'
 import { Users, Plus, Loader2, X, Trash2, KeyRound, Mail, Power, Crown, Eye } from 'lucide-react'
 import { toast } from 'sonner'
@@ -45,7 +46,7 @@ export function ClientUsers({ clientId, clientName, ownerEmail }: { clientId: st
   }
 
   const del = async (u: CU) => {
-    if (!confirm(`Subaccount ${u.email} verwijderen? Het login-account wordt ook verwijderd.`)) return
+    if (!(await zekerWeten(`Subaccount ${u.email} verwijderen? Het login-account wordt ook verwijderd.`))) return
     try {
       const res = await fetch(`/api/admin/clients/${clientId}/users/${u.id}`, { method: 'DELETE' })
       const uit = await res.json().catch(() => ({}))

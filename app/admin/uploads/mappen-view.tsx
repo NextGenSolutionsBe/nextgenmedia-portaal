@@ -60,20 +60,18 @@ export function MappenView({ mappen, wees }: { mappen: KlantMap[]; wees: KlantMa
           />
         </label>
 
-        <div className="flex gap-1">
+        <div className="tab-strook">
           <button
             type="button"
             onClick={() => setRecentEerst(false)}
-            className={cn('text-xs font-semibold px-3 py-2 rounded-xl border',
-              !recentEerst ? 'bg-black text-white border-black' : 'border-gray-200 hover:bg-gray-50')}
+            className={cn('tab-pil !text-xs', !recentEerst && 'actief')}
           >
             A → Z
           </button>
           <button
             type="button"
             onClick={() => setRecentEerst(true)}
-            className={cn('text-xs font-semibold px-3 py-2 rounded-xl border',
-              recentEerst ? 'bg-black text-white border-black' : 'border-gray-200 hover:bg-gray-50')}
+            className={cn('tab-pil !text-xs', recentEerst && 'actief')}
           >
             Meest recente upload eerst
           </button>
@@ -86,7 +84,7 @@ export function MappenView({ mappen, wees }: { mappen: KlantMap[]; wees: KlantMa
           aria-label="Bestanden opladen voor een klant"
           value=""
           onChange={(e) => { if (e.target.value) router.push(`/admin/uploads/${e.target.value}?opladen=1`) }}
-          className="text-xs font-semibold px-3 py-2 rounded-xl bg-black text-white border border-black cursor-pointer"
+          className="max-w-full text-sm font-medium px-4 py-2 rounded-full bg-gray-900 text-white border border-gray-900 cursor-pointer"
         >
           <option value="">Bestanden opladen voor…</option>
           {[...mappen].sort((a, b) => a.naam.localeCompare(b.naam, 'nl')).map((m) => <option key={m.id} value={m.id}>{m.naam}</option>)}

@@ -56,7 +56,7 @@ export function PartnerSidebar({ partnerName }: { partnerName: string }) {
             <Logo className="h-8 w-8 shrink-0" />
             <div className="min-w-0 flex-1">
               <div className="text-[15px] font-medium text-gray-900 leading-tight tracking-tight truncate">{partnerName}</div>
-              <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-gray-400">Partnerportaal</div>
+              <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-gray-500">Partnerportaal</div>
             </div>
             {/* Refresh */}
             <button

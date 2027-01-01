@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
 import { useMemo, useState } from 'react'
@@ -80,7 +81,7 @@ export function BvClient({ jaar, rechtenRijen, kostenRijen, verdelingRijen, ezRi
   const ez = useMemo(() => ezInvoer.map((i) => berekenEz(i, aannames)), [ezInvoer, aannames])
 
   const verwijder = async (resource: 'recht' | 'kost', id: string) => {
-    if (!confirm('Deze regel verwijderen?')) return
+    if (!(await zekerWeten('Deze regel verwijderen?'))) return
     const r = await fetch(`/api/admin/bv-transitie?resource=${resource}&id=${id}`, { method: 'DELETE' })
     const j = await r.json(); if (!r.ok) { toast.error(j.error ?? 'Mislukt'); return }
     toast.success('Verwijderd.'); router.refresh()

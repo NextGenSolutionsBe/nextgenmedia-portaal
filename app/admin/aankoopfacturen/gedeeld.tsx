@@ -76,7 +76,7 @@ export function BedrijfKeuze({ waarde, onKies, bezig, groot }: { waarde: Entitei
         const aan = waarde === e.key
         return (
           <button key={e.key} type="button" role="radio" aria-checked={aan} disabled={bezig} onClick={(ev) => { ev.stopPropagation(); if (!aan) onKies(e.key) }}
-            className={`rounded-full font-medium transition-colors disabled:opacity-60 ${groot ? 'px-3.5 py-1.5 text-sm' : 'px-2.5 py-1 text-xs'} ${aan ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-black/[0.05]'}`}>
+            className={`rounded-full font-medium transition-colors disabled:opacity-60 ${groot ? 'px-3.5 py-1.5 text-sm' : 'px-2.5 py-1 text-xs'} ${aan ? 'm-pil' : 'text-gray-700 hover:bg-black/[0.05]'}`}>
             {groot ? e.label : e.kort}
           </button>
         )

@@ -1,5 +1,6 @@
 'use client'
 
+import { toast } from 'sonner'
 import { useState } from 'react'
 import { formatEuro, formatDate, SERVICE_LABELS } from '@/lib/utils'
 import { Briefcase, CheckCircle2, ChevronDown, Plus, X, Loader2, Send } from 'lucide-react'
@@ -327,7 +328,7 @@ export function PartnerAssignmentsClient({
       }
       setAssignments((prev) => prev.map((a) => a.id === id ? { ...a, status } : a))
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout')
+      toast.error(err instanceof Error ? err.message : 'Fout')
     } finally {
       setLoading(null)
     }

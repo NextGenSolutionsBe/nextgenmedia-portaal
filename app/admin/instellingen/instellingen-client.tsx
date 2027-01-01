@@ -128,7 +128,7 @@ export function InstellingenClient({ tab, verborgen, isAdmin }: { tab: string; v
             const aan = t.key === actief
             return (
               <button key={t.key} type="button" onClick={() => ga(t.key)}
-                className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm whitespace-nowrap md:whitespace-normal text-left transition-colors ${aan ? 'bg-black text-white' : 'text-gray-700 hover:bg-gray-100'}`}>
+                className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm whitespace-nowrap md:whitespace-normal text-left transition-colors ${aan ? 'm-pil' : 'text-gray-700 hover:bg-gray-100'}`}>
                 <Icon className="h-4 w-4 shrink-0" />{t.label}
               </button>
             )

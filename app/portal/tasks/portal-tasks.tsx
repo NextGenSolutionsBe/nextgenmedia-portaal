@@ -1,5 +1,6 @@
 'use client'
 
+import { toast } from 'sonner'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, CheckCircle2, ListChecks, Paperclip } from 'lucide-react'
@@ -36,7 +37,7 @@ export function PortalTasks({ initialTasks, canComplete = true }: { initialTasks
       const res = await fetch('/api/portal/tasks', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...body }) })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       router.refresh()
-    } catch (e) { alert(e instanceof Error ? e.message : 'Fout') } finally { setBusy(null) }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Fout') } finally { setBusy(null) }
   }
 
   const complete = (id: string) => { setTasks((t) => t.map((x) => x.id === id ? { ...x, status: 'done' } : x)); patch(id, { action: 'complete' }) }

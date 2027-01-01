@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, ExternalLink, Info, Link2, Loader2, Paperclip, Plus, Trash2, X, CalendarDays } from 'lucide-react'
@@ -91,12 +92,12 @@ export function TaakVenster({ taak, data, onSluit, onBewaard, onHerlaad }: { taa
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
   const herhaling = async () => {
-    if (!gestopt && !confirm('Herhaling stoppen? Wat er al staat blijft; er komen geen nieuwe taken van deze reeks meer bij.')) return
+    if (!gestopt && !(await zekerWeten('Herhaling stoppen? Wat er al staat blijft; er komen geen nieuwe taken van deze reeks meer bij.'))) return
     setBezig(true)
     try { await api({ actie: 'herhaling', serie: taak.serie, aan: gestopt }); toast.success(gestopt ? 'Herhaling hervat' : 'Herhaling gestopt'); onHerlaad() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
-  const sluit = () => { if (gewijzigd && !confirm('Je wijzigingen zijn nog niet bewaard. Toch sluiten?')) return; onSluit() }
+  const sluit = async () => { if (gewijzigd && !(await zekerWeten('Je wijzigingen zijn nog niet bewaard. Toch sluiten?'))) return; onSluit() }
 
   useEffect(() => {
     const toets = (e: KeyboardEvent) => {
@@ -316,7 +317,7 @@ function Documenten({ itemId }: { itemId: string }) {
     try { await voegTaakLinkToe(itemId, url, naam); setLinkOpen(false); void laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Link toevoegen mislukt'); return false } finally { setBezig(null) }
   }
   const weg = async (b: Bijlage) => {
-    if (!confirm(`"${b.naam}" weghalen? Het bestand zelf blijft bewaard.`)) return
+    if (!(await zekerWeten(`"${b.naam}" weghalen? Het bestand zelf blijft bewaard.`))) return
     try { await agendaActie({ actie: 'bijlage.verwijder', id: b.id }); void laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }
   return (

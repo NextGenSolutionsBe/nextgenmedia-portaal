@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Clock, Loader2, Lock, MessageSquare, Plus, Send, Trash2 } from 'lucide-react'
@@ -42,7 +43,7 @@ export function Fases({ woId, api, fases, taken, team, onVeranderd }: { woId: st
                 <span className={`flex-1 min-w-0 truncate ${f.klaar_op ? 'text-gray-500 line-through' : ''}`}>{f.naam}</span>
                 {t.length > 0 && <span className="text-xs text-gray-500">{klaarTaken}/{t.length} taken</span>}
                 {f.deadline && <span className={`text-xs ${teLaat ? 'text-red-600 font-medium' : 'text-gray-500'}`}>{datumKort(f.deadline)}</span>}
-                {team && <button type="button" className="p-1 text-gray-300 hover:text-red-600" title="Fase weghalen" disabled={bezig} onClick={() => { if (confirm(`Fase "${f.naam}" weghalen? De taken blijven.`)) void post({ fase_actie: 'verwijder', fase_id: f.id }) }}><Trash2 className="h-3.5 w-3.5" /></button>}
+                {team && <button type="button" className="p-1 text-gray-300 hover:text-red-600" title="Fase weghalen" disabled={bezig} onClick={async () => { if ((await zekerWeten(`Fase "${f.naam}" weghalen? De taken blijven.`))) void post({ fase_actie: 'verwijder', fase_id: f.id }) }}><Trash2 className="h-3.5 w-3.5" /></button>}
               </li>
             )
           })}
@@ -92,7 +93,7 @@ export function Uren({ woId, api, uren, taken, mensen, team, ikId, magNoteren, m
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   })
   const weg = async (u: Uur) => {
-    if (!confirm('Deze uren weghalen?')) return
+    if (!(await zekerWeten('Deze uren weghalen?'))) return
     try { await api.post({ actie: 'uren', id: woId, uren_actie: 'verwijder', uur_id: u.id }); onVeranderd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }
 

@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Layers, Loader2, Undo2, ExternalLink } from 'lucide-react'
@@ -51,7 +52,7 @@ export function Bundelen({ invoiceId, klant, onGewijzigd, onOpen }: {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bundelen mislukt') } finally { setBezig(false) }
   }
   const ontbundel = async () => {
-    if (!confirm('De andere facturen terug apart zetten? Ze krijgen hun vorige status terug en hun regels gaan van deze factuur. Wat je aan die regels op deze factuur aanpaste, gaat verloren.')) return
+    if (!(await zekerWeten('De andere facturen terug apart zetten? Ze krijgen hun vorige status terug en hun regels gaan van deze factuur. Wat je aan die regels op deze factuur aanpaste, gaat verloren.'))) return
     setBezig(true)
     try {
       const r = await fetch('/api/admin/invoices/bundel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'ontbundel', hoofd: invoiceId }) })

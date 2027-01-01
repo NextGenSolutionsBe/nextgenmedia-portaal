@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Hourglass, Plus, Loader2, Pencil, Trash2, X, Check, CheckCheck } from 'lucide-react'
@@ -84,7 +85,7 @@ export function GoedkeuringDeadlines({ clientId, onKiesKlant, vernieuw = 0, clie
   const openAantal = (rijen ?? []).filter((r) => r.status === 'open').length
 
   const verwijder = async (r: Rij) => {
-    if (!confirm(`Deadline van ${datum(r.deadline)} (${maandenTekst(r.maanden)}) verwijderen? Al goedgekeurde content blijft goedgekeurd.`)) return
+    if (!(await zekerWeten(`Deadline van ${datum(r.deadline)} (${maandenTekst(r.maanden)}) verwijderen? Al goedgekeurde content blijft goedgekeurd.`))) return
     try {
       const res = await fetch(`/api/admin/social-content/deadlines?id=${r.id}`, { method: 'DELETE' })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
@@ -98,7 +99,7 @@ export function GoedkeuringDeadlines({ clientId, onKiesKlant, vernieuw = 0, clie
     const vraag = `${n} item(s) van ${r.klant ?? 'deze klant'} (${maandenTekst(r.maanden)}) goedkeuren en de deadline afronden?`
       + (r.tellingen.feedback ? `\n\n${r.tellingen.feedback} item(s) met feedback blijven staan.` : '')
       + (vroeg ? '\n\nLet op: de deadline is nog niet verstreken.' : '')
-    if (!confirm(vraag)) return
+    if (!(await zekerWeten(vraag))) return
     setKeurt(r.id)
     try {
       const res = await fetch('/api/admin/social-content/deadlines', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: r.id, actie: 'alles_goedkeuren' }) })
@@ -113,8 +114,8 @@ export function GoedkeuringDeadlines({ clientId, onKiesKlant, vernieuw = 0, clie
         <h2 className="font-semibold flex items-center gap-2"><Hourglass className="h-4 w-4 text-amber-600" />Goedkeuringsdeadlines</h2>
         <div className="flex items-center gap-2 flex-wrap">
           <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-xs">
-            <button type="button" onClick={() => setTab('alle')} className={`px-2.5 py-1 rounded-md font-medium ${tab === 'alle' ? 'bg-black text-white' : 'text-gray-600'}`}>Alle klanten{tab === 'alle' && openAantal ? ` (${openAantal} open)` : ''}</button>
-            <button type="button" disabled={!clientId} onClick={() => setTab('klant')} className={`px-2.5 py-1 rounded-md font-medium disabled:opacity-40 ${tab === 'klant' ? 'bg-black text-white' : 'text-gray-600'}`}>Deze klant</button>
+            <button type="button" onClick={() => setTab('alle')} className={`px-2.5 py-1 rounded-md font-medium ${tab === 'alle' ? 'm-pil' : 'text-gray-600'}`}>Alle klanten{tab === 'alle' && openAantal ? ` (${openAantal} open)` : ''}</button>
+            <button type="button" disabled={!clientId} onClick={() => setTab('klant')} className={`px-2.5 py-1 rounded-md font-medium disabled:opacity-40 ${tab === 'klant' ? 'm-pil' : 'text-gray-600'}`}>Deze klant</button>
           </div>
           {clientId && <GoedkeuringAanvragen clientId={clientId} clients={clients} onKlaar={() => { setTab('klant'); laad(); onAangevraagd?.() }} />}
           {clientId && <button type="button" onClick={() => { setTab('klant'); setNieuw(true) }} className="btn-secondary text-sm" title="Een deadline op een zelf gekozen datum, zonder mail"><Plus className="h-4 w-4" />Datum kiezen</button>}

@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useState } from 'react'
 import { MaandKiezer } from '@/components/ui/maand-kiezer'
 import { toast } from 'sonner'
@@ -60,13 +61,13 @@ export function ReeksBewerken({ recurringId, onSluit, onKlaar }: { recurringId: 
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const stop = async () => {
-    if (!confirm('De reeks stopzetten? Toekomstige, nog niet verstuurde maanden worden geannuleerd; wat al verstuurd is blijft staan.')) return
+    if (!(await zekerWeten('De reeks stopzetten? Toekomstige, nog niet verstuurde maanden worden geannuleerd; wat al verstuurd is blijft staan.'))) return
     setBezig(true)
     try { await api(`/api/admin/invoices/recurring/${recurringId}`, { method: 'DELETE' }); toast.success('Reeks stopgezet.'); onKlaar() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const verwijder = async () => {
-    if (!confirm('Deze terugkerende facturatie definitief verwijderen, met alle geplande maanden? Dit kan niet ongedaan gemaakt worden.')) return
+    if (!(await zekerWeten('Deze terugkerende facturatie definitief verwijderen, met alle geplande maanden? Dit kan niet ongedaan gemaakt worden.'))) return
     setBezig(true)
     try { await api(`/api/admin/invoices/recurring/${recurringId}?definitief=1`, { method: 'DELETE' }); toast.success('Terugkerende facturatie verwijderd.'); onKlaar() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }

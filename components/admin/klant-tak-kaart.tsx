@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Gift, Loader2, OctagonX, Undo2 } from 'lucide-react'
@@ -41,7 +42,7 @@ export function KlantTakKaart({ clientId }: { clientId: string }) {
   }
   const geef = async (bevestigd = false) => {
     const r = await post({ actie: 'gunst', wat, normaal_bedrag: bedrag || null, bevestigd })
-    if (r.waarschuwing) { if (confirm(r.waarschuwing)) await geef(true); return }
+    if (r.waarschuwing) { if ((await zekerWeten(r.waarschuwing))) await geef(true); return }
     if (r.ok) { toast.success('Gunst genoteerd.'); setGunstOpen(false); setWat(''); setBedrag('') }
   }
   const stop = async () => {

@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -319,7 +320,7 @@ function UrenRij({ u, soort, mag, bezig, doe, bewaarNotitie }: {
       {mag && !loopt && !vast && (
         <span className="flex items-center gap-0.5 shrink-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100">
           <button type="button" onClick={() => setBewerk(true)} className="h-7 w-7 rounded-md flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900" aria-label="Aanpassen"><Pencil className="h-3.5 w-3.5" /></button>
-          <button type="button" disabled={bezig} onClick={() => { if (window.confirm('Deze uren weghalen?')) void doe({ actie: 'tijd.weg', regel_id: u.id }, 'Weggehaald.') }} className="h-7 w-7 rounded-md flex items-center justify-center text-gray-400 hover:bg-red-50 hover:text-red-700" aria-label="Weghalen"><Trash2 className="h-3.5 w-3.5" /></button>
+          <button type="button" disabled={bezig} onClick={async () => { if ((await zekerWeten('Deze uren weghalen?'))) void doe({ actie: 'tijd.weg', regel_id: u.id }, 'Weggehaald.') }} className="h-7 w-7 rounded-md flex items-center justify-center text-gray-400 hover:bg-red-50 hover:text-red-700" aria-label="Weghalen"><Trash2 className="h-3.5 w-3.5" /></button>
         </span>
       )}
     </li>
@@ -496,7 +497,7 @@ function Rendabiliteit({ kaartId, t, geld, doe }: { kaartId: string; t: TijdData
                 <span className={`status-badge ${f.stand === 'gefactureerd' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>{f.stand === 'gefactureerd' ? 'Gefactureerd' : 'Te factureren'}</span>
                 <span className="w-24 text-right tabular-nums">{eur(f.bedrag, true)}</span>
                 {f.bron !== 'uren' && (
-                  <button type="button" title="Niet bij dit project" aria-label="Niet bij dit project" onClick={() => { if (window.confirm('Deze factuur niet meer bij dit project tellen? De factuur zelf blijft gewoon staan.')) void doe({ actie: 'factuur.los', id: kaartId, invoice_id: f.id }, 'Niet meer bij dit project.') }}
+                  <button type="button" title="Niet bij dit project" aria-label="Niet bij dit project" onClick={async () => { if ((await zekerWeten('Deze factuur niet meer bij dit project tellen? De factuur zelf blijft gewoon staan.'))) void doe({ actie: 'factuur.los', id: kaartId, invoice_id: f.id }, 'Niet meer bij dit project.') }}
                     className="h-7 w-7 shrink-0 rounded-md flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-900 [@media(hover:hover)]:opacity-0 group-hover:opacity-100"><Unlink className="h-3.5 w-3.5" /></button>
                 )}
               </li>
@@ -537,7 +538,7 @@ function ContractKeuze({ kaartId, contract, doe }: { kaartId: string; contract: 
           <Link href={`/admin/contracts/${contract.id}#facturatie`} className="flex-1 min-w-[180px] truncate font-medium text-gray-900 hover:underline">{contract.titel}{contract.klant ? <span className="font-normal text-gray-500"> · {contract.klant}</span> : null}</Link>
           {!contract.vanKaart && <span className="text-[11px] text-gray-500">uit de Pipeline</span>}
           <button type="button" onClick={() => setKiezen(true)} className="btn-secondary !py-1 text-xs">Ander contract</button>
-          {contract.vanKaart && <button type="button" onClick={() => { if (window.confirm('Het contract losmaken van dit project? Het contract en de facturen blijven gewoon staan.')) void doe({ actie: 'project.contract', id: kaartId, contract_id: null }, 'Contract losgemaakt.') }} className="text-xs text-gray-500 underline">Losmaken</button>}
+          {contract.vanKaart && <button type="button" onClick={async () => { if ((await zekerWeten('Het contract losmaken van dit project? Het contract en de facturen blijven gewoon staan.'))) void doe({ actie: 'project.contract', id: kaartId, contract_id: null }, 'Contract losgemaakt.') }} className="text-xs text-gray-500 underline">Losmaken</button>}
         </>
       ) : !kiezen ? (
         <>

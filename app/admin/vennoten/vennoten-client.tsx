@@ -206,9 +206,9 @@ export function VennotenClient({ data, vandaag, beginVennoot, regelsOpen, akkoor
       {/* Periode */}
       <div className="space-y-3">
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden bg-white" role="group" aria-label="Periode">
+          <div className="tab-strook" role="group" aria-label="Periode">
             {SOORTEN.map(([s, naam]) => (
-              <button key={s} type="button" onClick={() => kiesSoort(s)} aria-pressed={soort === s} className={`text-xs px-3 py-1.5 border-l first:border-l-0 border-gray-200 ${soort === s ? 'bg-black text-white' : 'hover:bg-gray-50'}`}>{naam}</button>
+              <button key={s} type="button" onClick={() => kiesSoort(s)} aria-pressed={soort === s} className={`tab-pil ${soort === s ? 'actief' : ''}`}>{naam}</button>
             ))}
           </div>
           {!alles && (

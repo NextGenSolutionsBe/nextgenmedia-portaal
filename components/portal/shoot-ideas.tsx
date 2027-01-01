@@ -1,5 +1,7 @@
 'use client'
 
+import { toast } from 'sonner'
+import { zekerWeten } from '@/lib/bevestig'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Lightbulb, Send, Loader2, Paperclip, Plus, Trash2 } from 'lucide-react'
@@ -21,13 +23,13 @@ export function ShootIdeas({ shootId, initialIdeas }: { shootId: string; initial
   const [deleting, setDeleting] = useState<string | null>(null)
 
   const remove = async (id: string) => {
-    if (!confirm('Dit idee verwijderen?')) return
+    if (!(await zekerWeten('Dit idee verwijderen?'))) return
     setDeleting(id)
     try {
       const res = await fetch(`/api/portal/shoot-ideas?id=${id}`, { method: 'DELETE' })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       router.refresh()
-    } catch (e) { alert(e instanceof Error ? e.message : 'Fout') } finally { setDeleting(null) }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Fout') } finally { setDeleting(null) }
   }
 
   const submit = async () => {

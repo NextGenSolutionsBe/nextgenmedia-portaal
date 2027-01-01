@@ -23,12 +23,12 @@ export function ContractPdfPreview({
         <div className="flex items-center gap-2">
           <FileText className="h-4 w-4 text-gray-400" />
           {tabs.length > 1 ? (
-            <div className="flex items-center gap-1">
+            <div className="tab-strook">
               {tabs.map((t) => (
                 <button
                   key={t.key}
                   onClick={() => setActive(t.key)}
-                  className={`text-xs px-2.5 py-1 rounded-lg font-medium ${active === t.key ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+                  className={`tab-pil !text-xs ${active === t.key ? 'actief' : ''}`}
                 >
                   {t.label}
                 </button>

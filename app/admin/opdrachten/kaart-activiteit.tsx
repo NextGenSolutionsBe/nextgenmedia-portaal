@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -266,7 +267,7 @@ export function KaartActiviteit({ opdrachtId, ik, taken, gebeurtenissen, versie 
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Plaatsen mislukt') } finally { setBezig(false) }
   })
   const weg = async (id: string) => {
-    if (!confirm('Deze notitie verwijderen?')) return
+    if (!(await zekerWeten('Deze notitie verwijderen?'))) return
     try {
       await api(`/api/admin/opdrachten/${opdrachtId}/notities?notitie=${id}`, { method: 'DELETE' })
       setLijst((p) => (p ?? []).filter((x) => x.id !== id))

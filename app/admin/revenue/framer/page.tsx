@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
 import { GEEN_BEDRAG, GEEN_PCT, isGeenBedrag, leesGetal } from '@/lib/getal'
@@ -140,7 +141,7 @@ export default function FramerPage() {
   }
 
   const verwijder = async (s: Site) => {
-    if (!confirm(`${s.naam} definitief verwijderen?\n\nDe site verdwijnt uit de lijst en uit de maand- en jaartotalen. Wil je de historiek bewaren, gebruik dan Opzeggen.`)) return
+    if (!(await zekerWeten(`${s.naam} definitief verwijderen?\n\nDe site verdwijnt uit de lijst en uit de maand- en jaartotalen. Wil je de historiek bewaren, gebruik dan Opzeggen.`))) return
     try {
       const r = await fetch(`/api/admin/framer-sites?id=${encodeURIComponent(s.id)}`, { method: 'DELETE' })
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? 'Verwijderen mislukt')

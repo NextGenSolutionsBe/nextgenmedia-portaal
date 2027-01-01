@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Download, Eye, FileText, Loader2, Mail, Send, CheckCircle2, XCircle } from 'lucide-react'
@@ -126,7 +127,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
     const aan = peppol?.bevestigingAan
     const mailRegel = aan ? `\n\nDe klant krijgt daarna vanzelf een bevestigingsmail met de factuur op ${aan} (invoices@ in bcc).` : '\n\nEr staat geen e-mailadres bij de klant, dus er vertrekt geen bevestigingsmail.'
     const cfRegel = kopie?.status === 'verstuurd' && kopie.kanaal === 'pdf' ? `\n\nLet op: deze factuur ging al per mail naar Clearfacts. Via Peppol komt ze er nog eens in.` : ''
-    if (!confirm(t(`Factuur ${controle.nummer} via Peppol versturen naar de klant? Een verstuurde factuur haal je niet terug.${mailRegel}${cfRegel}`))) return
+    if (!(await zekerWeten(t(`Factuur ${controle.nummer} via Peppol versturen naar de klant? Een verstuurde factuur haal je niet terug.${mailRegel}${cfRegel}`)))) return
     setBezig(true); setPeppolFouten([])
     try {
       const r = await fetch('/api/admin/invoices/peppol', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: itemId, nummer, merk }) })
@@ -163,7 +164,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
 
   const naarClearfacts = async () => {
     if (!merk) { toast.error('Kies eerst de huisstijl.'); return }
-    if (!confirm(t('Een kopie van deze factuur (pdf) naar Clearfacts sturen? Dat gebeurt maar één keer per factuurnummer.'))) return
+    if (!(await zekerWeten(t('Een kopie van deze factuur (pdf) naar Clearfacts sturen? Dat gebeurt maar één keer per factuurnummer.')))) return
     setCfBezig(true)
     try {
       const r = await fetch('/api/admin/invoices/clearfacts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: itemId, merk }) })

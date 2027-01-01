@@ -141,7 +141,7 @@ export function PortalSidebar({
             <Logo className="h-8 w-8 shrink-0" />
             <div className="flex-1 min-w-0">
               <div className="text-[15px] font-medium text-gray-900 leading-tight tracking-tight truncate">{companyName}</div>
-              <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-gray-400">{t(lang, 'portal.subtitle')}</div>
+              <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-gray-500">{t(lang, 'portal.subtitle')}</div>
             </div>
             {/* Refresh */}
             <button
@@ -183,7 +183,7 @@ export function PortalSidebar({
         <div className="px-3 py-3 border-t border-black/[0.05] space-y-3">
           {/* Taalwissel NL / EN */}
           <div className="flex items-center justify-between px-1">
-            <span className="text-[11px] text-gray-400">{t(lang, 'common.language')}</span>
+            <span className="text-[11px] text-gray-500">{t(lang, 'common.language')}</span>
             <LangToggle current={lang} />
           </div>
           {/* Dag of nacht (9 dec 2026), per browser onthouden. */}

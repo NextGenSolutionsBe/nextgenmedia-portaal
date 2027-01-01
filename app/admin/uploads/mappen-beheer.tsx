@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -30,7 +31,7 @@ export function MappenBeheer({ clientId, mappen }: { clientId: string; mappen: {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   })
   const weg = async (m: { id: string; naam: string }) => {
-    if (!confirm(`Map "${m.naam}" weghalen? De bestanden blijven, ze komen bij de losse bestanden.`)) return
+    if (!(await zekerWeten(`Map "${m.naam}" weghalen? De bestanden blijven, ze komen bij de losse bestanden.`))) return
     setBezig(m.id)
     try {
       const r = await fetch(`/api/admin/uploads/mappen?id=${m.id}`, { method: 'DELETE' })

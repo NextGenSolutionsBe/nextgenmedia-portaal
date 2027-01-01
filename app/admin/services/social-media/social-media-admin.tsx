@@ -86,7 +86,7 @@ function CreateDialog({
       } as unknown as SocialContentItem)
       onClose()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout')
+      toast.error(err instanceof Error ? err.message : 'Fout')
     } finally {
       setLoading(false)
     }
@@ -243,7 +243,7 @@ export function SocialMediaAdmin({
       setBulkDeleteInput('')
       clearSelection()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout bij bulk verwijderen')
+      toast.error(err instanceof Error ? err.message : 'Fout bij bulk verwijderen')
     } finally {
       setBulkDeleting(false)
     }
@@ -269,7 +269,7 @@ export function SocialMediaAdmin({
       await loadItems(selectedClient)
       setShiftOpen(false)
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout bij verzetten')
+      toast.error(err instanceof Error ? err.message : 'Fout bij verzetten')
     } finally {
       setShifting(false)
     }
@@ -286,9 +286,9 @@ export function SocialMediaAdmin({
       // content); enkel vervangen als de server echt items teruggeeft.
       // Een laat antwoord van de vorige klant mag de lijst van deze klant niet overschrijven.
       if (res.ok && Array.isArray(json.items)) { if (getoond.current === clientId) setItems(json.items) }
-      else if (!res.ok) alert(json.error || 'Kon content niet laden — probeer opnieuw.')
+      else if (!res.ok) toast.error(json.error || 'Kon content niet laden — probeer opnieuw.')
     } catch {
-      alert('Kon content niet laden — controleer je verbinding en probeer opnieuw.')
+      toast.error('Kon content niet laden — controleer je verbinding en probeer opnieuw.')
     } finally {
       setLoading(false)
     }

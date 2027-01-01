@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Trash2, Clock, Plus, X, Pencil, Check } from 'lucide-react'
@@ -75,11 +76,11 @@ export function TimeEntries({ month, setterId, hourlyRateCents, onChanged }: {
     const secs = secondsOf(e)
     const bedrag = euro(earnedCents(secs, hourlyRateCents))
     const running = e.ended_at === null
-    const ok = confirm(
+    const ok = (await zekerWeten(
       running
         ? `Deze lopende sessie verwijderen?\n\nDe timer stopt en de tijd van vandaag (${hoursText(secs)}, ${bedrag}) wordt niet meegeteld.`
         : `Deze periode verwijderen?\n\n${day(e.started_at)} ${time(e.started_at)}–${time(e.ended_at!)} · ${hoursText(secs)} · ${bedrag}\n\nDit kan niet ongedaan gemaakt worden.`,
-    )
+    ))
     if (!ok) return
 
     setBusy(e.id)

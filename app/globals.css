@@ -34,14 +34,13 @@
     /* Zwevende zijbalk: 12px marge + 240px paneel + 12px lucht naar de inhoud. */
     --sidebar-width: 264px;
     /* Glas: lichte, halfdoorzichtige vlakken met wazige achtergrond. */
-    --glas: rgba(246, 246, 246, 0.74);
-    --glas-rand: rgba(255, 255, 255, 0.8);
-
+    --glas: rgba(255, 255, 255, 0.46);
+    --glas-rand: rgba(255, 255, 255, 0.85);
     /* ── Contentplanning: kleuren en typografie op één plek ──────────────────
        Voorlopig zwart-wit; de branding komt later — enkel deze waarden
        aanpassen. De drie reekskleuren zijn functioneel (welke dag in welke reeks). */
     --cp-ink: #0f0f0f;            /* tekst, actieve tab, primaire knop */
-    --cp-ink-zacht: #6b6b6b;      /* labels, datums */
+    --cp-ink-zacht: #50565d;      /* labels, datums */
     --cp-op-ink: #ffffff;         /* tekst op een donkere knop */
     --cp-vlak: #ffffff;           /* kaarten */
     --cp-achtergrond: #f0f0f0;    /* zachte vlakken, kolommen */
@@ -59,12 +58,21 @@
     --cp-radius: 0.75rem;
 
     /* Pagina, kaarten en randen (9 dec 2026): één plek, zodat de nachtversie meeschakelt. */
-    --pagina: #e9e9e9;
-    --kaart-rand: rgba(15, 15, 15, 0.06);
-    --kaart-schaduw: 0 1px 2px rgba(15, 15, 15, 0.03), 0 12px 28px -16px rgba(15, 15, 15, 0.14);
-    --licht-hoek: rgba(255, 255, 255, 0.9);
-    --licht-hoek-2: rgba(255, 255, 255, 0.6);
-    --schaduw-hoek: rgba(214, 214, 214, 0.9);
+    --pagina: #e4e7ea;
+    /* Het lichtveld (2 jan 2027): één klein beeld van 5 kB, uitgerekt over het scherm. Kaarten zijn
+       doorschijnend boven dat veld: dat leest als matglas zonder dat de browser iets moet vervagen. */
+    --veld: url('/merk/licht/veld-dag.webp') 0 0 / 100% 100% no-repeat;
+    --kaart-dek: 0.66;
+    --kaart-glans: linear-gradient(155deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 62%);
+    --kaart-rand: rgba(255, 255, 255, 0.9);
+    --kaart-schaduw: 0 1px 2px rgba(38, 52, 68, 0.04), 0 22px 44px -30px rgba(38, 52, 68, 0.34);
+    /* De gekozen pil (zijbalk, tabbladen): een wit vlak dat boven het glas zweeft. */
+    --pil: #ffffff;
+    --pil-tekst: #0f0f0f;
+    --pil-schaduw: 0 1px 2px rgba(38, 52, 68, 0.08), 0 8px 18px -10px rgba(38, 52, 68, 0.35);
+    --chip: linear-gradient(160deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.3));
+    --chip-rand: rgba(255, 255, 255, 0.95);
+    --lijn: rgba(38, 52, 68, 0.09);
     /* Agenda: hoeveel van de kleur in een blok zit (kalender.tsx, vlak en reisVlak). */
     --blok-licht: 55%;
     --blok-gewoon: 14%;
@@ -95,16 +103,24 @@
     --border: 0 0% 18%;
     --input: 0 0% 18%;
     --ring: 0 0% 93%;
-    --glas: rgba(22, 22, 22, 0.72);
-    --glas-rand: rgba(255, 255, 255, 0.08);
-    --pagina: #0a0a0a;
-    --kaart-rand: rgba(255, 255, 255, 0.09);
-    --kaart-schaduw: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 16px 40px -24px rgba(0, 0, 0, 0.9);
-    --licht-hoek: rgba(255, 255, 255, 0.06);
-    --licht-hoek-2: rgba(255, 255, 255, 0.035);
-    --schaduw-hoek: rgba(0, 0, 0, 0);
+    --glas: rgba(22, 24, 28, 0.55);
+    --glas-rand: rgba(255, 255, 255, 0.09);
+    --pagina: #0a0b0d;
+    --veld: radial-gradient(70% 62% at 4% 8%, rgba(58, 88, 122, 0.34), transparent 70%),
+      radial-gradient(48% 46% at 98% 2%, rgba(150, 92, 48, 0.3), transparent 72%),
+      radial-gradient(60% 40% at 74% 104%, rgba(132, 128, 44, 0.2), transparent 72%);
+    --kaart-dek: 0.7;
+    --kaart-glans: linear-gradient(155deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0) 60%);
+    --kaart-rand: rgba(255, 255, 255, 0.1);
+    --kaart-schaduw: 0 20px 44px -28px rgba(0, 0, 0, 0.9);
+    --pil: rgba(255, 255, 255, 0.13);
+    --pil-tekst: #ffffff;
+    --pil-schaduw: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    --chip: linear-gradient(160deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.03));
+    --chip-rand: rgba(255, 255, 255, 0.1);
+    --lijn: rgba(255, 255, 255, 0.08);
     --cp-ink: #ececec;
-    --cp-ink-zacht: #8c8c8c;
+    --cp-ink-zacht: #a0a0a0;
     --cp-op-ink: #0a0a0a;
     --cp-vlak: #141414;
     --cp-achtergrond: #1b1b1b;
@@ -123,10 +139,15 @@
   .ngm, .ngs, .altijd-licht {
     color-scheme: light;
     --pagina: #e9e9e9;
+    --kaart-dek: 1;
+    --kaart-glans: none;
     --kaart-rand: rgba(15, 15, 15, 0.06);
     --kaart-schaduw: 0 1px 2px rgba(15, 15, 15, 0.03), 0 12px 28px -16px rgba(15, 15, 15, 0.14);
     --glas: rgba(246, 246, 246, 0.74);
     --glas-rand: rgba(255, 255, 255, 0.8);
+    --pil: #0f0f0f;
+    --pil-tekst: #ffffff;
+    --lijn: rgba(15, 15, 15, 0.08);
   }
   .altijd-licht {
     color: #0f0f0f;
@@ -143,33 +164,21 @@
       -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   }
 
-  /* Lichtgrijze achtergrond (neutraal, zonder tint) met wat licht in de hoeken
-     en een fijne korrel, zoals de beeldstijl van NextGen Agency (grain). */
+  /* Het lichtveld achter de hele app: blauwgrijs links, warm rechtsboven, een zweem geelgroen onderaan,
+     met een fijne korrel tegen strepen. Eén vaste laag, dus scrollen hertekent niets. */
   body {
     @apply text-gray-900 font-sans antialiased;
     background-color: var(--pagina);
-    background-image:
-      radial-gradient(1100px 620px at 8% -8%, var(--licht-hoek) 0%, transparent 62%),
-      radial-gradient(900px 560px at 100% 0%, var(--licht-hoek-2) 0%, transparent 58%),
-      radial-gradient(1000px 700px at 60% 110%, var(--schaduw-hoek) 0%, transparent 60%);
-    background-attachment: fixed;
     text-rendering: optimizeLegibility;
   }
-  body::before {
+  html:not(:has(body > .ngm, body > .ngs)) body::before {
     content: '';
     position: fixed;
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    opacity: 0.05;
-    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='k'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0'/></filter><rect width='100%' height='100%' filter='url(%23k)'/></svg>");
+    background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='k'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 .09 0'/></filter><rect width='100%' height='100%' filter='url(%23k)'/></svg>"), var(--veld);
   }
-
-  [data-thema='donker'] body::before {
-    opacity: 0.07;
-    filter: invert(1);
-  }
-
   ::selection {
     background: rgb(var(--c-gray-900));
     color: rgb(var(--wit));
@@ -206,10 +215,10 @@
   h1, h2, h3, h4, h5, h6 {
     @apply font-semibold tracking-tight text-gray-900;
   }
-  /* Paginatitels in Archivo Bold, zoals het logo. */
+  /* Paginatitels (2 jan 2027): groot en licht in plaats van vet. */
   h1 {
-    font-weight: 700;
-    letter-spacing: -0.02em;
+    font-weight: 500;
+    letter-spacing: -0.035em;
   }
 }
 
@@ -240,39 +249,43 @@
     backdrop-filter: blur(24px) saturate(140%);
   }
 
-  /* Navigatie: licht glaspaneel; de huidige pagina is een witte pil met een zachte schaduw. */
-  /* Navigatie (9 dec 2026, zoals nextgenagency.be): de huidige pagina is een gevulde pil,
-     zwart overdag en wit 's nachts. Een uitklapbaar item (knop) blijft rustig. */
+  /* Navigatie (2 jan 2027): elk icoon in een rond glazen knopje, de huidige pagina als witte pil die
+     boven het paneel zweeft. Een uitklapbaar item (knop) blijft rustig. */
   .sidebar-item {
-    @apply relative flex items-center gap-3 px-3.5 py-2 rounded-full text-[13px] font-normal text-gray-600 hover:text-gray-900 hover:bg-black/[0.05] transition-colors duration-150;
+    @apply relative flex items-center gap-2.5 pl-[3px] pr-3 py-[3px] rounded-full text-[13px] font-normal text-gray-600 hover:text-gray-900 transition-colors duration-150;
   }
+  .sidebar-item > svg {
+    width: 30px; height: 30px; padding: 7.5px; border-radius: 999px; flex: none;
+    background: var(--chip); box-shadow: inset 0 0 0 1px var(--chip-rand), 0 2px 5px -2px rgba(38, 52, 68, 0.18);
+    transition: scale 160ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .sidebar-item:hover > svg { scale: 1.07; }
   .sidebar-item.active {
-    @apply text-white bg-gray-900 font-semibold hover:bg-gray-900 hover:text-white;
+    color: var(--pil-tekst); background: var(--pil); box-shadow: var(--pil-schaduw);
+    @apply font-medium;
   }
+  .sidebar-item.active > svg { background: none; box-shadow: none; }
   button.sidebar-item.active {
-    @apply text-gray-900 bg-black/[0.05] hover:bg-black/[0.07];
+    @apply text-gray-900; background: var(--chip); box-shadow: none;
   }
 
-  /* Kaarten: wit vlak (#141414 's nachts), dunne rand, zachte schaduw, hoeken van 16px. */
+  /* Kaarten: doorschijnend wit ('s nachts donker) met een lichte rand en een zachte, diepe schaduw.
+     Het glas zelf staat onderaan bij "Licht en glas". */
   .card-base {
     @apply bg-white border rounded-2xl p-4 md:p-5;
-    border-color: var(--kaart-rand);
-    box-shadow: var(--kaart-schaduw);
   }
 
   .stat-card {
     @apply bg-white border rounded-2xl p-4;
-    border-color: var(--kaart-rand);
-    box-shadow: var(--kaart-schaduw);
   }
 
   /* Knoppen als pil, zoals op nextgenagency.be: overdag zwart met witte tekst, 's nachts wit met zwarte. */
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-gray-900 text-white font-semibold rounded-full border border-gray-900 shadow-[0_6px_16px_-10px_rgba(15,15,15,0.5)] hover:bg-gray-800 hover:border-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2 focus-visible:ring-offset-white transition-colors duration-150 text-sm disabled:opacity-50 disabled:pointer-events-none;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-gray-900 text-white font-medium rounded-full border border-gray-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_20px_-12px_rgba(15,15,15,0.6)] hover:bg-gray-800 hover:border-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2 focus-visible:ring-offset-white transition-colors duration-150 text-sm disabled:opacity-50 disabled:pointer-events-none;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-white text-gray-900 font-medium rounded-full border border-black/[0.12] hover:bg-gray-50 hover:border-black/[0.2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2 focus-visible:ring-offset-white transition-colors duration-150 text-sm disabled:opacity-50 disabled:pointer-events-none;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-white/60 text-gray-900 font-medium rounded-full border border-black/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_6px_14px_-10px_rgba(38,52,68,0.4)] dark:shadow-none hover:bg-white hover:border-black/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2 focus-visible:ring-offset-white transition-colors duration-150 text-sm disabled:opacity-50 disabled:pointer-events-none;
   }
 
   .btn-danger {
@@ -293,37 +306,43 @@
      <span class="icoon-chip">…</span><span class="tegel-titel">…</span><span class="tegel-periode">…</span></div>
      <div class="tegel-cijfer">…</div></div> */
   .tegel {
-    @apply bg-white border rounded-2xl p-4 flex flex-col gap-3 min-w-0;
-    border-color: var(--kaart-rand);
-    box-shadow: var(--kaart-schaduw);
+    @apply bg-white border rounded-2xl p-4 sm:p-5 flex flex-col gap-3 min-w-0;
   }
   .tegel-kop {
     @apply flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0;
   }
   .icoon-chip {
-    @apply h-8 w-8 shrink-0 rounded-xl bg-gray-100 text-gray-900 flex items-center justify-center;
+    @apply h-8 w-8 shrink-0 rounded-full text-gray-900 flex items-center justify-center;
+    background: var(--chip); box-shadow: inset 0 0 0 1px var(--chip-rand), 0 2px 5px -2px rgba(38, 52, 68, 0.18);
   }
   .tegel-titel {
-    @apply text-[13px] font-semibold text-gray-900 min-w-0;
+    @apply text-sm font-normal text-gray-600 min-w-0;
   }
   .tegel-periode {
     @apply ml-auto shrink-0 font-mono text-[10.5px] uppercase tracking-[0.1em] text-gray-500;
   }
   .tegel-cijfer {
-    @apply text-2xl sm:text-[28px] font-bold tracking-tight text-gray-900 tabular-nums leading-none;
+    @apply text-[28px] sm:text-[34px] font-medium tracking-[-0.04em] text-gray-900 tabular-nums leading-none;
   }
 
   /* Tabbladen als pillen in één strook, zoals het menu van nextgenagency.be. */
   .tab-strook {
-    @apply inline-flex items-center gap-1 rounded-full border bg-white/70 p-1;
-    border-color: var(--kaart-rand);
+    @apply inline-flex items-center gap-1 rounded-full border p-1 max-w-full overflow-x-auto;
+    scrollbar-width: none;
+    background: var(--chip);
+    border-color: var(--chip-rand);
   }
+  .tab-strook::-webkit-scrollbar { display: none; }
   .tab-pil {
-    @apply inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium text-gray-600 hover:text-gray-900 hover:bg-black/[0.05] transition-colors whitespace-nowrap;
+    @apply shrink-0 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium text-gray-600 hover:text-gray-900 hover:bg-black/[0.05] transition-colors whitespace-nowrap;
   }
   .tab-pil.actief, .tab-pil[aria-selected='true'] {
-    @apply bg-gray-900 text-white hover:bg-gray-900 hover:text-white;
+    color: var(--pil-tekst); background: var(--pil); box-shadow: var(--pil-schaduw);
   }
+
+  /* De gekozen pil en het strookje eronder, voor schakelaars die geen tab-strook zijn. */
+  .m-pil { color: var(--pil-tekst); background: var(--pil); box-shadow: var(--pil-schaduw); }
+  .chip-vlak { background: var(--chip); box-shadow: inset 0 0 0 1px var(--chip-rand); }
 
   .table-th {
     @apply px-4 py-2.5 text-left font-mono text-[10.5px] font-normal uppercase text-gray-500 tracking-[0.08em] whitespace-nowrap;
@@ -476,13 +495,28 @@ html {
   background: rgb(var(--c-gray-400));
 }
 
-/* Witte kaders met een grijze rand (overal in de app) krijgen dezelfde zachte
-   uitstraling als de kaarten: een lichtere rand en een diffuse schaduw. Enkel
-   als ze zelf geen schaduw kiezen, en nooit voor invoervelden. */
-:is(div, section, article, li, a, aside, form, details, header, ul).bg-white.border[class*='rounded-'][class*='border-gray-200']:not([class*='shadow']) {
+/* ══ Licht en glas (2 jan 2027, op vraag) ═════════════════════════════════════
+   Elke kaart, overal in de app: doorschijnend boven het lichtveld (--kaart-dek), met een glans vanuit de
+   hoek linksboven. Ook de kaders die een pagina zelf opbouwt (bg-white met een grijze rand en ronde hoeken).
+   Zonder backdrop-filter: het veld is al zacht, dus dit kost niets. Wat zweeft (menu's, vensters) blijft vol wit. */
+:is(.card-base, .stat-card, .tegel, .kaart),
+:is(div, section, article, li, a, aside, form, details, header, ul, table).bg-white.border[class*='rounded-'][class*='border-gray-200']:not(.absolute, .fixed, .sticky, [class*='shadow-lg'], [class*='shadow-xl'], [class*='shadow-2xl']) {
+  --tw-bg-opacity: var(--kaart-dek);
+  background-image: var(--kaart-glans);
   border-color: var(--kaart-rand);
   box-shadow: var(--kaart-schaduw);
 }
+/* Een kaart in een kaart is een rustig vlak: geen tweede schaduw, wel een fijne lijn. Ook in een venster of menu,
+   want daar ligt er geen licht achter. */
+:is(.card-base, .stat-card, .tegel, .kaart, .bg-white.border[class*='rounded-'], .fixed, .absolute, [role='dialog'], .modal-panel) > * {
+  --kaart-dek: 0.72;
+  --kaart-glans: none;
+  --kaart-rand: var(--lijn);
+  --kaart-schaduw: none;
+}
+/* Cijfers en titels: groot en licht. */
+:is(.card-base, .stat-card, .tegel, .kaart, .bg-white.border) :is(.text-2xl, .text-3xl, .sm\:text-2xl, .sm\:text-3xl):is(.font-bold, .font-semibold) { font-weight: 500; letter-spacing: -0.035em; }
+main h1:is(.text-xl, .text-2xl) { font-size: clamp(1.7rem, 1.35rem + 1.3vw, 2.4rem); line-height: 1.12; font-weight: 500; }
 
 /* Vensters: de pagina achter een venster wordt wazig, zoals matglas. Geldt voor
    elke overlay met een zwarte doorschijnende achtergrond (bg-black/30, /40 …). */
@@ -744,12 +778,12 @@ details[open] > :not(summary) { animation: m-inhoud 200ms var(--m-uit); }
 @supports (anchor-name: --m) and (anchor-scope: --m) and (inset: anchor(top)) {
   .tab-strook, .glij-nav { position: relative; isolation: isolate; anchor-scope: --m-keuze; }
   .tab-strook > :is(.tab-pil.actief, .tab-pil[aria-selected='true']),
-  .glij-nav a.sidebar-item.active { anchor-name: --m-keuze; background-color: transparent; }
+  .glij-nav a.sidebar-item.active { anchor-name: --m-keuze; background: transparent; box-shadow: none; }
   .tab-strook:has(> :is(.tab-pil.actief, .tab-pil[aria-selected='true']))::before,
   .glij-nav:has(a.sidebar-item.active)::before {
     content: ''; position: absolute; z-index: -1; position-anchor: --m-keuze;
     top: anchor(top); left: anchor(left); width: anchor-size(width); height: anchor-size(height);
-    border-radius: 9999px; background: rgb(var(--c-gray-900));
+    border-radius: 9999px; background: var(--pil); box-shadow: var(--pil-schaduw);
     transition: top 240ms var(--m-uit), left 240ms var(--m-uit), width 240ms var(--m-uit), height 240ms var(--m-uit);
   }
 }
@@ -828,3 +862,92 @@ button[role='switch'] .h-4.w-4.rounded-full { transition: left 220ms var(--m-uit
 
 /* Dag en nacht: de nieuwe kleuren groeien als een cirkel vanuit de schakelaar. */
 html[data-cirkel]::view-transition-old(root), html[data-cirkel]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+/* Het Command Center: een blad licht achter de kop, grote cijfers, streepjes en de balk naar het maanddoel. */
+.lichtblad {
+  position: absolute; z-index: -1; pointer-events: none; top: -24px; right: -32px; width: min(1080px, 86%); aspect-ratio: 880 / 496;
+  background: url('/merk/licht/blad-dag.webp') right top / 100% 100% no-repeat;
+  animation: m-blad-op 1100ms var(--m-uit);
+}
+[data-thema='donker'] .lichtblad { background-image: url('/merk/licht/blad-nacht.webp'); }
+@keyframes m-blad-op { from { opacity: 0; translate: 24px -10px; scale: 1.03; } }
+@media (max-width: 767px) { .lichtblad { width: 128%; right: -44%; top: -70px; } }
+/* Inlogpagina: het logo staat in het midden, dus schuift het donkere puntje van het blad ernaast. */
+.lichtblad.opzij { right: -22%; }
+@media (max-width: 767px) { .lichtblad.opzij { right: -62%; top: -90px; } }
+.groot-cijfer { font-size: clamp(2.1rem, 1.5rem + 2vw, 3rem); line-height: 1.05; font-weight: 500; letter-spacing: -0.045em; color: rgb(var(--c-gray-900)); }
+.streepjes { display: flex; align-items: flex-end; gap: 1px; }
+.streepjes > span { flex: 1 1 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.streepjes i { display: block; width: 2.5px; border-radius: 2px; transform-origin: bottom; transition: scale 160ms var(--m-uit); animation: m-streep-op 420ms var(--m-uit) backwards; }
+.streepjes > span:hover i { scale: 1.9 1; }
+@keyframes m-streep-op { from { scale: 1 0; } }
+.doelbalk { display: flex; align-items: flex-end; gap: 4px; margin-top: 1.25rem; animation: m-balk 700ms var(--m-uit); }
+.doelbalk > div { flex-basis: 0; min-width: 34px; }
+.doelbalk-pct { display: block; font-size: 13px; line-height: 1; color: rgb(var(--c-gray-700)); padding: 0 0 20px 7px; margin-bottom: -6px; border-left: 2px solid rgb(var(--c-gray-300)); }
+.doelbalk-vul { height: 28px; border-radius: 5px; }
+.doelbalk-binnen .doelbalk-vul { background: linear-gradient(rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 45%), #2f9e4f; -webkit-mask: repeating-linear-gradient(90deg, #000 0 34px, transparent 34px 38px); mask: repeating-linear-gradient(90deg, #000 0 34px, transparent 34px 38px); }
+.doelbalk-komt .doelbalk-vul { background: linear-gradient(rgba(255, 255, 255, 0.25), rgba(255, 255, 255, 0) 45%), #f97316; }
+.doelbalk-rest .doelbalk-vul { border-radius: 0; background: repeating-linear-gradient(90deg, #38a9e4 0 5px, transparent 5px 10px); }
+[data-thema='donker'] .doelbalk-rest .doelbalk-vul { opacity: 0.75; }
+/* Afvinken als een rond vinkje (deadlines bovenaan). */
+.rond-vink { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 999px; border: 1.5px solid rgb(var(--c-gray-400)); color: transparent; transition: color 120ms, border-color 120ms, background-color 120ms, scale 120ms var(--m-uit); }
+.rond-vink:hover:not(:disabled), .rond-vink:focus-visible { color: #2f9e4f; border-color: #2f9e4f; background: rgba(47, 158, 79, 0.12); }
+.rond-vink:active { scale: 0.88; }
+/* Een lijstje in een kaart: een tweede, lichter vlak. */
+.binnenvlak { background: rgb(var(--wit) / 0.55); border-radius: 14px; padding: 6px 0; box-shadow: inset 0 0 0 1px var(--kaart-rand); }
+[data-thema='donker'] .binnenvlak { background: rgba(255, 255, 255, 0.035); }
+
+/* ══ Gevoel (2 jan 2027, uit het UI/UX-handboek; JavaScript in components/app-gevoel.tsx) ═══════════════════ */
+h1, h2, h3 { text-wrap: balance; }
+p { text-wrap: pretty; }
+
+/* Uitleg bij een knop: meteen leesbaar, groeit uit de knop. */
+.tip { position: fixed; z-index: 9998; pointer-events: none; max-width: min(300px, calc(100vw - 16px)); padding: 6px 10px; border-radius: 10px; font-size: 12.5px; line-height: 1.35; white-space: pre-line;
+  color: #fff; background: rgba(20, 22, 26, 0.94); box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.45); transform-origin: 50% 100%; animation: m-tip 130ms var(--m-uit); }
+.tip[data-kant='onder'] { transform-origin: 50% 0; }
+[data-thema='donker'] .tip { color: #0f0f0f; background: rgba(240, 242, 245, 0.96); }
+@keyframes m-tip { from { opacity: 0; scale: 0.94; } }
+
+/* Zijbalk: één markering glijdt mee met de muis, onder de witte pil door. Zonder ondersteuning kleurt enkel de tekst. */
+@supports (anchor-name: --m) and (anchor-scope: --m) and (inset: anchor(top)) {
+  @media (hover: hover) {
+    .glij-nav { anchor-scope: --m-keuze, --m-zweef; }
+    .glij-nav .sidebar-item:not(.active):hover { anchor-name: --m-zweef; }
+    .glij-nav::after { content: ''; position: absolute; z-index: -2; border-radius: 9999px; background: var(--chip); opacity: 0; pointer-events: none;
+      transition: opacity 140ms ease-out, top 200ms var(--m-uit), left 200ms var(--m-uit), width 200ms var(--m-uit), height 200ms var(--m-uit); }
+    .glij-nav:has(.sidebar-item:not(.active):hover)::after { opacity: 1; position-anchor: --m-zweef; top: anchor(top); left: anchor(left); width: anchor-size(width); height: anchor-size(height); }
+  }
+}
+
+/* Loopt er opzij of onder nog iets door, dan vervaagt de rand aan die kant. */
+@supports (animation-timeline: scroll(self inline)) {
+  @property --rand-l { syntax: '<length>'; inherits: false; initial-value: 0px; }
+  @property --rand-r { syntax: '<length>'; inherits: false; initial-value: 0px; }
+  @keyframes rand-x { 0% { --rand-l: 0px; --rand-r: 28px; } 8%, 92% { --rand-l: 28px; --rand-r: 28px; } 100% { --rand-l: 28px; --rand-r: 0px; } }
+  .no-scrollbar[class*='overflow-x-auto'] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--rand-l), #000 calc(100% - var(--rand-r)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--rand-l), #000 calc(100% - var(--rand-r)), transparent); animation: rand-x linear both; animation-timeline: scroll(self inline); }
+  .glij-nav { -webkit-mask-image: linear-gradient(transparent, #000 var(--rand-l), #000 calc(100% - var(--rand-r)), transparent); mask-image: linear-gradient(transparent, #000 var(--rand-l), #000 calc(100% - var(--rand-r)), transparent); animation: rand-x linear both; animation-timeline: scroll(self block); }
+}
+
+/* Gsm: een blad van onder in krijgt een greepje (wegvegen kan), ronde bovenhoeken en ruimte voor de streep onderaan. */
+@media (max-width: 639px) {
+  .fixed.inset-0[class*='bg-black/'].items-end > :not(.fixed, .absolute, button) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-top-left-radius: 22px; border-top-right-radius: 22px; }
+  .fixed.inset-0[class*='bg-black/'].items-end > :not(.fixed, .absolute, .sticky, .relative, button) { position: relative; }
+  .fixed.inset-0[class*='bg-black/'].items-end > :not(.fixed, .absolute, button)::before { content: ''; position: absolute; top: 7px; left: calc(50% - 19px); width: 38px; height: 4px; pointer-events: none; border-radius: 99px; background: rgb(var(--c-gray-300)); z-index: 5; }
+}
+
+/* Meldingen: zelfde hoeken en schaduw als de rest. */
+[data-sonner-toaster] .melding { border-radius: 16px; box-shadow: 0 18px 44px -20px rgba(20, 30, 45, 0.45); }
+
+/* Een rij onder de muis: overal dezelfde zachte tint. */
+@media (hover: hover) { tbody > tr { transition: background-color 120ms ease-out; } }
+
+/* Bevestigen (lib/bevestig.ts): rood voor wat weggaat, en ingedrukt houden voor wat je niet terughaalt. De tekst keert om waar de vulling passeert. */
+.knop-rood:not(.knop-houd) { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+.knop-rood:not(.knop-houd):hover { background: #991b1b; border-color: #991b1b; }
+.knop-houd { --houd: rgb(var(--c-gray-900)); position: relative; overflow: hidden; background: rgb(var(--wit)); color: var(--houd); border-color: var(--houd); box-shadow: none; user-select: none; -webkit-user-select: none; touch-action: none; -webkit-touch-callout: none; }
+.knop-houd:hover { background: rgb(var(--c-gray-50)); color: var(--houd); border-color: var(--houd); }
+.knop-houd.knop-rood { --houd: #b91c1c; }
+[data-thema='donker'] .knop-houd.knop-rood { --houd: #f87171; }
+.knop-houd-vul { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--houd); color: rgb(var(--wit)); clip-path: inset(0 100% 0 0); transition: clip-path 200ms ease-out; }
+.knop-houd[data-vult] .knop-houd-vul { clip-path: inset(0); transition: clip-path 900ms linear; }
+@media (prefers-reduced-motion: reduce) { .knop-houd-vul { transition-duration: 900ms !important; } }

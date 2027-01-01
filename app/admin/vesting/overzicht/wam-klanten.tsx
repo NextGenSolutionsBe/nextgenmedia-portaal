@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -222,7 +223,7 @@ function TermijnRij({ t, uit, onVernieuw }: { t: Termijn; uit: boolean; onVernie
     void patch(body, 'bewaar', 'Aangepast. Iedereen tekent opnieuw als de cijfers veranderden.')
   }
   const weg = async () => {
-    if (!window.confirm(`De termijn van ${maandTekst(t.periode)} (${eur(t.bedrag, true)}) verwijderen?`)) return
+    if (!(await zekerWeten(`De termijn van ${maandTekst(t.periode)} (${eur(t.bedrag, true)}) verwijderen?`))) return
     setBezig('weg')
     try {
       await api(`/api/admin/vesting?resource=termijn&id=${t.id}`, { method: 'DELETE' })

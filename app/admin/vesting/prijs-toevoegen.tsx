@@ -125,7 +125,7 @@ export function PrijsToevoegen({ kandidaat, kandidaten, klanten, onClose, onBewa
               </div>
               <div className="inline-flex rounded-lg border border-gray-200 p-0.5 shrink-0">
                 {(['eenmalig', 'maand'] as const).map((s) => (
-                  <button key={s} type="button" onClick={() => zet('soort', s)} className={`px-2.5 rounded-md text-xs ${f.soort === s ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>{s === 'eenmalig' ? 'totaal' : 'per maand'}</button>
+                  <button key={s} type="button" onClick={() => zet('soort', s)} className={`px-2.5 rounded-md text-xs ${f.soort === s ? 'm-pil' : 'text-gray-600 hover:bg-gray-50'}`}>{s === 'eenmalig' ? 'totaal' : 'per maand'}</button>
                 ))}
               </div>
             </div>

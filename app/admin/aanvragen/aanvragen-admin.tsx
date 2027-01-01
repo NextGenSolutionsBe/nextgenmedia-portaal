@@ -91,12 +91,12 @@ export function AanvragenAdmin({ magAanpassen, magVerwijderen = false }: { magAa
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 justify-between">
-        <div className="flex gap-1.5 overflow-x-auto max-w-full -mx-1 px-1 pb-1" role="tablist">
+        <div className="tab-strook max-w-full" role="tablist">
           {SOORTEN.map((s) => (
             <button key={s} type="button" role="tab" aria-selected={soort === s} onClick={() => setSoort(s)}
-              className={`inline-flex shrink-0 items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium border ${soort === s ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}>
+              className={"tab-pil inline-flex items-center gap-1.5"}>
               {s === 'dienst' ? <FileText className="h-4 w-4" /> : s === 'consultancy' ? <Sparkles className="h-4 w-4" /> : <Clapperboard className="h-4 w-4" />}{s === 'dienst' ? 'Dienstenaanvragen' : s === 'consultancy' ? 'Consultancy-aanvragen' : 'Founders of Flanders'}
-              <span className={`rounded-full px-1.5 text-[11px] ${soort === s ? 'bg-white/20' : 'bg-gray-100'}`}>{telOpen(s)}</span>
+              <span className={"rounded-full px-1.5 text-[11px] bg-gray-500/10"}>{telOpen(s)}</span>
             </button>
           ))}
         </div>

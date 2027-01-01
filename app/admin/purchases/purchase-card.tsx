@@ -73,7 +73,7 @@ export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentU
       const res = await fetch('/api/admin/purchases', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ purchase_id: p.id, ...body }) })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)
       setComment(''); router.refresh()
-    } catch (e) { alert(e instanceof Error ? e.message : 'Fout') } finally { setBusy(null) }
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Fout') } finally { setBusy(null) }
   }
   // Verwijderen: soft-delete naar het archief; tegen dubbelklik beschermd met `busy`.
   const del = async () => {

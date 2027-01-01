@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten, vraagTekst } from '@/lib/bevestig'
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -133,7 +134,7 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
               <div className="flex items-center gap-2 flex-wrap">
                 <span className={`status-badge ${STATUS_STIJL[b.status]}`}>{st}</span>
                 {b.status !== 'geen_directe_kosten' && !data.kop.bevestigd && (
-                  <button disabled={bezig} onClick={() => { if (confirm('Bevestigen dat deze factuur geen directe (projectgebonden) kosten heeft?')) post({ action: 'geen_directe_kosten', bevestigd: true }, 'Bevestigd: geen directe kosten.') }} className={`${knop} bg-white border-gray-200 text-gray-600 hover:border-green-500`}><CheckCircle2 className="h-3 w-3" />Geen directe kosten</button>
+                  <button disabled={bezig} onClick={async () => { if ((await zekerWeten('Bevestigen dat deze factuur geen directe (projectgebonden) kosten heeft?'))) post({ action: 'geen_directe_kosten', bevestigd: true }, 'Bevestigd: geen directe kosten.') }} className={`${knop} bg-white border-gray-200 text-gray-600 hover:border-green-500`}><CheckCircle2 className="h-3 w-3" />Geen directe kosten</button>
                 )}
                 {data.kop.bevestigd && <button disabled={bezig} onClick={() => post({ action: 'geen_directe_kosten', bevestigd: false }, 'Bevestiging ingetrokken.')} className={`${knop} bg-white border-gray-200 text-gray-500`}><Undo2 className="h-3 w-3" />Bevestiging intrekken</button>}
                 <span className="text-[11px] text-gray-400 ml-auto">Winst = verkoop excl. btw − directe kosten excl. btw. Btw telt nooit mee.</span>
@@ -206,10 +207,10 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
                           <td className="table-td"><div className="flex justify-end gap-1">
                             <button onClick={() => openKost({ id: k.id, line_id: k.line_id ?? '', omschrijving: k.omschrijving, categorie: k.categorie ?? '', leverancier: k.leverancier ?? '', kostprijs_excl: k.kostprijs_excl === null ? '' : String(k.kostprijs_excl), datum: k.datum ?? '', bewijs_url: k.bewijs_url ?? '', opmerking: k.opmerking ?? '', reden: '' })} className="h-6 w-6 flex items-center justify-center rounded hover:bg-gray-100 text-gray-400" title="Bewerken"><Pencil className="h-3 w-3" /></button>
                             {k.status === 'actief'
-                              ? <button disabled={bezig} onClick={() => { const reden = prompt('Reden voor annulering (optioneel):') ?? ''; post({ action: 'kost_annuleren', cost_id: k.id, reden }, 'Kost geannuleerd.') }} className="h-6 w-6 flex items-center justify-center rounded hover:bg-red-50 text-gray-400 hover:text-red-600" title="Annuleren (blijft in de geschiedenis)"><Ban className="h-3 w-3" /></button>
+                              ? <button disabled={bezig} onClick={async () => { const reden = await vraagTekst('Deze kost annuleren? De reden mag je leeg laten.', '', { knop: 'Ja, annuleren' }); if (reden === null) return; void post({ action: 'kost_annuleren', cost_id: k.id, reden }, 'Kost geannuleerd.') }} className="h-6 w-6 flex items-center justify-center rounded hover:bg-red-50 text-gray-400 hover:text-red-600" title="Annuleren (blijft in de geschiedenis)"><Ban className="h-3 w-3" /></button>
                               : <>
                                   <button disabled={bezig} onClick={() => post({ action: 'kost_herstellen', cost_id: k.id }, 'Kost hersteld.')} className="h-6 w-6 flex items-center justify-center rounded hover:bg-gray-100 text-gray-400" title="Herstellen"><Undo2 className="h-3 w-3" /></button>
-                                  <button disabled={bezig} onClick={() => { if (confirm(`"${k.omschrijving}" definitief verwijderen? Het logboek bewaart de oude waarden.`)) post({ action: 'kost_verwijderen', cost_id: k.id }, 'Kost definitief verwijderd.') }} className="h-6 w-6 flex items-center justify-center rounded hover:bg-red-50 text-gray-400 hover:text-red-600" title="Definitief verwijderen"><Trash2 className="h-3 w-3" /></button>
+                                  <button disabled={bezig} onClick={async () => { if ((await zekerWeten(`"${k.omschrijving}" definitief verwijderen? Het logboek bewaart de oude waarden.`))) post({ action: 'kost_verwijderen', cost_id: k.id }, 'Kost definitief verwijderd.') }} className="h-6 w-6 flex items-center justify-center rounded hover:bg-red-50 text-gray-400 hover:text-red-600" title="Definitief verwijderen"><Trash2 className="h-3 w-3" /></button>
                                 </>}
                           </div></td>
                         </tr>
@@ -288,7 +289,7 @@ export function KostenEnWinstDialoog({ factuur: ref, titel, clientId, onClose, o
                 const ok = await post({ action: lijnForm.id ? 'lijn_wijzigen' : 'lijn_toevoegen', line_id: lijnForm.id, ...(lijnForm.id ? enkelGewijzigd(velden, lijnVelden(beginLijn.current!)) : velden) }, lijnForm.id ? 'Lijn bijgewerkt.' : leesGetal(lijnForm.prijs_excl) ? 'Lijn toegevoegd.' : 'Kost toegevoegd. Zonder verkoopprijs komt er niets op de factuur.')
                 if (ok) setLijnForm(null)
               }} className="btn-primary text-xs">{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}Opslaan</button>
-              {lijnForm.id && <button disabled={bezig} onClick={async () => { if (confirm('Lijn verwijderen? Kosten die eraan hangen moeten eerst losgekoppeld of geannuleerd zijn.')) { const ok = await post({ action: 'lijn_verwijderen', line_id: lijnForm.id }, 'Lijn verwijderd.'); if (ok) setLijnForm(null) } }} className="btn-secondary text-xs text-red-600">Verwijderen</button>}
+              {lijnForm.id && <button disabled={bezig} onClick={async () => { if ((await zekerWeten('Lijn verwijderen? Kosten die eraan hangen moeten eerst losgekoppeld of geannuleerd zijn.'))) { const ok = await post({ action: 'lijn_verwijderen', line_id: lijnForm.id }, 'Lijn verwijderd.'); if (ok) setLijnForm(null) } }} className="btn-secondary text-xs text-red-600">Verwijderen</button>}
               <button onClick={() => setLijnForm(null)} className="btn-secondary text-xs">Annuleer</button>
             </div>
           </div>

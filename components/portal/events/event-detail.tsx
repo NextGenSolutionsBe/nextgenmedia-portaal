@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -29,7 +30,7 @@ export function EventDetail({ e, ik, magInschrijven, appLink }: { e: PortaalEven
   const begonnen = nu !== null && Date.parse(e.start_op) <= nu
 
   const schrijfUit = async (id: string, naam: string) => {
-    if (!window.confirm(`${naam} uitschrijven? De plaats gaat terug naar iemand anders.`)) return
+    if (!(await zekerWeten(`${naam} uitschrijven? De plaats gaat terug naar iemand anders.`))) return
     setUit(id)
     try {
       const r = await fetch(`/api/portal/events/inschrijving/${id}`, { method: 'DELETE' })
@@ -83,7 +84,7 @@ export function EventDetail({ e, ik, magInschrijven, appLink }: { e: PortaalEven
               </ul>
               <div className="flex flex-wrap gap-2 pt-1">
                 {e.meet_url && (
-                  <a href={e.meet_url} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold ${binnenkort || bezig ? 'bg-green-600 text-white hover:bg-green-700' : 'bg-white text-gray-900 border border-green-200 hover:bg-green-100'}`}>
+                  <a href={e.meet_url} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold ${binnenkort || bezig ? 'bg-green-700 text-white hover:bg-green-700' : 'bg-white text-gray-900 border border-green-200 hover:bg-green-100'}`}>
                     <Video className="h-4 w-4" />{bezig ? 'Nu deelnemen' : 'Deelnemen via Google Meet'}
                   </a>
                 )}

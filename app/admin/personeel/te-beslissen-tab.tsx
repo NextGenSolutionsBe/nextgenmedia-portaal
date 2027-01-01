@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten, vraagTekst } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Check, X, ExternalLink, Undo2 } from 'lucide-react'
@@ -72,7 +73,7 @@ export function TeBeslissenTab() {
                   </span>
                   <span className="flex gap-1.5">
                     <button type="button" disabled={!!bezig} onClick={() => doe(`s${s.id}`, { actie: 'gebroken.stap', id: s.id }, 'Gedaan.')} className="btn-primary !py-1 text-xs">{bezig === `s${s.id}` && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{t.knop}</button>
-                    <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Deze registratie ongedaan maken? Het voorstel komt terug.')) void doe(`o${s.id}`, { actie: 'gebroken.ongedaan', id: s.id }, 'Ongedaan gemaakt.') }} className="btn-secondary !py-1 text-xs" title="Ongedaan maken"><Undo2 className="h-3.5 w-3.5" /></button>
+                    <button type="button" disabled={!!bezig} onClick={async () => { if ((await zekerWeten('Deze registratie ongedaan maken? Het voorstel komt terug.'))) void doe(`o${s.id}`, { actie: 'gebroken.ongedaan', id: s.id }, 'Ongedaan gemaakt.') }} className="btn-secondary !py-1 text-xs" title="Ongedaan maken"><Undo2 className="h-3.5 w-3.5" /></button>
                   </span>
                 </li>
               )
@@ -110,7 +111,7 @@ export function TeBeslissenTab() {
                 {v.mag ? (
                   <span className="flex gap-1.5">
                     <button type="button" disabled={!!bezig} onClick={() => doe(`v${v.id}`, { actie: 'verlof.beslis', id: v.id, goedkeuren: true }, 'Verlof goedgekeurd.')} className="btn-primary !py-1 text-xs"><Check className="h-3.5 w-3.5" />Goedkeuren</button>
-                    <button type="button" disabled={!!bezig} onClick={() => { const o = prompt('Waarom niet? (de medewerker ziet dit)'); if (o !== null) void doe(`v${v.id}`, { actie: 'verlof.beslis', id: v.id, goedkeuren: false, opmerking: o }, 'Niet goedgekeurd.') }} className="btn-secondary !py-1 text-xs"><X className="h-3.5 w-3.5" />Niet goedkeuren</button>
+                    <button type="button" disabled={!!bezig} onClick={async () => { const o = await vraagTekst('Waarom niet? De medewerker ziet dit.', '', { knop: 'Niet goedkeuren' }); if (o !== null) void doe(`v${v.id}`, { actie: 'verlof.beslis', id: v.id, goedkeuren: false, opmerking: o }, 'Niet goedgekeurd.') }} className="btn-secondary !py-1 text-xs"><X className="h-3.5 w-3.5" />Niet goedkeuren</button>
                   </span>
                 ) : <span className="text-xs text-gray-500">Wacht op {voornaam(v.goedkeurder)}</span>}
               </li>

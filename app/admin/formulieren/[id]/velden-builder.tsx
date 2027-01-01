@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useMemo, useState } from 'react'
 import {
   Type, AlignLeft, AtSign, Phone, Link as LinkIcon, Hash, CalendarDays, CircleDot, ListChecks, SquareChevronDown,
@@ -78,8 +79,8 @@ export function VeldenBuilder({ concept, wijzig }: { concept: Concept; wijzig: (
                 compact standaardDienst={concept.dienst} standaardDoel={concept.doel ?? ''}
                 acties={(v, ctx) => (
                   <>
-                    <button type="button" className="btn-primary" onClick={() => {
-                      if (velden.length > 0 && !confirm('Alle huidige velden vervangen door het voorstel?')) return
+                    <button type="button" className="btn-primary" onClick={async () => {
+                      if (velden.length > 0 && !(await zekerWeten('Alle huidige velden vervangen door het voorstel?'))) return
                       wijzig({ velden: normaliseerVelden(v.velden), ...(concept.velden.length === 0 || !concept.beschrijving ? { beschrijving: v.beschrijving || concept.beschrijving } : {}) })
                       toast.success('Voorstel overgenomen — vergeet niet op te slaan'); ctx.wis(); setOpen(null)
                     }}>Vervangen</button>

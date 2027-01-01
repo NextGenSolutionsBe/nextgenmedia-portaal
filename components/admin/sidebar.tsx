@@ -1,5 +1,6 @@
 'use client'
 
+import { zetPaginas, type Pagina } from '@/lib/paginas-register'
 import { BedrijfSchakelaar } from './bedrijf-schakelaar'
 import type { BedrijfFilter } from '@/lib/bedrijven/model'
 import { sectieInWeergave, itemInWeergave, zonderDubbeleLinks } from '@/lib/bedrijven/zijbalk-weergave'
@@ -253,7 +254,7 @@ function NavItem({
       {badge > 0 && (
         <span key={badge}
           title={`${badge} ${badge === 1 ? 'opdracht is' : 'opdrachten zijn'} te laat`}
-          className="m-plof ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+          className="m-plof ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">
           {badge > 99 ? '99+' : badge}
         </span>
       )}
@@ -352,6 +353,16 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
     (['alles', 'nextgenmedia', 'nextgensolutions'] as BedrijfFilter[]).map((f) => [f, sectiesVoor(f).flatMap((s) => s.items.flatMap((it) => [it.href, ...(it.children ?? []).map((c) => c.href)]))]),
   ) as Record<BedrijfFilter, string[]>
 
+  // Cmd/Ctrl+K kent dezelfde pagina's: alles wat deze gebruiker in een van de weergaven mag openen.
+  const alleSecties = (bedrijfVast ? [weergave] : (['alles', 'nextgenmedia', 'nextgensolutions'] as BedrijfFilter[])).flatMap(sectiesVoor)
+  useEffect(() => {
+    const per = new Map<string, Pagina>()
+    for (const s of alleSecties) for (const it of s.items) for (const x of [it, ...(it.children ?? [])]) if (!per.has(x.href)) per.set(x.href, { href: x.href, label: x.label, sectie: s.title })
+    if (toonInstellingen) per.set('/admin/instellingen', { href: '/admin/instellingen', label: 'Instellingen' })
+    per.set('/admin/account', { href: '/admin/account', label: 'Mijn account' })
+    zetPaginas([...per.values()])
+  })
+
   const closeMobile = () => setMobileOpen(false)
 
   // In- en uitgeklapte secties: standaard enkel de dagelijkse; de sectie van de huidige pagina staat altijd open.
@@ -444,7 +455,7 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
               <div className="text-sm font-medium text-gray-900 leading-tight truncate">
                 {naam || 'Mijn account'}
               </div>
-              {email && <div className="text-[10px] text-gray-400 truncate" title={email}>{email}</div>}
+              {email && <div className="text-[10px] text-gray-500 truncate" title={email}>{email}</div>}
             </div>
           </Link>
         )}
@@ -468,9 +479,9 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
               <div key={section.title ?? `sec-${si}`} className={si > 0 ? 'mt-3' : ''}>
                 {section.title && (
                   <button type="button" onClick={() => wisselSectie(section.title!, open)} aria-expanded={open}
-                    className="w-full px-3.5 py-1 mb-0.5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.12em] font-normal text-gray-400 hover:text-gray-700 rounded-lg">
+                    className="w-full px-3.5 py-1 mb-0.5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.12em] font-normal text-gray-500 hover:text-gray-700 rounded-lg">
                     <span className="flex-1 text-left">{section.title}</span>
-                    {!open && telling > 0 && <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">{telling > 99 ? '99+' : telling}</span>}
+                    {!open && telling > 0 && <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-red-600 text-white text-[9px] font-bold flex items-center justify-center">{telling > 99 ? '99+' : telling}</span>}
                     <ChevronDown className={cn('h-3 w-3 transition-transform', !open && '-rotate-90')} />
                   </button>
                 )}

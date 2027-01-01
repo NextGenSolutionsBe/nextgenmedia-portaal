@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -55,7 +56,7 @@ export function AcDetail({ contract: c, klant = null, heeftGetekendeVersie, mapp
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt'); return null } finally { setBezig(null) }
   }
   const verwijder = async () => {
-    if (!confirm(`“${c.titel}” verwijderen? Het bestand gaat ook uit de opslag. Dit kan niet ongedaan gemaakt worden.`)) return
+    if (!(await zekerWeten(`“${c.titel}” verwijderen? Het bestand gaat ook uit de opslag. Dit kan niet ongedaan gemaakt worden.`))) return
     setBezig('verwijder')
     try {
       const r = await fetch(`/api/admin/algemene-contracten/${c.id}`, { method: 'DELETE' })

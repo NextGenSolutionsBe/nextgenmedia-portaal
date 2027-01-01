@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Sparkles, Plus, Trash2, Check, FileDown, ListChecks, CalendarPlus, RotateCcw, MessagesSquare, Undo2 } from 'lucide-react'
@@ -71,7 +72,7 @@ export function SparrapportVenster({ meetingId, onSluit }: { meetingId: string; 
   const onsStappen = stappen.filter((s) => s.wie === 'wij')
   const naamVan = (id: string | null) => d.personen.find((p) => p.id === id)?.naam ?? null
 
-  const sluit = () => { if (vuil && bewerken && !confirm('Je wijzigingen zijn nog niet bewaard. Toch sluiten?')) return; onSluit() }
+  const sluit = async () => { if (vuil && bewerken && !(await zekerWeten('Je wijzigingen zijn nog niet bewaard. Toch sluiten?'))) return; onSluit() }
   const doe = async (sleutel: string, f: () => Promise<void>) => {
     setBezig(sleutel)
     try { await f() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }

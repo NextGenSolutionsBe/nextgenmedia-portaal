@@ -30,10 +30,10 @@ export function PersoneelClient({ isAdmin = false }: { isAdmin?: boolean }) {
         <h1 className="text-xl sm:text-2xl font-semibold flex items-center gap-2"><Contact className="h-6 w-6" />Personeel</h1>
         <p className="text-sm text-gray-500 mt-0.5">Dossiers, planning en logins van iedereen die voor ons werkt.</p>
       </div>
-      <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+      <div className="tab-strook max-w-full">
         {tabs.map((t) => {
           const Icon = t.icon
-          return <button key={t.key} type="button" onClick={() => kies(t.key)} className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium border whitespace-nowrap transition-colors ${tab === t.key ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}><Icon className="h-4 w-4" />{t.label}</button>
+          return <button key={t.key} type="button" onClick={() => kies(t.key)} className={`tab-pil inline-flex items-center gap-1.5 ${tab === t.key ? 'actief' : ''}`}><Icon className="h-4 w-4" />{t.label}</button>
         })}
       </div>
       {tab === 'overzicht' && <OverzichtTab />}

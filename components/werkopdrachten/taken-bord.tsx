@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ArrowRight, CalendarDays, Loader2, Plus, Trash2, X } from 'lucide-react'
@@ -136,7 +137,7 @@ function TaakVenster({ woId, api, taak, fases, mensen, team, ikId, magWijzigen, 
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
   const weg = async () => {
-    if (!taak || !confirm(`Taak "${taak.titel}" weghalen?`)) return
+    if (!taak || !(await zekerWeten(`Taak "${taak.titel}" weghalen?`))) return
     setBezig(true)
     try { await api.post({ actie: 'taak', id: woId, taak_actie: 'verwijder', taak_id: taak.id }); onBewaard() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }

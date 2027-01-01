@@ -69,7 +69,7 @@ export function Advies({ adv, c }: { adv: AdviesData; c: Ctx }) {
                 const beste = i === adv.besteScenario
                 return (
                   <tr key={s.nettoMaand} className={`border-t border-gray-100 ${beste ? 'bg-green-50' : ''} ${s.haalbaar ? '' : 'text-gray-400'}`}>
-                    <td className="table-td font-semibold whitespace-nowrap">{e0(s.nettoMaand)}{beste && <span className="ml-2 rounded-full bg-green-600 text-white text-[10px] px-1.5 py-0.5 align-middle">meeste privé</span>}</td>
+                    <td className="table-td font-semibold whitespace-nowrap">{e0(s.nettoMaand)}{beste && <span className="ml-2 rounded-full bg-green-700 text-white text-[10px] px-1.5 py-0.5 align-middle">meeste privé</span>}</td>
                     <td className="table-td text-right tabular-nums">{e0(s.loonkost)}</td>
                     <td className="table-td text-right tabular-nums">{e0(s.winstVoorBelasting)}</td>
                     <td className="table-td text-right tabular-nums">{s.haalbaar ? e0(s.venb.belasting) : '—'}</td>

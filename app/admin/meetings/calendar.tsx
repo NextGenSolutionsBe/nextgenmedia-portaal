@@ -281,7 +281,7 @@ export function Calendar({ client, pipelines, isAdmin, verkoop, initialLeadId, i
           <div className="inline-flex rounded-xl border border-gray-200 bg-gray-50 p-1" role="group" aria-label="Weergave">
             {([['lijst', 'Lijst', List], ['week', 'Week', CalendarDays], ['maand', 'Maand', CalendarRange]] as [Weergave, string, typeof List][]).map(([k, l, I]) => (
               <button key={k} type="button" onClick={() => kiesWeergave(k)} aria-pressed={weergave === k}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm ${weergave === k ? 'bg-black text-white' : 'text-gray-700 hover:bg-white'} ${focusRing}`}>
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm ${weergave === k ? 'm-pil' : 'text-gray-700 hover:bg-white'} ${focusRing}`}>
                 <I className="h-4 w-4" aria-hidden />{l}
               </button>
             ))}

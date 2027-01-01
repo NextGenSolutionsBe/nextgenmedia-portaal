@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Plus, Search, Loader2, Camera, Package, ArrowUpRight, Undo2, Users, History, Pencil, Archive, RotateCcw, Mail, AlertTriangle, Layers, Check, FileText } from 'lucide-react'
@@ -137,7 +138,7 @@ export function MateriaalClient({ startData = null, startTab }: { startData?: Da
 
       <div role="tablist" aria-label="Materiaalbeheer" className="inline-flex rounded-xl border border-gray-200 bg-gray-50 p-1 max-w-full overflow-x-auto">
         {TABS.map((t) => (
-          <button key={t.key} role="tab" aria-selected={tab === t.key} type="button" onClick={() => setTab(t.key)} className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap ${tab === t.key ? 'bg-black text-white' : 'text-gray-700 hover:bg-white'} ${focusRing}`}><t.icon className="h-4 w-4" />{t.label}{t.key === 'uitgeleend' && uitgeleend.length > 0 && <span className={`text-xs ${tab === t.key ? 'text-gray-400' : 'text-gray-500'}`}>{uitgeleend.length}</span>}</button>
+          <button key={t.key} role="tab" aria-selected={tab === t.key} type="button" onClick={() => setTab(t.key)} className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap ${tab === t.key ? 'm-pil' : 'text-gray-700 hover:bg-white'} ${focusRing}`}><t.icon className="h-4 w-4" />{t.label}{t.key === 'uitgeleend' && uitgeleend.length > 0 && <span className={`text-xs ${tab === t.key ? 'text-gray-400' : 'text-gray-500'}`}>{uitgeleend.length}</span>}</button>
         ))}
       </div>
 
@@ -149,7 +150,7 @@ export function MateriaalClient({ startData = null, startTab }: { startData?: Da
           <div className="flex items-center gap-2 flex-wrap">
             <div className="relative flex-1 min-w-[200px] max-w-md"><Search className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" /><input {...zoekVeld()} className={`${INP} pl-9`} placeholder="Zoek materiaal of medewerker…" value={zoek} onChange={(e) => setZoek(e.target.value)} aria-label="Zoeken" /></div>
             <div className="inline-flex rounded-lg border border-gray-200 p-0.5 bg-gray-50">
-              {(['alles', 'beschikbaar', 'uitgeleend'] as const).map((f) => <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)} className={`px-3 py-1.5 rounded-md text-xs font-medium capitalize ${filter === f ? 'bg-black text-white' : 'text-gray-600 hover:bg-white'} ${focusRing}`}>{f}</button>)}
+              {(['alles', 'beschikbaar', 'uitgeleend'] as const).map((f) => <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)} className={`px-3 py-1.5 rounded-md text-xs font-medium capitalize ${filter === f ? 'm-pil' : 'text-gray-600 hover:bg-white'} ${focusRing}`}>{f}</button>)}
             </div>
             <label className="text-xs text-gray-600 flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={toonArchief} onChange={(e) => setToonArchief(e.target.checked)} />Gearchiveerd tonen</label>
           </div>
@@ -363,7 +364,7 @@ function ItemDetail({ data, item, status, catNaam, ontlenerMap, doe, onSluit, on
       voet={<>
         {data.kan.beheren && (item.gearchiveerd_op
           ? <button type="button" onClick={() => doe('item.herstel', { id: item.id }, { stil: true }).then((r) => r && toast.success('Materiaal hersteld.'))} className="btn-secondary text-sm mr-auto"><RotateCcw className="h-4 w-4" />Herstellen</button>
-          : <button type="button" disabled={!!actief} title={actief ? 'Eerst terugnemen' : 'Archiveren (historie blijft)'} onClick={() => { if (confirm(`${item.naam} archiveren? De uitleengeschiedenis blijft bewaard.`)) doe('item.archiveer', { id: item.id }, { stil: true }).then((r) => { if (r) { toast.success('Gearchiveerd.'); onSluit() } }) }} className="btn-secondary text-sm mr-auto"><Archive className="h-4 w-4" />Archiveren</button>)}
+          : <button type="button" disabled={!!actief} title={actief ? 'Eerst terugnemen' : 'Archiveren (historie blijft)'} onClick={async () => { if ((await zekerWeten(`${item.naam} archiveren? De uitleengeschiedenis blijft bewaard.`))) doe('item.archiveer', { id: item.id }, { stil: true }).then((r) => { if (r) { toast.success('Gearchiveerd.'); onSluit() } }) }} className="btn-secondary text-sm mr-auto"><Archive className="h-4 w-4" />Archiveren</button>)}
         {data.kan.beheren && <button type="button" onClick={() => onVenster({ soort: 'itemForm', item })} className="btn-secondary text-sm"><Pencil className="h-4 w-4" />Bewerken</button>}
         {data.kan.uitlenen && !item.gearchiveerd_op && (actief
           ? <button type="button" onClick={() => onVenster({ soort: 'terug', uitlening: actief })} className="btn-primary text-sm"><Undo2 className="h-4 w-4" />Terugnemen</button>
@@ -411,7 +412,7 @@ function OntlenerDetail({ data, o, itemMap, doe, onSluit, onVenster }: { data: D
   return (
     <Modal titel={`${naamVan(o)}${o.type ? ` — ${typeLabel(o.type)}` : ''}`} sub={[o.email ?? 'geen e-mailadres', o.telefoon, o.personeel_id ? 'uit Personeel' : 'extern'].filter(Boolean).join(' · ')} onSluit={onSluit} breed
       voet={<>
-        {data.kan.beheren && <button type="button" onClick={() => { const arch = !o.gearchiveerd_op; if (!arch || confirm(`${naamVan(o)} archiveren? De historie blijft bewaard.`)) doe(arch ? 'ontlener.archiveer' : 'ontlener.herstel', { id: o.id }, { stil: true }).then((r) => r && toast.success(arch ? 'Gearchiveerd.' : 'Hersteld.')) }} disabled={!o.gearchiveerd_op && nu.length > 0} className="btn-secondary text-sm mr-auto">{o.gearchiveerd_op ? <><RotateCcw className="h-4 w-4" />Herstellen</> : <><Archive className="h-4 w-4" />Archiveren</>}</button>}
+        {data.kan.beheren && <button type="button" onClick={async () => { const arch = !o.gearchiveerd_op; if (!arch || (await zekerWeten(`${naamVan(o)} archiveren? De historie blijft bewaard.`))) doe(arch ? 'ontlener.archiveer' : 'ontlener.herstel', { id: o.id }, { stil: true }).then((r) => r && toast.success(arch ? 'Gearchiveerd.' : 'Hersteld.')) }} disabled={!o.gearchiveerd_op && nu.length > 0} className="btn-secondary text-sm mr-auto">{o.gearchiveerd_op ? <><RotateCcw className="h-4 w-4" />Herstellen</> : <><Archive className="h-4 w-4" />Archiveren</>}</button>}
         {data.kan.beheren && <button type="button" onClick={() => onVenster({ soort: 'ontlenerForm', ontlener: o })} className="btn-secondary text-sm"><Pencil className="h-4 w-4" />Bewerken</button>}
         {data.kan.uitlenen && !o.gearchiveerd_op && <button type="button" onClick={() => onVenster({ soort: 'uitlenen', items: [], ontlenerId: o.id, meerdere: true })} className="btn-primary text-sm"><ArrowUpRight className="h-4 w-4" />Materiaal uitlenen</button>}
       </>}>

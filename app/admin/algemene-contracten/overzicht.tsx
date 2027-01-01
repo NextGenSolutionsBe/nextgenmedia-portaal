@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -450,7 +451,7 @@ function MappenBoom({ mappen, contracten, gekozen, onKies, onNieuw, dnd }: {
     <aside className="card-base p-2 hidden lg:block">
       <div className="px-2 pt-1 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Mappen</div>
       <button type="button" onClick={() => onKies(null)} {...dnd.doel(null, 'boom:root')} title={dnd.sleept?.soort === 'contract' ? 'Hier loslaten = zonder map' : undefined}
-        className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left ${ring('boom:root')} ${gekozen === null ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'}`}>
+        className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left ${ring('boom:root')} ${gekozen === null ? 'm-pil' : 'text-gray-700 hover:bg-gray-100'}`}>
         <FolderOpen className="h-4 w-4 shrink-0" /><span className="flex-1">Alle mappen</span>{zonder > 0 && <span className="text-xs opacity-60" title="Contracten zonder map">{zonder}</span>}
       </button>
       <ul className="mt-0.5">
@@ -465,8 +466,8 @@ function MappenBoom({ mappen, contracten, gekozen, onKies, onNieuw, dnd }: {
                 <ChevronRight className={`h-3.5 w-3.5 transition-transform ${isDicht ? '' : 'rotate-90'}`} />
               </button>
               <button type="button" onClick={() => onKies(m.id)} draggable onDragStart={dnd.start({ soort: 'map', id: m.id })} onDragEnd={dnd.eind} {...dnd.doel(m.id, sleutel)}
-                className={`flex-1 min-w-0 flex items-center gap-2 px-1.5 py-1.5 rounded-lg text-sm text-left ${ring(sleutel)} ${gekozen === m.id ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'} ${dnd.sleept?.soort === 'map' && dnd.sleept.id === m.id ? 'opacity-50' : ''}`}>
-                <Folder className={`h-4 w-4 shrink-0 ${gekozen === m.id ? '' : 'text-amber-500 fill-amber-100'}`} />
+                className={`flex-1 min-w-0 flex items-center gap-2 px-1.5 py-1.5 rounded-lg text-sm text-left ${ring(sleutel)} ${gekozen === m.id ? 'm-pil' : 'text-gray-700 hover:bg-gray-100'} ${dnd.sleept?.soort === 'map' && dnd.sleept.id === m.id ? 'opacity-50' : ''}`}>
+                <Folder className={`h-4 w-4 shrink-0 text-amber-500 fill-amber-100`} />
                 <span className="flex-1 truncate">{m.naam}</span>
                 <span className="text-xs opacity-60">{aantalIn(contracten, mappen, m.id)}</span>
               </button>
@@ -509,7 +510,7 @@ function MapVenster({ mappen, bewerk, beginOuder, onSluit, onKlaar }: {
   const verwijder = async () => {
     if (!bewerk) return
     const boven = padNaam(mappen, bewerk.parent_id ?? null) ?? 'Alle mappen'
-    if (!confirm(`Map “${bewerk.naam}” verwijderen? De contracten en submappen erin gaan naar ${boven}. Er gaat niets verloren.`)) return
+    if (!(await zekerWeten(`Map “${bewerk.naam}” verwijderen? De contracten en submappen erin gaan naar ${boven}. Er gaat niets verloren.`))) return
     if (await actie({ actie: 'verwijder', id: bewerk.id })) { toast.success('Map verwijderd.'); onKlaar(bewerk.parent_id ?? null) }
   }
   return (

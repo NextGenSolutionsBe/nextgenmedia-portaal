@@ -183,7 +183,7 @@ function WaardeForm({ c, onBewaar, onAnnuleer, bezig }: { c: ContractWeergave; o
         </div>
         <div className="inline-flex rounded-md border border-gray-200 p-0.5 shrink-0">
           {(['eenmalig', 'maand'] as const).map((s) => (
-            <button key={s} type="button" onClick={() => setSoort(s)} className={`px-2.5 rounded text-xs ${soort === s ? 'bg-gray-900 text-white' : 'text-gray-600'}`}>{s === 'eenmalig' ? 'totaal' : 'per maand'}</button>
+            <button key={s} type="button" onClick={() => setSoort(s)} className={`px-2.5 rounded text-xs ${soort === s ? 'm-pil' : 'text-gray-600'}`}>{s === 'eenmalig' ? 'totaal' : 'per maand'}</button>
           ))}
         </div>
       </div>

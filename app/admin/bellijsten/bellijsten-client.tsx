@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -46,7 +47,7 @@ function LijstOverzicht() {
   }, [menu])
 
   const weg = async (l: Lijst) => {
-    if (!confirm(`De lege lijst "${l.naam}" weghalen?`)) return
+    if (!(await zekerWeten(`De lege lijst "${l.naam}" weghalen?`))) return
     try { await post({ actie: 'lijst.weg', id: l.id }); toast.success('Lijst weggehaald.'); laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Weghalen lukte niet.') }
   }
 

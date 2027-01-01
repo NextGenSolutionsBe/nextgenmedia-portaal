@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten, vraagTekst } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { toast } from 'sonner'
 import { Check, ChevronLeft, ChevronRight, ListPlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react'
@@ -370,7 +371,7 @@ function DoelVenster({ d, kwartaal, onSluit, onBewaard }: { d: Doel | null; kwar
       <textarea className="input-base" rows={3} value={v.notitie} onChange={(e) => setV({ ...v, notitie: e.target.value })} placeholder="Notitie (optioneel)" aria-label="Notitie" />
       <datalist id="ritme-mensen-3">{MENSEN.map((m) => <option key={m} value={m} />)}</datalist>
       <div className="flex gap-2">
-        {d && <button type="button" disabled={bezig} onClick={() => { if (confirm('Doel archiveren?')) void doe({ actie: 'doel.archiveer', id: d.id }) }} className="btn-secondary text-sm">Archiveren</button>}
+        {d && <button type="button" disabled={bezig} onClick={async () => { if ((await zekerWeten('Doel archiveren?'))) void doe({ actie: 'doel.archiveer', id: d.id }) }} className="btn-secondary text-sm">Archiveren</button>}
         <button type="button" disabled={bezig} onClick={() => doe(d ? { actie: 'doel.wijzig', id: d.id, ...enkelGewijzigd(v, begin.current) } : { actie: 'doel.nieuw', kwartaal, ...v })} className="btn-primary flex-1 justify-center">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}Bewaren</button>
       </div>
     </Venster>
@@ -420,9 +421,9 @@ function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: 
   const [plaatst, setPlaatst] = useState(false)
   const klein = !!b.eigenaar
   const uitleg = b.uitleg ?? b.toelichting
-  const beslis = (besluit: 'ja' | 'nee') => {
+  const beslis = async (besluit: 'ja' | 'nee') => {
     // Zonder uitleg weigert de server: de andere twee moeten weten waarom.
-    const reden = uitleg ? '' : window.prompt('Korte uitleg, zodat de andere twee weten waarom:')
+    const reden = uitleg ? '' : await vraagTekst('Waarom? Een korte uitleg, zodat de andere twee het weten.')
     if (reden === null) return
     void doe({ actie: 'beslissing.beslis', id: b.id, besluit, ...(reden ? { uitleg: reden } : {}) })
   }
@@ -444,7 +445,7 @@ function BeslissingRij({ b, ik, doe }: { b: Beslissing; ik: string | null; doe: 
           <button type="button" onClick={() => beslis('ja')} className="btn-secondary !py-1 text-xs"><Check className="h-3 w-3" />Beslist</button>
           <button type="button" onClick={() => beslis('nee')} className="btn-secondary !py-1 text-xs"><X className="h-3 w-3" />Niet doen</button>
         </>)}
-        {klein && <button type="button" onClick={() => { if (window.confirm('Als groot aanduiden? Dan beslissen jullie met drie, unaniem.')) void doe({ actie: 'beslissing.groot', id: b.id }, 'Nu een grote beslissing.') }} className="btn-secondary !py-1 text-xs">Dit is groot</button>}
+        {klein && <button type="button" onClick={async () => { if ((await zekerWeten('Als groot aanduiden? Dan beslissen jullie met drie, unaniem.'))) void doe({ actie: 'beslissing.groot', id: b.id }, 'Nu een grote beslissing.') }} className="btn-secondary !py-1 text-xs">Dit is groot</button>}
       </div>
       {!!b.reacties?.length && (
         <ul className="space-y-0.5 pl-3 border-l-2 border-gray-100">

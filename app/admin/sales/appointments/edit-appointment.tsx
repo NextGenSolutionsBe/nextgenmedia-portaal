@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, CalendarClock, Trash2, AlertTriangle, Save } from 'lucide-react'
@@ -104,7 +105,7 @@ export function EditAppointment({ appt, pipelines, owners = [], isAdmin, onClose
     if (!valid) { toast.error('Het einduur moet ná het beginuur liggen'); return }
     if (meetUrl.trim() && !/^https?:\/\/\S+$/i.test(meetUrl.trim())) { toast.error('De online link moet met https:// beginnen.'); return }
     if (attendee.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(attendee.trim())) { toast.error('Het e-mailadres van de genodigde klopt niet.'); return }
-    if (agendaGewijzigd && !confirm(`De afspraak naar de agenda van ${nieuweAgendaNaam ?? 'een andere persoon'} zetten?\n\nHet agenda-item verhuist: de prospect krijgt een annulering van het oude en een nieuwe uitnodiging.`)) return
+    if (agendaGewijzigd && !(await zekerWeten(`De afspraak naar de agenda van ${nieuweAgendaNaam ?? 'een andere persoon'} zetten?\n\nHet agenda-item verhuist: de prospect krijgt een annulering van het oude en een nieuwe uitnodiging.`))) return
     const body: Record<string, unknown> = { id: appt.id }
     if (tijdGewijzigd) Object.assign(body, { startsAt: startMs, endsAt: endMs })
     if (leadGewijzigd) body.leadId = leadId || null
@@ -133,7 +134,7 @@ export function EditAppointment({ appt, pipelines, owners = [], isAdmin, onClose
   }
 
   const cancel = async () => {
-    if (!confirm('Deze afspraak annuleren?\n\nHet agenda-item wordt verwijderd en de herinneringsmail gaat niet uit.')) return
+    if (!(await zekerWeten('Deze afspraak annuleren?\n\nHet agenda-item wordt verwijderd en de herinneringsmail gaat niet uit.'))) return
     setSaving(true)
     try {
       const r = await fetch(`/api/admin/sales/appointments?id=${appt.id}`, { method: 'DELETE' })

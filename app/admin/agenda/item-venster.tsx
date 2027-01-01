@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import type { Editor } from '@tiptap/react'
@@ -171,7 +172,7 @@ export function ItemVenster({ id, boom, voorlopig, onSluit, onGewijzigd, onVerwi
   }
 
   const verwijder = async () => {
-    if (!d || !confirm(`"${d.item.titel}" naar de prullenbak? Je kan het daar terugzetten.`)) return
+    if (!d || !(await zekerWeten(`"${d.item.titel}" naar de prullenbak? Je kan het daar terugzetten.`))) return
     try {
       await actie({ actie: 'item.verwijder', id: d.item.id })
       onVerwijderd(d.item.id)
@@ -818,7 +819,7 @@ function Bijlagen({ d, mag, magToevoegen, herlaad, onDoc }: { d: Detail; mag: bo
     try { await voegTaakLinkToe(d.item.id, url, naam); setLinkOpen(false); herlaad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Link toevoegen mislukt'); return false } finally { setBezig(null) }
   }
   const weg = async (b: Bijlage) => {
-    if (!confirm(`"${b.naam}" uit deze taak halen?`)) return
+    if (!(await zekerWeten(`"${b.naam}" uit deze taak halen?`))) return
     try { await actie({ actie: 'bijlage.verwijder', id: b.id }); herlaad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }
   const nieuwDoc = async () => {

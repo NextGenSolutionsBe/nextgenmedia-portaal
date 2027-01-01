@@ -171,10 +171,10 @@ export function ContentplanningClient() {
       </div>
 
       {/* Weergaven */}
-      <div role="tablist" aria-label="Weergave" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 rounded-cp border border-cp-rand bg-cp-achtergrond p-1 gap-1 lg:inline-grid lg:w-auto">
+      <div role="tablist" aria-label="Weergave" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 chip-vlak rounded-3xl lg:rounded-full p-1 gap-1 lg:inline-grid lg:w-auto">
         {WEERGAVEN.map((w) => (
           <button key={w.key} role="tab" aria-selected={weergave === w.key} type="button" onClick={() => setWeergave(w.key)}
-            className={`inline-flex items-center justify-center gap-2 h-10 px-2 sm:px-4 rounded-lg text-sm font-semibold transition-colors ${weergave === w.key ? 'bg-cp-ink text-cp-op-ink' : 'hover:bg-cp-vlak'} ${focusRing}`}>
+            className={`inline-flex items-center justify-center gap-2 h-10 px-2 sm:px-4 rounded-full text-sm font-medium transition-colors ${weergave === w.key ? 'm-pil' : 'hover:bg-cp-vlak'} ${focusRing}`}>
             <w.icon className="h-4 w-4 shrink-0 hidden sm:block" /><span className="truncate">{w.label}</span>
           </button>
         ))}
@@ -183,10 +183,10 @@ export function ContentplanningClient() {
       {/* Periode (Ideeën & concepten hangen niet aan een periode) */}
       {weergave !== 'ideeen' && <div className="flex items-center gap-2 flex-wrap">
         {weergave === 'werking' && (
-          <div role="tablist" aria-label="Periode" className="inline-flex rounded-cp border border-cp-rand bg-cp-achtergrond p-1">
+          <div role="tablist" aria-label="Periode" className="tab-strook">
             {MODI.map((m) => (
               <button key={m.key} role="tab" type="button" aria-selected={werkModus === m.key} onClick={() => setWerkModus(m.key)}
-                className={`h-9 px-4 rounded-lg text-cp-basis font-medium transition-colors ${werkModus === m.key ? 'bg-cp-ink text-cp-op-ink' : 'hover:bg-cp-vlak'} ${focusRing}`}>{m.label}</button>
+                className={`tab-pil ${focusRing}`}>{m.label}</button>
             ))}
           </div>
         )}

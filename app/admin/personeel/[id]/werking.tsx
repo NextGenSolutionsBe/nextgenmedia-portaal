@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten, vraagTekst } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, RotateCcw, Check, X, Thermometer } from 'lucide-react'
@@ -109,7 +110,7 @@ export function WerkingTab({ id }: { id: string }) {
                   <li key={s.key} className="py-1.5 flex items-center gap-2 text-sm flex-wrap">
                     <span className="flex-1 min-w-0">{s.label} <span className="text-gray-500">· keurt {s.tak === 'media' ? d.beoordelaars.media : d.beoordelaars.solutions}</span></span>
                     <span className={`text-xs tabular-nums ${klaar ? 'text-green-800 font-semibold' : 'text-gray-600'}`}>{klaar ? 'Verstuurt zelf' : `${n} van ${d.drempel}`}</span>
-                    {n > 0 && <button type="button" disabled={!!bezig} onClick={() => { if (confirm(`De teller voor "${s.label}" terug op nul? Het nakijken begint dan opnieuw.`)) void doe(`t${s.key}`, { actie: 'nakijken.terug', user_id: p.auth_user_id, soort: s.key }, 'Teller teruggezet.') }} className="text-xs inline-flex items-center gap-1 text-gray-500 hover:text-gray-900"><RotateCcw className="h-3 w-3" />Terugzetten</button>}
+                    {n > 0 && <button type="button" disabled={!!bezig} onClick={async () => { if ((await zekerWeten(`De teller voor "${s.label}" terug op nul? Het nakijken begint dan opnieuw.`))) void doe(`t${s.key}`, { actie: 'nakijken.terug', user_id: p.auth_user_id, soort: s.key }, 'Teller teruggezet.') }} className="text-xs inline-flex items-center gap-1 text-gray-500 hover:text-gray-900"><RotateCcw className="h-3 w-3" />Terugzetten</button>}
                   </li>
                 )
               })}
@@ -159,11 +160,11 @@ function Afwezigheid({ d, id, bezig, doe }: { d: Data; id: string; bezig: string
               {a.soort === 'verlof' && a.status === 'aangevraagd' && (!d.goedkeurder || d.goedkeurder === d.ik) && (
                 <span className="flex gap-1.5">
                   <button type="button" disabled={!!bezig} onClick={() => doe(`v${a.id}`, { actie: 'verlof.beslis', id: a.id, goedkeuren: true }, 'Verlof goedgekeurd.')} className="btn-primary !py-1 text-xs"><Check className="h-3.5 w-3.5" />Goedkeuren</button>
-                  <button type="button" disabled={!!bezig} onClick={() => { const o = prompt('Waarom niet? (de medewerker ziet dit)'); if (o !== null) void doe(`v${a.id}`, { actie: 'verlof.beslis', id: a.id, goedkeuren: false, opmerking: o }, 'Niet goedgekeurd.') }} className="btn-secondary !py-1 text-xs"><X className="h-3.5 w-3.5" />Niet goedkeuren</button>
+                  <button type="button" disabled={!!bezig} onClick={async () => { const o = await vraagTekst('Waarom niet? De medewerker ziet dit.', '', { knop: 'Niet goedkeuren' }); if (o !== null) void doe(`v${a.id}`, { actie: 'verlof.beslis', id: a.id, goedkeuren: false, opmerking: o }, 'Niet goedgekeurd.') }} className="btn-secondary !py-1 text-xs"><X className="h-3.5 w-3.5" />Niet goedkeuren</button>
                 </span>
               )}
               {a.soort === 'verlof' && a.status === 'aangevraagd' && d.goedkeurder && d.goedkeurder !== d.ik && <span className="text-xs text-gray-500">Wacht op {d.vennoten.find((v) => v.user_id === d.goedkeurder)?.naam.split(' ')[0] ?? 'een vennoot'}</span>}
-              {a.soort === 'ziekte' && a.status === 'goedgekeurd' && <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Deze ziekte weghalen (een vergissing)?')) void doe(`z${a.id}`, { actie: 'ziekte.wijzig', id: a.id, weg: true }, 'Weggehaald.') }} className="text-xs text-gray-500 hover:text-gray-900">Weghalen</button>}
+              {a.soort === 'ziekte' && a.status === 'goedgekeurd' && <button type="button" disabled={!!bezig} onClick={async () => { if ((await zekerWeten('Deze ziekte weghalen (een vergissing)?'))) void doe(`z${a.id}`, { actie: 'ziekte.wijzig', id: a.id, weg: true }, 'Weggehaald.') }} className="text-xs text-gray-500 hover:text-gray-900">Weghalen</button>}
             </li>
           ))}
         </ul>

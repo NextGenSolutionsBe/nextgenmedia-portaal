@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ChevronLeft, ChevronRight, Minus, Plus, RotateCcw } from 'lucide-react'
@@ -119,7 +120,7 @@ export function Reeksen({ data, maand, doe, vandaag, onDag }: { data: CpData; ma
   }, [meeschuiven, totaal, maand, wd])
 
   const herstel = async () => {
-    if (!window.confirm(`De reeksen van ${maandNaam(maand)} terugzetten naar de standaardindeling?`)) return
+    if (!(await zekerWeten(`De reeksen van ${maandNaam(maand)} terugzetten naar de standaardindeling?`))) return
     const vorig = plan
     const r = await doe('reeksen.herstel', { maand }, { stil: true })
     if (r) toast.success('Standaardindeling hersteld.', { action: { label: 'Ongedaan maken', onClick: () => { bewaar(vorig, faseplanVanMaand(maand, {}), 'Teruggezet.') } } })

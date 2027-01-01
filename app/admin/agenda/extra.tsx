@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { volgendeKeer, type Herhaling } from '@/lib/agenda/herhaling'
 import { HerhaalKeuze, langeDag } from './herhaal-keuze'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -607,7 +608,7 @@ export function InstellingenPaneel({ boom, onSluit, onVernieuw, startTab, onOpen
   return (
     <Modal titel="Instellingen agenda" onSluit={onSluit} breed>
       <div className="flex gap-1 border-b border-gray-100 -mt-1 pb-2 overflow-x-auto">
-        {tabs.map((t) => <button key={t.k} type="button" onClick={() => setTab(t.k)} aria-pressed={tab === t.k} className={`shrink-0 rounded-full px-3 py-1 text-sm ${tab === t.k ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'}`}>{t.l}</button>)}
+        {tabs.map((t) => <button key={t.k} type="button" onClick={() => setTab(t.k)} aria-pressed={tab === t.k} className={`shrink-0 rounded-full px-3 py-1 text-sm ${tab === t.k ? 'm-pil' : 'text-gray-700 hover:bg-gray-100'}`}>{t.l}</button>)}
       </div>
       {tab === 'labels' && <Labels boom={boom} onVernieuw={onVernieuw} />}
       {tab === 'klanten' && <KlantKleuren boom={boom} onVernieuw={onVernieuw} />}
@@ -635,7 +636,7 @@ function Labels({ boom, onVernieuw }: { boom: BoomData; onVernieuw: () => void }
               <Popover open={kleurOpen === l.id} onSluit={() => setKleurOpen(null)} className="p-3 w-64"><KleurKeuze waarde={l.kleur} onKies={(k) => { setKleurOpen(null); if (k) bewaar({ id: l.id, kleur: k }) }} leeg="—" /></Popover>
             </div>
             <input key={l.naam} defaultValue={l.naam} onBlur={(e) => { const n = e.target.value.trim(); if (n && n !== l.naam) bewaar({ id: l.id, naam: n }) }} className="flex-1 bg-transparent border-0 p-1 text-sm focus:ring-0 focus:outline-none" aria-label="Naam van het label" />
-            <button type="button" onClick={async () => { if (!confirm(`Label "${l.naam}" verwijderen? Taken verliezen dit label.`)) return; try { await actie({ actie: 'label.verwijder', id: l.id }); onVernieuw() } catch { toast.error('Verwijderen mislukt') } }} className={`h-7 w-7 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-600 flex items-center justify-center ${focusRing}`} aria-label={`${l.naam} verwijderen`}><Trash2 className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={async () => { if (!(await zekerWeten(`Label "${l.naam}" verwijderen? Taken verliezen dit label.`))) return; try { await actie({ actie: 'label.verwijder', id: l.id }); onVernieuw() } catch { toast.error('Verwijderen mislukt') } }} className={`h-7 w-7 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-600 flex items-center justify-center ${focusRing}`} aria-label={`${l.naam} verwijderen`}><Trash2 className="h-3.5 w-3.5" /></button>
           </li>
         ))}
       </ul>

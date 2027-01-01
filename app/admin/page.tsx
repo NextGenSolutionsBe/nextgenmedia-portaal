@@ -13,7 +13,11 @@ import { TakenBlok } from '@/components/admin/taken-blok'
 import { MailProjecten } from '@/components/admin/mail-projecten'
 import { magIk, leesInstellingen } from '@/lib/instellingen/laden'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
-import { mijnDeadlines } from '@/lib/agenda/deadlines-server'
+import { mijnDeadlines, deadlinesAf } from '@/lib/agenda/deadlines-server'
+import { leesAdminIdentiteit } from '@/lib/admin-identiteit'
+import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
+import { Lichtblad } from '@/components/ui/lichtblad'
+import { CijferTegels, MaandKaart } from './cijfers-vandaag'
 import { DeadlinesBlok } from './agenda/deadlines-blok'
 import { MijnTakenBlok } from './agenda/mijn-taken-blok'
 import { mijnTaken } from '@/lib/agenda/mijn-taken-server'
@@ -30,13 +34,14 @@ async function TeClassificerenBlok() {
   return aantal > 0 ? <TeClassificeren aantal={aantal} /> : null
 }
 
-/** Jouw deadlines van vandaag (en wat de voorbije week niet af raakte). Niets = geen blok. */
+/** Jouw deadlines van vandaag (en wat de voorbije week niet af raakte), met hoeveel er al af is. */
 async function AgendaDeadlines({ userId }: { userId: string }) {
-  const [lijst, aanpassen] = await Promise.all([
+  const [lijst, af, aanpassen] = await Promise.all([
     mijnDeadlines(createAdminSupabaseClient(), userId).catch(() => null),
+    deadlinesAf(createAdminSupabaseClient(), userId).catch(() => 0),
     magIk('agenda', 'aanpassen'),
   ])
-  return <DeadlinesBlok begin={lijst} magAanpassen={!!aanpassen} />
+  return <DeadlinesBlok begin={lijst} af={af} magAanpassen={!!aanpassen} />
 }
 
 /** Medewerkers (2 dec 2026): al hun open taken op één plek, met afvinken en "nog nodig". */
@@ -63,24 +68,29 @@ export default async function CommandCenter({ searchParams }: { searchParams?: {
   const can = (key: string) => !!actor && actorCanSee(actor, key)
   const isAdmin = !!actor?.isAdmin
   const ritme = isAdmin && searchParams?.tab === 'ritme'
-  const [agendaToevoegen, meetingsPlannen, inst] = await Promise.all([
+  const [agendaToevoegen, meetingsPlannen, inst, ik, weergave] = await Promise.all([
     can('agenda') ? magIk('agenda', 'toevoegen') : null,
     can('meetings') ? magIk('meetings', 'toevoegen') : null,
     isAdmin ? leesInstellingen() : null,
+    leesAdminIdentiteit(),
+    leesBedrijfFilter(actor?.userId),
   ])
   // Tijdens het vaste weekoverleg: één regel bovenaan die het overleg opent.
   const brussel = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Brussels', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(today)
   const dagNr = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(brussel.find((p) => p.type === 'weekday')?.value ?? '') + 1
   const uurNu = `${brussel.find((p) => p.type === 'hour')?.value ?? '00'}:${brussel.find((p) => p.type === 'minute')?.value ?? '00'}`
+  const uurGetal = Number(uurNu.slice(0, 2)), groet = uurGetal < 6 ? 'Goeienacht' : uurGetal < 12 ? 'Goeiemorgen' : uurGetal < 18 ? 'Goeiemiddag' : 'Goeienavond'
+  const voornaam = ik?.naam?.trim().split(/\s+/)[0] ?? null
   const overlegNu = !!inst && overlegLoopt(inst.werking, dagNr, uurNu)
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="space-y-5 animate-fade-in">
+      <Lichtblad />
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-gray-900">Command Center</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            {today.toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' })}
+          <h1 className="groot-cijfer !text-[clamp(2rem,1.4rem+2.2vw,3rem)]">{groet}{voornaam ? `, ${voornaam}` : ''}</h1>
+          <p className="text-sm text-gray-600 mt-1.5">
+            Command Center · {today.toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' })}
           </p>
         </div>
         {/* Snel: een taak inspreken (komt in de agenda) of een meeting inplannen. */}
@@ -102,12 +112,17 @@ export default async function CommandCenter({ searchParams }: { searchParams?: {
       )}
       {ritme ? <RitmeClient start={searchParams?.deel} /> : <>
 
-      {/* Jouw deadlines van vandaag, het uur groot vooraan. */}
-      {actor && can('agenda') && (
-        <Suspense fallback={null}>
-          {isAdmin ? <AgendaDeadlines userId={actor.userId} /> : <MijnTaken userId={actor.userId} />}
-        </Suspense>
+      {/* Zaakvoerders: links je deadlines, rechts de maand tegenover het doel (het licht erachter blijft zichtbaar), daaronder vier cijfers. */}
+      {actor && isAdmin && (
+        <>
+          <div className="grid gap-4 lg:grid-cols-12">
+            {can('agenda') && <div className="lg:col-span-5"><Suspense fallback={<div className="card-base h-[300px] skelet" />}><AgendaDeadlines userId={actor.userId} /></Suspense></div>}
+            <div className="lg:col-span-7 lg:flex lg:flex-col lg:justify-end"><Suspense fallback={<div className="card-base h-[230px] skelet" />}><MaandKaart filter={weergave} /></Suspense></div>
+          </div>
+          <Suspense fallback={<div className="grid gap-4 grid-cols-2 xl:grid-cols-4">{[0, 1, 2, 3].map((i) => <div key={i} className="tegel h-[190px]" />)}</div>}><CijferTegels filter={weergave} /></Suspense>
+        </>
       )}
+      {actor && !isAdmin && can('agenda') && <Suspense fallback={null}><MijnTaken userId={actor.userId} /></Suspense>}
 
       {/* Nieuwe projecten uit de mail: Ja (projectkaart) of Nee. Enkel als er iets te beslissen is. */}
       {can('opdrachten') && <MailProjecten />}

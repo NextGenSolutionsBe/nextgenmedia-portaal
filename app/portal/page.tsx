@@ -1,5 +1,6 @@
 export const dynamic = 'force-dynamic'
 
+import { Lichtblad } from '@/components/ui/lichtblad'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { formatDate, SERVICE_LABELS, daysUntil } from '@/lib/utils'
@@ -115,6 +116,7 @@ export default async function PortalDashboard() {
 
   return (
     <div className="space-y-6 animate-fade-in">
+      <Lichtblad />
       <div>
         <h1 className="text-xl sm:text-2xl font-semibold">{t(lang, 'dash.welcome', { name: client.company_name })}</h1>
         <p className="text-sm text-gray-500 mt-0.5">{t(lang, 'dash.subtitle')}</p>

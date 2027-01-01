@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Plus, Search, KanbanSquare, LayoutGrid, List, Sparkles, X, FileSpreadsheet, Settings2, SlidersHorizontal, Users } from 'lucide-react'
@@ -234,7 +235,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   }, [zetStatus])
 
   const verwijder = async (o: KaartOpdracht) => {
-    if (!confirm(`Kaart "${o.titel}" verwijderen?\n\nDe notities van de kaart gaan mee weg. Bestanden en links van het voorstel en wie ons aanraadde ook, tenzij ze met het contract of de offerte mee verhuizen naar een andere kaart van deze klant. Taken in de agenda, mails, meetings, offertes en contracten blijven bestaan.\nGaat het project gewoon niet door? Zet de kaart dan op Verloren, zo blijft ze terugvindbaar.`)) return
+    if (!(await zekerWeten(`Kaart "${o.titel}" verwijderen?\n\nDe notities van de kaart gaan mee weg. Bestanden en links van het voorstel en wie ons aanraadde ook, tenzij ze met het contract of de offerte mee verhuizen naar een andere kaart van deze klant. Taken in de agenda, mails, meetings, offertes en contracten blijven bestaan.\nGaat het project gewoon niet door? Zet de kaart dan op Verloren, zo blijft ze terugvindbaar.`))) return
     try {
       const res = await fetch(`/api/admin/opdrachten?id=${o.id}`, { method: 'DELETE' })
       const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || 'Verwijderen mislukt')
@@ -275,8 +276,8 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
           {/* Instellingen per bedrijf (lijsten, meldingen, herinneringsmail) horen bij de zaakvoerders en Verkoop, niet bij wie aan één bedrijf vastzit. */}
           {!bedrijfVast && mag('sales') && <button type="button" onClick={() => setInstellingen(true)} className="btn-secondary text-sm" title="Lijsten, meldingen en herinneringsmail per bedrijf"><Settings2 className="h-4 w-4" /><span className="hidden sm:inline">Instellingen</span></button>}
           <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5" role="group" aria-label="Weergave">
-            <button type="button" onClick={() => kiesWeergave('bord')} aria-pressed={weergave === 'bord'} className={`text-xs font-medium px-2.5 py-1.5 rounded-md flex items-center gap-1 ${weergave === 'bord' ? 'bg-gray-900 text-white' : 'text-gray-600'}`}><LayoutGrid className="h-3.5 w-3.5" />Bord</button>
-            <button type="button" onClick={() => kiesWeergave('lijst')} aria-pressed={weergave === 'lijst'} className={`text-xs font-medium px-2.5 py-1.5 rounded-md flex items-center gap-1 ${weergave === 'lijst' ? 'bg-gray-900 text-white' : 'text-gray-600'}`}><List className="h-3.5 w-3.5" />Lijst</button>
+            <button type="button" onClick={() => kiesWeergave('bord')} aria-pressed={weergave === 'bord'} className={`text-xs font-medium px-2.5 py-1.5 rounded-md flex items-center gap-1 ${weergave === 'bord' ? 'm-pil' : 'text-gray-600'}`}><LayoutGrid className="h-3.5 w-3.5" />Bord</button>
+            <button type="button" onClick={() => kiesWeergave('lijst')} aria-pressed={weergave === 'lijst'} className={`text-xs font-medium px-2.5 py-1.5 rounded-md flex items-center gap-1 ${weergave === 'lijst' ? 'm-pil' : 'text-gray-600'}`}><List className="h-3.5 w-3.5" />Lijst</button>
           </div>
           <button type="button" onClick={() => setVenster({ id: null, kolom: 'potentieel' })} className="btn-primary text-sm"><Plus className="h-4 w-4" />Nieuw project</button>
         </div>

@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
@@ -246,7 +247,7 @@ export function UploadsView({
   // Verwijderen kan altijd: wat wij opladen en wat de klant oplaadt. Ook uit de opslag.
   const [weg, setWeg] = useState<string | null>(null)
   const verwijder = async (id: string) => {
-    if (!confirm('Dit bestand definitief verwijderen? Ook uit de opslag.')) return
+    if (!(await zekerWeten('Dit bestand definitief verwijderen? Ook uit de opslag.'))) return
     setWeg(id)
     try {
       const r = await fetch(`/api/admin/uploads?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
@@ -261,7 +262,7 @@ export function UploadsView({
   const verwijderSelectie = async () => {
     const ids = geselecteerdZichtbaar.map((u) => u.id)
     if (!ids.length) return
-    if (!confirm(`${ids.length} ${ids.length === 1 ? 'bestand' : 'bestanden'} definitief verwijderen? Ook uit de opslag.`)) return
+    if (!(await zekerWeten(`${ids.length} ${ids.length === 1 ? 'bestand' : 'bestanden'} definitief verwijderen? Ook uit de opslag.`))) return
     setWeg('selectie'); setFout(null)
     const mislukt: string[] = []
     try {

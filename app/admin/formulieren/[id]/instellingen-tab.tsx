@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -27,7 +28,7 @@ export function InstellingenTab({ formulier, concept, wijzig, aantalInzendingen,
   const zetInst = (p: Partial<Concept['instellingen']>) => wijzig({ instellingen: { ...inst, ...p } })
 
   const verwijder = async () => {
-    if (!confirm(`"${formulier.titel}" definitief verwijderen? Dit kan niet ongedaan gemaakt worden.`)) return
+    if (!(await zekerWeten(`"${formulier.titel}" definitief verwijderen? Dit kan niet ongedaan gemaakt worden.`))) return
     setVerwijderen(true)
     try {
       const r = await fetch(`/api/admin/formulieren/${formulier.id}`, { method: 'DELETE' })
@@ -88,7 +89,7 @@ export function InstellingenTab({ formulier, concept, wijzig, aantalInzendingen,
         {formulier.gearchiveerd_op ? (
           <button onClick={() => archiveer(false)} className="btn-secondary"><ArchiveRestore className="h-4 w-4" />Uit archief halen</button>
         ) : (
-          <button onClick={() => { if (confirm('Formulier archiveren? Links werken dan niet meer; inzendingen blijven bewaard.')) archiveer(true) }} className="btn-secondary"><Archive className="h-4 w-4" />Archiveren</button>
+          <button onClick={async () => { if ((await zekerWeten('Formulier archiveren? Links werken dan niet meer; inzendingen blijven bewaard.'))) archiveer(true) }} className="btn-secondary"><Archive className="h-4 w-4" />Archiveren</button>
         )}
         {aantalInzendingen === 0 ? (
           <div>

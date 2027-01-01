@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Plus, Trash2, Building2, Mail, ShieldCheck, Clock, Archive, RotateCcw, KeyRound, Copy, Check, Pencil } from 'lucide-react'
@@ -156,9 +157,9 @@ export function PartnerBeheer() {
 
 LET OP: dit account wordt al gebruikt. Het oude wachtwoord werkt hierna niet meer.`
       : ''
-    if (!confirm(`Nieuw wachtwoord instellen voor ${l.email}?${waarschuwing}
+    if (!(await zekerWeten(`Nieuw wachtwoord instellen voor ${l.email}?${waarschuwing}
 
-Je krijgt het daarna één keer te zien om door te geven.`)) return
+Je krijgt het daarna één keer te zien om door te geven.`))) return
     try {
       const res = await fetch('/api/kantoor/bedrijven', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -180,18 +181,18 @@ Je krijgt het daarna één keer te zien om door te geven.`)) return
   }
 
   const verwijderBedrijf = async (b: Bedrijf) => {
-    if (!confirm(`"${b.naam}" verwijderen?
+    if (!(await zekerWeten(`"${b.naam}" verwijderen?
 
-Dit kan alleen als er nog geen opdrachten aan hangen. Uitnodigingen voor dit bedrijf verdwijnen mee; de accounts zelf blijven bestaan.`)) return
+Dit kan alleen als er nog geen opdrachten aan hangen. Uitnodigingen voor dit bedrijf verdwijnen mee; de accounts zelf blijven bestaan.`))) return
     try {
       const res = await fetch(`/api/kantoor/bedrijven?bedrijf=${b.id}`, { method: 'DELETE' })
       const j = await res.json()
       if (!res.ok) {
         // Er hangen opdrachten aan: verwijderen zou de cijfers veranderen.
         // Meteen de juiste uitweg aanbieden in plaats van enkel te weigeren.
-        if (j.kanArchiveren && confirm(`${j.error}
+        if (j.kanArchiveren && (await zekerWeten(`${j.error}
 
-Wil je "${b.naam}" nu op non-actief zetten? Dan verdwijnt het uit alle keuzelijsten, maar blijven de cijfers kloppen.`)) {
+Wil je "${b.naam}" nu op non-actief zetten? Dan verdwijnt het uit alle keuzelijsten, maar blijven de cijfers kloppen.`))) {
           await zetActief(b, false)
           return
         }
@@ -215,7 +216,7 @@ Wil je "${b.naam}" nu op non-actief zetten? Dan verdwijnt het uit alle keuzelijs
   }
 
   const trekIn = async (l: Lid) => {
-    if (!confirm(`Toegang van ${l.email} intrekken?\n\nHet account zelf blijft bestaan — enkel de koppeling met dit bedrijf gaat weg.`)) return
+    if (!(await zekerWeten(`Toegang van ${l.email} intrekken?\n\nHet account zelf blijft bestaan — enkel de koppeling met dit bedrijf gaat weg.`))) return
     try {
       const res = await fetch(`/api/kantoor/bedrijven?lid=${l.id}`, { method: 'DELETE' })
       const j = await res.json(); if (!res.ok) throw new Error(j.error)

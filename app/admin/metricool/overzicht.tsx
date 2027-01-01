@@ -50,10 +50,10 @@ export function Overzicht({ rijen, periode }: { rijen: OverzichtRij[]; periode: 
   const vergeleken = periode.soort === 'maand' ? 'de maand ervoor' : periode.soort === '90d' ? 'de 90 dagen ervoor' : 'de 30 dagen ervoor'
   return (
     <div className="space-y-4">
-      <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+      <div className="tab-strook">
         {PERIODES.map((p) => (
           <Link key={p.key} href={`/admin/metricool?periode=${p.key}`} scroll={false} prefetch={false}
-            className={`px-3 py-1.5 rounded-full text-sm whitespace-nowrap transition-colors ${p.key === periode.soort ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 border border-gray-200 hover:text-gray-900'}`}>
+            className={`tab-pil ${p.key === periode.soort ? 'actief' : ''}`}>
             {p.label}
           </Link>
         ))}

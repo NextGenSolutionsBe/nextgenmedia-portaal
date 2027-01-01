@@ -36,7 +36,7 @@ export function OpslagMeter({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <Link href="/admin/instellingen?tab=opslag" prefetch={false} onClick={onNavigate}
       className="block px-3.5 py-2 rounded-2xl hover:bg-white/70 transition-colors" title="Opslag in Supabase">
-      <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400">
+      <div className="flex items-center justify-between gap-2 text-[11px] text-gray-500">
         <span className="flex items-center gap-1.5"><HardDrive className="h-3.5 w-3.5" />Opslag</span>
         <span className="tabular-nums">{grootte(o.totaalBytes)} / {OPSLAG_LIMIET_GB} GB</span>
       </div>

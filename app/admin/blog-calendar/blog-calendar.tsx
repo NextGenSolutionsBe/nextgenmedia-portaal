@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronLeft, ChevronRight, CalendarDays, Sparkles, Eye, Clock, CheckCircle2, X, Loader2, Save, RefreshCw, Trash2, UploadCloud, FileText, ImageIcon } from 'lucide-react'
@@ -67,7 +68,7 @@ export function BlogCalendar({ events, blogs, accounts, initialAccount }: { even
           <select value={fAccount} onChange={(e) => setFAccount(e.target.value)} className="rounded-lg border border-gray-200 px-2 py-1.5 text-xs"><option value="">Alle projecten</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
           <div className="flex items-center gap-1 rounded-lg border border-gray-200 p-0.5">
             {(['maand', 'week', 'lijst'] as const).map((v) => (
-              <button key={v} onClick={() => setView(v)} className={`px-3 py-1 text-xs rounded-md capitalize ${view === v ? 'bg-black text-white' : 'text-gray-600 hover:bg-gray-50'}`}>{v}</button>
+              <button key={v} onClick={() => setView(v)} className={`px-3 py-1 text-xs rounded-md capitalize ${view === v ? 'm-pil' : 'text-gray-600 hover:bg-gray-50'}`}>{v}</button>
             ))}
           </div>
         </div>
@@ -207,7 +208,7 @@ function BlogEditorModal({ blog, onClose }: { blog: CalBlog; onClose: () => void
         else if (j.concept) toast.success('Als concept bewaard.')
         else if (j.needsConfirm) {
           setBusy(null)
-          if (confirm(`${j.warning ?? 'Er staan nog niet-gepubliceerde wijzigingen in Framer.'}\n\nToch publiceren?`)) await call(key, { ...body, confirm_override: true })
+          if ((await zekerWeten(`${j.warning ?? 'Er staan nog niet-gepubliceerde wijzigingen in Framer.'}\n\nToch publiceren?`))) await call(key, { ...body, confirm_override: true })
           return
         }
         else if (j.published) toast.success('Gepubliceerd op de website.')
@@ -241,7 +242,7 @@ function BlogEditorModal({ blog, onClose }: { blog: CalBlog; onClose: () => void
   const keepConcept = () => call('approve', { action: 'approve', publish_mode: 'concept' })
   const regenerate = () => call('regenerate', { action: 'regenerate' }, 'Opnieuw gegenereerd.')
   const del = async () => {
-    if (!confirm('Deze blog verwijderen?')) return
+    if (!(await zekerWeten('Deze blog verwijderen?'))) return
     setBusy('del')
     try { const res = await fetch(`/api/admin/blogs?id=${blog.id}`, { method: 'DELETE' }); if (!res.ok) throw new Error((await res.json()).error); toast.success('Verwijderd.'); router.refresh(); onClose() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Fout') } finally { setBusy(null) }

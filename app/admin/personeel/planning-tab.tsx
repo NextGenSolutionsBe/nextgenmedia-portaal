@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten, vraagTekst } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Plus, Ban, Trash2, RefreshCw, CalendarCheck, CalendarPlus, Users, Send } from 'lucide-react'
@@ -119,8 +120,8 @@ export function PlanningTab({ personeelId }: { personeelId?: string }) {
         <WeekNavigatie maandag={maandag} onMaandag={setMaandag} vandaag={vandaag} />
         <div className="flex items-center gap-2 flex-wrap">
           <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 text-xs">
-            <button type="button" onClick={() => setModus('inboeken')} className={`px-2.5 py-1.5 rounded-md font-medium inline-flex items-center gap-1 ${modus === 'inboeken' ? 'bg-black text-white' : 'text-gray-600'}`}><Users className="h-3.5 w-3.5" />Inboeken</button>
-            <button type="button" onClick={() => setModus('beschikbaarheid')} className={`px-2.5 py-1.5 rounded-md font-medium inline-flex items-center gap-1 ${modus === 'beschikbaarheid' ? 'bg-black text-white' : 'text-gray-600'}`}><CalendarPlus className="h-3.5 w-3.5" />Beschikbaarheid invullen</button>
+            <button type="button" onClick={() => setModus('inboeken')} className={`px-2.5 py-1.5 rounded-md font-medium inline-flex items-center gap-1 ${modus === 'inboeken' ? 'm-pil' : 'text-gray-600'}`}><Users className="h-3.5 w-3.5" />Inboeken</button>
+            <button type="button" onClick={() => setModus('beschikbaarheid')} className={`px-2.5 py-1.5 rounded-md font-medium inline-flex items-center gap-1 ${modus === 'beschikbaarheid' ? 'm-pil' : 'text-gray-600'}`}><CalendarPlus className="h-3.5 w-3.5" />Beschikbaarheid invullen</button>
           </div>
           {modus === 'beschikbaarheid' && !personeelId && (
             <select className="rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-sm" value={voorWie} onChange={(e) => setVoorWie(e.target.value)} aria-label="Voor wie">
@@ -372,7 +373,8 @@ function WerkblokDialoog({ w, data, onSluit, onKlaar }: { w: Partial<Werkblok>; 
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const annuleer = async () => {
-    const reden = prompt('Reden van de annulering (de medewerker ziet dit):') ?? ''
+    const reden = await vraagTekst('Dit werkblok annuleren? De medewerker ziet de reden.', '', { knop: 'Ja, annuleren' })
+    if (reden === null) return
     setBezig(true)
     try {
       const r = await api<{ waarschuwing?: string | null }>(`/api/admin/personeel/planning/${w.id}?reden=${encodeURIComponent(reden)}`, { method: 'DELETE' })
@@ -381,7 +383,7 @@ function WerkblokDialoog({ w, data, onSluit, onKlaar }: { w: Partial<Werkblok>; 
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const verwijder = async () => {
-    if (!confirm('Dit werkblok definitief verwijderen? Dit kan niet ongedaan gemaakt worden. Gelogde uren blijven bewaard.')) return
+    if (!(await zekerWeten('Dit werkblok definitief verwijderen? Dit kan niet ongedaan gemaakt worden. Gelogde uren blijven bewaard.'))) return
     setBezig(true)
     try {
       const r = await api<{ waarschuwing?: string | null }>(`/api/admin/personeel/planning/${w.id}?definitief=1`, { method: 'DELETE' })

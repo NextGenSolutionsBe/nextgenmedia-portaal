@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import {
   ChevronLeft, ChevronRight, X, Check, RefreshCw,
@@ -440,18 +441,20 @@ export function ContentCalendar({
                   className="h-6 w-6 rounded-full border border-black/10 disabled:cursor-default" style={{ backgroundColor: blokKleurHex({ content_type: 'post' }, stijl, 'een') ?? undefined }} />
               )}
             </label>
+            <div className="tab-strook">
             <button
               onClick={() => setView('month')}
-              className={`text-xs px-3 py-1.5 rounded-lg border ${view === 'month' ? 'bg-black text-white border-black' : 'border-gray-200 hover:bg-gray-50'}`}
+              className={`tab-pil !text-xs ${view === 'month' ? 'actief' : ''}`}
             >
               Maand
             </button>
             <button
               onClick={() => setView('week')}
-              className={`text-xs px-3 py-1.5 rounded-lg border ${view === 'week' ? 'bg-black text-white border-black' : 'border-gray-200 hover:bg-gray-50'}`}
+              className={`tab-pil !text-xs ${view === 'week' ? 'actief' : ''}`}
             >
               Week
             </button>
+            </div>
           </div>
         </div>
 
@@ -1134,7 +1137,7 @@ function ScriptPanel({
                 <button
                   disabled={busy}
                   onClick={async () => {
-                    if (!confirm('Item verwijderen?')) return
+                    if (!(await zekerWeten('Item verwijderen?'))) return
                     setBusy(true)
                     try { await actions.onDelete!(item.id); onClose() } catch { /* melding komt van de handler */ } finally { setBusy(false) }
                   }}
@@ -1241,7 +1244,7 @@ function ScriptPanel({
               <button
                 disabled={busy}
                 onClick={async () => {
-                  if (!confirm(`“${item.title}” definitief verwijderen? Dit kan niet ongedaan gemaakt worden.`)) return
+                  if (!(await zekerWeten(`“${item.title}” definitief verwijderen? Dit kan niet ongedaan gemaakt worden.`))) return
                   setBusy(true)
                   try { await actions.onDelete!(item.id); onClose() } catch { /* melding komt van de handler */ } finally { setBusy(false) }
                 }}
@@ -1385,7 +1388,7 @@ function Personaliseren({
                   <span className="flex-1" />
                   <button type="button" onClick={() => setBewerk({ ...l, gezien: l })} aria-label={`${l.naam} aanpassen`} className="h-6 w-6 flex items-center justify-center rounded hover:bg-gray-100 text-gray-500"><Pencil className="h-3.5 w-3.5" /></button>
                   <button type="button" disabled={bezig} aria-label={`${l.naam} verwijderen`}
-                    onClick={() => { if (confirm(`Label “${l.naam}” verwijderen? Het verdwijnt ook van de posts waar het op staat. De posts zelf blijven.`)) void doe({ actie: 'label_verwijder', id: l.id }) }}
+                    onClick={async () => { if ((await zekerWeten(`Label “${l.naam}” verwijderen? Het verdwijnt ook van de posts waar het op staat. De posts zelf blijven.`))) void doe({ actie: 'label_verwijder', id: l.id }) }}
                     className="h-6 w-6 flex items-center justify-center rounded hover:bg-red-50 text-gray-500 hover:text-red-600"><Trash2 className="h-3.5 w-3.5" /></button>
                 </li>
               ))}

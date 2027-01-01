@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Copy, ExternalLink, Loader2, RefreshCw, Check } from 'lucide-react'
@@ -84,7 +85,7 @@ export function AbonnementTab() {
     try { const r = await teamActie<{ ok: true; url: string }>({ actie: 'ical.nieuw', team }); setNieuw({ team, url: r.url }); void laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }
   const trekIn = async (team: boolean) => {
-    if (!confirm('Deze link intrekken? Een agenda die hem gebruikt, krijgt niets meer.')) return
+    if (!(await zekerWeten('Deze link intrekken? Een agenda die hem gebruikt, krijgt niets meer.'))) return
     try { await teamActie({ actie: 'ical.intrekken', team }); if (nieuw?.team === team) setNieuw(null); void laad() } catch { toast.error('Intrekken mislukt') }
   }
   const rij = (team: boolean) => {

@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { aanvraagGroepen } from '@/lib/bedrijven/model'
 import { TeamFotoKaart, GeenVoorkeur } from '@/components/portal/team-foto-kaart'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -68,10 +69,10 @@ export function AanvraagModule({ soort }: { soort: AanvraagSoort }) {
           <ArrowRight className="h-4 w-4 shrink-0" />
         </button>
       )}
-      <div className="flex gap-1.5 lg:hidden" role="tablist">
+      <div className="tab-strook flex lg:hidden" role="tablist">
         {(['nieuw', 'mijn'] as const).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-            className={`flex-1 px-3 py-2 rounded-lg text-sm font-medium border ${tab === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700 border-gray-200'} ${knop}`}>
+            className={`tab-pil flex-1 justify-center ${knop}`}>
             {k === 'nieuw' ? 'Nieuwe aanvraag' : `Mijn aanvragen${aanvragen?.length ? ` (${aanvragen.length})` : ''}`}
           </button>
         ))}
@@ -478,7 +479,7 @@ function AanvraagKaart({ a, onVeranderd }: { a: Aanvraag; onVeranderd: () => voi
             ))}</ul>
           )}
           {a.mag_intrekken && (
-            <button type="button" disabled={bezig} onClick={() => { if (window.confirm('Deze aanvraag intrekken?')) actie({ actie: 'intrekken' }, 'Aanvraag ingetrokken.') }} className={`text-xs underline text-gray-600 hover:text-black ${knop}`}>Aanvraag intrekken</button>
+            <button type="button" disabled={bezig} onClick={async () => { if ((await zekerWeten('Deze aanvraag intrekken?'))) actie({ actie: 'intrekken' }, 'Aanvraag ingetrokken.') }} className={`text-xs underline text-gray-600 hover:text-black ${knop}`}>Aanvraag intrekken</button>
           )}
         </div>
       )}

@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -181,7 +182,7 @@ export function Boom({ boom, keuze, groot = false, onKies, onVernieuw, onPaneel,
       <div className="p-2 space-y-1.5">
         {/* Aan/uit: aan = de agenda over het hele scherm, nog eens klikken = terug. */}
         <button type="button" onClick={onVolledig} aria-pressed={groot} title={groot ? 'Terug naar het gewone scherm (Esc)' : 'De agenda over het hele scherm'}
-          className={`w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-semibold ${groot ? 'bg-gray-900 text-white' : 'hover:bg-gray-100 text-gray-900'} ${focusRing}`}>
+          className={`w-full flex items-center gap-2 rounded-xl px-2.5 py-2 text-sm font-medium ${groot ? 'm-pil' : 'hover:bg-gray-100 text-gray-900'} ${focusRing}`}>
           <CalendarDays className="h-4 w-4" /><span className="flex-1 text-left">Volledige agenda</span>{groot && <Minimize2 className="h-3.5 w-3.5 opacity-80" />}
         </button>
         <div className="relative"><Search className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -191,7 +192,7 @@ export function Boom({ boom, keuze, groot = false, onKies, onVernieuw, onPaneel,
       <div className="flex-1 overflow-y-auto px-2 pb-2 min-h-0">
         {!zoekt && (
           <button type="button" onClick={() => onKies({ soort: 'alles', id: '1' })} aria-pressed={keuze?.soort === 'alles'}
-            className={`w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 mb-1 text-sm font-semibold ${keuze?.soort === 'alles' ? 'bg-gray-900 text-white' : 'text-gray-900 hover:bg-gray-100'} ${focusRing}`}>
+            className={`w-full flex items-center gap-2 rounded-xl px-2.5 py-1.5 mb-1 text-sm font-medium ${keuze?.soort === 'alles' ? 'm-pil' : 'text-gray-900 hover:bg-gray-100'} ${focusRing}`}>
             <span className={`h-5 w-5 shrink-0 rounded-md flex items-center justify-center ${keuze?.soort === 'alles' ? 'bg-white text-gray-900' : 'bg-gray-900 text-white'}`}><ListChecks className="h-3 w-3" /></span>All tasks
           </button>
         )}
@@ -246,7 +247,7 @@ function VoetKnop({ onClick, icoon, children, teller }: { onClick: () => void; i
   return (
     <button type="button" onClick={onClick} className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-gray-700 hover:bg-gray-100 ${focusRing}`}>
       {icoon}<span className="truncate">{children}</span>
-      {!!teller && <span className="ml-auto min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">{teller}</span>}
+      {!!teller && <span className="ml-auto min-w-4 h-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">{teller}</span>}
     </button>
   )
 }
@@ -308,7 +309,7 @@ function DocRij({ d, diepte, gekozen, onKies, sleep = true }: { d: BoomData['doc
   return (
     <button type="button" onClick={() => onKies({ soort: 'doc', id: d.id })} style={{ paddingLeft: 10 + diepte * 14 + 16 }}
       draggable={sleep} onDragStart={(e) => zetSleep(e, { soort: 'doc', id: d.id, naam: d.titel })} title={sleep ? 'Sleep naar een andere map of lijst' : undefined}
-      className={`w-full flex items-center gap-2 rounded-lg pr-2 py-1.5 text-[13px] ${gekozen ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'} ${focusRing}`}>
+      className={`w-full flex items-center gap-2 rounded-xl pr-2 py-1.5 text-[13px] ${gekozen ? 'm-pil' : 'text-gray-700 hover:bg-gray-100'} ${focusRing}`}>
       <FileText className="h-3.5 w-3.5 shrink-0 opacity-70" /><span className="truncate">{d.titel}</span>{d.prive && <Lock className="h-3 w-3 shrink-0 opacity-60" />}
     </button>
   )
@@ -325,7 +326,7 @@ function BestandRij({ f, diepte, boom, onVernieuw }: { f: BestandKort; diepte: n
         <BestandIcoon f={f} className="h-3.5 w-3.5 shrink-0 opacity-70" /><span className="truncate">{f.naam}</span>
       </a>
       {mag.verwijderen && (
-        <button type="button" onClick={() => { if (confirm(`"${f.naam}" uit de map halen? Het staat daarna in de prullenbak.`)) void haalBestandWeg(f, onVernieuw) }} aria-label={`${f.naam} weghalen`} title="Naar de prullenbak"
+        <button type="button" onClick={async () => { if ((await zekerWeten(`"${f.naam}" uit de map halen? Het staat daarna in de prullenbak.`))) void haalBestandWeg(f, onVernieuw) }} aria-label={`${f.naam} weghalen`} title="Naar de prullenbak"
           className={`h-6 w-6 mr-1 rounded flex items-center justify-center text-gray-500 hover:text-red-600 hover:bg-gray-200 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus:opacity-100 ${focusRing}`}>
           <Trash2 className="h-3.5 w-3.5" />
         </button>
@@ -360,7 +361,7 @@ function Rij({ diepte, soort, id, naam, kleur, eigenKleur, prive, open, onWissel
   const verwijder = async () => {
     setMenuOpen(null)
     const wat = soort === 'space' ? 'deze space' : soort === 'map' ? 'deze map' : 'deze lijst'
-    if (!confirm(`"${naam}" naar de prullenbak? Alles wat erin zit verdwijnt mee uit de agenda. In de prullenbak kan je ${wat} met alles erin terugzetten.`)) return
+    if (!(await zekerWeten(`"${naam}" naar de prullenbak? Alles wat erin zit verdwijnt mee uit de agenda. In de prullenbak kan je ${wat} met alles erin terugzetten.`))) return
     try {
       await actie({ actie: 'container.verwijder', soort, id })
       onVernieuw()
@@ -372,7 +373,7 @@ function Rij({ diepte, soort, id, naam, kleur, eigenKleur, prive, open, onWissel
   const [erboven, setErboven] = useState(false)
   const kanSlepen = mag.aanpassen && soort !== 'space'
   return (
-    <div className={`group relative flex items-center rounded-lg ${erboven ? 'ring-2 ring-gray-900 bg-gray-100' : ''} ${gekozen ? 'bg-gray-900 text-white' : 'hover:bg-gray-100 text-gray-800'}`} style={{ paddingLeft: 4 + diepte * 14 }}
+    <div className={`group relative flex items-center rounded-xl ${erboven ? 'ring-2 ring-gray-900 bg-gray-100' : ''} ${gekozen ? 'm-pil' : 'hover:bg-gray-100 text-gray-800'}`} style={{ paddingLeft: 4 + diepte * 14 }}
       draggable={kanSlepen} onDragStart={kanSlepen ? (e) => zetSleep(e, { soort: soort as 'map' | 'lijst', id, naam }) : undefined}
       onDragOver={mag.aanpassen || mag.toevoegen ? (e) => {
         // Bestanden van de computer: opladen in deze space, map of lijst. Anders verplaatsen.
@@ -401,7 +402,7 @@ function Rij({ diepte, soort, id, naam, kleur, eigenKleur, prive, open, onWissel
       {(mag.aanpassen || mag.toevoegen || mag.verwijderen) && (
         <div className="relative">
           <button type="button" onClick={() => setMenuOpen(menuOpen ? null : 'menu')} aria-label={`Menu ${naam}`}
-            className={`h-6 w-6 mr-1 rounded flex items-center justify-center ${menuOpen ? '' : '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus:opacity-100'} ${gekozen ? 'hover:bg-white/20' : 'hover:bg-gray-200'} ${focusRing}`}>
+            className={`h-6 w-6 mr-1 rounded flex items-center justify-center ${menuOpen ? '' : '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus:opacity-100'} ${gekozen ? 'hover:bg-gray-500/10' : 'hover:bg-gray-200'} ${focusRing}`}>
             <MoreHorizontal className="h-4 w-4" />
           </button>
           <Popover zwevend open={menuOpen === 'menu'} onSluit={sluit} uitlijnen="rechts" className="w-56 py-1 text-gray-800">

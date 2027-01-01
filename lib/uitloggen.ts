@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/client'
+import { wisRecent } from '@/lib/paginas-register'
 
 /** De namen van de sessiecookies van Supabase in deze browser (ook als ze in stukken staan). */
 export const sessieCookies = (alles: string): string[] =>
@@ -14,6 +15,7 @@ export async function uitloggen(): Promise<void> {
   const { error } = await createClient().auth.signOut().catch((e: unknown) => ({ error: e }))
   // De loginserver antwoordt even niet: de sessie gaat dan toch uit deze browser.
   if (error) for (const naam of sessieCookies(document.cookie)) document.cookie = `${naam}=; path=/; max-age=0`
+  wisRecent()
   try { sessionStorage.clear() } catch { /* privémodus */ }
   window.location.replace('/login')
 }

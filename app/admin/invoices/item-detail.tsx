@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -121,7 +122,7 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
     catch (e) { toast.error(e instanceof Error ? e.message : 'Uploaden mislukt') } finally { setBezig(false) }
   }
   const verwijderBijlage = async (id: string, naam: string) => {
-    if (!confirm(`Bijlage “${naam}” verwijderen?`)) return
+    if (!(await zekerWeten(`Bijlage “${naam}” verwijderen?`))) return
     try { const r = await fetch(`/api/admin/invoices/bijlagen?id=${id}`, { method: 'DELETE' }); const j = await r.json(); if (!r.ok) throw new Error(j.error); toast.success('Bijlage verwijderd.'); await laad() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Verwijderen mislukt') }
   }
@@ -178,7 +179,7 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
             <div className="rounded-xl border border-blue-200 bg-blue-50 text-blue-900 p-3 text-sm flex items-start justify-between gap-3 flex-wrap">
               <span>{data.wacht_op === 'branding_oplevering' ? 'Deze factuur komt bij Te factureren zodra de oplevering in Opleveringen goedgekeurd is.' : 'Deze factuur komt bij Te factureren zodra het concept in Opleveringen goedgekeurd is.'}</span>
               <button type="button" disabled={bezig} onClick={async () => {
-                if (!data.invoice_id || !confirm('Nu al klaarzetten bij Te factureren? De factuurdatum wordt vandaag.')) return
+                if (!data.invoice_id || !(await zekerWeten('Nu al klaarzetten bij Te factureren? De factuurdatum wordt vandaag.'))) return
                 setBezig(true)
                 try { const r = await fetch('/api/admin/invoices/branding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ invoice_id: data.invoice_id }) }); const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Mislukt'); toast.success('Staat bij Te factureren.'); onGewijzigd(); await laad() }
                 catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }

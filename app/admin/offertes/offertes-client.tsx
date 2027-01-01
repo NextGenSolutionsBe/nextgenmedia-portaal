@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -44,7 +45,7 @@ export function OffertesClient({ tabStart, focus, alleBedrijven = false }: { tab
     <div className="space-y-4">
       <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5">
         {(['offertes', 'sjablonen', 'instellingen'] as const).map((t) => (
-          <button key={t} type="button" onClick={() => setTab(t)} className={`text-sm font-medium px-3 py-1.5 rounded-md ${tab === t ? 'bg-gray-900 text-white' : 'text-gray-600'}`}>{LABEL[t]}</button>
+          <button key={t} type="button" onClick={() => setTab(t)} className={`text-sm font-medium px-3 py-1.5 rounded-md ${tab === t ? 'm-pil' : 'text-gray-600'}`}>{LABEL[t]}</button>
         ))}
       </div>
       {tab === 'offertes' ? <OffertesLijst focus={focus} alleBedrijven={alleBedrijven} /> : tab === 'sjablonen' ? <Sjablonen /> : <OfferteInstellingenTab />}
@@ -110,7 +111,7 @@ function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBed
     { k: 'alles', l: 'Alles' }, { k: 'opvolgen', l: 'Opvolgen' }, { k: 'open', l: 'Wacht op klant' }, { k: 'geaccepteerd', l: 'Geaccepteerd' }, { k: 'concept', l: 'Concept' }, { k: 'gesloten', l: 'Verlopen of ingetrokken' },
   ]
   const actie = async (o: Rij, soort: 'intrekken' | 'verwijderen') => {
-    if (!confirm(soort === 'intrekken' ? `"${o.titel}" intrekken? De klant kan ze dan niet meer accepteren.` : verwijderVraag(o))) return
+    if (!(await zekerWeten(soort === 'intrekken' ? `"${o.titel}" intrekken? De klant kan ze dan niet meer accepteren.` : verwijderVraag(o)))) return
     setBezig(o.id)
     try {
       if (soort === 'intrekken') await api(`/api/admin/offertes/${o.id}`, { method: 'PATCH', body: JSON.stringify({ actie: 'intrekken' }) })
@@ -352,7 +353,7 @@ function SjabloonRij({ s, onGewijzigd }: { s: Sjabloon; onGewijzigd: () => void 
     try { await api('/api/admin/offertes/sjablonen', { method: 'POST', body: JSON.stringify({ id: s.id, actief: !s.actief }) }); onGewijzigd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const weg = async () => {
-    if (!confirm(`Sjabloon "${s.naam}" verwijderen? Al verstuurde offertes blijven gewoon bestaan.`)) return
+    if (!(await zekerWeten(`Sjabloon "${s.naam}" verwijderen? Al verstuurde offertes blijven gewoon bestaan.`))) return
     setBezig(true)
     try { await api(`/api/admin/offertes/sjablonen?id=${s.id}`, { method: 'DELETE' }); toast.success('Verwijderd.'); onGewijzigd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }

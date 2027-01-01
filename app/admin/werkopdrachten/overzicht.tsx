@@ -69,9 +69,9 @@ export function Overzicht({ magToevoegen }: { magToevoegen: boolean }) {
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex gap-1">
+        <div className="tab-strook">
           {([['bord', 'Bord', KanbanSquare], ['mensen', 'Medewerkers', Users], ['archief', 'Archief', Archive]] as const).map(([k, l, I]) => (
-            <button key={k} type="button" onClick={() => setTab(k)} className={`rounded-lg px-3 py-1.5 text-sm font-medium inline-flex items-center gap-1.5 ${tab === k ? 'bg-black text-white' : 'bg-white border border-gray-200 text-gray-700'}`}><I className="h-4 w-4" />{l}</button>
+            <button key={k} type="button" onClick={() => setTab(k)} className={`tab-pil inline-flex items-center gap-1.5 ${tab === k ? 'actief' : ''}`}><I className="h-4 w-4" />{l}</button>
           ))}
         </div>
         <span className="flex-1" />

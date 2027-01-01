@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Check, CheckCircle2, Loader2, PenLine, UserCheck } from 'lucide-react'
@@ -122,7 +123,7 @@ export function RapportTekenBlok({ deal, onVernieuw, altijd = false }: { deal: D
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(false) }
   }
   const terug = async () => {
-    if (!window.confirm('"Getekend buiten de app" terugzetten?')) return
+    if (!(await zekerWeten('"Getekend buiten de app" terugzetten?'))) return
     try { await post({ actie: 'rapport.buiten_terug', id: deal.id }); ververs() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }
 

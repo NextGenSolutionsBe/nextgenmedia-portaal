@@ -1,5 +1,7 @@
 'use client'
 
+import { meldVenster } from '@/lib/bevestig'
+import { toast } from 'sonner'
 import { useState } from 'react'
 import { Trash2, X, Loader2, AlertTriangle, Power } from 'lucide-react'
 
@@ -33,7 +35,7 @@ export function PartnerActions({
       if (!res.ok) throw new Error(json.error)
       window.location.reload()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout')
+      toast.error(err instanceof Error ? err.message : 'Fout')
       setToggling(false)
     }
   }
@@ -50,7 +52,7 @@ export function PartnerActions({
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
-      if (json.waarschuwing) alert(json.waarschuwing)
+      if (json.waarschuwing) await meldVenster(json.waarschuwing)
       // Hard reload — guaranteed fresh partners list
       window.location.href = '/admin/partners'
     } catch (err) {

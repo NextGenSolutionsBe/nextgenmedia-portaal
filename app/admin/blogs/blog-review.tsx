@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten, vraagTekst } from '@/lib/bevestig'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, CheckCircle2, Trash2, RefreshCw, Save, Eye, Pencil, AlertTriangle, Newspaper, History, RotateCcw, UploadCloud, Clock } from 'lucide-react'
@@ -59,7 +60,7 @@ export function BlogReview({ initialBlogs, accounts, initialAccount }: { initial
     const ids = filtered.filter((b) => selected.has(b.id)).map((b) => b.id)
     if (ids.length === 0) return
     const labels: Record<string, string> = { approve: 'goedkeuren & publiceren', publish: 'publiceren', delete: 'verwijderen', regenerate: 'opnieuw genereren' }
-    if (!confirm(`${ids.length} blog(s) ${labels[op]}?`)) return
+    if (!(await zekerWeten(`${ids.length} blog(s) ${labels[op]}?`))) return
     setBulkBusy(true)
     try {
       const res = await fetch('/api/admin/blogs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'bulk', op, ids }) })
@@ -81,7 +82,7 @@ export function BlogReview({ initialBlogs, accounts, initialAccount }: { initial
         if (j.scheduled) { toast.success('Ingepland voor latere publicatie.'); refresh(); return }
         if (j.needsConfirm) {
           setBusy(null)
-          if (confirm(`${j.warning ?? 'Er staan nog niet-gepubliceerde wijzigingen in dit Framer-project.'}\n\nToch publiceren?`)) {
+          if ((await zekerWeten(`${j.warning ?? 'Er staan nog niet-gepubliceerde wijzigingen in dit Framer-project.'}\n\nToch publiceren?`))) {
             await act(id, { ...body, confirm_override: true })
           }
           return
@@ -101,7 +102,7 @@ export function BlogReview({ initialBlogs, accounts, initialAccount }: { initial
   }
 
   const remove = async (id: string) => {
-    if (!confirm('Deze blog afkeuren/verwijderen?')) return
+    if (!(await zekerWeten('Deze blog afkeuren/verwijderen?'))) return
     setBusy(id)
     try { await fetch(`/api/admin/blogs?id=${id}`, { method: 'DELETE' }); setBlogs((x) => x.filter((b) => b.id !== id)) } finally { setBusy(null) }
   }
@@ -160,9 +161,9 @@ function BlogCard({ blog, editing, busy, selected, onToggle, onEdit, onSave, onA
   const inp = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg'
   const canApprove = blog.status === 'klaar_voor_review' || blog.status === 'goedgekeurd' || blog.status === 'gefaald'
 
-  const approve = () => {
+  const approve = async () => {
     if (pubMode === 'scheduled') {
-      const when = prompt('Publiceren op (JJJJ-MM-DD UU:MM):', new Date(Date.now() + 86400000).toISOString().slice(0, 16).replace('T', ' '))
+      const when = await vraagTekst('Publiceren op (JJJJ-MM-DD UU:MM)', new Date(Date.now() + 86400000).toISOString().slice(0, 16).replace('T', ' '))
       if (!when) return
       const iso = new Date(when.replace(' ', 'T')).toISOString()
       onApprove({ publish_mode: 'scheduled', publish_at: iso })

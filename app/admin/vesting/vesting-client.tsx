@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
@@ -42,7 +43,7 @@ type Keuze = 'gepland' | 'gefactureerd' | 'betaald'
 const KEUZES: { k: Keuze; aan: string }[] = [
   { k: 'gepland', aan: 'bg-gray-700 text-white' },
   { k: 'gefactureerd', aan: 'bg-blue-600 text-white' },
-  { k: 'betaald', aan: 'bg-green-600 text-white' },
+  { k: 'betaald', aan: 'bg-green-700 text-white' },
 ]
 /** Eén vaste keuze per factuur: Te factureren · Gefactureerd · Betaald. Eén klik, altijd op dezelfde plek. */
 function StatusKeuze({ huidig, bezig, onKies, uit }: { huidig: TermijnStatus; bezig: boolean; onKies: (s: Keuze) => void; uit?: Partial<Record<Keuze, string>> }) {
@@ -996,7 +997,7 @@ function Termijnen({ rij, onExtra }: { rij: WamRijBerekend; onExtra: () => void 
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt'); setBezig(null) }
   }
   const factureer = async (t: WamTermijn) => {
-    if (!confirm(`Factuur aanmaken voor ${rij.klant} — termijn ${t.volgnr} (${t.periode}, ${formatEuro(t.bedrag_excl)} excl. btw)?\n\nDe factuur komt in Facturen.`)) return
+    if (!(await zekerWeten(`Factuur aanmaken voor ${rij.klant} — termijn ${t.volgnr} (${t.periode}, ${formatEuro(t.bedrag_excl)} excl. btw)?\n\nDe factuur komt in Facturen.`))) return
     setBezig(t.id)
     try {
       const r = await fetch('/api/admin/vesting', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resource: 'termijn', action: 'factuur', id: t.id }) })
@@ -1070,7 +1071,7 @@ function Termijnen({ rij, onExtra }: { rij: WamRijBerekend; onExtra: () => void 
                           </>
                         )}
                         {t.status === 'gefactureerd' && (
-                          <button disabled={b} onClick={() => { if (confirm('Termijn annuleren? De factuur wordt mee geannuleerd.')) patch(t, { status: 'geannuleerd' }, 'Termijn en factuur geannuleerd.') }} className={`${knop} bg-white border-gray-200 text-gray-500 hover:text-red-600 hover:border-red-300`}><Ban className="h-3 w-3" />Annuleer</button>
+                          <button disabled={b} onClick={async () => { if ((await zekerWeten('Termijn annuleren? De factuur wordt mee geannuleerd.'))) patch(t, { status: 'geannuleerd' }, 'Termijn en factuur geannuleerd.') }} className={`${knop} bg-white border-gray-200 text-gray-500 hover:text-red-600 hover:border-red-300`}><Ban className="h-3 w-3" />Annuleer</button>
                         )}
                         {t.status === 'geannuleerd' && (
                           <button disabled={b} onClick={() => patch(t, { status: t.invoice_id ? 'gefactureerd' : 'gepland' }, 'Termijn hersteld.')} className={`${knop} bg-white border-gray-200 text-gray-500 hover:border-gray-400`}><Undo2 className="h-3 w-3" />Herstel</button>
@@ -1530,7 +1531,7 @@ function SnelBewerken({ c, module, onAlles, onKoppel }: { c: ContractBerekend; m
               ? <Link href={`/admin/contracts/${c.contract_id}`} className="text-blue-700 hover:underline inline-flex items-center gap-1 min-w-0 truncate"><Link2 className="h-3.5 w-3.5 shrink-0" />{module?.titel ?? 'Contract'}{module?.status ? <span className="text-gray-400 text-xs"> · {CONTRACT_STATUS_LABEL[module.status] ?? module.status}</span> : null}</Link>
               : <span className="text-gray-500">Niet gekoppeld</span>}
             <button type="button" onClick={onKoppel} disabled={!!bezig} className="btn-secondary text-xs ml-auto">{c.contract_id ? 'Ander contract' : 'Koppelen'}</button>
-            {c.contract_id && <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Dit vestingcontract loskoppelen van het contract? Facturen van dat contract worden ook losgemaakt van de termijnen.')) zet('koppel', { contract_id: null }, 'Contract losgekoppeld.') }} className="btn-secondary text-xs" title="Loskoppelen"><Unlink className="h-3.5 w-3.5" /></button>}
+            {c.contract_id && <button type="button" disabled={!!bezig} onClick={async () => { if ((await zekerWeten('Dit vestingcontract loskoppelen van het contract? Facturen van dat contract worden ook losgemaakt van de termijnen.'))) zet('koppel', { contract_id: null }, 'Contract losgekoppeld.') }} className="btn-secondary text-xs" title="Loskoppelen"><Unlink className="h-3.5 w-3.5" /></button>}
           </div>
         </div>
         {/* Toerekening */}
@@ -1814,7 +1815,7 @@ function Schakel({ label, value, onChange, opties }: { label: string; value: str
       <div className="inline-flex rounded-lg border border-gray-200 p-0.5 bg-white">
         {opties.map((o) => (
           <button key={o.v} type="button" onClick={() => onChange(o.v)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md ${value === o.v ? 'bg-black text-white' : 'text-gray-600 hover:text-black'}`}>{o.l}</button>
+            className={`px-3 py-1.5 text-xs font-medium rounded-md ${value === o.v ? 'm-pil' : 'text-gray-600 hover:text-black'}`}>{o.l}</button>
         ))}
       </div>
     </div>

@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten, meldVenster } from '@/lib/bevestig'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -453,7 +454,7 @@ export function AssignmentsClient({
   const [busyId, setBusyId] = useState<string | null>(null)
 
   const deleteAssignment = async (a: Assignment) => {
-    if (!confirm(`Opdracht "${a.title}" definitief verwijderen?`)) return
+    if (!(await zekerWeten(`Opdracht "${a.title}" definitief verwijderen?`))) return
     setBusyId(a.id)
     try {
       const res = await fetch(`/api/admin/assignments?id=${a.id}`, { method: 'DELETE' })
@@ -462,7 +463,7 @@ export function AssignmentsClient({
       setAssignments((prev) => prev.filter((x) => x.id !== a.id))
       router.refresh()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout bij verwijderen')
+      toast.error(err instanceof Error ? err.message : 'Fout bij verwijderen')
     } finally {
       setBusyId(null)
     }
@@ -488,10 +489,10 @@ export function AssignmentsClient({
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
       setAssignments((prev) => prev.map((a) => a.id === id ? { ...a, status } : a))
-      if (json.melding) alert(json.melding)
+      if (json.melding) await meldVenster(json.melding)
       router.refresh()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout bij statusupdate')
+      toast.error(err instanceof Error ? err.message : 'Fout bij statusupdate')
     } finally {
       setBusyId(null)
     }
@@ -664,7 +665,7 @@ function EditDialog({
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
-      if (json.melding) alert(json.melding)
+      if (json.melding) await meldVenster(json.melding)
       onSaved({
         ...assignment,
         title: form.title,

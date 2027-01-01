@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { X, Loader2, Check, Search, Undo2, Camera, Eye, FileText, Paperclip, Sparkles, Trash2 } from 'lucide-react'
@@ -435,7 +436,7 @@ export function CorrectieDialoog({ uitlening, item, doe, onSluit }: { uitlening:
   const voer = async (annuleer: boolean) => {
     if (!reden.trim()) { toast.error('Geef de reden van de correctie.'); return }
     if (!annuleer && ((uit && !vanInvoer(uit)) || (terug && !vanInvoer(terug)))) { toast.error('Kies een geldige datum en uur.'); return }
-    if (annuleer && !confirm('Deze registratie annuleren? Ze blijft zichtbaar in de historie, maar telt niet meer als uitlening.')) return
+    if (annuleer && !(await zekerWeten('Deze registratie annuleren? Ze blijft zichtbaar in de historie, maar telt niet meer als uitlening.'))) return
     setBezig(true)
     const body: Record<string, unknown> = { uitlening_id: uitlening.id, reden }
     if (!annuleer) {

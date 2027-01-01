@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/client'
 import { Eye, EyeOff, Loader2 } from 'lucide-react'
 import { Suspense } from 'react'
 import { Woordmerk } from '@/components/logo'
+import { Lichtblad } from '@/components/ui/lichtblad'
 import { binnenDeApp, netDoorgestuurd } from '@/lib/doorsturen'
 import { isTijdelijkeAuthFout } from '@/lib/supabase/auth-fout'
 import { vandaagAlsDatum } from '@/lib/personeel/tijd'
@@ -106,7 +107,7 @@ function LoginForm() {
       <button
         type="submit"
         disabled={loading}
-        className="w-full flex items-center justify-center gap-2 py-2.5 bg-gray-900 text-white font-medium rounded-md hover:bg-gray-800 transition-colors disabled:opacity-60 text-sm"
+        className="btn-primary w-full justify-center !py-2.5"
       >
         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
         <span>Inloggen</span>
@@ -117,7 +118,8 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
+    <div className="relative min-h-screen overflow-hidden flex items-center justify-center p-4">
+      <Lichtblad opzij />
       <div className="w-full max-w-sm">
         {/* Logo */}
         <div className="text-center mb-8">
@@ -126,7 +128,7 @@ export default function LoginPage() {
           <p className="label-mono">Portaal toegang</p>
         </div>
 
-        <div className="bg-white rounded-lg border border-gray-200 p-6">
+        <div className="card-base !p-6">
           <Suspense fallback={<div className="h-48 animate-pulse bg-gray-100 rounded-lg" />}>
             <LoginForm />
           </Suspense>

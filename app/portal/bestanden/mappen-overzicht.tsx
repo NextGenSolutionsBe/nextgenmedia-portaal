@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
@@ -64,7 +65,7 @@ export function MappenOverzicht({
     const waarschuwing = aantal > 0
       ? `Deze map bevat ${aantal} bestand(en). De map verdwijnt, de bestanden blijven staan bij "Losse bestanden". Doorgaan?`
       : 'Deze map verwijderen?'
-    if (!confirm(waarschuwing)) return
+    if (!(await zekerWeten(waarschuwing))) return
     const r = await fetch(`/api/portal/upload-mappen?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
     if (!r.ok) { setFout((await r.json()).error ?? 'Verwijderen mislukt.'); return }
     router.refresh()

@@ -682,7 +682,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
               <div className="inline-flex rounded-lg border border-gray-200 p-0.5">
                 {MAIL_MERKEN.filter((m) => (!(isBel && bel?.vast) || m === merk) && (context.type !== 'factuur' || m === merk)).map((m) => (
                   <button key={m} type="button" onClick={() => kiesMerk(m)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs transition-colors ${merk === m ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-50'}`}>
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs transition-colors ${merk === m ? 'm-pil' : 'text-gray-700 hover:bg-gray-50'}`}>
                     <span className="h-2.5 w-2.5 rounded-full border border-black/10" style={{ background: MERK_STIJL[m].kleur }} />{MERK_STIJL[m].naam}
                   </button>
                 ))}

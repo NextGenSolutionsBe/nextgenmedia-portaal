@@ -99,7 +99,7 @@ export function KanbanBord({ kaarten, laden, onOpen, onVerplaats, onNieuw, onVer
                 <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-white text-[11px] font-semibold text-gray-700 inline-flex items-center justify-center tabular-nums"><RolCijfer tekst={String(lijst.length)} /></span>
               </div>
               <div className="flex items-center gap-0.5 shrink-0">
-                {!zonderBedragen && <span className={`text-xs tabular-nums ${waarde ? 'text-gray-600' : 'text-gray-300'}`} title="Waarde excl. btw"><RolCijfer tekst={formatEuro(waarde)} /></span>}
+                {!zonderBedragen && <span className={`text-xs tabular-nums ${waarde ? 'text-gray-600' : 'text-gray-500'}`} title="Waarde excl. btw"><RolCijfer tekst={formatEuro(waarde)} /></span>}
                 {(kol.key === 'potentieel' || kol.key === 'offerte') && (
                   <button type="button" onClick={() => onNieuw(kol.key)} title={`Nieuwe kaart in ${kol.label}`} aria-label={`Nieuwe kaart in ${kol.label}`}
                     className="h-6 w-6 rounded-md flex items-center justify-center text-gray-500 hover:bg-white hover:text-black">
@@ -312,7 +312,7 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
             )}
           </div>
         )}
-        <div className="mt-2 pt-2 border-t border-black/[0.05] flex items-center gap-1.5 text-[11px] text-gray-400 min-w-0">
+        <div className="mt-2 pt-2 border-t border-black/[0.05] flex items-center gap-1.5 text-[11px] text-gray-500 min-w-0">
           {wie
             ? <span className="truncate flex items-center gap-1.5 text-gray-600"><PersoonFoto naam={wie} maat={18} />{wie}</span>
             : <span className="truncate text-amber-700">Geen verantwoordelijke</span>}

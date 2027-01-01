@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -119,7 +120,7 @@ export function ContractActions({
         )}
 
         {(key === 'geannuleerd' || key === 'niet_geaccepteerd') && (
-          <button disabled={loading} onClick={() => { if (confirm('Dit contract terug openzetten? Het krijgt de status van vóór het annuleren, en de gekoppelde facturen komen weer in de planning zodra het getekend is.')) doAction('heropenen', {}, 'Contract terug opengezet.') }} className="btn-secondary w-full">
+          <button disabled={loading} onClick={async () => { if ((await zekerWeten('Dit contract terug openzetten? Het krijgt de status van vóór het annuleren, en de gekoppelde facturen komen weer in de planning zodra het getekend is.'))) doAction('heropenen', {}, 'Contract terug opengezet.') }} className="btn-secondary w-full">
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
             Terug openzetten
           </button>

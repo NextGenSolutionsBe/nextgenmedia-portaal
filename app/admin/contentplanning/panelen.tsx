@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Loader2, Trash2, Plus, ExternalLink, Pause, Play, Archive, X, Pencil, Lightbulb } from 'lucide-react'
@@ -274,7 +275,7 @@ export function InstellingenPaneel({ data, doe, onSluit }: { data: CpData; doe: 
   const TABS = [['onderdelen', 'Onderdelen'], ['statussen', 'Statussen'], ['termijnen', 'Termijnen'], ['reeksen', 'Reeksen'], ['werkwijze', 'Werkwijze per reeks'], ['batches', 'Batches'], ['routine', v.vaste_naam || 'Vaste klant']] as const
   return (
     <Paneel breed titel="Instellingen Planning Media" onSluit={onSluit}>
-      <div className="flex gap-1 flex-wrap">{TABS.map(([k, l]) => <button key={k} type="button" onClick={() => setTab(k)} className={`rounded-lg px-2.5 py-1.5 text-xs font-medium ${tab === k ? 'bg-black text-white' : 'bg-gray-100 text-gray-700'} ${focusRing}`}>{l}</button>)}</div>
+      <div className="tab-strook">{TABS.map(([k, l]) => <button key={k} type="button" onClick={() => setTab(k)} className={`tab-pil !text-xs ${tab === k ? 'actief' : ''} ${focusRing}`}>{l}</button>)}</div>
       <datalist id="cp-rollen">{START_SJABLONEN.map((r) => <option key={r.key} value={r.naam} />)}{data.mensen.map((n) => <option key={n} value={n} />)}</datalist>
 
       {tab === 'onderdelen' && (
@@ -502,7 +503,7 @@ function KalenderPunten({ clientId, punten, doe, kanSchrijven }: { clientId: str
               {kanSchrijven && open === null && (
                 <div className="flex items-center gap-0.5 shrink-0">
                   <button type="button" onClick={() => start(n)} className={`h-7 w-7 rounded-lg hover:bg-white flex items-center justify-center ${focusRing}`} aria-label="Aanpassen"><Pencil className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => { if (confirm('Dit idee verwijderen?')) doe('notitie.verwijder', { id: n.id }, { melding: 'Idee verwijderd.' }) }} className={`h-7 w-7 rounded-lg hover:bg-red-50 text-red-600 flex items-center justify-center ${focusRing}`} aria-label="Verwijderen"><Trash2 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={async () => { if ((await zekerWeten('Dit idee verwijderen?'))) doe('notitie.verwijder', { id: n.id }, { melding: 'Idee verwijderd.' }) }} className={`h-7 w-7 rounded-lg hover:bg-red-50 text-red-600 flex items-center justify-center ${focusRing}`} aria-label="Verwijderen"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
               )}
             </div>

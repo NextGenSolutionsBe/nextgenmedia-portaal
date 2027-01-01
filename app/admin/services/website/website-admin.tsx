@@ -123,7 +123,7 @@ export function WebsiteAdmin({
       setDeleteOpen(null)
       router.refresh()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout bij verwijderen')
+      toast.error(err instanceof Error ? err.message : 'Fout bij verwijderen')
     } finally {
       setDeleting(false)
     }

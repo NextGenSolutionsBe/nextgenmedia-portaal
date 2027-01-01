@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useRef, useState } from 'react'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
@@ -159,7 +160,7 @@ export function Uploader({
   }
 
   const verwijder = async (id: string) => {
-    if (!confirm('Dit bestand verwijderen? Het verdwijnt ook bij ons.')) return
+    if (!(await zekerWeten('Dit bestand verwijderen? Het verdwijnt ook bij ons.'))) return
     const r = await fetch(`/api/portal/uploads?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
     if (!r.ok) { setMelding((await r.json()).error ?? 'Verwijderen mislukt.'); return }
     setLijst((l) => l.filter((x) => x.id !== id))

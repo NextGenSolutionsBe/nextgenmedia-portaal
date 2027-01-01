@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -49,7 +50,7 @@ export function OffertesBij({ opdrachtId = null, clientId = null, klantNaam = nu
   const klaar = () => { void laad(); onVerstuurd?.() }
   const [weg, setWeg] = useState<string | null>(null)
   const verwijder = async (o: Rij) => {
-    if (!confirm(verwijderVraag(o))) return
+    if (!(await zekerWeten(verwijderVraag(o)))) return
     setWeg(o.id)
     try {
       const r = await fetch(`/api/admin/offertes/${o.id}`, { method: 'DELETE' })

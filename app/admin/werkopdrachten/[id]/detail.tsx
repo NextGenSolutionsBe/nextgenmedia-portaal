@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -85,7 +86,7 @@ export function Detail({ id, magAanpassen }: { id: string; magAanpassen: boolean
           <div className="flex flex-wrap gap-2">
             {wo.status === 'concept' && <button type="button" className="btn-primary text-sm" disabled={!!bezig || !d.mensen.length} title={!d.mensen.length ? 'Kies eerst wie de opdracht krijgt' : undefined} onClick={() => void doe('aanbieden', {}, 'Aangeboden aan de medewerker.')}>{bezig === 'aanbieden' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Aanbieden</button>}
             {wo.status === 'opgeleverd' && <button type="button" className="btn-primary text-sm" disabled={!!bezig} onClick={() => void doe('goedkeuren', {}, 'Goedgekeurd en afgerond.')}><Check className="h-4 w-4" />Goedkeuren</button>}
-            {wo.status !== 'afgerond' && wo.status !== 'geannuleerd' && <button type="button" className="btn-secondary text-sm" disabled={!!bezig} onClick={() => { if (confirm('Deze werkopdracht annuleren? De medewerker krijgt een melding.')) void doe('annuleren', {}, 'Geannuleerd.') }}><Ban className="h-4 w-4" />Annuleren</button>}
+            {wo.status !== 'afgerond' && wo.status !== 'geannuleerd' && <button type="button" className="btn-secondary text-sm" disabled={!!bezig} onClick={async () => { if ((await zekerWeten('Deze werkopdracht annuleren? De medewerker krijgt een melding.'))) void doe('annuleren', {}, 'Geannuleerd.') }}><Ban className="h-4 w-4" />Annuleren</button>}
             <button type="button" className="btn-secondary text-sm" disabled={!!bezig} onClick={() => void doe('archiveer', { terug: !!wo.verwijderd_op }, wo.verwijderd_op ? 'Teruggezet.' : 'Naar het archief.').then((ok) => { if (ok && !wo.verwijderd_op) router.push('/admin/werkopdrachten') })}>{wo.verwijderd_op ? <RotateCcw className="h-4 w-4" /> : <Archive className="h-4 w-4" />}{wo.verwijderd_op ? 'Terugzetten' : 'Archiveren'}</button>
           </div>
         )}

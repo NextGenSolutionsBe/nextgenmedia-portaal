@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import type { ReactNode } from 'react'
 import { ExternalLink, Paperclip } from 'lucide-react'
 
@@ -31,7 +32,7 @@ export async function verwijderBeschikbaarheid(url: string): Promise<boolean> {
   const eerst = await doe(false)
   if (eerst.ok) return true
   if (eerst.status === 409 && eerst.ingeboekt) {
-    if (!confirm(eerst.error || 'Hier is al ingeboekt. Toch verwijderen?')) return false
+    if (!(await zekerWeten(eerst.error || 'Hier is al ingeboekt. Toch verwijderen?'))) return false
     const tweede = await doe(true)
     if (tweede.ok) return true
     throw new Error(tweede.error || `Mislukt (${tweede.status})`)

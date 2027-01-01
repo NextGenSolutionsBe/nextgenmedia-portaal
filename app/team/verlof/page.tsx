@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Palmtree, Send } from 'lucide-react'
@@ -33,7 +34,7 @@ export default function VerlofPagina() {
     try { await api('/api/team/verlof', { body: { van: f.van, tot, notitie: f.notitie } }); toast.success('Aangevraagd. Je krijgt een melding zodra het beslist is.'); setF({ van: '', tot: '', notitie: '' }); laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Aanvragen mislukt') } finally { setBezig(false) }
   }
   const trekIn = async (id: string) => {
-    if (!confirm('Deze aanvraag intrekken?')) return
+    if (!(await zekerWeten('Deze aanvraag intrekken?'))) return
     try { await api('/api/team/verlof', { body: { intrekken: id } }); toast.success('Ingetrokken.'); laad() } catch (e) { toast.error(e instanceof Error ? e.message : 'Intrekken mislukt') }
   }
   const periode = (r: { van: string; tot: string }) => (r.van === r.tot ? dagLang(r.van) : `${dagLang(r.van)} tot ${dagLang(r.tot)}`)

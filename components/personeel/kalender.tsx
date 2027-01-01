@@ -70,7 +70,7 @@ export function Kalender({ items, weergave, anker, onWeergave, onAnker, onDag, l
         </div>
         <div className="inline-flex rounded-lg border border-gray-200 p-0.5 bg-gray-50">
           {([['dag', Sun, 'Dag'], ['week', CalendarRange, 'Week'], ['maand', CalendarDays, 'Maand'], ['lijst', List, 'Lijst']] as const).map(([w, Icon, label]) => (
-            <button key={w} type="button" onClick={() => onWeergave(w)} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium ${weergave === w ? 'bg-black text-white' : 'text-gray-600 hover:bg-white'}`}><Icon className="h-3.5 w-3.5" /><span className="hidden sm:inline">{label}</span></button>
+            <button key={w} type="button" onClick={() => onWeergave(w)} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium ${weergave === w ? 'm-pil' : 'text-gray-600 hover:bg-white'}`}><Icon className="h-3.5 w-3.5" /><span className="hidden sm:inline">{label}</span></button>
           ))}
         </div>
       </div>

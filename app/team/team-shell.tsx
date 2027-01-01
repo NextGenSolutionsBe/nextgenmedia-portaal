@@ -35,8 +35,8 @@ export function TeamShell({ voornaam, portaal = false, children }: { voornaam: s
 
   return (
     <div className="min-h-dvh flex flex-col">
-      <header className="sticky top-0 z-30 bg-white border-b border-gray-100">
-        <div className="max-w-2xl mx-auto flex items-center justify-between px-4 h-14">
+      <header className="sticky top-0 z-30 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <div className="glas rounded-full max-w-2xl mx-auto flex items-center justify-between pl-2 pr-4 h-12">
           <div className="flex items-center gap-2"><Logo className="h-8 w-8" /><span className="font-semibold text-sm">Hoi {voornaam}</span></div>
           <div className="flex items-center gap-3">
             {portaal && <Link href="/admin" prefetch={false} className="text-xs text-gray-600 hover:text-black inline-flex items-center gap-1"><LayoutDashboard className="h-4 w-4" />Portaal</Link>}
@@ -44,15 +44,15 @@ export function TeamShell({ voornaam, portaal = false, children }: { voornaam: s
           </div>
         </div>
       </header>
-      <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-4 pb-28">{children}</main>
-      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-gray-200 pb-[env(safe-area-inset-bottom)]">
-        <div className="max-w-2xl mx-auto grid grid-cols-5">
+      <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-4 pb-32">{children}</main>
+      <nav className="fixed bottom-0 inset-x-0 z-30 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pointer-events-none">
+        <div className="glas rounded-3xl max-w-2xl mx-auto grid grid-cols-5 px-1 pointer-events-auto">
           {NAV.map((n) => {
             const actief = n.exact ? pad === n.href : pad.startsWith(n.href)
             const Icon = n.icon
             return (
               <Link key={n.href} href={n.href} prefetch={false} className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] ${actief ? 'text-black font-semibold' : 'text-gray-500'}`}>
-                <span className={`rounded-full px-3 py-1 ${actief ? 'bg-gray-900 text-white' : ''}`}><Icon className="h-5 w-5" /></span>
+                <span className={`rounded-full px-3.5 py-1 ${actief ? 'm-pil' : ''}`}><Icon className="h-5 w-5" /></span>
                 {n.label}
                 {n.href === '/team/meldingen' && ongelezen > 0 && <span className="absolute top-1 right-[18%] min-w-4 h-4 px-1 rounded-full bg-red-600 text-white text-[10px] leading-4 text-center">{ongelezen}</span>}
               </Link>

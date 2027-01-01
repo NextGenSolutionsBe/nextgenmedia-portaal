@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -106,7 +107,7 @@ export function ProjectVenster({ id, onSluit, onVernieuw }: { id: string; onSlui
       <div className="flex flex-wrap gap-2 text-sm">
         <PaginaLink knop href="/admin/opleveringen" className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Oplevering delen (demo, handleiding)</PaginaLink>
         {p.client_id && <PaginaLink knop href={`/admin/contracts/templates?client=${p.client_id}${d.deal?.koppelbaar ? `&deal=${d.deal.id}` : ''}`} className="btn-secondary !py-1.5 !text-sm"><FileText className="h-4 w-4" />Contract opmaken</PaginaLink>}
-        <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Dit project archiveren? Alles blijft bewaard.')) void doe({ actie: 'project.archiveer' }, 'arch', 'Gearchiveerd.').then((j) => { if (j) onSluit() }) }} className="text-xs text-gray-500 inline-flex items-center gap-1 hover:text-gray-900 ml-auto"><Archive className="h-3.5 w-3.5" />Archiveren</button>
+        <button type="button" disabled={!!bezig} onClick={async () => { if ((await zekerWeten('Dit project archiveren? Alles blijft bewaard.'))) void doe({ actie: 'project.archiveer' }, 'arch', 'Gearchiveerd.').then((j) => { if (j) onSluit() }) }} className="text-xs text-gray-500 inline-flex items-center gap-1 hover:text-gray-900 ml-auto"><Archive className="h-3.5 w-3.5" />Archiveren</button>
       </div>
     </Venster>
   )
@@ -319,7 +320,7 @@ function StoryDetail({ p, s, bezig, doe, klaarFout, workflows }: { p: Project; s
         {/* User stories zijn intern (werking versie 3): de klant keurt ze niet meer goed. Een oud akkoord blijft zichtbaar. */}
         {s.klant_akkoord_op && <span className="text-[11px] text-gray-500">Klant keurde goed: {s.klant_akkoord_door} · {tijdstip(s.klant_akkoord_op)}</span>}
         <div className="flex-1" />
-        <button type="button" disabled={!!bezig} onClick={() => { if (confirm(`User story #${s.nummer} weghalen? Ze blijft bewaard in het archief.`)) void doe({ actie: 'story.archiveer', story: s.id }, `x${s.id}`, 'Weggehaald.') }} className="text-xs text-gray-500 hover:text-gray-900 inline-flex items-center gap-1"><Archive className="h-3.5 w-3.5" />Weghalen</button>
+        <button type="button" disabled={!!bezig} onClick={async () => { if ((await zekerWeten(`User story #${s.nummer} weghalen? Ze blijft bewaard in het archief.`))) void doe({ actie: 'story.archiveer', story: s.id }, `x${s.id}`, 'Weggehaald.') }} className="text-xs text-gray-500 hover:text-gray-900 inline-flex items-center gap-1"><Archive className="h-3.5 w-3.5" />Weghalen</button>
       </div>
       {s.status !== 'klaar' && klaarFout && s.status !== 'voorstel' && <p className="text-[11px] text-gray-500">Klaar kan pas als: {klaarFout.toLowerCase()}</p>}
       <span className="hidden">{p.id}</span>

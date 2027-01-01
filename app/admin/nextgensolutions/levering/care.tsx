@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Loader2, Plus, ShieldCheck, Archive, Pencil } from 'lucide-react'
@@ -47,7 +48,7 @@ export function CareLijst({ items, onVernieuw, nieuw }: { items: CareRij[]; onVe
               <div className="flex gap-0.5 shrink-0">
                 {c.status === 'actief' && <button type="button" title="Vandaag nagekeken" aria-label="Vandaag nagekeken" disabled={!!bezig} onClick={() => doe({ actie: 'care.gecontroleerd', id: c.id }, `c${c.id}`, 'Controle genoteerd.')} className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-gray-100">{bezig === `c${c.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}</button>}
                 <button type="button" title="Aanpassen" aria-label="Aanpassen" onClick={() => setBewerk(c)} className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-gray-100"><Pencil className="h-3.5 w-3.5" /></button>
-                <button type="button" title="Archiveren" aria-label="Archiveren" disabled={!!bezig} onClick={() => { if (confirm(`${c.naam} uit Care halen? Het blijft bewaard.`)) void doe({ actie: 'care.archiveer', id: c.id }, `a${c.id}`, 'Gearchiveerd.') }} className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-gray-100"><Archive className="h-3.5 w-3.5" /></button>
+                <button type="button" title="Archiveren" aria-label="Archiveren" disabled={!!bezig} onClick={async () => { if ((await zekerWeten(`${c.naam} uit Care halen? Het blijft bewaard.`))) void doe({ actie: 'care.archiveer', id: c.id }, `a${c.id}`, 'Gearchiveerd.') }} className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-gray-100"><Archive className="h-3.5 w-3.5" /></button>
               </div>
             </div>
           </li>

@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Clock, Loader2, Pencil, Play, Plus, Square, Trash2, X } from 'lucide-react'
@@ -252,7 +253,7 @@ export function BeltijdKaart({ medewerkerId, accountNaam, onGewijzigd }: {
                       <button onClick={() => setBewerk({ id: s.id, datum: datumVan(s.start_op), tijd: tijdVan(s.start_op), minuten: String(Math.round(sessieSeconden(s, nu) / 60)), notitie: s.notitie ?? '' })} disabled={bezig}
                         className="h-7 w-7 flex items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-black" title="Aanpassen"><Pencil className="h-3.5 w-3.5" /></button>
                     )}
-                    <button onClick={() => { if (window.confirm('Deze sessie verwijderen? Ze telt daarna niet meer mee.')) void stuur(s.id, 'DELETE', undefined, 'Sessie verwijderd.') }} disabled={bezig}
+                    <button onClick={async () => { if ((await zekerWeten('Deze sessie verwijderen? Ze telt daarna niet meer mee.'))) void stuur(s.id, 'DELETE', undefined, 'Sessie verwijderd.') }} disabled={bezig}
                       className="h-7 w-7 flex items-center justify-center rounded-md text-red-500 hover:bg-red-50 hover:text-red-700" title="Verwijderen"><Trash2 className="h-3.5 w-3.5" /></button>
                   </div>
                 )}

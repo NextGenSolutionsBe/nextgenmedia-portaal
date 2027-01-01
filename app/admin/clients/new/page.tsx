@@ -1,5 +1,6 @@
 'use client'
 
+import { meldVenster } from '@/lib/bevestig'
 import { useState } from 'react'
 import { ChevronLeft, Loader2, X } from 'lucide-react'
 import Link from 'next/link'
@@ -144,7 +145,7 @@ export default function NewClientPage() {
       const json = await res.json()
       if (!res.ok) { setBestaand(json.bestaand ?? null); throw new Error(json.error ?? 'Mislukt') }
       // De klant is aangemaakt, maar niet alles is bewaard. Een toast zou met de pagina verdwijnen.
-      if (json.waarschuwing) window.alert(json.waarschuwing)
+      if (json.waarschuwing) await meldVenster(json.waarschuwing)
       // Hard redirect — bypasses Router Cache so the clients list always shows the new client
       window.location.href = `/admin/clients/${json.clientId}`
     } catch (err) {

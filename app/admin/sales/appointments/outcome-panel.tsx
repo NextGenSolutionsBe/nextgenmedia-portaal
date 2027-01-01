@@ -1,5 +1,6 @@
 'use client'
 
+import { vraagTekst } from '@/lib/bevestig'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Trophy, XCircle, RotateCcw } from 'lucide-react'
@@ -58,7 +59,7 @@ export function OutcomePanel({ appointmentId, aanwezigheid = null, voorbij = fal
     if (waarde === aanwezigheid) return
     let reden = ''
     if (aanwezigheid) {
-      reden = (prompt('Reden van deze correctie:') ?? '').trim()
+      reden = ((await vraagTekst('Reden van deze correctie')) ?? '').trim()
       if (!reden) { toast.error('Zonder reden geen correctie.'); return }
     }
     setBusy(true)

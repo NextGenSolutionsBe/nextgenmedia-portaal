@@ -98,12 +98,12 @@ export async function ClientHub({ clientId, btw, metGebruikers = true }: { clien
       {btw && (
         <div className="text-xs text-gray-500">BTW: <span className="font-mono font-medium text-gray-700">{btw}</span></div>
       )}
-      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-9 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-flow-col xl:auto-cols-fr xl:grid-cols-none gap-2">
       {tiles.map((t, i) => (
         <PaginaLink key={i} href={t.href} className="card-base !px-2 !py-3 transition-shadow text-center" klik="hover:ring-2 hover:ring-gray-200">
           <t.icon className="h-4 w-4 mx-auto text-gray-400 mb-1" />
-          <div className={`text-lg xl:text-base 2xl:text-lg font-bold leading-tight truncate ${t.accent ?? ''}`}>{t.value}</div>
-          <div className="text-[11px] text-gray-400 leading-tight">{t.label}</div>
+          <div className={`text-2xl xl:text-xl 2xl:text-2xl font-medium tracking-[-0.03em] tabular-nums leading-tight truncate ${t.accent ?? ''}`}>{t.value}</div>
+          <div className="text-[11px] text-gray-500 leading-tight">{t.label}</div>
         </PaginaLink>
       ))}
       </div>

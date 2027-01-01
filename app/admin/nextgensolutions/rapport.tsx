@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten, vraagTekst } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Check, FileText, Layers, Loader2, Plus, Sparkles, Trash2, Unlink, Lock, Unlock } from 'lucide-react'
@@ -149,7 +150,7 @@ export function RapportVenster({ dealId, onSluit }: { dealId: string; onSluit: (
         <section className="space-y-2">
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="text-sm font-semibold flex-1">Workflows</h3>
-            {!vast && <button type="button" className="btn-secondary !py-1 text-xs" disabled={!!bezig} onClick={() => { const naam = prompt('Naam van het project zonder tijdswinst (bv. tool voor leads, klantenportaal)'); if (naam) stap('andere', { actie: 'workflow.andere', naam }) }}><Plus className="h-3.5 w-3.5" />Project zonder tijdswinst</button>}
+            {!vast && <button type="button" className="btn-secondary !py-1 text-xs" disabled={!!bezig} onClick={async () => { const naam = (await vraagTekst('Hoe heet het project zonder tijdswinst? Bijvoorbeeld een tool voor leads of een klantenportaal.', '', { knop: 'Toevoegen' }))?.trim(); if (naam) void stap('andere', { actie: 'workflow.andere', naam }) }}><Plus className="h-3.5 w-3.5" />Project zonder tijdswinst</button>}
           </div>
           {d.workflows.length === 0 && <p className="text-sm text-gray-500">Een proces dat minstens {p.min_uren} uur per week haalt, wordt vanzelf een workflow.</p>}
           {d.workflows.map((w) => <WorkflowRij key={w.id} w={w} processen={d.processen} prijzen={p} vast={vast} bezig={bezig === `w${w.id}`} onBewaar={(b) => stap(`w${w.id}`, { actie: 'workflow.wijzig', id: w.id, ...b }, 'Bewaard.')} onWeg={() => stap(`w${w.id}`, { actie: 'workflow.weg', id: w.id })} />)}
@@ -205,7 +206,7 @@ function ProcesRij({ p, prijzen, gekozen, onKies, onBewaar, onWeg, onLos, bezig,
         <div className="flex gap-2 flex-wrap">
           {gewijzigd && <button type="button" className="btn-primary !py-1 text-xs" disabled={bezig} onClick={async () => { if ((await onBewaar({ naam: typte.naam, betrokkenen: typte.lijst?.filter((b) => b.naam.trim()) })) === 'vers') bewaard(v) }}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Bewaren</button>}
           {p.workflow_id && <button type="button" className="btn-secondary !py-1 text-xs" disabled={bezig} onClick={onLos}><Unlink className="h-3.5 w-3.5" />Losmaken uit de workflow</button>}
-          <button type="button" className="text-xs text-red-600 underline" disabled={bezig} onClick={() => { if (confirm(`${p.naam} uit het rapport halen?`)) onWeg() }}>Weghalen</button>
+          <button type="button" className="text-xs text-red-600 underline" disabled={bezig} onClick={async () => { if ((await zekerWeten(`${p.naam} uit het rapport halen?`))) onWeg() }}>Weghalen</button>
         </div>
       )}
     </div>
@@ -288,7 +289,7 @@ function WorkflowRij({ w, processen, prijzen, vast, bezig, onBewaar, onWeg }: {
         <div className="flex gap-2 flex-wrap">
           <button type="button" className="btn-primary !py-1 text-xs" disabled={bezig || (buiten && v.reden.trim().length < 10)} onClick={bewaar}>{bezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Bewaren</button>
           {w.prijs_reden && <button type="button" className="btn-secondary !py-1 text-xs" disabled={bezig} onClick={naarFormule}>Terug naar de formule</button>}
-          <button type="button" className="text-xs text-red-600 underline" disabled={bezig} onClick={() => { if (confirm(`${w.naam} uit het rapport halen? De processen blijven en komen los te staan.`)) onWeg() }}>Weghalen</button>
+          <button type="button" className="text-xs text-red-600 underline" disabled={bezig} onClick={async () => { if ((await zekerWeten(`${w.naam} uit het rapport halen? De processen blijven en komen los te staan.`))) onWeg() }}>Weghalen</button>
         </div>
       )}
     </div>

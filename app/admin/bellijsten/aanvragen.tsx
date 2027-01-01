@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
@@ -52,7 +53,7 @@ export function AanvragenBlok({ open }: { open: string | null }) {
   }, [open, data])
 
   const wijsAf = async (a: OpenAanvraag) => {
-    if (!confirm(`De aanvraag van ${a.naam} (${momentTekst(a)}) niet bevestigen? ${a.naam} krijgt geen mail: bel of mail zelf voor een ander moment.`)) return
+    if (!(await zekerWeten(`De aanvraag van ${a.naam} (${momentTekst(a)}) niet bevestigen? ${a.naam} krijgt geen mail: bel of mail zelf voor een ander moment.`))) return
     setBezig(a.id)
     try { await post({ actie: 'aanvraag.afwijzen', aanvraag_id: a.id }); toast.success('Aanvraag niet bevestigd.'); laad() }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Dat lukte niet.') }

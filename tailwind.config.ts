@@ -1,7 +1,7 @@
 import type { Config } from 'tailwindcss'
 import animate from 'tailwindcss-animate'
 import plugin from 'tailwindcss/plugin'
-import { themaKleuren, dagVariabelen, nachtVariabelen } from './lib/thema/kleuren'
+import { themaKleuren, themaTekst, dagVariabelen, nachtVariabelen } from './lib/thema/kleuren'
 
 const config: Config = {
   // Nachtversie (9 dec 2026): html[data-thema="donker"], gezet door de schakelaar (lib/thema).
@@ -37,6 +37,7 @@ const config: Config = {
           r1: 'var(--cp-r1)', 'r1-zacht': 'var(--cp-r1-zacht)', r2: 'var(--cp-r2)', 'r2-zacht': 'var(--cp-r2-zacht)', r3: 'var(--cp-r3)', 'r3-zacht': 'var(--cp-r3-zacht)',
         },
       },
+      textColor: themaTekst(),
       fontSize: {
         'cp-titel': ['var(--cp-tekst-titel)', { lineHeight: '1.15', fontWeight: '700' }],
         'cp-kop': ['var(--cp-tekst-kop)', { lineHeight: '1.3', fontWeight: '600' }],
@@ -68,9 +69,9 @@ const config: Config = {
         sm: '0.25rem',
         md: '0.5rem',
         lg: '0.625rem',
-        xl: '0.75rem',
-        '2xl': '1rem',
-        '3xl': '1.25rem',
+        xl: '0.875rem',
+        '2xl': '1.25rem',
+        '3xl': '1.5rem',
         cp: 'var(--cp-radius)',
       },
       // Zachte, diffuse schaduwen in neutraal zwart.

@@ -613,7 +613,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
                 {WEERGAVEN.map((w) => <Tab key={w.key} aan={modus === w.key} onClick={() => kiesModus(w.key)}>{w.label}</Tab>)}
               </span>
               <select value={modus === 'lijst' ? 'lijst' : modus} onChange={(e) => kiesModus(e.target.value as Modus)} aria-label="Weergave"
-                className={`2xl:hidden rounded-md bg-gray-900 text-white text-sm font-semibold pl-2.5 pr-7 py-1 border-0 ${focusRing}`}>
+                className={`2xl:hidden rounded-md bg-white/60 text-gray-900 text-sm font-semibold pl-2.5 pr-7 py-1 border-0 ${focusRing}`}>
                 {modus === 'lijst' && <option value="lijst">Lijst</option>}
                 {WEERGAVEN.map((w) => <option key={w.key} value={w.key}>{w.label}</option>)}
               </select>
@@ -883,7 +883,7 @@ export function AgendaApp({ metTopbalk = true, startBedrijf = 'alles', bedrijfVa
 }
 
 function Tab({ aan, onClick, children }: { aan: boolean; onClick: () => void; children: React.ReactNode }) {
-  return <button type="button" role="tab" aria-selected={aan} onClick={onClick} className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[13px] ${aan ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'} ${focusRing}`}>{children}</button>
+  return <button type="button" role="tab" aria-selected={aan} onClick={onClick} className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[13px] ${aan ? 'm-pil' : 'text-gray-700 hover:bg-gray-100'} ${focusRing}`}>{children}</button>
 }
 function Chip({ aan, onClick, children }: { aan: boolean; onClick: () => void; children: React.ReactNode }) {
   return <button type="button" onClick={onClick} aria-pressed={aan} className={`inline-flex items-center gap-1.5 rounded-full border h-8 px-3 text-xs ${aan ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'} ${focusRing}`}>{children}</button>

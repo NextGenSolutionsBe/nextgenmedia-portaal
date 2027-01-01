@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -72,7 +73,7 @@ export function MediaKlantKaart({ clientId }: { clientId: string }) {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') }
   }
   const stil = async (aan: boolean) => {
-    if (aan && !confirm(`Stil akkoord aanzetten? Wat de klant niet goedkeurt binnen ${I.goedkeuring_dagen} dagen, krijgt "Goedgekeurd (geen reactie)" en gaat in de planning. Spreek dit eerst met de klant af.`)) return
+    if (aan && !(await zekerWeten(`Stil akkoord aanzetten? Wat de klant niet goedkeurt binnen ${I.goedkeuring_dagen} dagen, krijgt "Goedgekeurd (geen reactie)" en gaat in de planning. Spreek dit eerst met de klant af.`))) return
     try {
       const j = await post({ actie: 'stil_akkoord', aan })
       toast.success(aan ? (j.nieuweDeadlines ? `Stil akkoord staat aan. ${j.nieuweDeadlines} post(s) kregen een deadline vanaf vandaag.` : 'Stil akkoord staat aan.') : 'Stil akkoord staat uit.')

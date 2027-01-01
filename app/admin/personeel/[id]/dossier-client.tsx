@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { laadProfielfotoOp } from '@/lib/personeel/foto-upload'
 import Link from 'next/link'
@@ -79,8 +80,8 @@ export function DossierClient({ id }: { id: string }) {
           </div>
         </div>
       </div>
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
-        {tabs.map(([k, l]) => <button key={k} type="button" onClick={() => router.replace(`/admin/personeel/${id}?tab=${k}`, { scroll: false })} className={`px-3 py-2 rounded-lg text-sm font-medium border whitespace-nowrap ${tab === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>{l}</button>)}
+      <div className="tab-strook max-w-full">
+        {tabs.map(([k, l]) => <button key={k} type="button" onClick={() => router.replace(`/admin/personeel/${id}?tab=${k}`, { scroll: false })} className={`tab-pil ${tab === k ? 'actief' : ''}`}>{l}</button>)}
       </div>
       {tab === 'gegevens' && <>{d.intern.gekoppeld && <ToegangKaart staff={d.intern.gekoppeld} naam={d.medewerker.voornaam ?? null} onKlaar={laad} />}<StudentUrenKaart id={id} /><Gegevens d={d} onKlaar={laad} /></>}
       {tab === 'functie' && <FunctieprofielTab id={id} />}
@@ -459,7 +460,7 @@ function Account({ id, m, intern, onKlaar }: { id: string; m: Medewerker; intern
   const [email, setEmail] = useState(m.email ?? '')
   const [bezig, setBezig] = useState<string | null>(null)
   const doe = async (actie: string, bevestig?: string) => {
-    if (bevestig && !confirm(bevestig)) return
+    if (bevestig && !(await zekerWeten(bevestig))) return
     setBezig(actie)
     try {
       await api(`/api/admin/personeel/${id}/account`, { body: { actie, email } })
@@ -544,7 +545,7 @@ function TariefTab({ id, tarieven, onKlaar }: { id: string; tarieven: TariefMet[
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
   const verwijder = async (tid: string) => {
-    if (!confirm('Deze (meest recente) tariefversie verwijderen? De vorige versie loopt dan weer door.')) return
+    if (!(await zekerWeten('Deze (meest recente) tariefversie verwijderen? De vorige versie loopt dan weer door.'))) return
     try { await api(`/api/admin/personeel/${id}/tarieven?tarief=${tid}`, { method: 'DELETE' }); toast.success('Tariefversie verwijderd.'); onKlaar() } catch (e) { toast.error(e instanceof Error ? e.message : 'Verwijderen mislukt') }
   }
   const nieuwsteEerst = [...tarieven].sort((a, b) => b.geldig_vanaf.localeCompare(a.geldig_vanaf))

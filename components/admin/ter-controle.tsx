@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { toast } from 'sonner'
 
 /**
@@ -14,7 +15,7 @@ type Antwoord = { error?: string; controle?: Controle; wacht?: boolean }
 
 /** Zet dit werk ter controle (na een vraag). Geeft altijd true: de klik is afgehandeld. */
 export async function vraagTerControle(c: Controle, uitleg?: string): Promise<boolean> {
-  if (!confirm(`${uitleg ?? 'Dit wordt eerst nagekeken.'}\n\nNu ter controle zetten?`)) return true
+  if (!(await zekerWeten(`${uitleg ?? 'Dit wordt eerst nagekeken.'}\n\nNu ter controle zetten?`))) return true
   try {
     const r = await fetch('/api/admin/account/medewerker', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'nakijken.aanvragen', ...c }) })
     const j = await r.json().catch(() => ({}))

@@ -34,7 +34,7 @@ export function AftelBlokken({ start, einde, licht }: { start: string; einde: st
   if (nu === null) return <div className="h-[62px]" aria-hidden />
   const a = aftelling(start, einde, nu)
   if (a.fase !== 'komend') {
-    return <div className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ${a.fase === 'bezig' ? 'bg-green-500 text-white' : licht ? 'bg-white/15 text-white' : 'bg-gray-100 text-gray-600'}`}>{a.fase === 'bezig' && <span className="h-2 w-2 rounded-full bg-white animate-pulse" />}<span>{a.tekst}</span></div>
+    return <div className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ${a.fase === 'bezig' ? 'bg-green-700 text-white' : licht ? 'bg-white/15 text-white' : 'bg-gray-100 text-gray-600'}`}>{a.fase === 'bezig' && <span className="h-2 w-2 rounded-full bg-white animate-pulse" />}<span>{a.tekst}</span></div>
   }
   const blokken: [number, string][] = [[a.dagen, a.dagen === 1 ? 'dag' : 'dagen'], [a.uren, 'uur'], [a.minuten, 'min'], [a.seconden, 'sec']]
   return (
@@ -84,7 +84,7 @@ export function EventKaart({ e }: { e: PortaalEvent }) {
           <div className="text-[10px] uppercase tracking-wide text-gray-500 mt-0.5">{maandKort(e.start_op)}</div>
         </div>
         <span className="absolute top-3 right-3 rounded-full bg-black/60 text-white text-[11px] font-medium px-2.5 py-1 backdrop-blur">{soortLabel(e)}</span>
-        {ingeschreven && <span className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-full bg-green-500 text-white text-[11px] font-semibold px-2.5 py-1"><Check className="h-3 w-3" />Ingeschreven</span>}
+        {ingeschreven && <span className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-full bg-green-700 text-white text-[11px] font-semibold px-2.5 py-1"><Check className="h-3 w-3" />Ingeschreven</span>}
       </div>
       <div className="flex-1 flex flex-col p-4 gap-2">
         <h3 className="font-semibold leading-snug line-clamp-2">{e.titel}</h3>

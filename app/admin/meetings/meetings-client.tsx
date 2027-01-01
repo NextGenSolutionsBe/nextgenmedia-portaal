@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -1302,7 +1303,7 @@ function AfspraakVenster({ a, opties, onSluit, onVeranderd }: { a: Afspraak; opt
     <Modal breed titel={<span className="flex items-center gap-2">{afspraakTitel(a)}<span className="status-badge bg-gray-100 text-gray-700">Verkoop</span>{!actief && <span className="status-badge bg-gray-100 text-gray-600">Geannuleerd</span>}</span>}
       sub={`${wanneer(a.starts_at)} – ${uur(a.ends_at)} (Belgische tijd)`} onSluit={onSluit}
       voet={kan && actief && komend ? <>
-        <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Deze afspraak annuleren? Het agenda-item wordt geannuleerd en de herinnering ingetrokken.')) doe('annuleer', () => api(`/api/admin/sales/appointments?id=${a.id}`, { method: 'DELETE' }), 'Afspraak geannuleerd.') }} className={`btn-danger ${focusRing}`}>{bezig === 'annuleer' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}Annuleren</button>
+        <button type="button" disabled={!!bezig} onClick={async () => { if ((await zekerWeten('Deze afspraak annuleren? Het agenda-item wordt geannuleerd en de herinnering ingetrokken.'))) doe('annuleer', () => api(`/api/admin/sales/appointments?id=${a.id}`, { method: 'DELETE' }), 'Afspraak geannuleerd.') }} className={`btn-danger ${focusRing}`}>{bezig === 'annuleer' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}Annuleren</button>
         <button type="button" onClick={() => router.push(`/admin/meetings?tab=agenda&afspraak=${a.id}`)} className={`btn-primary ${focusRing}`}><Pencil className="h-4 w-4" />Bewerken of verplaatsen</button>
       </> : undefined}>
       {a.meet_url && actief && (
@@ -1416,7 +1417,7 @@ export function MeetingsClient() {
 
       <div role="tablist" aria-label="Meetings" className="inline-flex rounded-xl border border-gray-200 bg-gray-50 p-1 max-w-full overflow-x-auto">
         {([['komend', 'Komend'], ['voorbij', 'Voorbij'], ['geannuleerd', 'Geannuleerd']] as [Tab, string][]).map(([k, l]) => (
-          <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)} className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap ${tab === k ? 'bg-black text-white' : 'text-gray-700 hover:bg-white'} ${focusRing}`}>
+          <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)} className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap ${tab === k ? 'm-pil' : 'text-gray-700 hover:bg-white'} ${focusRing}`}>
             {l}<span className={`text-xs ${tab === k ? 'text-gray-400' : 'text-gray-500'}`}>{lijsten[k].length}</span>
           </button>
         ))}

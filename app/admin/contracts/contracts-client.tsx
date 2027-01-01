@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { BedrijfLabel } from '@/components/admin/bedrijf-kiezer'
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
@@ -287,7 +288,7 @@ export function ContractsClient({
     const vraag = getekend
       ? `"${c.title}" is ONDERTEKEND. Verwijderen? De getekende versie en het certificaat blijven in het contractarchief.`
       : `"${c.title}" definitief verwijderen?`
-    if (!confirm(vraag)) return
+    if (!(await zekerWeten(vraag))) return
     setVerwijderBezig(c.id)
     try {
       const res = await fetch(`/api/admin/contracts/${c.id}`, {

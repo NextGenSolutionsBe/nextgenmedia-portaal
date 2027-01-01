@@ -1,5 +1,7 @@
 'use client'
 
+import { toast } from 'sonner'
+import { zekerWeten, meldVenster } from '@/lib/bevestig'
 import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Plus, X, Loader2, Globe, Pencil, Trash2 } from 'lucide-react'
@@ -76,14 +78,14 @@ export function WebsiteRequestClient({
       setEditing(null)
       router.refresh()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout')
+      toast.error(err instanceof Error ? err.message : 'Fout')
     } finally {
       setEditLoading(false)
     }
   }
 
   const deleteRequest = async (r: Request) => {
-    if (!confirm(`Aanvraag "${r.title}" verwijderen?`)) return
+    if (!(await zekerWeten(`Aanvraag "${r.title}" verwijderen?`))) return
     setBusyId(r.id)
     try {
       const res = await fetch(`/api/portal/website-requests?id=${r.id}`, { method: 'DELETE' })
@@ -92,7 +94,7 @@ export function WebsiteRequestClient({
       setRequests((prev) => prev.filter((x) => x.id !== r.id))
       router.refresh()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout')
+      toast.error(err instanceof Error ? err.message : 'Fout')
     } finally {
       setBusyId(null)
     }
@@ -101,7 +103,7 @@ export function WebsiteRequestClient({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const totalMb = images.reduce((s, f) => s + f.size, 0) / (1024 * 1024)
-    if (totalMb > MAX_UPLOAD_MB) { alert(`De afbeeldingen zijn samen te groot (max ${MAX_UPLOAD_MB} MB). Verklein of upload er minder tegelijk.`); return }
+    if (totalMb > MAX_UPLOAD_MB) { toast.error(`De afbeeldingen zijn samen te groot (max ${MAX_UPLOAD_MB} MB). Verklein of upload er minder tegelijk.`); return }
     setLoading(true)
     try {
       const fd = new FormData()
@@ -126,9 +128,9 @@ export function WebsiteRequestClient({
       setImages([])
       setShowForm(false)
       const niet = Array.isArray(json.nietOpgeladen) ? json.nietOpgeladen as string[] : []
-      if (niet.length > 0) alert(`Je aanvraag is verstuurd, maar deze bestanden konden niet mee: ${niet.join(', ')}. Toegestaan: jpg, png, gif en webp.`)
+      if (niet.length > 0) await meldVenster(`Je aanvraag is verstuurd, maar deze bestanden konden niet mee: ${niet.join(', ')}. Toegestaan: jpg, png, gif en webp.`)
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Fout')
+      toast.error(err instanceof Error ? err.message : 'Fout')
     } finally {
       setLoading(false)
     }

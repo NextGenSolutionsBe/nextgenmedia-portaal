@@ -42,7 +42,7 @@ export function BalkPaneel({ titel, ondertitel, rijen, eenheidAantal = 'facturen
         {rijen.length > 0 && (
           <div className="inline-flex rounded-lg border border-gray-200 p-0.5 bg-gray-50 shrink-0" role="group" aria-label={`Weergave ${titel}`}>
             {([[false, 'Balken'], [true, 'Tabel']] as const).map(([w, l]) => (
-              <button key={l} type="button" aria-pressed={tabel === w} onClick={() => setTabel(w)} className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${tabel === w ? 'bg-black text-white' : 'text-gray-600 hover:bg-white'}`}>{l}</button>
+              <button key={l} type="button" aria-pressed={tabel === w} onClick={() => setTabel(w)} className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${tabel === w ? 'm-pil' : 'text-gray-600 hover:bg-white'}`}>{l}</button>
             ))}
           </div>
         )}

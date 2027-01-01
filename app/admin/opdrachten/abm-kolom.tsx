@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -340,8 +341,8 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
     return () => { weg = true }
   }, [b.id])
 
-  const sluit = () => {
-    if (tekst.trim() && !window.confirm('Je notitie is nog niet bewaard. Toch sluiten?')) return
+  const sluit = async () => {
+    if (tekst.trim() && !(await zekerWeten('Je notitie is nog niet bewaard. Toch sluiten?'))) return
     onSluit()
   }
 
@@ -373,7 +374,7 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(null) }
   })
   const haalWeg = async (n: AbmNotitie) => {
-    if (!window.confirm('Deze notitie weghalen?')) return
+    if (!(await zekerWeten('Deze notitie weghalen?'))) return
     const vorig = notities
     setNotities((l) => (l ?? []).filter((x) => x.id !== n.id))
     try { await post('/api/admin/abm', { actie: 'notitie_weg', id: b.id, notitie_id: n.id }); onVernieuw() } catch (e) { setNotities(vorig); toast.error(e instanceof Error ? e.message : 'Mislukt') }
@@ -382,7 +383,7 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
   /** Klant aanmaken of de bestaande koppelen; geeft de klant-id terug. */
   const klant = async (): Promise<string | null> => {
     if (clientId) return clientId
-    if (!window.confirm(`Hiervoor maken we ${b.naam} aan als klant (of koppelen we de bestaande klant). Verder?`)) return null
+    if (!(await zekerWeten(`Hiervoor maken we ${b.naam} aan als klant (of koppelen we de bestaande klant). Verder?`))) return null
     const j = await post<{ client_id: string; bestond?: boolean }>('/api/admin/abm', { actie: 'klant', id: b.id })
     setClientId(j.client_id); onVernieuw()
     toast.success(j.bestond ? 'Bestaande klant gekoppeld.' : 'Klant aangemaakt.')
@@ -411,7 +412,7 @@ function BedrijfDetail({ b, onSluit, onVernieuw, onInteresse }: { b: Bedrijf; on
   }
 
   const verwijder = async () => {
-    if (!window.confirm(`${b.naam} uit account-based marketing halen? De notities gaan mee weg.`)) return
+    if (!(await zekerWeten(`${b.naam} uit account-based marketing halen? De notities gaan mee weg.`))) return
     setBezig('weg')
     try { await post('/api/admin/abm', { actie: 'verwijder', id: b.id }); onVernieuw(); onSluit() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') } finally { setBezig(null) }
   }

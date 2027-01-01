@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
 import { leesGetal } from '@/lib/getal'
@@ -101,7 +102,7 @@ export function RevenueTable({ entries }: { entries: EntryRow[] }) {
   const fsel = 'px-3 py-1.5 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/15'
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Deze omzet-entry verwijderen?')) return
+    if (!(await zekerWeten('Deze omzet-entry verwijderen?'))) return
     setDeletingId(id)
     try {
       await fetch('/api/admin/revenue', {

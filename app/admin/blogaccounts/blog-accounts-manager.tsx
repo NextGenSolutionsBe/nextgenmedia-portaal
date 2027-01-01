@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Plus, X, Loader2, Pencil, Trash2, Sparkles, Newspaper, CheckCircle2, AlertTriangle, Link2, CalendarDays, BookOpen } from 'lucide-react'
@@ -41,7 +42,7 @@ export function BlogAccountsManager() {
   useEffect(() => { load() }, [load])
 
   const remove = async (a: Account) => {
-    if (!confirm(`Blogproject "${a.name}" verwijderen?`)) return
+    if (!(await zekerWeten(`Blogproject "${a.name}" verwijderen?`))) return
     setBusy(a.id)
     try {
       let res = await fetch(`/api/admin/blog-accounts?id=${a.id}`, { method: 'DELETE' })
@@ -49,7 +50,7 @@ export function BlogAccountsManager() {
       // Project heeft blogs → extra bevestiging, dan cascade-verwijderen.
       if (res.status === 409 && j.needsForce) {
         setBusy(null)
-        if (!confirm(`Dit project heeft ${j.blogCount} blog(s). Die worden mee VERWIJDERD (definitief, ook van de planning). Doorgaan?`)) return
+        if (!(await zekerWeten(`Dit project heeft ${j.blogCount} blog(s). Die worden mee VERWIJDERD (definitief, ook van de planning). Doorgaan?`))) return
         setBusy(a.id)
         res = await fetch(`/api/admin/blog-accounts?id=${a.id}&force=1`, { method: 'DELETE' })
         j = await res.json()

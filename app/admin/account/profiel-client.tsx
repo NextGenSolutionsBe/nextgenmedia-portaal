@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -84,7 +85,7 @@ export function ProfielClient() {
   }
 
   const fotoWeg = async () => {
-    if (!confirm('Je profielfoto verwijderen?')) return
+    if (!(await zekerWeten('Je profielfoto verwijderen?'))) return
     setBezig('foto')
     try {
       await vraag('/api/admin/account/foto', { method: 'DELETE' })
@@ -97,7 +98,7 @@ export function ProfielClient() {
     e.preventDefault()
     const adres = email.trim().toLowerCase()
     if (!geldigEmail(adres)) { toast.error('Dat is geen geldig e-mailadres.'); return }
-    if (!confirm(`Je logt voortaan in met ${adres}. Doorgaan?`)) return
+    if (!(await zekerWeten(`Je logt voortaan in met ${adres}. Doorgaan?`))) return
     setBezig('email')
     try {
       const j = await vraag<{ email: string; waarschuwing?: string }>('/api/admin/account/profiel', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'email', email: adres, huidigWachtwoord: pwEmail }) })

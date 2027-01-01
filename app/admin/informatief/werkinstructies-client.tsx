@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Plus, Check, Pencil, Archive, RotateCcw, History, ChevronDown, X, Send } from 'lucide-react'
@@ -102,13 +103,13 @@ export function WerkinstructiesClient() {
                   <div className="text-sm text-gray-800 whitespace-pre-wrap leading-relaxed">{i.inhoud}</div>
                   <div className="flex flex-wrap items-center gap-2">
                     {i.concept && <span className="text-xs text-gray-600">Nog niemand ziet dit. {d.magPubliceren ? 'Lees het na en publiceer: dan vraagt de app iedereen te bevestigen.' : 'Een zaakvoerder publiceert het.'}</span>}
-                    {i.concept && d.magPubliceren && <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Publiceren? Vanaf nu ziet iedereen voor wie het geldt dit, en vraagt de app te bevestigen.')) void post({ actie: 'publiceer', id: i.id }, `p${i.id}`, 'Gepubliceerd.') }} className="btn-primary !py-1.5 !text-sm">{bezig === `p${i.id}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Publiceren</button>}
+                    {i.concept && d.magPubliceren && <button type="button" disabled={!!bezig} onClick={async () => { if ((await zekerWeten('Publiceren? Vanaf nu ziet iedereen voor wie het geldt dit, en vraagt de app te bevestigen.'))) void post({ actie: 'publiceer', id: i.id }, `p${i.id}`, 'Gepubliceerd.') }} className="btn-primary !py-1.5 !text-sm">{bezig === `p${i.id}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Publiceren</button>}
                     {vraagtLezen(i) && stand !== 'gelezen' && <button type="button" disabled={!!bezig} onClick={() => post({ actie: 'gelezen', id: i.id }, i.id, i.soort === 'afspraken' ? 'Bevestigd.' : 'Gelezen.')} className="btn-primary !py-1.5 !text-sm">{bezig === i.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{i.soort === 'afspraken' ? 'Ik bevestig deze afspraken' : 'Gelezen'}</button>}
                     {d.magBeheren && <button type="button" onClick={() => setBewerk(i)} className="btn-secondary !py-1.5 !text-sm"><Pencil className="h-3.5 w-3.5" />Aanpassen</button>}
                     {d.magBeheren && <Versies id={i.id} />}
                     {d.magBeheren && (i.gearchiveerd_op && !i.concept
                       ? <button type="button" disabled={!!bezig} onClick={() => post({ actie: 'terugzetten', id: i.id }, `a${i.id}`, 'Teruggezet.')} className="btn-secondary !py-1.5 !text-sm"><RotateCcw className="h-3.5 w-3.5" />Terugzetten</button>
-                      : <button type="button" disabled={!!bezig} onClick={() => { if (confirm('Archiveren? De instructie verdwijnt uit de lijst; terugzetten kan.')) void post({ actie: 'archiveer', id: i.id }, `a${i.id}`, 'Gearchiveerd.') }} className="btn-secondary !py-1.5 !text-sm"><Archive className="h-3.5 w-3.5" />Archiveren</button>)}
+                      : <button type="button" disabled={!!bezig} onClick={async () => { if ((await zekerWeten('Archiveren? De instructie verdwijnt uit de lijst; terugzetten kan.'))) void post({ actie: 'archiveer', id: i.id }, `a${i.id}`, 'Gearchiveerd.') }} className="btn-secondary !py-1.5 !text-sm"><Archive className="h-3.5 w-3.5" />Archiveren</button>)}
                   </div>
                   {d.magBeheren && (
                     <div className="text-[11px] text-gray-500">

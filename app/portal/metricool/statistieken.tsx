@@ -16,7 +16,7 @@ const maakLink = (pad: string, vast: Record<string, string>): Link => (q) =>
 function Pil({ href, actief, children }: { href: string; actief: boolean; children: React.ReactNode }) {
   return (
     <Link href={href} scroll={false} prefetch={false}
-      className={`px-3 py-1.5 rounded-full text-sm whitespace-nowrap transition-colors ${actief ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 border border-gray-200 hover:text-gray-900'}`}>
+      className={`tab-pil ${actief ? 'actief' : ''}`}>
       {children}
     </Link>
   )
@@ -70,11 +70,11 @@ export function Statistieken({ data, periode, netwerk, pad = '/portal/metricool'
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-2">
-        <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+        <div className="tab-strook self-start">
           {PERIODES.map((p) => <Pil key={p.key} href={link({ periode: p.key, netwerk: kies })} actief={p.key === periode.soort}>{p.label}</Pil>)}
         </div>
         {netwerken.length > 1 && (
-          <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+          <div className="tab-strook self-start">
             <Pil href={link({ periode: periode.soort, netwerk: 'alle' })} actief={kies === 'alle'}>Alle kanalen</Pil>
             {netwerken.map((n) => <Pil key={n} href={link({ periode: periode.soort, netwerk: n })} actief={kies === n}>{netwerkLabel(n)}</Pil>)}
           </div>

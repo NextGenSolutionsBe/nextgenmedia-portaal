@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
 import { useState } from 'react'
@@ -122,7 +123,7 @@ export function CostTable({ costs, setterCostFY = 0, year, door = {} }: {
     const abonnement = c.type === 'recurring'
       ? '\n\nDit is een abonnement: verwijderen haalt ook alle maanden die al geteld hebben uit je cijfers. Wil je dat het vanaf nu stopt, gebruik dan Stopzetten.'
       : ''
-    if (!confirm(`"${c.name ?? 'Deze kost'}" definitief verwijderen?${abonnement}\n\nKwam deze kost uit een aankoop, dan wordt die aankoop losgekoppeld en kan ze opnieuw als kost toegevoegd worden.`)) return
+    if (!(await zekerWeten(`"${c.name ?? 'Deze kost'}" definitief verwijderen?${abonnement}\n\nKwam deze kost uit een aankoop, dan wordt die aankoop losgekoppeld en kan ze opnieuw als kost toegevoegd worden.`))) return
     setBusy(c.id)
     try {
       const res = await fetch('/api/admin/costs', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id }) })

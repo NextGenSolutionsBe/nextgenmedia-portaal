@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Lock, Repeat, Trash2, SkipForward, Square, Pencil, ExternalLink } from 'lucide-react'
@@ -158,8 +159,8 @@ export function ReeksVenster({ item, boom, onSluit, onVernieuw, onOpenItem }: { 
               {reeks.soort === 'taak' && <button type="button" disabled={!!bezig} onClick={() => doe('open', { actie: 'reeks.keer', id: item.id }, '')} className={knop}>{bezig === 'open' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}Deze keer openen als taak</button>}
               <button type="button" disabled={!!bezig} onClick={() => doe('over', { actie: 'reeks.overslaan', id: item.id }, `${kortDag(keer.datum)} overgeslagen.`, { actie: 'reeks.overslaan', id: item.id, terug: true })} className={knop}><SkipForward className="h-4 w-4" />Deze keer overslaan</button>
               <button type="button" disabled={!!bezig} onClick={() => setAanpassen(true)} className={knop}><Pencil className="h-4 w-4" />Reeks aanpassen</button>
-              <button type="button" disabled={!!bezig} onClick={() => { if (confirm(`Vanaf ${kortDag(keer.datum)} stoppen? Wat voorbij is, blijft staan.`)) doe('stop', { actie: 'reeks.stop', id: keer.reeksId, datum: keer.datum }, 'Reeks gestopt.') }} className={knop}><Square className="h-4 w-4" />Vanaf deze keer stoppen</button>
-              {boom.rechten.verwijderen && <button type="button" disabled={!!bezig} onClick={() => { if (confirm('De hele reeks naar de prullenbak? Keren die al een eigen taak werden, blijven staan.')) doe('weg', { actie: 'reeks.verwijder', id: keer.reeksId }, 'Reeks verwijderd.', { actie: 'reeks.verwijder', id: keer.reeksId, terug: true }) }} className={`${knop} text-red-700`}><Trash2 className="h-4 w-4" />Hele reeks verwijderen</button>}
+              <button type="button" disabled={!!bezig} onClick={async () => { if ((await zekerWeten(`Vanaf ${kortDag(keer.datum)} stoppen? Wat voorbij is, blijft staan.`))) doe('stop', { actie: 'reeks.stop', id: keer.reeksId, datum: keer.datum }, 'Reeks gestopt.') }} className={knop}><Square className="h-4 w-4" />Vanaf deze keer stoppen</button>
+              {boom.rechten.verwijderen && <button type="button" disabled={!!bezig} onClick={async () => { if ((await zekerWeten('De hele reeks naar de prullenbak? Keren die al een eigen taak werden, blijven staan.'))) doe('weg', { actie: 'reeks.verwijder', id: keer.reeksId }, 'Reeks verwijderd.', { actie: 'reeks.verwijder', id: keer.reeksId, terug: true }) }} className={`${knop} text-red-700`}><Trash2 className="h-4 w-4" />Hele reeks verwijderen</button>}
             </div>
           )}
         </div>

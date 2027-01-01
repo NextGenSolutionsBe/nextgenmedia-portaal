@@ -143,12 +143,15 @@ export default async function ContractDetailPage({ params }: { params: { id: str
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex items-start gap-3 flex-wrap">
+      <div className="space-y-4">
+        <div className="flex items-center gap-2">
         <Link href="/admin/contracts" className="btn-secondary px-2 shrink-0" title="Terug naar het overzicht">
           <ChevronLeft className="h-4 w-4" />
         </Link>
         <ContractNavigatie contractId={c.id} />
-        <div className="flex-1 min-w-0 basis-full sm:basis-auto">
+        </div>
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap mb-1">
             <h1 className="text-xl sm:text-2xl font-semibold truncate">{c.title}</h1>
             <LooptijdDetail contractId={c.id} waarde={{ looptijd_status: c.looptijd_status ?? 'lopend', stop_datum: c.stop_datum ?? null, stop_reden: c.stop_reden ?? null }} />
@@ -209,6 +212,7 @@ export default async function ContractDetailPage({ params }: { params: { id: str
               <span className="sm:hidden">Velden</span>
             </Link>
           )}
+        </div>
         </div>
       </div>
 

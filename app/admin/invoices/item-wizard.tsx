@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -524,7 +525,7 @@ function StapBasis({ basis, setBasis, contracten, nieuw }: { basis: Basis; setBa
           <div className="grid grid-cols-4 gap-1 rounded-lg border border-gray-200 p-0.5 bg-gray-50">
             {FACTUUR_TYPES.map((t) => (
               <button key={t.key} type="button" disabled={!nieuw && t.key === 'terugkerend' && basis.type !== 'terugkerend'} onClick={() => zet('type', t.key)}
-                className={`rounded-md px-1.5 py-1.5 text-xs font-medium disabled:opacity-40 ${basis.type === t.key ? 'bg-black text-white' : 'text-gray-700 hover:bg-white'}`}>{t.label}</button>
+                className={`rounded-md px-1.5 py-1.5 text-xs font-medium disabled:opacity-40 ${basis.type === t.key ? 'm-pil' : 'text-gray-700 hover:bg-white'}`}>{t.label}</button>
             ))}
           </div>
           {basis.type === 'terugkerend' && nieuw && <p className={hint}>Er komt een maandelijkse reeks vanaf deze datum. Elke maand verschijnt apart, met eigen status; extra kosten, een prestatieperiode of een bijlage voeg je later per maand toe.</p>}
@@ -780,7 +781,7 @@ function ArtikelBeheer({ artikelen, setArtikelen, onClose }: { artikelen: Artike
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Bewaren mislukt') } finally { setBezig(false) }
   }
   const verwijder = async (a: Artikel) => {
-    if (!confirm(`“${a.naam}” verwijderen uit de opgeslagen artikelen? Bestaande facturatie-items veranderen niet.`)) return
+    if (!(await zekerWeten(`“${a.naam}” verwijderen uit de opgeslagen artikelen? Bestaande facturatie-items veranderen niet.`))) return
     try {
       const r = await fetch(`/api/admin/invoices/artikelen?id=${a.id}`, { method: 'DELETE' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
       setArtikelen(artikelen.filter((x) => x.id !== a.id)); toast.success('Verwijderd.')

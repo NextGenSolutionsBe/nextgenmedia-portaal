@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { KaartTabel } from '@/components/ui/kaart-tabel'
 
 import { leesGetal } from '@/lib/getal'
@@ -67,9 +68,9 @@ const vandaagISO = () => dagBrussel(new Date())
 
 function Tegel({ titel, waarde, sub, toon, actie }: { titel: string; waarde: string; sub?: React.ReactNode; toon?: 'rood' | 'groen' | 'grijs' | 'sterk'; actie?: React.ReactNode }) {
   return (
-    <div className={`rounded-xl border p-3 min-w-0 ${toon === 'sterk' ? 'border-black bg-black text-white' : 'border-gray-200 bg-white'}`}>
+    <div className={`rounded-xl border p-3 min-w-0 ${toon === 'sterk' ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 bg-white'}`}>
       <div className={`text-[11px] font-medium flex items-center justify-between gap-1 ${toon === 'sterk' ? 'text-gray-300' : 'text-gray-500'}`}><span className="truncate">{titel}</span>{actie}</div>
-      <div className={`text-lg sm:text-xl font-semibold tabular-nums mt-0.5 truncate ${toon === 'rood' ? 'text-red-700' : toon === 'groen' ? 'text-green-800' : toon === 'grijs' ? 'text-gray-400' : ''}`}>{waarde}</div>
+      <div className={`text-xl sm:text-2xl font-medium tracking-[-0.03em] tabular-nums mt-0.5 truncate ${toon === 'rood' ? 'text-red-700' : toon === 'groen' ? 'text-green-800' : toon === 'grijs' ? 'text-gray-400' : ''}`}>{waarde}</div>
       {sub && <div className={`text-[11px] mt-0.5 ${toon === 'sterk' ? 'text-gray-300' : 'text-gray-500'}`}>{sub}</div>}
     </div>
   )
@@ -315,7 +316,7 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
                 {!x.verwijderd_op && (
                   <div className="flex gap-1">
                     <button type="button" className={`${knop} bg-white border-gray-200`} disabled={!!bezig} onClick={() => setVermindering(x)} aria-label="Aanpassen"><Pencil className="h-3 w-3" /></button>
-                    <button type="button" className={`${knop} bg-white border-gray-200 text-red-600`} disabled={!!bezig} aria-label="Verwijderen" onClick={() => { if (confirm('Deze vermindering verwijderen? Ze blijft zichtbaar in de geschiedenis en telt niet meer mee.')) actie({ action: 'wijziging.verwijder', wijziging_id: x.id }, `w-${x.id}`, 'Vermindering verwijderd.') }}><Trash2 className="h-3 w-3" /></button>
+                    <button type="button" className={`${knop} bg-white border-gray-200 text-red-600`} disabled={!!bezig} aria-label="Verwijderen" onClick={async () => { if ((await zekerWeten('Deze vermindering verwijderen? Ze blijft zichtbaar in de geschiedenis en telt niet meer mee.'))) actie({ action: 'wijziging.verwijder', wijziging_id: x.id }, `w-${x.id}`, 'Vermindering verwijderd.') }}><Trash2 className="h-3 w-3" /></button>
                   </div>
                 )}
               </li>
@@ -385,7 +386,7 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
                               : mag('invoices') && <a href={`/admin/invoices${i.datum || i.maand ? `?maand=${(i.datum ?? i.maand)!.slice(0, 7)}` : ''}`} className={`${knop} bg-white border-gray-200`}><ExternalLink className="h-3 w-3" />Bekijken</a>}
                             {mag('invoices') && <button type="button" className={`${knop} bg-white border-gray-200 ml-1`} onClick={() => setKostenVan(i)} title="Kosten en winst van deze factuur"><Wallet className="h-3 w-3" />Kosten</button>}
                             {i.invoice_id && <button type="button" className={`${knop} bg-white border-gray-200 ml-1`} aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : i.sleutel)} title="Binnen contractwaarde / extra kosten"><ChevronDown className={`h-3 w-3 transition-transform ${isOpen ? '' : '-rotate-90'}`} />Verdeling</button>}
-                            {i.invoice_id && <button type="button" disabled={!!bezig} className={`${knop} bg-white border-gray-200 text-gray-500 ml-1`} title="Losmaken van dit contract (de factuur blijft bestaan)" aria-label="Losmaken van dit contract" onClick={() => { if (confirm('Deze factuur losmaken van het contract? De factuur blijft bestaan als losse factuur.')) actie({ action: 'ontkoppel', invoice_id: i.invoice_id }, i.sleutel, 'Factuur losgemaakt.') }}><Unlink className="h-3 w-3" /></button>}
+                            {i.invoice_id && <button type="button" disabled={!!bezig} className={`${knop} bg-white border-gray-200 text-gray-500 ml-1`} title="Losmaken van dit contract (de factuur blijft bestaan)" aria-label="Losmaken van dit contract" onClick={async () => { if ((await zekerWeten('Deze factuur losmaken van het contract? De factuur blijft bestaan als losse factuur.'))) actie({ action: 'ontkoppel', invoice_id: i.invoice_id }, i.sleutel, 'Factuur losgemaakt.') }}><Unlink className="h-3 w-3" /></button>}
                           </td>
                         </tr>
                         {isOpen && i.invoice_id && (
@@ -498,7 +499,7 @@ function KoppelDialoog({ data, bezig, onKoppel, onVerdelen, onSluit }: { data: D
                   <li key={k.id} className="px-5 py-2 flex items-center gap-2 flex-wrap">
                     <div className="flex-1 min-w-[160px]"><div className="truncate">{k.description ?? 'Factuur'}</div><div className="text-[11px] text-gray-500">{d(k.invoice_date)} · {formatEuro(k.amount_excl)} · nu bij “{k.contract_titel ?? 'ander contract'}”</div></div>
                     <button type="button" disabled={bezig} onClick={() => onVerdelen(k.id, k.description ?? 'Factuur')} className="btn-secondary text-xs">Regels verdelen</button>
-                    <button type="button" disabled={bezig} onClick={() => { if (confirm(`De volledige factuur verhangen van “${k.contract_titel ?? 'ander contract'}” naar dit contract?`)) onKoppel(k.id, true) }} className="btn-secondary text-xs">Volledig verhangen</button>
+                    <button type="button" disabled={bezig} onClick={async () => { if ((await zekerWeten(`De volledige factuur verhangen van “${k.contract_titel ?? 'ander contract'}” naar dit contract?`))) onKoppel(k.id, true) }} className="btn-secondary text-xs">Volledig verhangen</button>
                   </li>
                 ))}
               </ul>

@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Ban, CalendarPlus, Copy, Loader2, MapPin, Monitor, Plus, RefreshCw, Send, Trash2, Users, X } from 'lucide-react'
@@ -67,11 +68,11 @@ export function EventsAdmin({ magToevoegen, magAanpassen, magVerwijderen }: { ma
         )}
       </div>
 
-      <div className="flex gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1" role="tablist">
+      <div className="tab-strook max-w-full" role="tablist">
         {([['komend', 'Komend'], ['concept', 'Concepten'], ['afgelopen', 'Afgelopen'], ['geannuleerd', 'Geannuleerd']] as const).map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)}
-            className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium border ${tab === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400'}`}>
-            {l} <span className={`ml-0.5 tabular-nums text-xs ${tab === k ? 'text-gray-300' : 'text-gray-400'}`}>{perTab[k].length}</span>
+            className={"tab-pil"}>
+            {l} <span className={"ml-0.5 tabular-nums text-xs text-gray-400"}>{perTab[k].length}</span>
           </button>
         ))}
       </div>
@@ -208,7 +209,7 @@ function EventPaneel({ id, kopie, agendas, standaard, magAanpassen, magVerwijder
     catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
     finally { setBezig(null); setVraag(null) }
   }
-  const sluit = () => { if (gewijzigd && !window.confirm('Je wijzigingen zijn niet bewaard. Toch sluiten?')) return; onSluit() }
+  const sluit = async () => { if (gewijzigd && !(await zekerWeten('Je wijzigingen zijn niet bewaard. Toch sluiten?'))) return; onSluit() }
   const kopieerMeet = () => void kopieer(event?.meet_url ?? '', 'Meet-link gekopieerd.')
 
   return (
@@ -225,7 +226,7 @@ function EventPaneel({ id, kopie, agendas, standaard, magAanpassen, magVerwijder
           <div className="flex gap-1 px-4 pt-3" role="tablist">
             {([['gegevens', 'Gegevens'], ['inschrijvingen', `Inschrijvingen (${actief})`]] as const).map(([k, l]) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-                className={`px-3 py-1.5 rounded-lg text-sm font-medium ${tab === k ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{l}</button>
+                className={`px-3 py-1.5 rounded-lg text-sm font-medium ${tab === k ? 'm-pil' : 'text-gray-600 hover:bg-gray-100'}`}>{l}</button>
             ))}
           </div>
         )}

@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Loader2, Plus, RefreshCw, AlertTriangle, Receipt, Phone, Mail, Smartphone } from 'lucide-react'
@@ -203,7 +204,7 @@ function Factuur({ d, bezig, doe }: Deel) {
       {d.care.reeks_id
         ? <p className="text-sm text-gray-700 flex items-center gap-1.5"><Receipt className="h-4 w-4" />Staat als maandreeks in Te factureren{d.care.maandbedrag ? ` (${eur(d.care.maandbedrag)} per maand)` : ''}.</p>
         : <button type="button" disabled={!!bezig || !d.pakket || !d.care.client_id} title={!d.pakket ? 'Kies eerst het pakket.' : !d.care.client_id ? 'Koppel eerst de klant.' : undefined}
-          onClick={() => { if (confirm(`Een maandreeks van ${d.pakket ? eur(d.pakket.prijs) : ''} in Te factureren zetten?`)) void doe({ actie: 'care.factuur' }, 'fac', 'De Care-factuur staat in Te factureren.') }} className="btn-primary !py-1.5 !text-sm"><Receipt className="h-4 w-4" />Care-factuur instellen</button>}
+          onClick={async () => { if ((await zekerWeten(`Een maandreeks van ${d.pakket ? eur(d.pakket.prijs) : ''} in Te factureren zetten?`))) void doe({ actie: 'care.factuur' }, 'fac', 'De Care-factuur staat in Te factureren.') }} className="btn-primary !py-1.5 !text-sm"><Receipt className="h-4 w-4" />Care-factuur instellen</button>}
     </Blok>
   )
 }

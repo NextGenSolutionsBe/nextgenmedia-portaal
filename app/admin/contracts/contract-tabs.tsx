@@ -10,13 +10,10 @@ export function ContractTabs() {
   const isTemplates = pathname?.startsWith('/admin/contracts/templates')
   const isMails = pathname?.startsWith('/admin/contracts/mails')
 
-  const tab = (active: boolean) =>
-    `inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border transition-colors ${
-      active ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
-    }`
+  const tab = (active: boolean) => `tab-pil inline-flex items-center gap-2 ${active ? 'actief' : ''}`
 
   return (
-    <div className="flex items-center gap-2 flex-wrap">
+    <div className="tab-strook max-w-full">
       <Link href="/admin/contracts" className={tab(!isTemplates && !isMails)}>
         <FileText className="h-4 w-4" />
         Contracten

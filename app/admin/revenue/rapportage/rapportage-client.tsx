@@ -201,7 +201,7 @@ export function RapportageClient({ startBedrijf = '' }: { startBedrijf?: string 
       <div role="tablist" aria-label="Rapport" className="inline-flex max-w-full overflow-x-auto no-scrollbar rounded-xl border border-gray-200 bg-gray-50 p-1">
         {WEERGAVEN.map(([w, l]) => (
           <button key={w} role="tab" type="button" aria-selected={weergave === w} onClick={() => setWeergave(w)}
-            className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${weergave === w ? 'bg-black text-white' : 'text-gray-700 hover:bg-white'}`}>{l}</button>
+            className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${weergave === w ? 'm-pil' : 'text-gray-700 hover:bg-white'}`}>{l}</button>
         ))}
       </div>
 
@@ -286,7 +286,7 @@ export function RapportageClient({ startBedrijf = '' }: { startBedrijf?: string 
       <section className="card-base space-y-3">
         <div className="flex items-center gap-2 flex-wrap">
           <h2 className="font-semibold mr-auto">Omzetevolutie</h2>
-          <div className="inline-flex rounded-lg border border-gray-200 p-0.5 bg-gray-50">{(['maand', 'kwartaal', 'jaar'] as Gran[]).map((g) => <button key={g} type="button" aria-pressed={gran === g} onClick={() => setGran(g)} className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize ${gran === g ? 'bg-black text-white' : 'text-gray-600 hover:bg-white'}`}>per {g}</button>)}</div>
+          <div className="inline-flex rounded-lg border border-gray-200 p-0.5 bg-gray-50">{(['maand', 'kwartaal', 'jaar'] as Gran[]).map((g) => <button key={g} type="button" aria-pressed={gran === g} onClick={() => setGran(g)} className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize ${gran === g ? 'm-pil' : 'text-gray-600 hover:bg-white'}`}>per {g}</button>)}</div>
           <label className="text-xs text-gray-600 flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={toonTotaal} onChange={(e) => setToonTotaal(e.target.checked)} />Totaal tonen</label>
         </div>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Diensten vergelijken">

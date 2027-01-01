@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation'
-import { Toaster } from 'sonner'
+import { Meldingen } from '@/components/ui/meldingen'
+import { AppGevoel } from '@/components/app-gevoel'
 import { leesTeamLid } from '@/lib/personeel/server'
 import { getSessionUser, getStaffRow, getUserRole } from '@/lib/supabase/server'
 import { TeamShell } from './team-shell'
@@ -20,7 +21,8 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
   const portaal = (!!staff && staff.active !== false) || (await getUserRole(lid.auth_user_id)) === 'admin'
   return (
     <>
-      <Toaster richColors position="top-center" />
+      <Meldingen plek="top-center" />
+      <AppGevoel />
       <TeamShell voornaam={lid.voornaam} portaal={portaal}>{children}</TeamShell>
     </>
   )

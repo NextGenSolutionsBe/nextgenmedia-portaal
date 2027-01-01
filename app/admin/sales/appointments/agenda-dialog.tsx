@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, X, Link2, Save, UserRound, Unlink } from 'lucide-react'
@@ -174,7 +175,7 @@ export function AgendaDialog({ existing, pipelines = [], owners = [], isAdmin = 
 
   const loskoppelen = async () => {
     if (!existing) return
-    if (!confirm(`Agenda "${existing.name ?? 'deze agenda'}" loskoppelen?\n\nZe verdwijnt uit de agendakiezer; er kan niet meer in geboekt worden. Oude afspraken blijven bewaard. Opnieuw koppelen kan altijd.`)) return
+    if (!(await zekerWeten(`Agenda "${existing.name ?? 'deze agenda'}" loskoppelen?\n\nZe verdwijnt uit de agendakiezer; er kan niet meer in geboekt worden. Oude afspraken blijven bewaard. Opnieuw koppelen kan altijd.`))) return
     setSaving(true)
     try {
       const r = await fetch(`/api/admin/sales/calendar/agenda?id=${encodeURIComponent(existing.id)}`, { method: 'DELETE' })

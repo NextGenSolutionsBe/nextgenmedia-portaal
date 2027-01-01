@@ -23,15 +23,15 @@ const meng = (a: Rgb, b: Rgb, t: number): Rgb => [0, 1, 2].map((i) => a[i] * t +
 
 export const TINTEN = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const
 
-/** Het merkpalet (grijs zonder tint): overdag zoals sinds 23 nov 2026. */
+/** Het merkpalet. Sinds 2 jan 2027 hebben de lichtste tinten een zweem blauw, zodat ze in het lichtveld vallen; tekst blijft neutraal zwart. */
 export const GRIJS_DAG: Record<number, string> = {
-  50: '#f7f7f7', 100: '#f0f0f0', 200: '#e0e0e0', 300: '#cccccc', 400: '#999999',
-  500: '#6e6e6e', 600: '#4b4b4b', 700: '#383838', 800: '#272727', 900: '#0f0f0f', 950: '#050505',
+  50: '#f5f7f9', 100: '#edf0f3', 200: '#dde2e7', 300: '#c8cfd6', 400: '#636a71',
+  500: '#50565d', 600: '#4b4b4b', 700: '#383838', 800: '#272727', 900: '#0f0f0f', 950: '#050505',
 }
 /** 's Nachts, naar nextgenagency.be: tekst #ECECEC, randen zoals wit op 13%. */
 export const GRIJS_NACHT: Record<number, string> = {
-  50: '#1b1b1b', 100: '#222222', 200: '#2e2e2e', 300: '#3d3d3d', 400: '#686868',
-  500: '#8c8c8c', 600: '#a8a8a8', 700: '#c2c2c2', 800: '#d9d9d9', 900: '#ececec', 950: '#f7f7f7',
+  50: '#1b1b1b', 100: '#222222', 200: '#2e2e2e', 300: '#3d3d3d', 400: '#8f8f8f',
+  500: '#a0a0a0', 600: '#b2b2b2', 700: '#c2c2c2', 800: '#d9d9d9', 900: '#ececec', 950: '#f7f7f7',
 }
 /** Vlakken (bg-white) 's nachts; de pagina zelf is #0A0A0A. */
 export const VLAK_NACHT = '#141414'
@@ -95,12 +95,25 @@ export function themaKleuren() {
   return uit
 }
 
+/** Tekst in kleur is donkerder dan een vlak of streep in dezelfde tint (2 jan 2027): op het lichte veld moet alles minstens 4,5:1 halen. */
+const TEKST = [500, 600, 700] as const
+export function themaTekst() {
+  const uit: Record<string, Record<number, string>> = { gray: { 300: 'rgb(var(--t-gray-300) / <alpha-value>)' } }
+  for (const naam of Object.keys(PALETTEN)) uit[naam] = Object.fromEntries(TEKST.map((t) => [t, `rgb(var(--t-${naam}-${t}) / <alpha-value>)`]))
+  return uit
+}
+const tekstVariabelen = (nacht: boolean) => {
+  const v: Record<string, string> = { '--t-gray-300': nacht ? '112 112 112' : '134 142 150' }
+  for (const [naam, p] of Object.entries(PALETTEN)) for (const t of TEKST) v[`--t-${naam}-${t}`] = trip(nacht ? nachtTint(p, t === 500 ? 600 : t) : meng(hex(p[700]), hex(p[800]), 0.55))
+  return v
+}
+
 /** De variabelen voor overdag (ook voor .ngm, .ngs en .altijd-licht). */
 export function dagVariabelen(): Record<string, string> {
   const v: Record<string, string> = { '--wit': '255 255 255', '--zwart': '0 0 0' }
   for (const t of TINTEN) v[`--c-gray-${t}`] = trip(hex(GRIJS_DAG[t]))
   for (const [naam, p] of Object.entries(PALETTEN)) for (const t of TINTEN) v[`--c-${naam}-${t}`] = trip(hex(p[t]))
-  return v
+  return { ...v, ...tekstVariabelen(false) }
 }
 
 /** De variabelen 's nachts. */
@@ -108,5 +121,5 @@ export function nachtVariabelen(): Record<string, string> {
   const v: Record<string, string> = { '--wit': trip(hex(VLAK_NACHT)), '--zwart': '255 255 255' }
   for (const t of TINTEN) v[`--c-gray-${t}`] = trip(hex(GRIJS_NACHT[t]))
   for (const [naam, p] of Object.entries(PALETTEN)) for (const t of TINTEN) v[`--c-${naam}-${t}`] = trip(nachtTint(p, t))
-  return v
+  return { ...v, ...tekstVariabelen(true) }
 }

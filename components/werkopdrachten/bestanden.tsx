@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Download, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, FileVideo, File as FileIcon, Loader2, Lock, Trash2, Upload, X } from 'lucide-react'
@@ -38,7 +39,7 @@ export function Bestanden({ woId, api, bestanden, team, ikId, magOpladen, onVera
     onVeranderd()
   }
   const weg = async (b: Bestand) => {
-    if (!confirm(`${b.naam} weghalen?`)) return
+    if (!(await zekerWeten(`${b.naam} weghalen?`))) return
     try { await api.post({ actie: 'bestand.weg', id: woId, bestand_id: b.id }); onVeranderd() } catch (e) { toast.error(e instanceof Error ? e.message : 'Mislukt') }
   }
   const intern = async (b: Bestand) => {

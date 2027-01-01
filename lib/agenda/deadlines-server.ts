@@ -56,6 +56,16 @@ export async function mijnDeadlines(admin: Admin, userId: string, nu: Date = new
   })
 }
 
+/** Hoeveel van jouw taken met een deadline vandaag al af zijn, voor de voortgang op het Command Center. */
+export async function deadlinesAf(admin: Admin, userId: string, nu: Date = new Date()): Promise<number> {
+  const persoon = await persoonVanGebruiker(admin, userId)
+  if (!persoon) return 0
+  const v = vandaag(nu)
+  const rijen = await lijstOfFout<{ id: string }>(admin.from('ag_items').select('id, ag_toegewezen!inner(persoon_id)').eq('ag_toegewezen.persoon_id', persoon.id)
+    .is('verwijderd_op', null).eq('status', 'klaar').gte('deadline_op', zoneNaarIso(v, '00:00')).lt('deadline_op', zoneNaarIso(plusDagen(v, 1), '00:00')).limit(300))
+  return rijen.length
+}
+
 /** Voor het belletje: elke deadline van vandaag, en wat de voorbije week niet af raakte. */
 export async function deadlineMeldingenVoor(admin: Admin, userId: string): Promise<Notif[]> {
   const lijst = await mijnDeadlines(admin, userId)

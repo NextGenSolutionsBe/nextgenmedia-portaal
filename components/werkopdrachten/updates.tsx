@@ -1,5 +1,6 @@
 'use client'
 
+import { zekerWeten } from '@/lib/bevestig'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Download, Eye, File as FileIcon, Loader2, MessageCircleQuestion, Paperclip, PencilLine, Send, Trash2, X } from 'lucide-react'
@@ -128,7 +129,7 @@ function UpdateKaart({ u, woId, api, bestanden, fase, team, ikId, magReageren, o
         {u.feedback === 'gevraagd' && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900 font-medium">Wacht op feedback</span>}
         {u.oordeel && <span className={`rounded-full px-2 py-0.5 font-medium ${u.oordeel === 'goed' ? 'bg-green-100 text-green-800' : 'bg-orange-100 text-orange-800'}`}>{OORDEEL[u.oordeel]}</span>}
         <span className="flex-1" />
-        {eigen && magReageren && <button type="button" className="p-1 text-gray-300 hover:text-red-600" title="Weghalen" onClick={() => { if (confirm('Deze update weghalen? De bestanden blijven bij Bestanden.')) void post({ update_actie: 'verwijder' }, 'weg') }}><Trash2 className="h-3.5 w-3.5" /></button>}
+        {eigen && magReageren && <button type="button" className="p-1 text-gray-300 hover:text-red-600" title="Weghalen" onClick={async () => { if ((await zekerWeten('Deze update weghalen? De bestanden blijven bij Bestanden.'))) void post({ update_actie: 'verwijder' }, 'weg') }}><Trash2 className="h-3.5 w-3.5" /></button>}
       </div>
       {u.tekst && <p className="text-sm whitespace-pre-wrap">{u.tekst}</p>}
       {bestanden.length > 0 && (
