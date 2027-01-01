@@ -130,6 +130,8 @@ export type PlanFactuur = {
   /** Enkel bij zelf ingevoerd: het gekozen btw-tarief. */
   btwPct?: number
   gefactureerd: boolean
+  /** Wacht op een goedkeuring in Opleveringen (branding). */
+  wacht?: boolean
 }
 
 /** Unieke sleutel voor een lijst. */
@@ -218,6 +220,16 @@ export type PotentieelContract = {
   facturen: PotentieelFactuur[]
   /** Er vertrok al een factuur van dit contract: na het tekenen plant de app dan niets meer bij. */
   deelGefactureerd: boolean
+  /** Nog niet verstuurd om te tekenen (klaar voor verzenden). */
+  nietVerstuurd?: boolean
+}
+
+/**
+ * Een contract dat nog niet verstuurd is, hoort er enkel bij als er al facturen klaarstaan: die tellen nog niet bij Nog te
+ * factureren, en zonder dit stonden ze nergens.
+ */
+export function nogTeVersturen(c: { status: string | null; enkel_ons?: boolean | null }): boolean {
+  return !c.enkel_ons && ['draft', 'klaar_voor_verzenden'].includes(String(c.status ?? '').toLowerCase())
 }
 
 /** Een verstuurd contract telt als potentieel zolang het niet getekend, geannuleerd of verlopen is. */

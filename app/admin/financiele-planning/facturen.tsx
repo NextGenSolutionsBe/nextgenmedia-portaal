@@ -8,6 +8,8 @@ import { ExternalLink, FileSignature, Loader2, Pencil, Plus, Trash2, X } from 'l
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { BTW_KEUZES, VIA_LABEL, factuurSleutel, sorteerFacturen, type PlanFactuur, type PotentieelContract } from '@/lib/financieel/planning/detail'
+import { statusInfo } from '@/lib/contract-status'
+import { STATUS_INFO } from '@/lib/facturatie/planner-model'
 import { periodeNaam, type Ctx } from './opbouw'
 import { Info, Kaart, e0, e2, datumKort, maandLabel } from './gedeeld'
 
@@ -29,6 +31,7 @@ export function FactuurRegel({ c, f, rechts }: { c: Ctx; f: PlanFactuur; rechts?
         <div className="text-xs text-gray-500 truncate">
           {f.omschrijving || (f.bron === 'recurring' ? 'Maand van een reeks' : 'Factuur')}{f.nummer ? ` · ${f.nummer}` : ''}{f.bron === 'recurring' ? ' · maandreeks' : ''}{f.contract ? ` · ${f.contract}` : ''}
         </div>
+        {f.wacht && <div className="text-xs text-blue-800">{STATUS_INFO.wacht_op_oplevering.label}</div>}
       </div>
       <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${BADGE[f.via]}`}>{VIA_LABEL[f.via]}</span>
       <div className="text-right shrink-0">
@@ -200,7 +203,7 @@ function Potentieel({ c, lijst, totaal }: { c: Ctx; lijst: PotentieelContract[];
       info={<>
         <p>Contracten die verstuurd zijn maar nog niet getekend: zo veel kunnen we factureren als ze getekend worden. Het telt niet mee in de omzet of de winst.</p>
         <p>Staan de facturen al klaar, dan zie je die. Anders rekent de app ze uit het contract alsof het vandaag getekend wordt. Na het tekenen komen ze bij Nog te factureren.</p>
-        <p>Verlopen tekenlinks en contracten die we zelf tekenen staan er niet bij.</p>
+        <p>Verlopen tekenlinks en contracten die we zelf tekenen staan er niet bij, en een contract dat nog niet verstuurd is enkel als er al facturen klaarstaan.</p>
       </>}>
       <Groot label="Als alles getekend wordt" cijfer={e0(totaal)} voet={`${lijst.length} ${lijst.length === 1 ? 'contract' : 'contracten'}, excl. btw`} />
       {lijst.length === 0 ? <p className="text-sm text-gray-500 py-4">Geen contracten die op een handtekening wachten{c.maand ? ' met een factuur in deze maand' : ''}.</p> : (
@@ -214,8 +217,10 @@ function Potentieel({ c, lijst, totaal }: { c: Ctx; lijst: PotentieelContract[];
                     <div className="font-medium text-sm truncate">{klantVan(p)}</div>
                     <div className="text-xs text-gray-500 truncate">{p.titel}</div>
                     <div className="mt-1 flex flex-wrap gap-1.5">
-                      {p.verstuurd && <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-600">Verstuurd {datumKort(p.verstuurd)}</span>}
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${p.geopend ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-500'}`}>{p.geopend ? `Geopend ${datumKort(p.geopend)}` : 'Nog niet geopend'}</span>
+                      {p.nietVerstuurd ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-600">{statusInfo('klaar_voor_verzenden').label}</span> : <>
+                        {p.verstuurd && <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-600">Verstuurd {datumKort(p.verstuurd)}</span>}
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${p.geopend ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-500'}`}>{p.geopend ? `Geopend ${datumKort(p.geopend)}` : 'Nog niet geopend'}</span>
+                      </>}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">

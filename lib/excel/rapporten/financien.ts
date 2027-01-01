@@ -4,6 +4,7 @@ import { costActive, toMonthly, type CostEntry } from '@/lib/finance'
 import { SERVICE_LABELS, SERVICE_SLUGS } from '@/lib/utils'
 import { INVOICE_STATUS_LABEL } from '@/lib/invoices'
 import { KOSTEN_STATUS_LABEL } from '@/lib/facturen/kosten-winst'
+import { isAfgesloten, normaliseerVerzendstatus } from '@/lib/facturen/status'
 import type { DirecteKostenJaar } from '@/lib/facturen/kosten-data'
 import {
   type Werkmap, type Blad, type Cel, layoutVan, bladBereik, euro, pct, datum, aantal, formule, som,
@@ -88,7 +89,7 @@ export function financienWerkmap(inv: FinancienExportInvoer): Werkmap {
   // ── Omzet per dienst (uit facturen, zoals het Overzicht) ───────────────────
   const perService: Record<string, number> = {}
   for (const i of c.invoices) {
-    if ((i.status ?? '') === 'geannuleerd') continue
+    if (isAfgesloten(normaliseerVerzendstatus(i.status))) continue // geannuleerd of gecrediteerd, zoals in de omzet per maand
     const slug = i.service_slug || 'overig'
     perService[slug] = (perService[slug] ?? 0) + Number(i.amount_excl ?? 0)
   }

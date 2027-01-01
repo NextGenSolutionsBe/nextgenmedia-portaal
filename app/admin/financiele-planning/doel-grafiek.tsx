@@ -27,13 +27,18 @@ function vakken(s: DoelStaaf): Vak[] {
   return [[s.dekt.zeker, 'text-gray-900'], [s.dekt.verwacht, 'text-gray-400'], [s.winst.zeker, 'text-green-600'], [s.winst.verwacht, 'text-green-300']]
     .map(([n, klasse]) => { const van = v; v += n as number; return { van, tot: v, klasse: klasse as string } }).filter((x) => x.tot > x.van)
 }
+/** Vanaf hoe breed er een kolom per maand past: een verlengd eerste boekjaar (meer dan 12 maanden) heeft meer plaats nodig. */
+const BREED = {
+  gewoon: { kolommen: 'hidden [@container(min-width:760px)]:block', rijen: '[@container(min-width:760px)]:hidden', inspringen: '[@container(min-width:760px)]:pl-16' },
+  lang: { kolommen: 'hidden [@container(min-width:1400px)]:block', rijen: '[@container(min-width:1400px)]:hidden', inspringen: '[@container(min-width:1400px)]:pl-16' },
+}
 const over = (s: DoelStaaf) => `${s.over < 0 ? '−' : '+'} ${eKort(Math.abs(s.over))}`
 const kleurOver = (s: DoelStaaf) => (s.over < 0 ? 'text-red-600' : 'text-green-700')
 
 export function DoelGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesMaand: (m: string) => void; lopend: string | null }) {
   const [actief, setActief] = useState<number | null>(null)
   const rijen = plan.maanden.map((m) => ({ m, s: doelStaaf(m, plan.doel.perMaand) }))
-  const standen = telStanden(rijen.map((r) => r.s))
+  const standen = telStanden(rijen.map((r) => r.s)), breed = rijen.length > 12 ? BREED.lang : BREED.gewoon
   const hoogste = Math.max(1, ...rijen.flatMap(({ s }) => [s.nodig, s.binnen]))
   const st = stap(hoogste)
   const top = Math.max(st, Math.ceil((hoogste * 1.08) / st) * st)
@@ -53,7 +58,7 @@ export function DoelGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesM
       </div>
 
       {/* Genoeg plaats: een kolom per maand. */}
-      <div className="hidden [@container(min-width:760px)]:block" onMouseLeave={() => setActief(null)}>
+      <div className={breed.kolommen} onMouseLeave={() => setActief(null)}>
         <div className="flex">
           <div className="relative w-16 shrink-0 h-64" aria-hidden>
             {lijnen.map((v) => <span key={v} className="absolute right-2.5 translate-y-1/2 whitespace-nowrap font-mono text-[10px] text-gray-400 tabular-nums" style={{ bottom: `${y(v)}%` }}>{eAs(v)}</span>)}
@@ -87,7 +92,7 @@ export function DoelGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesM
       </div>
 
       {/* Smal (gsm, tablet): een rij per maand, dezelfde vakken maar liggend. */}
-      <ul className="[@container(min-width:760px)]:hidden space-y-1">
+      <ul className={`${breed.rijen} space-y-1`}>
         {rijen.map(({ m, s }) => (
           <li key={m.maand}>
             <button type="button" onClick={() => kiesMaand(m.maand)} aria-label={beschrijving({ m, s })} className="w-full text-left rounded-lg px-1 py-1.5 active:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900">
@@ -107,7 +112,7 @@ export function DoelGrafiek({ plan, kiesMaand, lopend }: { plan: JaarPlan; kiesM
         ))}
       </ul>
 
-      <div className="mt-4 [@container(min-width:760px)]:pl-16">
+      <div className={`mt-4 ${breed.inspringen}`}>
         <Legende items={[
           { label: 'Dekt de kosten', klasse: 'bg-gray-900' }, { label: 'Winst', klasse: 'bg-green-600' }, { label: 'Nog te factureren', klasse: 'bg-gradient-to-r from-gray-400 from-50% to-green-300 to-50%' },
           { label: 'Tekort', klasse: 'bg-red-400' }, ...(plan.doel.perMaand > 0 ? [{ label: `Doel: kosten + ${e0(plan.doel.perMaand)}`, klasse: 'border-gray-400', streep: true }] : []),

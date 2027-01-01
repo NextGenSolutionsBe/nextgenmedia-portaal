@@ -112,3 +112,33 @@ test('is er iets niet te lezen, dan een fout en geen verkeerd cijfer', async () 
   db.leesfout = (t, vraag) => (t === 'app_settings' && vraag.includes('key=eq.fiscaal') ? { code: '57014', message: 'canceling statement due to statement timeout', status: 500 } : null)
   await assert.rejects(laadPlanning(2027), /timeout/)
 })
+
+test('een contract dat nog niet verstuurd is: wat er al klaarstaat, staat bij Potentiële opdrachten en nergens dubbel', async () => {
+  db.tabellen.contracts.push(
+    { id: 'c-klaar', title: 'Branding', status: 'draft', client_id: 'k1', contract_waarde_excl: 2000, created_at: '2026-12-24T10:00:00Z' },
+    { id: 'c-klaar-leeg', title: 'Zonder facturen', status: 'klaar_voor_verzenden', client_id: 'k1', contract_waarde_excl: 5000, created_at: '2026-12-24T10:00:00Z' },
+    { id: 'c-klaar-ons', title: 'Enkel wij', status: 'draft', enkel_ons: true, client_id: 'k1', created_at: '2026-12-24T10:00:00Z' },
+  )
+  db.tabellen.invoices = [factuur(1, { contract_id: 'c-klaar' }), factuur(2, { contract_id: 'c-klaar-ons' }), factuur(3, { contract_id: 'c-verstuurd' })]
+  const p = await laadPlanning(2027)
+  assert.deepEqual([p.facturen.length, vanMaand(p, '2027-01').omzetTeFactureren], [0, 0])
+  assert.deepEqual(p.potentieel.map((x) => [x.titel, !!x.nietVerstuurd, x.verstuurd, x.facturen.map((f) => f.titel)]), [
+    ['Social media 2027', false, '2026-12-20', ['Factuur 3']], ['Branding', true, null, ['Factuur 1']],
+  ])
+})
+
+test('branding die op een goedkeuring wacht, telt ten vroegste deze maand: na de maand van het akkoord valt ze niet uit de raming', async (t) => {
+  const maand = (n: number, extra: object) => factuur(n, { invoice_month: '2026-12', invoice_date: '2026-12-10', ...extra })
+  db.tabellen.invoices = [maand(1, {}), maand(2, { wacht_op: 'concept' }), maand(3, { wacht_op: 'oplevering' }), factuur(4, { wacht_op: 'oplevering', invoice_month: '2027-06', invoice_date: '2027-06-30' })]
+  const nog = (p: Awaited<ReturnType<typeof laadPlanning>>) => p.basis.filter((b) => b.omzetTeFactureren).map((b) => [b.maand, b.omzetTeFactureren, b.btwTeFactureren])
+  const dec = await laadPlanning(2027)
+  assert.deepEqual(nog(dec), [['2026-12', 3000, 630], ['2027-06', 1000, 210]])
+  assert.deepEqual(dec.facturen.map((f) => [f.omschrijving, !!f.wacht]).sort(), [['Factuur 1', false], ['Factuur 2', true], ['Factuur 3', true], ['Factuur 4', true]])
+  t.mock.timers.setTime(new Date('2027-03-02T10:00:00Z').getTime())
+  // In maart: wat enkel vergeten is, blijft in december staan; wat op de klant wacht, verwachten we nu. Ook haar btw.
+  assert.deepEqual(nog(await laadPlanning(2027)), [['2026-12', 1000, 210], ['2027-03', 2000, 420], ['2027-06', 1000, 210]])
+  // En in het volgende boekjaar staat ze daar, niet meer in het vorige.
+  t.mock.timers.setTime(new Date('2027-10-05T10:00:00Z').getTime())
+  assert.deepEqual(nog(await laadPlanning(2027)), [['2026-12', 1000, 210]])
+  assert.deepEqual(nog(await laadPlanning(2028)), [['2027-10', 3000, 630]])
+})

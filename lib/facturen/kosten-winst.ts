@@ -158,7 +158,8 @@ function verkoopVan(l: Pick<Lijn, 'aantal' | 'prijs_excl' | 'korting_pct' | 'kor
 }
 
 export function berekenKostenWinst(f: FactuurInvoer): FactuurKostenWinst {
-  const geannuleerd = f.factuurstatus === 'geannuleerd'
+  // Geannuleerd of gecrediteerd (een oude status): telt nergens mee, zoals in de omzet.
+  const geannuleerd = f.factuurstatus === 'geannuleerd' || f.factuurstatus === 'gecrediteerd'
   const omzetExcl = n(f.omzet_excl)
   const btw = f.omzet_incl !== null && f.omzet_incl !== undefined ? n(f.omzet_incl) - omzetExcl : omzetExcl * n(f.btw_pct) / 100
   const omzetIncl = omzetExcl + btw
@@ -214,7 +215,7 @@ export function berekenKostenWinst(f: FactuurInvoer): FactuurKostenWinst {
     // Een geannuleerde factuur telt nergens in mee; de kostengegevens blijven bewaard.
     return {
       omzetExcl: 0, btw: 0, omzetIncl: 0, directeKosten: 0, aantalKosten: actief.length, kostenOnbekend, winst: 0, margePct: null,
-      vestingWaarde: 0, nietMeetellend: 0, status, waarschuwingen: ['Factuur is geannuleerd; telt niet mee.'], perLijn, lijnenTotaal, geannuleerd: true,
+      vestingWaarde: 0, nietMeetellend: 0, status, waarschuwingen: [`Factuur is ${f.factuurstatus}; telt niet mee.`], perLijn, lijnenTotaal, geannuleerd: true,
     }
   }
   return {
