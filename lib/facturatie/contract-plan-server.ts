@@ -90,7 +90,7 @@ export async function berekenPlan(admin: Admin, contractId: string, opties: { me
   const { data: c, error: ce } = await admin.from('contracts').select('*').eq('id', contractId).maybeSingle()
   if (ce) throw new Error(ce.message)
   if (!c) throw new Error('Contract niet gevonden')
-  const { data: klant, error: ke } = c.client_id ? await admin.from('clients').select('company_name, btw_nummer').eq('id', c.client_id).maybeSingle() : { data: null, error: null }
+  const { data: klant, error: ke } = c.client_id ? await admin.from('clients').select('company_name, btw_nummer, adres_land').eq('id', c.client_id).maybeSingle() : { data: null, error: null }
   if (ke) throw new Error(ke.message) // zonder het btw-nummer kreeg een klant buiten België overal 21%
   let ai: AiPosten | null = null, aiFout: string | null = null
   if (opties.metAi !== false && process.env.ANTHROPIC_API_KEY) {
@@ -100,7 +100,7 @@ export async function berekenPlan(admin: Admin, contractId: string, opties: { me
       else aiFout = 'Geen contract-pdf gevonden om te lezen.'
     } catch (e) { aiFout = e instanceof Error ? e.message : String(e) }
   }
-  const { posten, btwPct, moment, opmerkingen } = postenVoorContract(c, ai, klant?.btw_nummer ?? null)
+  const { posten, btwPct, moment, opmerkingen } = postenVoorContract(c, ai, klant?.btw_nummer ?? null, klant?.adres_land ?? null)
   // Nog niet getekend (Slim invullen vóór ondertekening): wat geen datum heeft, plannen we vanaf vandaag.
   const vandaag = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
   const getekendOp = c.signed_at ? dagBrussel(c.signed_at) : opties.terugvalVandaag ? vandaag : null

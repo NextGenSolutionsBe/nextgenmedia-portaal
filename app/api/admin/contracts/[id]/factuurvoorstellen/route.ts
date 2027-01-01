@@ -16,6 +16,8 @@ import { dealFacturenVan } from '@/lib/facturatie/contract-facturen-server'
 import { leesVoorwaarden } from '@/lib/contract-voorwaarden-ai'
 import { bewaarMetRegels } from '@/lib/facturatie/factuur-bewaren'
 import { rijOfFout } from '@/lib/leesfout'
+import { klantBtwVerlegd } from '@/lib/facturen/btw-klant-server'
+import { isBtwVerlegd } from '@/lib/facturen/btw-klant'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -69,6 +71,7 @@ async function laad(admin: Admin, id: string) {
   const c = rijOfFout<Rij | null>(await admin.from('contracts').select('*').eq('id', id).maybeSingle())
   if (!c) throw new Error('Contract niet gevonden')
   const k = c.client_id ? rijOfFout<Rij | null>(await admin.from('clients').select('id, company_name, btw_nummer, email, facturatie_email, adres_straat, adres_postcode, adres_gemeente, adres_land').eq('id', c.client_id).maybeSingle()) : null
+  const verlegd = isBtwVerlegd(k ? { btw: k.btw_nummer, land: k.adres_land } : null)
   const duur = duurUitContract(c.duration_type, c.start_date, c.end_date)
   const freq = frequentieUitContract(c.invoice_frequency, c.duration_type)
   const waarde = c.contract_waarde_excl === null || c.contract_waarde_excl === undefined ? null : Number(c.contract_waarde_excl)
@@ -78,7 +81,7 @@ async function laad(admin: Admin, id: string) {
   const dienst = (c.service_slug ? SERVICE_LABELS[c.service_slug] : null) ?? (c.contract_type && c.contract_type !== 'Niet toegewezen' ? String(c.contract_type).replace(/contract$/i, '').trim() : null) ?? c.title ?? ''
   const afspraken: Afspraken = {
     dienst, klant: k?.company_name ?? '', start: c.start_date ? String(c.start_date).slice(0, 10) : null, frequentie: freq, duurMaanden: duur,
-    bedrag: perFactuur ?? afgeleid, totaal: afgeleid !== null ? waarde : null, btwPct: null, moment: null, dag: null,
+    bedrag: perFactuur ?? afgeleid, totaal: afgeleid !== null ? waarde : null, btwPct: verlegd ? 0 : null, moment: null, dag: null,
   }
   const bron: Record<string, string> = {
     dienst: c.service_slug ? 'Dienst van het contract' : c.contract_type ? 'Contracttype' : 'Titel van het contract',
@@ -86,7 +89,7 @@ async function laad(admin: Admin, id: string) {
     frequentie: freq ? (c.invoice_frequency ? 'Facturatiefrequentie in de app' : 'Afgeleid uit het looptijdtype') : 'Niet gevonden',
     duurMaanden: duur ? (/^\d+m$/.test(String(c.duration_type)) ? `Looptijd ${c.duration_type}` : 'Afgeleid uit start- en einddatum') : 'Niet gevonden',
     bedrag: perFactuur !== null ? 'Bedrag per factuur in de app' : afgeleid !== null ? `Afgeleid: contractwaarde ÷ ${stappen} periodes — controleer` : 'Niet gevonden',
-    btwPct: 'Nog te bevestigen', moment: 'Nog te bevestigen',
+    btwPct: verlegd ? 'Nederlands bedrijf: btw verlegd' : 'Nog te bevestigen', moment: 'Nog te bevestigen',
   }
   return {
     contract: { id: c.id, title: c.title, start_date: c.start_date, end_date: c.end_date, signed_at: c.signed_at, waarde, status: c.status },
@@ -135,12 +138,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const lijst = Array.isArray(b.voorstellen) ? (b.voorstellen as Record<string, unknown>[]).slice(0, 120) : []
       if (!lijst.length) return NextResponse.json({ error: 'Selecteer minstens één voorstel.' }, { status: 400 })
       const termijn = b.betaaltermijn !== undefined && b.betaaltermijn !== null && b.betaaltermijn !== '' && Number.isFinite(Number(b.betaaltermijn)) ? Math.max(0, Math.min(365, Math.round(Number(b.betaaltermijn)))) : await betaaltermijnVan(admin, (c as { bedrijf?: string | null }).bedrijf ?? null)
-      const bestaand = await bestaandePeriodes(admin, id)
+      const [bestaand, verlegd] = await Promise.all([bestaandePeriodes(admin, id), klantBtwVerlegd(admin, c.client_id)])
       const aangemaakt: string[] = []; const overgeslagen: { periode: string; reden: string }[] = []
       for (const v of lijst) {
         const periode = String(v.periode ?? '')
         const datum = String(v.datum ?? ''), van = String(v.van ?? datum), tot = String(v.tot ?? datum)
-        const bedrag = Math.round(Number(v.bedrag_excl) * 100) / 100, btw = Number(v.btw_pct)
+        const bedrag = Math.round(Number(v.bedrag_excl) * 100) / 100, btw = verlegd ? 0 : Number(v.btw_pct)
         const artikel = String(v.artikel ?? '').trim().slice(0, 200), omschrijving = String(v.omschrijving ?? '').trim().slice(0, 2000)
         if (!/^(\d{4}-\d{2}|eenmalig)$/.test(periode) || !ISO.test(datum) || !ISO.test(van) || !ISO.test(tot) || !(bedrag > 0) || !(btw >= 0 && btw <= 100) || !artikel) { overgeslagen.push({ periode, reden: 'onvolledig' }); continue }
         // Bestaande periode: overslaan, tenzij de gebruiker uitdrukkelijk een extra item wil.

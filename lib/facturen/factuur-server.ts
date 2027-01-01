@@ -11,6 +11,7 @@ import type { ItemDetail } from '@/lib/facturatie/item-model'
 import { alMetNummer, vertrokOpAnder } from '@/lib/facturen/nummer-vertrokken'
 import { berekenTotalen } from '@/lib/facturen/regels'
 import { bouwFactuur, euroBe, isFactuurMerk, merkVanBedrijf, type FactuurDocument, type FactuurMerk } from '@/lib/facturen/factuur-document'
+import { isBtwVerlegd } from '@/lib/facturen/btw-klant'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 
@@ -20,6 +21,9 @@ export type FactuurItem = {
   /** Het bedrag excl. btw zoals het bij het item staat (planner, omzet, contract). */
   bedrag_excl?: number | null
 }
+
+/** Blokkeert een factuur met btw voor een Nederlands bedrijf. */
+export const BTW_VERLEGGEN = 'Dit is een Nederlands bedrijf: de btw moet verlegd worden (0%).'
 
 const GEBLOKKEERD: Partial<Record<PlannerStatus, string>> = {
   geannuleerd: 'Dit item is geannuleerd. Daar maak je geen factuur van.',
@@ -39,6 +43,8 @@ export type Voorbereid = {
   fouten: string[]
   waarschuwingen: string[]
   doc: FactuurDocument | null
+  /** Nederlands bedrijf met nog btw op de factuur: eerst verleggen. */
+  verleggen: boolean
 }
 
 /**
@@ -87,7 +93,10 @@ export async function bereidFactuur(admin: Admin, o: { id: string; veld?: string
   const standaard = merkVanBedrijf(item.bedrijf)
   const merk = isFactuurMerk(o.merk) ? o.merk : standaard
   const u = bouwFactuur(item.detail, { merk: merk ?? 'nextgenmedia', nummer, datum })
-  return { item, gefactureerd, nummer, datum, standaard, merk, fouten: [...fouten, ...u.fouten], waarschuwingen: u.waarschuwingen, doc: merk && u.doc ? { ...u.doc, merk } : null }
+  // Nederlands bedrijf: de btw is verlegd. Wat de klant al kreeg, blijft zoals het was.
+  const verleggen = !gefactureerd && !vertrek?.op && !vertrek?.bots && isBtwVerlegd(item.detail.klant) && item.detail.regels.some((r) => r.btw_pct > 0)
+  if (verleggen) fouten.push(BTW_VERLEGGEN)
+  return { item, gefactureerd, nummer, datum, standaard, merk, verleggen, fouten: [...fouten, ...u.fouten], waarschuwingen: verleggen ? u.waarschuwingen.filter((w) => !/btw verlegd \(0%\)/.test(w)) : u.waarschuwingen, doc: merk && u.doc ? { ...u.doc, merk } : null }
 }
 
 export const isVoorbereid = (v: unknown): v is Voorbereid => !!v && typeof v === 'object' && 'item' in v && 'fouten' in v
