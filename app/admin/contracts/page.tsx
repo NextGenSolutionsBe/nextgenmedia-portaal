@@ -14,6 +14,7 @@ import { laadAflettering } from '@/lib/contracten/aflettering-server'
 import { mailStatusVan } from '@/lib/contracten/mailstatus'
 import { contractVerantwoordelijke } from '@/lib/contracten/verantwoordelijke'
 import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { alleRijen } from '@/lib/alle-rijen'
 
 async function getContracts() {
   const admin = createAdminSupabaseClient()
@@ -25,12 +26,12 @@ async function getContracts() {
     admin.from('contracts').select('*').order('created_at', { ascending: false }).limit(1000),
     admin.from('clients').select('id, company_name').order('company_name'),
     admin.from('contract_templates').select('id, name').order('name'),
-    lijstOfFout<{ contract_id: string | null; status: string }>(admin.from('invoices').select('contract_id, status').not('contract_id', 'is', null).limit(5000)),
+    alleRijen<{ contract_id: string | null; status: string }>((a, b) => admin.from('invoices').select('contract_id, status').not('contract_id', 'is', null).order('id').range(a, b)),
     lijstOfFout<{ contract_id: string; status: string | null; created_at: string; provider_status: string | null }>(admin.from('email_messages').select('contract_id, status, created_at, provider_status').not('contract_id', 'is', null).order('created_at', { ascending: false }).limit(5000)),
     // Verantwoordelijke per contract = die van zijn projectkaart.
-    lijstOfFout<{ contract_id: string; verantwoordelijke: string | null }>(admin.from('opdrachten').select('contract_id, verantwoordelijke').not('contract_id', 'is', null).limit(5000)),
+    alleRijen<{ contract_id: string; verantwoordelijke: string | null }>((a, b) => admin.from('opdrachten').select('contract_id, verantwoordelijke').not('contract_id', 'is', null).order('id').range(a, b)),
     // Welke contracten tekende de klant zelf in de app? Enkel die wachten op onze handtekening.
-    lijstOfFout<{ contract_id: string | null }>(admin.from('contract_signatures').select('contract_id').limit(5000)),
+    alleRijen<{ contract_id: string | null }>((a, b) => admin.from('contract_signatures').select('contract_id').order('id').range(a, b)),
     // Keuzelijst voor het contracttype-filter (valt vóór de migratie terug op de startlijst).
     typeNamen(admin),
   ])

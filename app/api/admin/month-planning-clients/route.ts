@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { MONTH_CLIENT_TYPE_KEYS } from '@/lib/month-phases'
 import { rijOfFout } from '@/lib/leesfout'
+import { magKlantKoppelen, mijnKlanten } from '@/lib/bedrijven/afscherming-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -14,7 +15,8 @@ export const dynamic = 'force-dynamic'
 // GET ?month=YYYY-MM  of  ?client_id=<uuid>
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireStaff())) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
+    const ik = await requireStaff()
+    if (!ik) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const month = req.nextUrl.searchParams.get('month')
     const clientId = req.nextUrl.searchParams.get('client_id')
     const admin = createAdminSupabaseClient()
@@ -24,7 +26,9 @@ export async function GET(req: NextRequest) {
     else return NextResponse.json({ error: 'month of client_id vereist' }, { status: 400 })
     const { data, error } = await q
     if (error) throw new Error(error.message)
-    return NextResponse.json({ entries: data ?? [] })
+    // Wie aan één bedrijf vastzit, ziet enkel de klanten van dat bedrijf.
+    const mijn = await mijnKlanten(ik.id)
+    return NextResponse.json({ entries: ((data ?? []) as { client_id: string }[]).filter((x) => !mijn || mijn.has(x.client_id)) })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
   }
@@ -37,6 +41,7 @@ export async function POST(req: NextRequest) {
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json()
     if (!b.plan_month || !b.client_id) return NextResponse.json({ error: 'plan_month en client_id vereist' }, { status: 400 })
+    if (!(await magKlantKoppelen(actor.id, String(b.client_id)))) return NextResponse.json({ error: 'Deze klant hoort bij het andere bedrijf.' }, { status: 403 })
     const type = MONTH_CLIENT_TYPE_KEYS.includes(b.planning_type) ? b.planning_type : 'new'
     const admin = createAdminSupabaseClient()
 

@@ -47,6 +47,10 @@ export async function POST(req: NextRequest) {
     const branding = await import('@/lib/branding/server').then((m) => m.geefGoedgekeurdeBrandingVrij(admin)).catch((e) => { console.error('[cron:klantmeetings:branding]', e); return { fout: 1 } })
     // Facturen uit een getekend contract: wat bij het tekenen niet bewaard raakte, alsnog bij Te factureren (vangnet).
     const contractFacturen = await import('@/lib/facturatie/contract-plan-server').then((m) => m.planNietGelukteFacturen(admin)).catch((e) => { console.error('[cron:klantmeetings:contractfacturen]', e); return { fout: 1 } })
+    // Getekende contracten: kwam het archief of de mail naar Legal er toen niet, dan alsnog, één keer per uur (vangnet).
+    const ondertekeningen = new Date().getUTCMinutes() < 5
+      ? await import('@/lib/contract-archief').then((m) => m.herstelOndertekeningen(admin)).catch((e) => { console.error('[cron:klantmeetings:ondertekeningen]', e); return { fout: 1 } })
+      : null
     // Algemene contracten: bestanden zonder contract opruimen, één keer per uur.
     const algemeneContracten = new Date().getUTCMinutes() < 5
       ? await ruimAlgemeneContractenOp(admin).catch((e) => { console.error('[cron:klantmeetings:algemene-contracten]', e); return { fout: 1 } })
@@ -100,7 +104,7 @@ export async function POST(req: NextRequest) {
       if (r.some((x) => x.ok)) revalidatePath('/portal/founders')
       return { opgehaald: r.filter((x) => x.ok).length, mislukt: r.filter((x) => !x.ok).length }
     })().catch((e) => { console.error('[cron:klantmeetings:founders]', e); return { fout: 1 } })
-    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, branding, contractFacturen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, versleuteld, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
+    return NextResponse.json({ ok: true, ...telling, gsm, events, founders, opleveringen, branding, contractFacturen, ondertekeningen, algemeneContracten, vergetenPdfs, uurprojecten, fiscaal, clearfactsVerkoop, versleuteld, factuurTaken, akkoordTaken, terugbelTaken, dealKaarten, contentAgenda })
   } catch (e) {
     console.error('[cron:klantmeetings]', e)
     return NextResponse.json({ ok: false, error: 'Herinneringen niet verwerkt' }, { status: 500 })

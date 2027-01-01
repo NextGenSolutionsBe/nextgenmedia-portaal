@@ -13,6 +13,8 @@ import { MANUEEL, GEEN_CERTIFICAAT } from '@/lib/contracten/manueel-getekend'
 import { passendeTekens } from '@/lib/pdf-knip'
 import { tekstWinAnsi } from '@/lib/pdf-tekst'
 import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
+import { AL_GEKREGEN } from '@/lib/email-poging'
+import { canonicalStatus } from '@/lib/contract-status'
 import { isBeveiligdePdf } from '@/lib/contracten/pdf-opgeladen-server'
 import {
   referentie, contractnummer, archiefPaden, certificaatBlokken, documentBestandsnaam, meldingTekst, tijdstipBrussel,
@@ -539,13 +541,55 @@ export async function meldOndertekening(admin: Admin, r: ArchiefResultaat, optie
     ...(certUrl ? [{ filename: documentBestandsnaam('certificaat', d.klantNaam, d.titel, d.signedAt), path: certUrl }] : []),
   ]
   // De melding vertrekt enkel met de twee documenten erbij; anders toont het contract de knop om het opnieuw te proberen.
-  const res = attachments.length === 2 ? await sendEmail({ to: naar, subject: onderwerp, text: tekst, attachments })
+  const res = attachments.length === 2 ? await verstuurdOfAlGekregen(sendEmail({ to: naar, subject: onderwerp, text: tekst, attachments, ...(r.archiefId && !opties.forceer ? { idempotencyKey: `legal-${r.archiefId}` } : {}) }))
     : { ok: false, error: 'de getekende documenten konden niet opgehaald worden' }
   await logContractEvent(admin, r.contractId, res.ok ? 'melding_verstuurd' : 'melding_mislukt', {
     actor: opties.actor ?? null,
     meta: { naar, archief_id: r.archiefId, versie: r.versie, certificaat_nr: r.certificaatNr, bijlagen: attachments.length, fout: res.ok ? null : res.error },
   })
   return res.ok ? { ok: true, naar } : { ok: false, naar, fout: res.error }
+}
+
+/** Zei de mailprovider dat deze melding al vertrok (enkel het antwoord viel toen weg), dan heeft Legal ze. */
+async function verstuurdOfAlGekregen(mail: ReturnType<typeof sendEmail>): ReturnType<typeof sendEmail> {
+  const r = await mail
+  return !r.ok && r.error === AL_GEKREGEN ? { ...r, ok: true } : r
+}
+
+/** Zo lang kan het archiveren na het tekenen zelf nog bezig zijn; en zo vaak probeert het vangnet het. */
+const NOG_BEZIG_MS = 10 * 60_000, MAX_POGINGEN = 5
+
+/**
+ * Vangnet in de planner: kwam het archief of de melding naar Legal er bij het tekenen niet (de databank, de opslag of de mail
+ * haperde), dan probeert de app het elk uur opnieuw, twee dagen lang en hoogstens vijf keer. Daarna is er de knop op het
+ * contract. Wat gearchiveerd én gemeld is, blijft zoals het is.
+ */
+export async function herstelOndertekeningen(admin: Admin): Promise<{ opnieuw: number; gelukt: number }> {
+  const nu = Date.now(), sinds = new Date(nu - 2 * 86_400_000).toISOString()
+  const velden = 'id, status, signed_at, tegengetekend_op, created_at, ondertekening_wijze'
+  type Rij = { id: string; status: string | null; signed_at: string | null; tegengetekend_op: string | null; created_at: string | null; ondertekening_wijze: string | null }
+  // created_at: bij een opgeladen getekend contract kan de datum van tekenen al een tijd geleden zijn.
+  const lezingen = await Promise.all((['signed_at', 'tegengetekend_op', 'created_at'] as const).map((k) => admin.from('contracts').select(velden).gte(k, sinds).limit(100)))
+  stopBijLeesfout(...lezingen)
+  const rijen = new Map(lezingen.flatMap((r) => (r.data ?? []) as Rij[]).map((c) => [c.id, c]))
+  let opnieuw = 0, gelukt = 0
+  for (const c of rijen.values()) {
+    if (canonicalStatus(c.status) !== 'getekend' || c.ondertekening_wijze === MANUEEL || !c.signed_at) continue
+    const getekend = Math.max(Date.parse(c.signed_at), Date.parse(c.tegengetekend_op ?? '') || 0)
+    if (Math.max(getekend, Date.parse(c.created_at ?? '') || 0) > nu - NOG_BEZIG_MS) continue
+    try {
+      const [archief, events] = await Promise.all([laatsteArchief(admin, c.id), meldingGebeurtenissen(admin, c.id)])
+      if (archief && Date.parse(archief.gearchiveerd_op ?? '') >= getekend && meldingAlVerstuurd(events, { versie: archief.versie, archiefId: archief.id })) continue
+      if (events.filter((e) => e.event_type === 'melding_mislukt' && Date.parse(e.created_at) >= getekend).length >= MAX_POGINGEN) continue
+      opnieuw++
+      if ((await hermeldOndertekening(admin, c.id)).ok) gelukt++
+    } catch (e) {
+      const fout = e instanceof Error ? e.message : String(e)
+      console.error('[contract-archief] vangnet:', c.id, fout)
+      await logContractEvent(admin, c.id, 'melding_mislukt', { meta: { fout } })
+    }
+  }
+  return { opnieuw, gelukt }
 }
 
 /**

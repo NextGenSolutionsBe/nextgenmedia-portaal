@@ -6,6 +6,7 @@ import { AlertTriangle, Download, Eye, FileText, Loader2, Mail, Send, CheckCircl
 import { datumBe, MERK_INFO, type FactuurMerk } from '@/lib/facturen/factuur-document'
 import { LEVER_LABEL, PEPPOL_WACHT_MS, isLeverStatus, nogBezig } from '@/lib/facturen/peppol'
 import { KlantAanvullenVenster } from './klant-gegevens'
+import { regelsVerlegd } from '@/lib/facturen/btw-klant'
 import { MailDialog } from '@/components/admin/mail-composer'
 import { LaadFout } from '@/components/ui/laad-fout'
 
@@ -16,7 +17,7 @@ import { LaadFout } from '@/components/ui/laad-fout'
  * hier past een factuur aan: na Peppol volgt de gewone stap Markeren als gefactureerd.
  */
 
-type Controle = { fouten: string[]; waarschuwingen: string[]; merk: FactuurMerk | null; nummer: string; datum: string; gefactureerd: boolean }
+type Controle = { fouten: string[]; waarschuwingen: string[]; merk: FactuurMerk | null; nummer: string; datum: string; gefactureerd: boolean; verleggen?: boolean }
 type Verzending = { status: 'bezig' | 'verstuurd' | 'mislukt'; levering: string | null; fout: string | null; ontvanger: string; nummer: string; verstuurd_door: string | null; verstuurd_op: string | null; created_at: string; updated_at?: string | null }
 type Kopie = { status: 'bezig' | 'verstuurd' | 'mislukt'; kanaal: 'peppol' | 'pdf'; adres: string; nummer: string; fout: string | null; pogingen: number; verstuurd_door: string | null; verstuurd_op: string | null; created_at: string }
 type PeppolStand = {
@@ -63,6 +64,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
   const [klantOpen, setKlantOpen] = useState(false)
   const [cfBezig, setCfBezig] = useState(false)
   const [mailOpen, setMailOpen] = useState(false)
+  const [verlegBezig, setVerlegBezig] = useState(false)
   // Na het aanvullen van de klant opnieuw nakijken.
   const [ronde, setRonde] = useState(0)
 
@@ -131,6 +133,27 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Versturen mislukt'); await laadPeppol() } finally { setBezig(false) }
   }
 
+  /** Nederlands bedrijf: alle artikelen op 0%. Bij een maand van een reeks gaat de hele reeks mee; gefactureerde maanden blijven zoals ze waren. */
+  const verleg = async () => {
+    setVerlegBezig(true)
+    try {
+      const vraag = async (url: string, body?: unknown) => {
+        const r = await fetch(url, body ? { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' })
+        const j = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(j.error || 'Btw verleggen mislukt')
+        return j
+      }
+      const [soort, id] = itemId.split(':')
+      if (soort === 'rec') await vraag(`/api/admin/invoices/recurring/${id}`, { vat_pct: 0 })
+      else {
+        const { regels } = await vraag(`/api/admin/invoices/${id}`)
+        await vraag(`/api/admin/invoices/${id}`, { vat_pct: 0, regels: regelsVerlegd(regels), geladen_regels: regels })
+      }
+      toast.success('Btw verlegd: de factuur staat op 0%.')
+      setRonde((n) => n + 1); onKlantGewijzigd?.()
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Btw verleggen mislukt') } finally { setVerlegBezig(false) }
+  }
+
   const naarClearfacts = async () => {
     if (!merk) { toast.error('Kies eerst de huisstijl.'); return }
     if (!confirm('Een kopie van deze factuur (pdf) naar Clearfacts sturen? Dat gebeurt maar één keer per factuurnummer.')) return
@@ -178,6 +201,9 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
         <div className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-red-900 space-y-1">
           <div className="font-medium text-xs">Zo kan de factuur nog niet gemaakt worden:</div>
           <ul className="list-disc pl-4 text-xs space-y-0.5">{fouten.map((f) => <li key={f}>{f}</li>)}</ul>
+          {controle?.verleggen && (
+            <button type="button" onClick={verleg} disabled={verlegBezig} className="btn-primary text-xs mt-1">{verlegBezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Btw verleggen (0%)</button>
+          )}
           {klantId && fouten.some((f) => /klant|adres|btw-nummer/i.test(f)) && (
             <button type="button" onClick={() => setKlantOpen(true)} className="btn-secondary text-xs mt-1">Klantgegevens aanvullen</button>
           )}

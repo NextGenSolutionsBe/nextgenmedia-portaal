@@ -68,6 +68,12 @@ export const klantenVoor = cache(async (userId: string, vast: Vast): Promise<Set
   return new Set([...mijn, ...zelf.map((r) => r.id).filter((id) => !andere.has(id))])
 })
 
+/** Voor een lijst met klanten: wie aan één bedrijf vastzit krijgt enkel deze, null = geen beperking. */
+export async function mijnKlanten(userId: string | null | undefined): Promise<Set<string> | null> {
+  const vast = await vastVoor(userId)
+  return vast ? (userId ? klantenVoor(userId, vast) : new Set()) : null
+}
+
 /** Mag deze gebruiker deze klant zien? Zonder vast bedrijf altijd. */
 export async function magKlantZien(userId: string | null | undefined, clientId: string | null | undefined): Promise<boolean> {
   const vast = await vastVoor(userId)
