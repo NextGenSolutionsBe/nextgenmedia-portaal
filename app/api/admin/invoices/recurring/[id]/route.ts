@@ -8,10 +8,11 @@ import { leesGetal } from '@/lib/getal'
 import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { INVOICE_DAYS, DEFAULT_VAT, inclFromExcl, normalizeInvoiceStatus } from '@/lib/invoices'
 import { stopRecurring } from '@/lib/facturatie/recurring'
-import { zetReeksLijnen } from '@/lib/facturatie/reeks-server'
+import { reeksMetBtw, zetReeksLijnen, zetReeksOpNul } from '@/lib/facturatie/reeks-server'
 import { legMaandenVast } from '@/lib/facturatie/maand-vastleggen'
 import { heeftMaand } from '@/lib/facturatie/maanden'
 import { reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
+import { klantBtwVerlegd } from '@/lib/facturen/btw-klant-server'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
 import { klantenVoor, magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
@@ -107,9 +108,12 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     const start = String(patch.start_month ?? oud.start_month ?? '').slice(0, 7)
     const eind = (heeft('end_month') ? patch.end_month : oud.end_month) as string | null
     if (eind && start && eind.slice(0, 7) < start) return NextResponse.json({ error: 'De eindmaand ligt vóór de startmaand.' }, { status: 400 })
-    if (heeft('amount_excl') || heeft('vat_pct')) {
+    // Nederlands bedrijf: de btw is verlegd, ook als de reeks nu pas naar die klant gaat.
+    const verlegd = (heeft('amount_excl') || heeft('vat_pct') || (heeft('client_id') && patch.client_id !== oud.client_id)) && await klantBtwVerlegd(admin, heeft('client_id') ? patch.client_id : oud.client_id)
+    const metBtw = verlegd ? await reeksMetBtw(admin, id) : null
+    if (heeft('amount_excl') || heeft('vat_pct') || verlegd) {
       const excl = heeft('amount_excl') ? leesGetal(b.amount_excl) : Number(oud.amount_excl)
-      const vat = heeft('vat_pct') ? leesGetal(b.vat_pct) : Number(oud.vat_pct ?? DEFAULT_VAT)
+      const vat = verlegd ? 0 : heeft('vat_pct') ? leesGetal(b.vat_pct) : Number(oud.vat_pct ?? DEFAULT_VAT)
       if (excl === null || !Number.isFinite(excl) || excl < 0) return NextResponse.json({ error: 'Geef een geldig bedrag (bv. 1250,50).' }, { status: 400 })
       if (vat === null || vat < 0 || vat > 100) return NextResponse.json({ error: 'Btw moet tussen 0 en 100 % liggen.' }, { status: 400 })
       patch.amount_excl = excl; patch.vat_pct = vat; patch.amount_incl = inclFromExcl(excl, vat)
@@ -126,7 +130,7 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
       stopBijLeesfout(lijnen)
       schuift = heeftMaand([oud.description, oud.mededeling, ...(lijnen.data ?? []).flatMap((l) => [l.artikel, l.omschrijving])].filter(Boolean).join(' '))
     }
-    const opFactuur = schuift || ['amount_excl', 'vat_pct', 'description', 'klant_referentie', 'payment_term_days'].some(anders)
+    const opFactuur = schuift || !!metBtw || ['amount_excl', 'vat_pct', 'description', 'klant_referentie', 'payment_term_days'].some(anders)
     const alle = opFactuur || anders('invoice_day') || (patch.active === false && oud.active !== false)
     if (alle || anders('start_month') || anders('end_month')) {
       const vertrokken = await reeksMaandVertrokken(admin, id, (m) => alle || (!!start && m < start) || (!!eind && m > eind.slice(0, 7)))
@@ -144,8 +148,9 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     if (opFactuur) await legMaandenVast(admin, id)
     // De artikelen komen op de factuur: die gaan mee met een nieuw bedrag of tarief.
     if (typeof patch.amount_excl === 'number') {
-      const uitleg = await zetReeksLijnen(admin, id, oud, { excl: patch.amount_excl, btw: Number(patch.vat_pct) })
+      const uitleg = await zetReeksLijnen(admin, id, verlegd ? { ...oud, vat_pct: 0 } : oud, { excl: patch.amount_excl, btw: Number(patch.vat_pct) })
       if (uitleg) return NextResponse.json({ error: uitleg }, { status: 409 })
+      if (metBtw) await zetReeksOpNul(admin, metBtw)
     }
     patch.updated_at = new Date().toISOString()
     const { error } = await admin.from('recurring_invoices').update(patch).eq('id', id)

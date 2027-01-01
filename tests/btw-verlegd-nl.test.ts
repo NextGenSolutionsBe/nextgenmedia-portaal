@@ -74,3 +74,55 @@ test('facturen uit het contract: 0%, ook als het contract 21% noemt', () => {
   assert.equal(postenVoorContract(c, ai, 'NL857398957B01').btwPct, 0)
   assert.equal(postenVoorContract(c, ai, 'BE0403170701').btwPct, 21)
 })
+
+const REEKS = '44444444-4444-4444-8444-444444444444'
+const reeksWereld = (client_id: string, maand: Rij = {}, reeks: Rij = {}) => wereld({
+  recurring_invoices: [{ id: REEKS, client_id, description: 'Beheer', amount_excl: 1000, vat_pct: 21, amount_incl: 1210, start_month: '2027-01', active: true, invoice_day: 'prev_last', ...reeks }],
+  invoice_lines: [{ id: 'l1', recurring_id: REEKS, volgnr: 1, ...regel(21), prijs_excl: 1000 }],
+  recurring_invoice_months: [
+    { id: 'm1', recurring_id: REEKS, month: '2027-01', status: 'verstuurd', amount_excl: 1000, vat_pct: 21, amount_incl: 1210, factuur_inhoud: { titel: 'x' } },
+    { id: 'm2', recurring_id: REEKS, month: '2027-02', status: 'te_versturen', amount_excl: 1500, vat_pct: 21, amount_incl: 1815, ...maand },
+  ],
+})
+const beeld = (db: ReturnType<typeof wereld>) => [db.tabellen.recurring_invoices[0].vat_pct, db.tabellen.invoice_lines[0].btw_pct, ...db.tabellen.recurring_invoice_months.map((m) => m.vat_pct)]
+
+test('een reeks op 0% zetten neemt haar artikelen en open maanden met een eigen bedrag mee, ook in twee keer; een gefactureerde maand nooit', async () => {
+  const db = reeksWereld(NL)
+  assert.equal((await roep(db, '/recurring/[id]', 'PATCH', { id: REEKS, body: { vat_pct: 21 } })).status, 200)
+  assert.deepEqual(beeld(db), [0, 0, 21, 0])
+  assert.equal(db.tabellen.recurring_invoice_months[1].amount_incl, 1500)
+  // De reeks stond al op 0%, maar een artikel en een maand nog niet.
+  const half = reeksWereld(NL, {}, { vat_pct: 0, amount_incl: 1000 })
+  assert.equal((await roep(half, '/recurring/[id]', 'PATCH', { id: REEKS, body: { vat_pct: 0 } })).status, 200)
+  assert.deepEqual(beeld(half), [0, 0, 21, 0])
+  // Een Belgische klant verandert niet.
+  const be = reeksWereld(BE)
+  await roep(be, '/recurring/[id]', 'PATCH', { id: REEKS, body: { vat_pct: 21, amount_excl: 1100 } })
+  assert.deepEqual(beeld(be), [21, 21, 21, 21])
+})
+
+test('een maand die al vertrok en nog niet gemarkeerd is: eerst markeren, dan pas de reeks op 0%', async () => {
+  const db = reeksWereld(NL, {}, { vat_pct: 0, amount_incl: 1000 }), from = db.from.bind(db)
+  db.tabellen.factuur_links = [{ id: 'f1', item_id: `rec:${REEKS}:2027-02`, nummer: '2027-0030', status: 'verstuurd' }]
+  db.from = (t: string) => { const q = from(t); q.like = () => q; return q }
+  const r = await roep(db, '/recurring/[id]', 'PATCH', { id: REEKS, body: { vat_pct: 0 } })
+  assert.deepEqual([r.status, beeld(db)], [409, [0, 21, 21, 21]])
+})
+
+test('een reeks die naar een Nederlandse klant gaat, en een eigen bedrag voor één maand: 0%', async () => {
+  const db = reeksWereld(BE)
+  db.tabellen.recurring_invoice_months = []
+  assert.equal((await roep(db, '/recurring/[id]', 'PATCH', { id: REEKS, body: { client_id: NL } })).status, 200)
+  assert.deepEqual([db.tabellen.recurring_invoices[0].vat_pct, db.tabellen.recurring_invoices[0].amount_incl, db.tabellen.invoice_lines[0].btw_pct], [0, 1000, 0])
+  const r = await roep(db, '/planner', 'POST', { body: { actie: 'bedrag', id: `rec:${REEKS}:2027-03`, bedrag_excl: 1500, btw_pct: 21 } })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.deepEqual(db.tabellen.recurring_invoice_months.map((m) => [m.month, m.vat_pct, m.amount_incl]), [['2027-03', 0, 1500]])
+})
+
+test('een gecrediteerde of geannuleerde factuur die de klant met btw kreeg, houdt die', async () => {
+  for (const status of ['gecrediteerd', 'geannuleerd']) {
+    const db = wereld({ invoices: [factuur(NL, { status, extern_factuurnummer: '2026-114' })], invoice_lines: [lijn] })
+    await roep(db, '/[id]', 'PATCH', { id: F, body: { note: 'Gebeld', vat_pct: 21, regels: [{ id: 'l1', ...regel(21) }] } })
+    assert.deepEqual([db.tabellen.invoices[0].vat_pct, db.tabellen.invoice_lines[0].btw_pct], [21, 21], status)
+  }
+})
