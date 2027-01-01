@@ -20,6 +20,7 @@ import { UitvoeringFout } from './server'
 import { lopendeMinuten } from './tijd'
 import { urenWerkmap, type Periode, type ExportRegel } from './uren-export'
 import type { Werkmap } from '@/lib/excel/spec'
+import { klantBtwVerlegd } from '@/lib/facturen/btw-klant-server'
 
 /**
  * Tijd en rendabiliteit per project (4 dec 2026), regels in tijd.ts.
@@ -490,8 +491,8 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
   const klaar = alle.filter((u) => u.factureerbaar && (u.minuten ?? 0) > 0 && (u.bron === 'hand' || !!u.eind_op))
   const plan = urenPlan({ uren: klaar.map((u) => ({ id: u.id, datum: u.datum, minuten: u.minuten ?? 0, factuur_id: u.factuur_id })), facturen, uurtarief: k.uurtarief, huidigeMaand: vandaag().slice(0, 7) })
 
-  const inst = await leesInstellingen(true)
-  const btw = inst.facturatie.standaard_btw_pct
+  const [inst, verlegd] = await Promise.all([leesInstellingen(true), klantBtwVerlegd(admin, clientId)])
+  const btw = verlegd ? 0 : inst.facturatie.standaard_btw_pct
   const project = projectNaamVoorFactuur(k.klant_naam, k.titel)
   const perMaand = new Map(facturen.map((f) => [f.maand, f]))
   const opId = new Map(bestaand.map((f) => [f.id, f]))
@@ -526,10 +527,10 @@ export async function syncUrenFacturen(admin: Admin, kaartId: string, door: stri
         for (const u of it.urenIds) factuurVanUren.set(u, bestaat.id)
         continue
       }
-      btwItem = btwVanItem(item.vat_pct, erop, btw)
+      btwItem = verlegd ? 0 : btwVanItem(item.vat_pct, erop, btw)
       // Enkel als het item nog exact is zoals het gelezen werd (de databank zet updated_at bij elke wijziging).
       const { data: geraakt, error } = await admin.from('invoices').update({
-        amount_excl: tot.bedrag, amount_incl: inclFromExcl(tot.bedrag, btwItem), contract_bedrag_excl: tot.bedrag, updated_at: nu(),
+        amount_excl: tot.bedrag, amount_incl: inclFromExcl(tot.bedrag, btwItem), contract_bedrag_excl: tot.bedrag, updated_at: nu(), ...(verlegd ? { vat_pct: 0 } : {}),
         ...(isAppTitel(item.description, it.maand, project, erop) ? { description: titel } : {}),
       }).eq('id', bestaat.id).eq('status', 'te_versturen').eq('updated_at', item.updated_at).select('id')
       if (error) throw new Error(error.message)

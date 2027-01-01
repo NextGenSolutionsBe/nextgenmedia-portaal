@@ -17,7 +17,7 @@ export async function GET() {
     const admin = createAdminSupabaseClient()
     const vast = await vastVoor(actor.id)
     const [klantenVan, contractenVan, inst, mijnKlanten] = await Promise.all([
-      admin.from('clients').select('id, company_name, btw_nummer').is('archived_at', null).order('company_name'),
+      admin.from('clients').select('id, company_name, btw_nummer, adres_land').is('archived_at', null).order('company_name'),
       admin.from('contracts').select('id, title, status, client_id, created_at, bestelbon_nummer, bedrijf, created_by').neq('status', 'template').order('created_at', { ascending: false }).limit(400),
       leesInstellingen(),
       vast ? klantenVoor(actor.id, vast) : null,
@@ -29,7 +29,7 @@ export async function GET() {
     const klanten = mijnKlanten ? (alleKlanten ?? []).filter((k) => mijnKlanten.has(k.id)) : alleKlanten
     const contracten = vast ? (alleContracten ?? []).filter((c) => rijVanVast(vast, actor.id, c)) : alleContracten
     return NextResponse.json({
-      klanten: ((klanten ?? []) as { id: string; company_name: string | null; btw_nummer: string | null }[]).map((k) => ({ id: k.id, naam: k.company_name ?? '(zonder naam)', btw: k.btw_nummer ?? null })),
+      klanten: ((klanten ?? []) as { id: string; company_name: string | null; btw_nummer: string | null; adres_land?: string | null }[]).map((k) => ({ id: k.id, naam: k.company_name ?? '(zonder naam)', btw: k.btw_nummer ?? null, land: k.adres_land ?? null })),
       contracten: ((contracten ?? []) as { id: string; title: string | null; status: string | null; client_id: string | null; bestelbon_nummer?: string | null }[])
         .map((c) => ({ id: c.id, titel: c.title ?? '(zonder titel)', status: canonicalStatus(c.status), label: statusInfo(c.status).label, client_id: c.client_id, bestelbon: c.bestelbon_nummer ?? null })),
       instellingen: {

@@ -11,6 +11,7 @@
 // De server (contract-plan-server.ts) vult de posten uit het contract en de pdf.
 
 import { FREQUENTIES, maandPlus, type Frequentie } from './factuurvoorstellen'
+import { isBtwVerlegd } from '@/lib/facturen/btw-klant'
 
 export type PlanPost = {
   /** Korte naam zoals hij op de factuur hoort: "Sociale media management". */
@@ -265,7 +266,7 @@ const perFreq = (f: Frequentie) => FREQUENTIES.find((x) => x.key === f)?.maanden
  * per factuur, aantal) gaat voor op de hoofdpost. Zonder pdf-lezing: één post
  * uit de contractgegevens.
  */
-export function postenVoorContract(c: ContractVelden, ai: AiPosten | null, klantBtw?: string | null): { posten: PlanPost[]; btwPct: number; moment: 'eerste' | 'laatste'; opmerkingen: string[] } {
+export function postenVoorContract(c: ContractVelden, ai: AiPosten | null, klantBtw?: string | null, klantLand?: string | null): { posten: PlanPost[]; btwPct: number; moment: 'eerste' | 'laatste'; opmerkingen: string[] } {
   const opmerkingen: string[] = []
   const freq = frequentieVan(c)
   const duur = duurMaanden(c)
@@ -313,7 +314,8 @@ export function postenVoorContract(c: ContractVelden, ai: AiPosten | null, klant
   }
 
   const buitenland = !!klantBtw && /^[A-Z]{2}/i.test(klantBtw.trim()) && !/^BE/i.test(klantBtw.trim())
-  const btwPct = ai?.btwPct ?? (buitenland ? 0 : 21)
-  if (buitenland && (ai?.btwPct ?? null) === null) opmerkingen.push('Klant buiten België: 0% btw (verlegd). Kijk dat na.')
+  // Een Nederlands bedrijf: altijd verlegd, ook als het contract 21% noemt.
+  const btwPct = isBtwVerlegd({ btw: klantBtw, land: klantLand }) ? 0 : ai?.btwPct ?? (buitenland ? 0 : 21)
+  if (buitenland && btwPct === 0) opmerkingen.push('Klant buiten België: 0% btw (verlegd). Kijk dat na.')
   return { posten, btwPct, moment: ai?.moment ?? 'eerste', opmerkingen }
 }
