@@ -1,3 +1,5 @@
+import { RolCijfer } from '@/components/ui/rol-cijfer'
+
 export function Kpi({ label, value, sub, color, Icon }: {
   label: string; value: string; sub?: string; color?: string; Icon?: React.ElementType
 }) {
@@ -8,7 +10,7 @@ export function Kpi({ label, value, sub, color, Icon }: {
         {Icon && <span className="icoon-chip"><Icon className={`h-4 w-4 ${color ?? ''}`} /></span>}
         <span className="tegel-titel">{label}</span>
       </div>
-      <div className={`tegel-cijfer whitespace-nowrap !text-lg sm:!text-[26px] ${color ?? ''}`}>{value}</div>
+      <div className={`tegel-cijfer whitespace-nowrap !text-lg sm:!text-[26px] ${color ?? ''}`}><RolCijfer tekst={value} /></div>
       {sub && <div className="text-xs text-gray-500 -mt-1">{sub}</div>}
     </div>
   )

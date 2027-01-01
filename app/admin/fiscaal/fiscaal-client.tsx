@@ -10,6 +10,7 @@ import { KLEUR, Legende, StatusChip, Resterend, bedragVan, geld, ondKort, vandaa
 import { TaakVenster } from './taak-venster'
 import { GebeurtenisVenster } from './gebeurtenis'
 import { InstellingenScherm } from './instellingen'
+import { vloei } from '@/lib/beweging'
 
 type Tab = 'overzicht' | 'lijst' | 'kalender' | 'instellingen'
 type Tegel = 'aangiften' | 'betalingen' | 'teruggaven' | 'achterstallig' | 'boekhouder' | 'bevestiging' | 'waarschuwing'
@@ -232,7 +233,7 @@ function Lijst({ taken, weergave, onOpen }: { taken: FiscaleTaak[]; weergave: 'o
       {[...groepen].map(([k, rijen]) => (
         <div key={k} className="card-base !p-0 overflow-hidden">
           <div className="px-4 py-2 label-mono text-[10.5px] uppercase text-gray-500 border-b border-gray-100 capitalize">{naam(k)} · {rijen.length}</div>
-          <ul className="divide-y divide-gray-100">
+          <ul ref={vloei} className="divide-y divide-gray-100">
             {rijen.map((t) => <Rij key={t.id} t={t} onOpen={onOpen} />)}
           </ul>
         </div>

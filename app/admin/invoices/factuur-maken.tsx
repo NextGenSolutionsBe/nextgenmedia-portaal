@@ -5,10 +5,12 @@ import { toast } from 'sonner'
 import { AlertTriangle, Download, Eye, FileText, Loader2, Mail, Send, CheckCircle2, XCircle } from 'lucide-react'
 import { datumBe, MERK_INFO, type FactuurMerk } from '@/lib/facturen/factuur-document'
 import { LEVER_LABEL, PEPPOL_WACHT_MS, isLeverStatus, nogBezig } from '@/lib/facturen/peppol'
+import { alsCredit } from '@/lib/facturen/creditnota'
 import { KlantAanvullenVenster } from './klant-gegevens'
 import { regelsVerlegd } from '@/lib/facturen/btw-klant'
 import { MailDialog } from '@/components/admin/mail-composer'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { vliegWeg } from '@/lib/beweging'
 
 /**
  * "Factuur maken": de verkoopfactuur als pdf in de huisstijl van NextGenMedia of
@@ -37,7 +39,7 @@ const tijd = (iso: string | null) => {
   return `${d.toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', timeZone: 'Europe/Brussels' })} om ${d.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}`
 }
 
-export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd, onGemaild, onKlantGewijzigd, klein }: {
+export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd, onGemaild, onKlantGewijzigd, klein, credit = false }: {
   itemId: string
   /** Om ontbrekende klantgegevens meteen aan te vullen. */
   klantId?: string | null
@@ -52,7 +54,11 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
   /** Na het aanvullen van de klant (het item toont dan de nieuwe gegevens). */
   onKlantGewijzigd?: () => void
   klein?: boolean
+  /** Een creditnota: zelfde stappen, andere woorden en geen betaling. */
+  credit?: boolean
 }) {
+  const Woord = credit ? 'Creditnota' : 'Factuur', woord = Woord.toLowerCase()
+  const t = (x: string) => (credit ? alsCredit(x) : x)
   const [open, setOpen] = useState(false)
   const [controle, setControle] = useState<Controle | null>(null)
   const [peppol, setPeppol] = useState<PeppolStand | null>(null)
@@ -120,13 +126,14 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
     const aan = peppol?.bevestigingAan
     const mailRegel = aan ? `\n\nDe klant krijgt daarna vanzelf een bevestigingsmail met de factuur op ${aan} (invoices@ in bcc).` : '\n\nEr staat geen e-mailadres bij de klant, dus er vertrekt geen bevestigingsmail.'
     const cfRegel = kopie?.status === 'verstuurd' && kopie.kanaal === 'pdf' ? `\n\nLet op: deze factuur ging al per mail naar Clearfacts. Via Peppol komt ze er nog eens in.` : ''
-    if (!confirm(`Factuur ${controle.nummer} via Peppol versturen naar de klant? Een verstuurde factuur haal je niet terug.${mailRegel}${cfRegel}`)) return
+    if (!confirm(t(`Factuur ${controle.nummer} via Peppol versturen naar de klant? Een verstuurde factuur haal je niet terug.${mailRegel}${cfRegel}`))) return
     setBezig(true); setPeppolFouten([])
     try {
       const r = await fetch('/api/admin/invoices/peppol', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: itemId, nummer, merk }) })
       const j = await r.json()
       if (!r.ok) { setPeppolFouten(j.fouten ?? []); throw new Error(j.error || 'Versturen mislukt') }
-      toast.success(`Factuur ${j.nummer} via Peppol verstuurd.${j.bevestiging?.ok && j.bevestiging.aan ? ` Bevestigingsmail naar ${j.bevestiging.aan}.` : ''}`)
+      vliegWeg(document.activeElement)
+      toast.success(`${Woord} ${j.nummer} via Peppol verstuurd.${j.bevestiging?.ok && j.bevestiging.aan ? ` Bevestigingsmail naar ${j.bevestiging.aan}.` : ''}`)
       if (j.bevestiging && !j.bevestiging.ok) toast.error(`De bevestigingsmail vertrok niet: ${j.bevestiging.reden} Stuur ze met Per mail sturen.`)
       await laadPeppol()
       onVerstuurd?.(j.nummer)
@@ -156,7 +163,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
 
   const naarClearfacts = async () => {
     if (!merk) { toast.error('Kies eerst de huisstijl.'); return }
-    if (!confirm('Een kopie van deze factuur (pdf) naar Clearfacts sturen? Dat gebeurt maar één keer per factuurnummer.')) return
+    if (!confirm(t('Een kopie van deze factuur (pdf) naar Clearfacts sturen? Dat gebeurt maar één keer per factuurnummer.'))) return
     setCfBezig(true)
     try {
       const r = await fetch('/api/admin/invoices/clearfacts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: itemId, merk }) })
@@ -169,14 +176,14 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
 
   if (!open) {
     return (
-      <button type="button" onClick={() => setOpen(true)} className={`btn-secondary ${klein ? 'text-xs' : 'text-sm'}`}><FileText className="h-4 w-4" />Factuur maken (pdf{onVerstuurd ? ' en Peppol' : ''})</button>
+      <button type="button" onClick={() => setOpen(true)} className={`btn-secondary ${klein ? 'text-xs' : 'text-sm'}`}><FileText className="h-4 w-4" />{credit ? 'Versturen' : 'Factuur maken'} (pdf{onVerstuurd ? ' en Peppol' : ''})</button>
     )
   }
 
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-3 space-y-3 text-sm">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium text-gray-900 inline-flex items-center gap-1.5"><FileText className="h-4 w-4" />Factuur maken</span>
+        <span className="font-medium text-gray-900 inline-flex items-center gap-1.5"><FileText className="h-4 w-4" />{Woord} {credit ? 'versturen' : 'maken'}</span>
         <button type="button" onClick={() => setOpen(false)} className="text-xs text-gray-500 underline">Sluiten</button>
       </div>
 
@@ -195,11 +202,11 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
 
       {laden && !controle && <div className="text-gray-400 inline-flex items-center gap-1.5"><Loader2 className="h-4 w-4 animate-spin" />Nakijken…</div>}
       {controle && (
-        <div className="text-xs text-gray-600">Factuur {controle.nummer || '(nog geen nummer)'} · factuurdatum {datumBe(controle.datum)}{laden ? ' · nakijken…' : ''}</div>
+        <div className="text-xs text-gray-600">{Woord} {controle.nummer || '(nog geen nummer)'} · {credit ? 'datum' : 'factuurdatum'} {datumBe(controle.datum)}{laden ? ' · nakijken…' : ''}</div>
       )}
       {fouten.length > 0 && (
         <div className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-red-900 space-y-1">
-          <div className="font-medium text-xs">Zo kan de factuur nog niet gemaakt worden:</div>
+          <div className="font-medium text-xs">Zo kan de {woord} nog niet gemaakt worden:</div>
           <ul className="list-disc pl-4 text-xs space-y-0.5">{fouten.map((f) => <li key={f}>{f}</li>)}</ul>
           {controle?.verleggen && (
             <button type="button" onClick={verleg} disabled={verlegBezig} className="btn-primary text-xs mt-1">{verlegBezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Btw op 0% zetten</button>
@@ -232,19 +239,19 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
       {/* Peppol */}
       <div className="border-t border-gray-100 pt-3 space-y-1.5">
         <div className="text-[11px] text-gray-500">Peppol (Recommand)</div>
-        {standMislukt ? <LaadFout klein opnieuw={laadPeppol} tekst="Of deze factuur al via Peppol, per mail of naar Clearfacts vertrok, kon even niet nagekeken worden." />
+        {standMislukt ? <LaadFout klein opnieuw={laadPeppol} tekst={t("Of deze factuur al via Peppol, per mail of naar Clearfacts vertrok, kon even niet nagekeken worden.")} />
           : !peppol && <div className="text-xs text-gray-400 inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Nakijken…</div>}
         {verzending && (
           <div className={`text-xs rounded-lg p-2 ${verzending.status === 'verstuurd' ? 'bg-green-50 text-green-900' : verzending.status === 'mislukt' ? 'bg-red-50 text-red-900' : geenAntwoord ? 'bg-amber-50 text-amber-900' : 'bg-gray-50 text-gray-700'}`}>
-            {verzending.status === 'verstuurd' && <span className="inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />Factuur {verzending.nummer} verstuurd via Peppol op {tijd(verzending.verstuurd_op)}{verzending.verstuurd_door ? ` door ${verzending.verstuurd_door.split('@')[0]}` : ''} · {isLeverStatus(verzending.levering) ? LEVER_LABEL[verzending.levering] : 'onderweg'}</span>}
-            {verzending.status === 'bezig' && <span className="whitespace-pre-line">{geenAntwoord ? `Factuur ${verzending.nummer} (${tijd(verzending.updated_at ?? verzending.created_at)}): ${geenAntwoord}` : 'Wordt verstuurd…'}</span>}
+            {verzending.status === 'verstuurd' && <span className="inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />{Woord} {verzending.nummer} verstuurd via Peppol op {tijd(verzending.verstuurd_op)}{verzending.verstuurd_door ? ` door ${verzending.verstuurd_door.split('@')[0]}` : ''} · {isLeverStatus(verzending.levering) ? LEVER_LABEL[verzending.levering] : 'onderweg'}</span>}
+            {verzending.status === 'bezig' && <span className="whitespace-pre-line">{geenAntwoord ? `${Woord} ${verzending.nummer} (${tijd(verzending.updated_at ?? verzending.created_at)}): ${t(geenAntwoord)}` : 'Wordt verstuurd…'}</span>}
             {verzending.status === 'mislukt' && <span className="inline-flex items-start gap-1 whitespace-pre-line"><XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />Vorige poging mislukt ({tijd(verzending.created_at)}): {verzending.fout}</span>}
           </div>
         )}
         {peppol && !peppol.gekoppeld && <p className="text-xs text-gray-600">Nog niet gekoppeld: de API-sleutel van Recommand staat nog niet in Vercel.</p>}
         {peppol?.koppeling?.fout && <p className="text-xs text-red-700">{peppol.koppeling.fout}</p>}
         {peppol?.gekoppeld && peppol.koppeling && !peppol.koppeling.fout && peppol.koppeling.geverifieerd === false && <p className="text-xs text-amber-800">NextGen Agency is in Recommand nog niet geverifieerd.</p>}
-        {peppol?.reden && <p className="text-xs text-gray-600">{peppol.reden}</p>}
+        {peppol?.reden && <p className="text-xs text-gray-600">{t(peppol.reden)}</p>}
         {peppol?.gekoppeld && !peppol.reden && peppol.ontvanger && (
           <p className="text-xs text-gray-600">Klant op Peppol: {peppol.ontvanger} · {peppol.bereikbaar === true ? 'gevonden' : peppol.bereikbaar === false ? 'niet gevonden op Peppol, stuur de pdf' : 'niet kunnen nakijken'}</p>
         )}
@@ -272,10 +279,10 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
       <div className="border-t border-gray-100 pt-3 space-y-1.5">
         <div className="text-[11px] text-gray-500">Per mail</div>
         {(peppol?.mails ?? []).map((m) => (
-          <p key={m.created_at} className="text-xs text-green-800 inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />Factuur {m.nummer} gemaild naar {m.aan} op {tijd(m.created_at)}{m.verstuurd_door ? ` door ${m.verstuurd_door.split('@')[0]}` : ''}</p>
+          <p key={m.created_at} className="text-xs text-green-800 inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />{Woord} {m.nummer} gemaild naar {m.aan} op {tijd(m.created_at)}{m.verstuurd_door ? ` door ${m.verstuurd_door.split('@')[0]}` : ''}</p>
         ))}
         {!kmOk && !gefactureerd && <p className="text-[11px] text-amber-800">Vink eerst de kilometervergoeding aan en vul de interne kost in.</p>}
-        {!!peppol && !peppol.reden && !alVerstuurd && !gefactureerd && peppol.bereikbaar !== false && <p className="text-[11px] text-amber-800">Dit is een Belgische onderneming: een factuur via Peppol is verplicht. Enkel een mail volstaat niet.</p>}
+        {!!peppol && !peppol.reden && !alVerstuurd && !gefactureerd && peppol.bereikbaar !== false && <p className="text-[11px] text-amber-800">Dit is een Belgische onderneming: een {woord} via Peppol is verplicht. Enkel een mail volstaat niet.</p>}
         <button type="button" onClick={() => setMailOpen(true)} disabled={!kanPdf || !controle?.nummer || (!kmOk && !gefactureerd)} className="btn-secondary text-sm">
           <Mail className="h-4 w-4" />{(peppol?.mails?.length ?? 0) > 0 ? 'Nog eens per mail sturen' : 'Per mail sturen'}
         </button>
@@ -285,7 +292,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
       </div>
       {mailOpen && merk && controle && (
         <MailDialog context={{ type: 'factuur', itemId, nummer: controle.nummer, merk }}
-          uitleg={`Met de pdf (en de xml als de factuur via Peppol ging), de QR-code om te betalen en een linkje naar de algemene voorwaarden. invoices@ krijgt een kopie (bcc).${alVerstuurd || gefactureerd || !cf?.adres ? '' : ' Niet via Peppol, dus de pdf gaat ook naar Clearfacts.'}`}
+          uitleg={`Met de pdf (en de xml als de ${woord} via Peppol ging)${credit ? '' : ', de QR-code om te betalen'} en een linkje naar de algemene voorwaarden. invoices@ krijgt een kopie (bcc).${alVerstuurd || gefactureerd || !cf?.adres ? '' : ' Niet via Peppol, dus de pdf gaat ook naar Clearfacts.'}`}
           onClose={() => setMailOpen(false)}
           onSent={(r) => {
             setMailOpen(false); onGemaild?.(controle.nummer); void laadPeppol()
@@ -298,12 +305,12 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
         <div className="border-t border-gray-100 pt-3 space-y-1.5">
           <div className="text-[11px] text-gray-500">Clearfacts (boekhouding)</div>
           {!cf.adres && <p className="text-xs text-gray-600">Geen verkoopadres van Clearfacts ingesteld (Instellingen → Facturatie).</p>}
-          {kopie?.status === 'verstuurd' && <p className="text-xs text-green-800 inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />Factuur {kopie.nummer} naar Clearfacts gestuurd op {tijd(kopie.verstuurd_op)}{kopie.kanaal === 'peppol' ? ' (na Peppol)' : ''}</p>}
+          {kopie?.status === 'verstuurd' && <p className="text-xs text-green-800 inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />{Woord} {kopie.nummer} naar Clearfacts gestuurd op {tijd(kopie.verstuurd_op)}{kopie.kanaal === 'peppol' ? ' (na Peppol)' : ''}</p>}
           {kopie?.status === 'bezig' && <p className="text-xs text-gray-600">Wordt naar Clearfacts gestuurd…</p>}
           {kopie?.status === 'mislukt' && <p className="text-xs text-red-800 inline-flex items-start gap-1"><XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />Naar Clearfacts mislukt ({kopie.fout}).{kopie.pogingen < 5 ? ' De app probeert het elk uur opnieuw.' : ''}</p>}
           {!kopie && cf.adres && (alVerstuurd
-            ? <p className="text-xs text-gray-600">Via Peppol verstuurd: de factuur staat daardoor al in Clearfacts.</p>
-            : !gefactureerd && <p className="text-xs text-gray-600">Via Peppol komt de factuur vanzelf in Clearfacts. Per mail verstuurd (zonder Peppol), dan stuurt de app de pdf naar Clearfacts.</p>)}
+            ? <p className="text-xs text-gray-600">Via Peppol verstuurd: de {woord} staat daardoor al in Clearfacts.</p>
+            : !gefactureerd && <p className="text-xs text-gray-600">Via Peppol komt de {woord} vanzelf in Clearfacts. Per mail verstuurd (zonder Peppol), dan stuurt de app de pdf naar Clearfacts.</p>)}
           {cf.adres && gefactureerd && kopie?.status !== 'verstuurd' && kopie?.status !== 'bezig' && !alVerstuurd && (
             <button type="button" onClick={naarClearfacts} disabled={cfBezig || !kanPdf} className="btn-secondary text-xs">{cfBezig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}Naar Clearfacts sturen</button>
           )}

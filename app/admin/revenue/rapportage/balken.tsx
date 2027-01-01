@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from 'react'
 import { balkBreedte } from '@/lib/financieel/rapport'
+import { RolCijfer } from '@/components/ui/rol-cijfer'
 
 /**
  * Horizontale balken, één kleur (monochroom), dun, met label, bedrag en
@@ -103,7 +104,7 @@ export function Tegel({ titel, waarde, sub }: { titel: string; waarde: string; s
   return (
     <div className="tegel !gap-2">
       <div className="tegel-kop"><span className="tegel-titel !font-medium !text-gray-500">{titel}</span></div>
-      <div className="tegel-cijfer whitespace-nowrap !text-lg sm:!text-[26px]">{waarde}</div>
+      <div className="tegel-cijfer whitespace-nowrap !text-lg sm:!text-[26px]"><RolCijfer tekst={waarde} /></div>
       {sub && <div className="text-[11px] text-gray-500">{sub}</div>}
     </div>
   )

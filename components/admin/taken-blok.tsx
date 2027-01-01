@@ -10,6 +10,7 @@ import { MailTaken } from '@/components/admin/mail-taken'
 import { MAIL_TAKEN_AAN } from '@/lib/mail-opvolging/taken'
 import { PersoonKnop, PersoonFoto } from '@/components/admin/persoon-foto'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { vloei } from '@/lib/beweging'
 
 type Taak = {
   id: string; soort: 'team' | 'opdracht'; omschrijving: string; notitie: string | null; deadline: string | null; merk: string
@@ -290,7 +291,7 @@ function TeTekenenLijst({ items }: { items: TeTekenenItem[] }) {
   return (
     <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50/60">
       <div className="px-3 pt-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-amber-900">Nog te tekenen</div>
-      <ul className="divide-y divide-amber-100">
+      <ul ref={vloei} className="divide-y divide-amber-100">
         {items.map((t) => (
           <li key={t.id} className="px-3 py-2">
             <div className="flex items-start gap-2.5">

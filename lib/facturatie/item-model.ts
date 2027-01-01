@@ -7,6 +7,7 @@
 // factuur mag komen (kopieertekst), en wat er nog ontbreekt.
 
 import { berekenRegel, berekenTotalen, eenheidTekst, type FactuurRegel } from '@/lib/facturen/regels'
+import type { CreditInfo } from '@/lib/facturen/creditnota'
 
 export type FactuurType = 'eenmalig' | 'voorschot' | 'saldo' | 'terugkerend'
 export const FACTUUR_TYPES: { key: FactuurType; label: string }[] = [
@@ -49,6 +50,8 @@ export type ItemDetail = {
   /** Interne notitie voor Bram — komt NOOIT in de kopieertekst. */
   notitie: string | null
   extern_factuurnummer: string | null
+  /** Enkel bij een creditnota: de factuur waar ze bij hoort. De regels hebben dan een negatieve prijs. */
+  credit?: CreditInfo | null
 }
 
 const eur = (n: number) => `€${n.toLocaleString('nl-BE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -86,7 +89,7 @@ export function regelKopie(r: FactuurRegel): string {
  */
 export function kopieerTekst(d: ItemDetail): string {
   const t = berekenTotalen(d.regels)
-  const kop: string[] = []
+  const kop: string[] = d.credit ? [`Creditnota op factuur ${d.credit.nummer} van ${datumNl(d.credit.datum)}${d.credit.reden ? ` (${d.credit.reden})` : ''}`] : []
   if (d.klant) {
     kop.push(`Klant: ${d.klant.naam}`)
     if (d.klant.btw) kop.push(`Btw-nummer: ${d.klant.btw}`)
@@ -101,7 +104,7 @@ export function kopieerTekst(d: ItemDetail): string {
   if (d.project) kop.push(`Project: ${d.project}`)
   const prest = prestatieTekst(d)
   if (prest) kop.push(`Prestatieperiode: ${prest}`)
-  kop.push(`Betaaltermijn: ${d.betaaltermijn} dagen`)
+  if (!d.credit) kop.push(`Betaaltermijn: ${d.betaaltermijn} dagen`)
 
   const regels = d.regels.map((r, i) => `${i + 1}. ${regelKopie(r).split('\n').join('\n   ')}`)
   const totaal = [
@@ -119,8 +122,9 @@ export function kopieerTekst(d: ItemDetail): string {
  * Een item met ontbrekende gegevens mag bewaard blijven, maar wordt niet
  * ongemerkt als gefactureerd afgewerkt.
  */
-export function ontbrekendeGegevens(d: Pick<ItemDetail, 'klant' | 'regels' | 'datum'>): string[] {
+export function ontbrekendeGegevens(d: Pick<ItemDetail, 'klant' | 'regels' | 'datum' | 'credit'>): string[] {
   const uit: string[] = []
+  const min = d.credit ? -1 : 1
   if (!d.klant) uit.push('Er is geen klant gekoppeld.')
   if (!d.datum) uit.push('De geplande facturatiedatum ontbreekt.')
   if (d.regels.length === 0) uit.push('Er staat nog geen enkel artikel op.')
@@ -128,9 +132,9 @@ export function ontbrekendeGegevens(d: Pick<ItemDetail, 'klant' | 'regels' | 'da
     const naam = r.artikel || r.omschrijving || `regel ${i + 1}`
     if (!r.artikel && !r.omschrijving) uit.push(`Regel ${i + 1} heeft geen naam of beschrijving.`)
     if (!(r.aantal > 0)) uit.push(`Regel ${i + 1} (${naam}) heeft geen aantal.`)
-    if (!(r.prijs_excl > 0)) uit.push(`Regel ${i + 1} (${naam}) heeft nog geen eenheidsprijs.`)
+    if (!(r.prijs_excl * min > 0)) uit.push(`Regel ${i + 1} (${naam}) heeft nog geen eenheidsprijs.`)
   })
-  if (d.regels.length > 0 && berekenTotalen(d.regels).excl <= 0) uit.push('Het totaal is € 0,00.')
+  if (d.regels.length > 0 && berekenTotalen(d.regels).excl * min <= 0) uit.push('Het totaal is € 0,00.')
   return uit
 }
 

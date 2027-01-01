@@ -13,7 +13,7 @@ export async function GET(_req: Request, { params }: { params: { token: string }
     if (!l || !l.xml_pad) return new NextResponse('Niet gevonden', { status: 404 })
     const data = await haalBestand(admin.storage.from('documenten').download(l.xml_pad))
     if (!data) return new NextResponse('Document niet beschikbaar', { status: 404 })
-    const naam = `Factuur ${l.nummer}.xml`.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '')
+    const naam = `${l.info?.credit ? 'Creditnota' : 'Factuur'} ${l.nummer}.xml`.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '')
     return new NextResponse(new Uint8Array(await data.arrayBuffer()), {
       status: 200,
       headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Content-Disposition': `attachment; filename="${naam}"`, 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' },

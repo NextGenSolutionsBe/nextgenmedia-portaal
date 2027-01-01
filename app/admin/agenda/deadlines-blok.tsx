@@ -7,6 +7,7 @@ import { deadlineLabel } from '@/lib/agenda/model'
 import type { MijnDeadline } from '@/lib/agenda/deadlines-server'
 import { actie, api, focusRing } from './gedeeld'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { vloei } from '@/lib/beweging'
 
 /**
  * Command Center: jouw deadlines van vandaag (en wat de voorbije week niet af
@@ -45,7 +46,7 @@ export function DeadlinesBlok({ begin, magAanpassen }: { begin: MijnDeadline[] |
         {!mislukt && <span className="text-xs text-gray-500">{lijst.length - teLaat} vandaag{teLaat ? <span className="text-red-600 font-semibold"> · {teLaat} voorbij</span> : null}</span>}
       </div>
       {mislukt && <LaadFout opnieuw={her} klein />}
-      <ul className="divide-y divide-gray-100">
+      <ul ref={vloei} className="divide-y divide-gray-100">
         {lijst.map((d) => {
           const l = deadlineLabel(d.deadline_op)
           const uurTekst = l.tekst.replace(/^Deadline /, '')

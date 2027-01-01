@@ -97,6 +97,10 @@ export type Moment = {
   /** Eigen factuur van een maand uit een reeks: welke maand ('YYYY-MM'). */
   reeksMaand?: string | null
   invoice_id: string | null
+  /** Dit item is een creditnota: het nummer van de factuur waar ze bij hoort. */
+  creditVan?: string
+  /** Er zijn creditnota's op deze factuur: samen zoveel, excl. btw. */
+  gecrediteerd?: number
   wam_id: string | null
   schema: string | null
   opmerking: string | null

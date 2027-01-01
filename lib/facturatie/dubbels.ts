@@ -153,6 +153,8 @@ export function lijktDubbel(a: DubbelKandidaat, b: DubbelKandidaat): { reden: Du
   if (na && na === nb) return { reden: 'nummer', uitleg: `Zelfde factuurnummer (${String(a.extern_nr).trim()})` }
   if (a.recurring_id && a.recurring_id === b.recurring_id) return null
   if (!zelfdeKlant(a, b)) return null
+  // Een creditnota lijkt altijd op haar factuur.
+  if (a.bedrag_excl < 0 || b.bedrag_excl < 0) return null
   const ta = tekstVan(a), tb = tekstVan(b)
   if (anderePeriode(ta, tb)) return null
   if (maandRitme(a.datum, b.datum)) return null

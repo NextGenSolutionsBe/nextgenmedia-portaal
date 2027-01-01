@@ -104,6 +104,8 @@ export async function POST(req: NextRequest) {
     // Wat de klant al kreeg, verandert hier niet: enkel wat intern is (classificatie, opmerking, kosten).
     const alBijKlant = async () => {
       if (ref!.recurring_id) return reeksMaandVertrokken(admin, ref!.recurring_id)
+      const cn = rijOfFout(await admin.from('invoices').select('credit_van').eq('id', ref!.invoice_id!).maybeSingle())
+      if (cn?.credit_van) return 'De bedragen van een creditnota liggen vast. Haal ze weg en maak ze opnieuw.'
       const nr = (await alVertrokken(admin, [ref!.invoice_id!])).get(ref!.invoice_id!)
       return nr ? `Deze factuur vertrok al als ${nr}. Een kost toevoegen kan wel.` : null
     }

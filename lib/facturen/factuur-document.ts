@@ -10,6 +10,7 @@
 
 import { berekenRegel, type FactuurRegel } from '@/lib/facturen/regels'
 import { adresRegels, prestatieTekst, type ItemDetail } from '@/lib/facturatie/item-model'
+import { VERMELDING_CREDIT, alsCredit, alsPositief, type CreditInfo } from '@/lib/facturen/creditnota'
 import { heeftEuVorm, normalizeBtw, isValidBelgianBtw } from '@/lib/btw'
 
 /** De vaste gegevens van de BV (KBO: BE 1044.961.303, opgericht 6 nov 2026). */
@@ -259,9 +260,13 @@ export type FactuurDocument = {
   qr: string | null
   /** Vrije tekst van het item die op de factuur hoort. */
   opmerking: string | null
-  /** Wettelijke vermeldingen (btw verlegd, niet onderworpen). */
+  /** Wettelijke vermeldingen (btw verlegd, niet onderworpen, btw terug te storten). */
   vermeldingen: string[]
+  /** Enkel bij een creditnota: de factuur waar ze bij hoort. De bedragen zijn dan positief, zonder betaling. */
+  credit?: CreditInfo | null
 }
+
+export const docWoord = (d: { credit?: unknown }): 'Factuur' | 'Creditnota' => (d.credit ? 'Creditnota' : 'Factuur')
 
 export type FactuurUitkomst = { fouten: string[]; waarschuwingen: string[]; doc: FactuurDocument | null }
 
@@ -309,7 +314,11 @@ export function periodeDatums(d: Pick<ItemDetail, 'prestatie_van' | 'prestatie_t
  * van het moment van factureren). `uitgereikt` = de klant heeft ze al: dan
  * tonen we ze zoals ze vertrok, zonder nieuwe eisen aan de klantgegevens van nu.
  */
-export function bouwFactuur(d: ItemDetail, o: { merk: FactuurMerk; nummer: string; datum: string; uitgereikt?: boolean }): FactuurUitkomst {
+export function bouwFactuur(item: ItemDetail, opties: { merk: FactuurMerk; nummer: string; datum: string; uitgereikt?: boolean }): FactuurUitkomst {
+  const credit = item.credit ?? null
+  // Een creditnota volgt de btw van haar factuur, ook als de klantgegevens intussen anders zijn, en krijgt dus geen nieuwe btw-eisen.
+  const d = credit ? { ...item, regels: alsPositief(item.regels) } : item
+  const o = credit ? { ...opties, uitgereikt: true } : opties
   const fouten: string[] = []
   const waarschuwingen: string[] = []
   const nummer = String(o.nummer ?? '').trim()
@@ -349,11 +358,11 @@ export function bouwFactuur(d: ItemDetail, o: { merk: FactuurMerk; nummer: strin
     else if (regime === 'eu_particulier') fouten.push(`Btw verleggen naar een klant in ${landNaam(landCode)} kan enkel als die een btw-nummer uit de EU heeft. Vul het btw-nummer in bij de klant, of reken 21% aan als het een particulier is.`)
     else if (regime === 'buiten_eu' && !geenBtw) waarschuwingen.push(`Klant buiten de EU: geen Belgische btw kan enkel als ${k?.naam} een onderneming is. Bewaar daar een bewijs van.`)
   }
-  if (metBtw.length > 0 && regime === 'eu_verlegd' && geenBtw) waarschuwingen.push(`${k?.naam} is een onderneming in ${landNaam(landCode)}: diensten aan een onderneming in de EU zijn btw verlegd (0%). Kijk de btw na.`)
-  if (metBtw.length > 0 && regime === 'eu_particulier') waarschuwingen.push(`${k?.naam} zit in ${landNaam(landCode)} en heeft geen btw-nummer. Belgische btw is enkel juist voor een particulier. Is het een onderneming, vul dan eerst het btw-nummer in bij de klant.`)
-  if (k && metBtw.length > 0 && regime === 'onbekend' && !klantFout) waarschuwingen.push(`Het land van ${k.naam} is niet ingevuld. Belgische btw klopt enkel voor een klant in België of een particulier in de EU.`)
-  if (metBtw.length > 0 && regime === 'buiten_eu') waarschuwingen.push(`${k?.naam} zit buiten de EU: diensten aan een onderneming daar zijn meestal niet onderworpen aan Belgische btw. Kijk de btw na.`)
-  if (d.betaaltermijn > 60) waarschuwingen.push(`De betaaltermijn is ${d.betaaltermijn} dagen. Tussen ondernemingen is 60 dagen in principe het maximum.`)
+  if (!credit && metBtw.length > 0 && regime === 'eu_verlegd' && geenBtw) waarschuwingen.push(`${k?.naam} is een onderneming in ${landNaam(landCode)}: diensten aan een onderneming in de EU zijn btw verlegd (0%). Kijk de btw na.`)
+  if (!credit && metBtw.length > 0 && regime === 'eu_particulier') waarschuwingen.push(`${k?.naam} zit in ${landNaam(landCode)} en heeft geen btw-nummer. Belgische btw is enkel juist voor een particulier. Is het een onderneming, vul dan eerst het btw-nummer in bij de klant.`)
+  if (!credit && k && metBtw.length > 0 && regime === 'onbekend' && !klantFout) waarschuwingen.push(`Het land van ${k.naam} is niet ingevuld. Belgische btw klopt enkel voor een klant in België of een particulier in de EU.`)
+  if (!credit && metBtw.length > 0 && regime === 'buiten_eu') waarschuwingen.push(`${k?.naam} zit buiten de EU: diensten aan een onderneming daar zijn meestal niet onderworpen aan Belgische btw. Kijk de btw na.`)
+  if (d.betaaltermijn > 60 && !credit) waarschuwingen.push(`De betaaltermijn is ${d.betaaltermijn} dagen. Tussen ondernemingen is 60 dagen in principe het maximum.`)
 
   // Andere regels dan de gewone: toegang tot een opleiding of event (waar het plaatsvindt) en goederen (levering, geen dienst).
   if (geenBtw && !o.uitgereikt && d.regels.some((r) => /opleiding|training|workshop|seminarie|webinar|\bevents?\b|drukwerk|flyer|brochure|visitekaart|roll-?up|merchandis|textiel/i.test(`${r.artikel} ${r.omschrijving}`))) {
@@ -369,15 +378,17 @@ export function bouwFactuur(d: ItemDetail, o: { merk: FactuurMerk; nummer: strin
   const vermeldingen: string[] = []
   if (nul.length > 0 && regime === 'eu_verlegd') vermeldingen.push(VERMELDING.eu_verlegd)
   if (nul.length > 0 && regime === 'buiten_eu') vermeldingen.push(VERMELDING.buiten_eu)
+  if (credit && metBtw.length > 0) vermeldingen.push(VERMELDING_CREDIT)
 
-  if (fouten.length > 0 || !k) return { fouten, waarschuwingen, doc: null }
+  if (credit && (!credit.nummer || !/^\d{4}-\d{2}-\d{2}$/.test(credit.datum))) fouten.push('Het nummer of de datum van de factuur waar deze creditnota bij hoort, ontbreekt.')
+  if (fouten.length > 0 || !k) return credit ? { fouten: fouten.map(alsCredit), waarschuwingen: waarschuwingen.map(alsCredit), doc: null } : { fouten, waarschuwingen, doc: null }
 
-  const mededeling = gestructureerdeMededeling(nummer)
+  const mededeling = credit ? null : gestructureerdeMededeling(nummer)
   const doc: FactuurDocument = {
     merk: o.merk,
     nummer,
     datum: o.datum,
-    vervaldatum: plusDagen(o.datum, Math.max(0, d.betaaltermijn)),
+    vervaldatum: credit ? o.datum : plusDagen(o.datum, Math.max(0, d.betaaltermijn)),
     betaaltermijn: Math.max(0, d.betaaltermijn),
     klant: {
       naam: k.naam.trim(), contact: k.contact?.trim() || null, straat: k.straat?.trim() || null, postcode: k.postcode?.trim() || null,
@@ -394,11 +405,12 @@ export function bouwFactuur(d: ItemDetail, o: { merk: FactuurMerk; nummer: strin
     totalen,
     regime,
     mededeling,
-    qr: epcQrTekst({ naam: FACTUUR_AFZENDER.vennootschap, iban: FACTUUR_AFZENDER.iban, bic: FACTUUR_AFZENDER.bic, bedrag: totalen.incl, mededeling }),
+    qr: credit ? null : epcQrTekst({ naam: FACTUUR_AFZENDER.vennootschap, iban: FACTUUR_AFZENDER.iban, bic: FACTUUR_AFZENDER.bic, bedrag: totalen.incl, mededeling }),
     opmerking: d.mededeling?.trim() || null,
     vermeldingen,
+    ...(credit ? { credit } : {}),
   }
-  return { fouten, waarschuwingen, doc }
+  return { fouten, waarschuwingen: credit ? waarschuwingen.map(alsCredit) : waarschuwingen, doc }
 }
 
 /** Bedrag zoals op de factuur: € 1.234,50. */
@@ -409,9 +421,9 @@ export const getalBe = (n: number) => n.toLocaleString('nl-BE', { maximumFractio
 export const regelBedrag = (r: FactuurRegel) => berekenRegel(r).excl
 
 /** Bestandsnaam: "Factuur 2027-0017 NextGenMedia Klantnaam.pdf" (ASCII-veilig in de header). */
-export function factuurBestandsnaam(doc: Pick<FactuurDocument, 'nummer' | 'merk' | 'klant'>): string {
+export function factuurBestandsnaam(doc: Pick<FactuurDocument, 'nummer' | 'merk' | 'klant' | 'credit'>): string {
   const klant = doc.klant.naam.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
-  return `Factuur ${doc.nummer} ${MERK_INFO[doc.merk].naam} ${klant}.pdf`
+  return `${docWoord(doc)} ${doc.nummer} ${MERK_INFO[doc.merk].naam} ${klant}.pdf`
 }
 
 /** De vaste teksten onderaan (handelsnaam, betaling, overgang van de eenmanszaak). */
@@ -420,8 +432,8 @@ export function onderaanTeksten(doc: FactuurDocument): { bedrijf: string; betali
   const a = FACTUUR_AFZENDER
   return {
     bedrijf: `${m.naam} is een handelsnaam van ${a.vennootschap}, ${a.straat}, ${a.postcode} ${a.gemeente}, ${a.land}. Ondernemingsnummer ${a.ondernemingsnummer}, ${a.rpr}. Meer info: ${m.website}`,
-    betaling: `Gelieve het openstaande bedrag vóór de vervaldatum over te schrijven op IBAN ${a.iban}${doc.mededeling ? `, met de mededeling ${doc.mededeling}` : `, met vermelding van het factuurnummer`}. Vragen over deze factuur? Mail naar ${a.email}.`,
-    overgang: doc.merk === 'nextgenmedia'
+    betaling: doc.credit ? `Dit bedrag gaat af van factuur ${doc.credit.nummer} van ${datumBe(doc.credit.datum)}. Vragen over deze creditnota? Mail naar ${a.email}.` : `Gelieve het openstaande bedrag vóór de vervaldatum over te schrijven op IBAN ${a.iban}${doc.mededeling ? `, met de mededeling ${doc.mededeling}` : `, met vermelding van het factuurnummer`}. Vragen over deze factuur? Mail naar ${a.email}.`,
+    overgang: doc.merk === 'nextgenmedia' && !doc.credit
       ? `NextGenMedia was de handelsnaam van de eenmanszaak van Bram Reinquin, met btw-nummer BE 1016.637.895. Vanaf 1 december 2026 worden nieuwe facturen uitgereikt door ${a.vennootschap}, met maatschappelijke zetel te ${a.straat}, ${a.postcode} ${a.gemeente}, ${a.land}, en ondernemings- en btw-nummer ${a.btw}. Het oude btw-nummer hoort bij de eenmanszaak en is niet van toepassing op facturen die door ${a.vennootschap} worden uitgereikt.`
       : null,
   }

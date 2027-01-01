@@ -6,6 +6,7 @@ import { Info, Legende, MAANDEN, Schakelaar, Spark, Tegel, Kaart, e0, eAs, eKort
 import { OpbouwPaneel, type Ctx, type Soort } from './opbouw'
 import { DubbelLoon } from './kosten'
 import { DoelGrafiek } from './doel-grafiek'
+import { RolCijfer } from '@/components/ui/rol-cijfer'
 
 export function Overzicht({ c }: { c: Ctx }) {
   return c.maand ? <MaandOverzicht c={c} /> : <JaarOverzicht c={c} />
@@ -102,7 +103,7 @@ function DoelMeter({ plan, kiesMaand, openNa, naOpen }: { plan: JaarPlan; kiesMa
             </Info>
           </div>
           <div className="mt-2 flex items-baseline gap-2 flex-wrap">
-            <span className={`text-3xl sm:text-[40px] leading-none font-bold tracking-tight tabular-nums ${d.totNu < 0 ? 'text-red-600' : gehaald ? 'text-green-700' : 'text-gray-900'}`}>{e0(d.totNu)}</span>
+            <span className={`text-3xl sm:text-[40px] leading-none font-bold tracking-tight tabular-nums ${d.totNu < 0 ? 'text-red-600' : gehaald ? 'text-green-700' : 'text-gray-900'}`}><RolCijfer tekst={e0(d.totNu)} /></span>
             <span className="text-base sm:text-lg text-gray-400 tabular-nums">/ {e0(d.jaar)}</span>
           </div>
           <div className="text-xs text-gray-500 mt-1.5">winst {nu.tot ? `t.e.m. ${maandKort(nu.tot)}` : 'tot nu'}</div>

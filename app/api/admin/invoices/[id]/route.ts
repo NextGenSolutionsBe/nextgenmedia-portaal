@@ -131,6 +131,8 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     if (!inv || !(await magRijZien(actor.userId, 'invoices', id))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const status = normaliseerVerzendstatus(inv.status)
     const inhoudOk = magInhoudBewerken(status)
+    // Een creditnota volgt haar factuur: klant, regels, bedrag en btw liggen vast.
+    if (inv.credit_van && ['client_id', 'contract_id', 'regels', 'amount_excl', 'vat_pct', 'description', 'km_ritten', 'currency'].some((k) => k in b)) return NextResponse.json({ error: 'Een creditnota pas je niet aan. Verwijder ze en maak een nieuwe vanaf de factuur.' }, { status: 409 })
     // Onderneming in het buitenland: geen Belgische btw. Een factuur die de klant al kreeg, houdt haar btw (ook gecrediteerd of geannuleerd).
     const andereKlant = 'client_id' in b && (b.client_id || null) !== inv.client_id
     if (status === 'te_versturen' && b.al_vertrokken !== true && (andereKlant || ['regels', 'amount_excl', 'vat_pct'].some((k) => k in b))) {
@@ -379,7 +381,7 @@ async function postHandler(req: NextRequest, { params }: { params: Promise<{ id:
         const vertrek = await nummerVanVertrek(admin, await vertrekSleutels(admin, id), nummer)
         if (vertrek.bots) return NextResponse.json({ error: alMetNummer(vertrek.bots) }, { status: 409 })
         if (vertrek.nummer !== nummer) patch.extern_factuurnummer = nummer = vertrek.nummer
-        if (!vertrek.op && van !== 'verstuurd') {
+        if (!vertrek.op && van !== 'verstuurd' && !inv.credit_van) {
           const { data: lijnen, error: lf } = await admin.from('invoice_lines').select('btw_pct').eq('invoice_id', id)
           if (lf) throw new Error(lf.message)
           const btwFout = await waaromBtwNiet(admin, inv.client_id, lijnen?.length ? lijnen.map((l) => Number(l.btw_pct ?? inv.vat_pct)) : [btwOfStandaard(inv.vat_pct)])

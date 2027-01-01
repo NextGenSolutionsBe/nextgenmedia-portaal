@@ -10,6 +10,7 @@
 // Altijd met invoices@ in bcc; enkel zonder Peppol gaat de pdf ook naar Clearfacts.
 
 import { FACTUUR_AFZENDER, MERK_INFO, datumBe, euroBe, type FactuurDocument, type FactuurMerk } from './factuur-document'
+import type { CreditInfo } from './creditnota'
 import { NGM } from '@/lib/ngm-merk'
 import { NGS } from '@/lib/ngs-merk'
 
@@ -35,13 +36,15 @@ export type FactuurMailInfo = {
   nummer: string; datum: string; vervaldatum: string; bedrag: number; merk: FactuurMerk
   klant: string; titel: string | null; mededeling: string | null; qr: string | null
   iban: string; bic: string; viaPeppol: boolean
+  /** Enkel bij een creditnota: de factuur waar ze bij hoort. */
+  credit?: CreditInfo | null
 }
 
 export function mailInfo(doc: FactuurDocument, viaPeppol: boolean): FactuurMailInfo {
   return {
     nummer: doc.nummer, datum: doc.datum, vervaldatum: doc.vervaldatum, bedrag: doc.totalen.incl, merk: doc.merk,
     klant: doc.klant.naam, titel: doc.titel, mededeling: doc.mededeling, qr: doc.qr,
-    iban: FACTUUR_AFZENDER.iban, bic: FACTUUR_AFZENDER.bic, viaPeppol,
+    iban: FACTUUR_AFZENDER.iban, bic: FACTUUR_AFZENDER.bic, viaPeppol, ...(doc.credit ? { credit: doc.credit } : {}),
   }
 }
 
@@ -56,6 +59,20 @@ export function voornaamVan(contact: string | null | undefined): string {
 export function factuurMailVoorstel(i: FactuurMailInfo, o: { contact?: string | null; afzender?: string | null; xml?: boolean }): { onderwerp: string; tekst: string; knop: string } {
   const merk = MERK_INFO[i.merk].naam
   const naam = voornaamVan(o.contact)
+  if (i.credit) {
+    return {
+      onderwerp: `Creditnota ${i.nummer} van ${merk}`, knop: 'Bekijk creditnota',
+      tekst: [
+        naam ? `Beste ${naam},` : 'Beste,', '',
+        `Hierbij creditnota ${i.nummer} op factuur ${i.credit.nummer} van ${datumBe(i.credit.datum)}. Het bedrag is ${euroBe(i.bedrag)}, dat gaat af van die factuur.`, '',
+        ...(i.credit.reden ? [`Reden: ${i.credit.reden}`, ''] : []),
+        i.viaPeppol
+          ? `De creditnota ging ook via Peppol, dus ze staat normaal al in je boekhouding. ${o.xml === false ? 'De pdf zit' : 'De pdf en de xml zitten'} voor de volledigheid in de bijlage.`
+          : 'De creditnota zit als pdf in de bijlage.', '',
+        'Vragen? Antwoord gewoon op deze mail.', '', 'Groetjes,', ...(o.afzender ? [o.afzender] : []), merk,
+      ].join('\n'),
+    }
+  }
   const over = i.titel ? ` voor ${i.titel.replace(/\s+/g, ' ').trim()}` : ''
   const regels = [
     naam ? `Beste ${naam},` : 'Beste,',
@@ -93,10 +110,9 @@ export function factuurBlokHtml(i: FactuurMailInfo): string {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px;background:${k.vlak};border:1px solid ${k.rand};border-radius:12px">
     <tr><td style="padding:14px 18px">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-        ${rij('Factuur', i.nummer)}
-        ${rij('Factuurdatum', datumBe(i.datum))}
-        ${rij('Vervaldatum', datumBe(i.vervaldatum))}
-        ${rij('Te betalen', euroBe(i.bedrag), true)}
+        ${i.credit
+    ? rij('Creditnota', i.nummer) + rij('Datum', datumBe(i.datum)) + rij('Op factuur', `${i.credit.nummer} van ${datumBe(i.credit.datum)}`) + rij('Bedrag', euroBe(i.bedrag), true)
+    : rij('Factuur', i.nummer) + rij('Factuurdatum', datumBe(i.datum)) + rij('Vervaldatum', datumBe(i.vervaldatum)) + rij('Te betalen', euroBe(i.bedrag), true)}
       </table>
     </td></tr>
   </table>`
@@ -108,6 +124,11 @@ export function factuurBlokHtml(i: FactuurMailInfo): string {
  */
 export function betaalBlokHtml(i: FactuurMailInfo, o: { qrUrl: string | null; voorwaarden: string }): string {
   const k = kleuren(i.merk)
+  const av = `<p style="margin:0 0 18px;font-size:12px;line-height:1.6;color:${k.zacht};font-family:${k.font}">
+    <a href="${esc(o.voorwaarden)}" target="_blank" style="color:${k.zacht};text-decoration:underline">Algemene voorwaarden</a>
+  </p>`
+  // Een creditnota vraagt geen betaling.
+  if (i.credit) return av
   const gegevens = [
     ['IBAN', i.iban], ['BIC', i.bic], ...(i.mededeling ? [['Mededeling', i.mededeling]] : []), ['Bedrag', euroBe(i.bedrag)],
   ].map(([l, w]) => `<div style="font-size:13px;line-height:1.7;color:${k.tekst};font-family:${k.font}"><span style="color:${k.zacht}">${esc(l)}:</span> ${esc(w)}</div>`).join('')
@@ -128,13 +149,12 @@ export function betaalBlokHtml(i: FactuurMailInfo, o: { qrUrl: string | null; vo
       </tr></table>
     </td></tr>
   </table>
-  <p style="margin:0 0 18px;font-size:12px;line-height:1.6;color:${k.zacht};font-family:${k.font}">
-    <a href="${esc(o.voorwaarden)}" target="_blank" style="color:${k.zacht};text-decoration:underline">Algemene voorwaarden</a>
-  </p>`
+  ${av}`
 }
 
 /** Hetzelfde voor de tekstversie van de mail. */
 export function betaalTekst(i: FactuurMailInfo, voorwaarden: string): string {
+  if (i.credit) return [`Creditnota ${i.nummer} · ${euroBe(i.bedrag)} · op factuur ${i.credit.nummer}`, `Algemene voorwaarden: ${voorwaarden}`].join('\n')
   return [
     `Factuur ${i.nummer} · ${euroBe(i.bedrag)} · te betalen tegen ${datumBe(i.vervaldatum)}`,
     `IBAN ${i.iban} · BIC ${i.bic}${i.mededeling ? ` · mededeling ${i.mededeling}` : ''}`,

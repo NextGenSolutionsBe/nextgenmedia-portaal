@@ -126,7 +126,11 @@ export async function nummerVanVertrek(admin: Admin, sleutels: string[], gevraag
  */
 export async function uitgegevenNummer(admin: Admin, itemIds: string[]): Promise<string | null> {
   const lees = (tabel: string, statussen: string[]) => admin.from(tabel).select('nummer').in('item_id', itemIds).in('status', statussen).order('created_at', { ascending: false }).limit(1)
-  const [peppol, mail] = await Promise.all([lees('factuur_peppol', ['verstuurd', 'bezig']), lees('factuur_links', ['verstuurd', 'bezig', 'onzeker'])])
-  stopBijLeesfout(peppol, mail)
-  return (peppol.data?.[0]?.nummer as string | undefined) ?? (mail.data?.[0]?.nummer as string | undefined) ?? null
+  const [peppol, mail, credit] = await Promise.all([
+    lees('factuur_peppol', ['verstuurd', 'bezig']), lees('factuur_links', ['verstuurd', 'bezig', 'onzeker']),
+    // Een creditnota verwijst naar dit nummer: dan ligt het ook vast.
+    admin.from('invoices').select('credit_van_nummer').in('credit_van', itemIds).not('status', 'in', '(geannuleerd,gecrediteerd)').limit(1),
+  ])
+  stopBijLeesfout(peppol, mail, credit)
+  return (peppol.data?.[0]?.nummer as string | undefined) ?? (mail.data?.[0]?.nummer as string | undefined) ?? (credit.data?.[0]?.credit_van_nummer as string | undefined) ?? null
 }

@@ -86,6 +86,7 @@ export async function laadFactuurItem(admin: Admin, id: string): Promise<Antwoor
       klant_referentie: inv.klant_referentie ?? null, bestelbon,
       regels, mededeling: inv.mededeling ?? null, notitie: inv.note ?? null,
       extern_factuurnummer: inv.extern_factuurnummer ?? vertrokken,
+      ...(inv.credit_van ? { credit: { nummer: String(inv.credit_van_nummer ?? ''), datum: String(inv.credit_van_datum ?? '').slice(0, 10), reden: (inv.credit_reden as string | null) ?? null } } : {}),
     }
     let ruwe: string = normalizeInvoiceStatus(inv.status)
     const incl = Number(inv.amount_incl) || 0

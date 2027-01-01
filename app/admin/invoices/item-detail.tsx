@@ -20,7 +20,9 @@ import { InterneKostCheck } from './interne-kost'
 import { heeftKilometers } from '@/lib/facturen/regels'
 import { FactuurMaken } from './factuur-maken'
 import { Bundelen } from './bundelen'
+import { CreditnotaBlok } from './creditnota'
 import { laadOpViaLink } from '@/lib/opladen-via-link'
+import { Stempel } from '@/components/ui/stempel'
 
 /**
  * “Bekijken”: alles van één facturatie-item op één plek. Bovenaan wat je
@@ -75,6 +77,7 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
   const autoNummer = !!data && !data.detail.extern_factuurnummer && teFactureren && !aangeraakt && !!volgend
   useEffect(() => { if (autoNummer && volgend) setExtern(volgend) }, [autoNummer, volgend])
 
+  const [stempel, setStempel] = useState(false)
   const actie = async (a: string, extra: Record<string, unknown> = {}, melding = 'Bijgewerkt.') => {
     if (!data) return false
     setBezig(true)
@@ -83,7 +86,9 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
       const j = await r.json()
       if (!r.ok) { if (j.code === 'nummer_bezet') { setAangeraakt(false); void nummerOpnieuw() } throw new Error(j.error || 'Actie mislukt') }
       if ('extern_nummer' in extra) bewaardNummer.current = null // bewaard: toon het nummer dat er nu op staat
-      toast.success(j.melding ?? melding); onGewijzigd(); await laad(); return true
+      toast.success(j.melding ?? melding)
+      if (a === 'verstuurd') { setStempel(true); setTimeout(() => setStempel(false), 1600) }
+      onGewijzigd(); await laad(); return true
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Actie mislukt'); return false } finally { setBezig(false) }
   }
 
@@ -105,6 +110,9 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
   const isFactuur = data?.bron === 'invoice' && !!data.invoice_id
   const isReeksMaand = data?.bron === 'recurring'
   const ontbreekt = (data?.ontbrekend.length ?? 0) > 0
+  // Een creditnota volgt haar factuur: geen kilometers of interne kost, en aanpassen = verwijderen en opnieuw maken.
+  const credit = data?.detail.credit ?? null
+  const nagekeken = !!data && (!!credit || (kmVoor === data.id && kostVoor === data.id))
 
   const uploadBijlage = async (f: File) => {
     if (!data?.invoice_id) return
@@ -129,21 +137,26 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
     }>
       {fout && <div className="text-sm text-red-700">{fout}</div>}
       {!data && !fout && <div className="py-12 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>}
+      {stempel && <div className="pointer-events-none fixed inset-y-0 right-0 z-50 w-full sm:w-[520px]"><Stempel tekst={credit ? 'Verstuurd' : 'Gefactureerd'} /></div>}
       {data && (
         <div className="space-y-4">
           {/* Dagelijkse acties */}
           <div className="flex flex-wrap gap-2">
             <KopieerKnop tekst={factuurTekst(data)} label="Kopieer factuurgegevens" melding="Factuurgegevens gekopieerd (zonder interne notities)." />
             {data.contract_id && <a href={`/admin/contracts/${data.contract_id}`} target="_blank" rel="noreferrer" className="btn-secondary text-sm"><ExternalLink className="h-4 w-4" />Contract bekijken</a>}
-            {isFactuur && <button type="button" onClick={() => onBewerk(data.invoice_id!)} className={`${tab === 'te_factureren' ? 'btn-primary' : 'btn-secondary'} text-sm`} title="Klant, bestelbon, artikelen, mededeling en bijlagen"><Pencil className="h-4 w-4" />Factuur bewerken</button>}
+            {isFactuur && !credit && <button type="button" onClick={() => onBewerk(data.invoice_id!)} className={`${tab === 'te_factureren' ? 'btn-primary' : 'btn-secondary'} text-sm`} title="Klant, bestelbon, artikelen, mededeling en bijlagen"><Pencil className="h-4 w-4" />Factuur bewerken</button>}
             {isReeksMaand && tab === 'te_factureren' && <button type="button" onClick={() => onEigenArtikelen(moment)} className="btn-primary text-sm" title="Enkel deze maand: ze wordt een eigen factuur, de reeks blijft zoals ze is"><Pencil className="h-4 w-4" />Factuur bewerken</button>}
             <button type="button" onClick={() => onVerwijder(moment)} className="btn-secondary text-sm text-red-600 hover:border-red-300"><Trash2 className="h-4 w-4" />Verwijderen</button>
           </div>
 
+          {credit && (
+            <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm">Creditnota op factuur <b className="font-semibold">{credit.nummer}</b> van {datumNl(credit.datum)}{credit.reden ? `: ${credit.reden}` : ''}</div>
+          )}
+
           <DubbelMelding regels={dubbels} onBekijk={onBekijkDubbel} onGeenDubbel={onGeenDubbel} />
 
           {/* Bundelen: andere facturen van deze klant samen op deze factuur (21 dec 2026). */}
-          {isFactuur && <Bundelen invoiceId={data.invoice_id!} klant={moment.klant} onGewijzigd={() => { onGewijzigd(); void laad() }} onOpen={onBekijkDubbel} />}
+          {isFactuur && !credit && <Bundelen invoiceId={data.invoice_id!} klant={moment.klant} onGewijzigd={() => { onGewijzigd(); void laad() }} onOpen={onBekijkDubbel} />}
 
           {moment.acties.kanVerplaatsen && (
             <div className="rounded-xl border border-gray-200 bg-white p-3 flex items-center justify-between gap-3 flex-wrap">
@@ -177,18 +190,18 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
             <div className="rounded-xl border-2 border-[#166534]/30 bg-green-50/40 p-3 space-y-2">
               <div className="grid sm:grid-cols-[1fr_auto] gap-2 items-end">
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Factuurnummer</label>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">{credit ? 'Creditnotanummer' : 'Factuurnummer'}</label>
                   <input className={INP} value={extern} onChange={(e) => { setAangeraakt(true); setExtern(e.target.value) }} placeholder="bv. 2026-124" />
                   {autoNummer && extern === volgend && <p className="text-[11px] text-gray-500 mt-0.5">Volgend nummer, vanzelf ingevuld. Pas aan als het anders moet.</p>}
                 </div>
-                <button type="button" disabled={bezig || (ontbreekt && !bevestigOntbrekend) || kmVoor !== data.id || kostVoor !== data.id} onClick={() => actie('verstuurd', { extern_nummer: extern }, 'Gemarkeerd als gefactureerd.')}
+                <button type="button" disabled={bezig || (ontbreekt && !bevestigOntbrekend) || !nagekeken} onClick={() => actie('verstuurd', { extern_nummer: extern }, 'Gemarkeerd als gefactureerd.')}
                   className="btn-primary text-sm bg-[#166534] hover:bg-[#14532d] text-white border-[#166534]">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}Markeren als gefactureerd</button>
               </div>
-              <KilometerCheck klein aan={kmVoor === data.id} heeftKm={heeftKilometers(data.detail.regels)} onChange={(aan) => setKmVoor(aan ? data.id : null)}
+              {!credit && <><KilometerCheck klein aan={kmVoor === data.id} heeftKm={heeftKilometers(data.detail.regels)} onChange={(aan) => setKmVoor(aan ? data.id : null)}
                 momentId={data.id} titel={data.detail.titel} onKm={(nieuw) => { onGewijzigd(); if (nieuw) onSluit(); else void laad() }} />
-              <InterneKostCheck klein momentId={data.id} onStatus={(ok) => setKostVoor(ok ? data.id : null)} />
-              {ontbreekt && <label className="flex items-start gap-2 text-xs text-amber-900"><input type="checkbox" checked={bevestigOntbrekend} onChange={(e) => setBevestigOntbrekend(e.target.checked)} className="mt-0.5" />Er ontbreken gegevens (zie hieronder). Ik heb de factuur toch volledig opgemaakt.</label>}
-              <FactuurMaken itemId={data.id} klantId={data.client_id} nummer={extern} kmOk={kmVoor === data.id && kostVoor === data.id}
+              <InterneKostCheck klein momentId={data.id} onStatus={(ok) => setKostVoor(ok ? data.id : null)} /></>}
+              {ontbreekt && <label className="flex items-start gap-2 text-xs text-amber-900"><input type="checkbox" checked={bevestigOntbrekend} onChange={(e) => setBevestigOntbrekend(e.target.checked)} className="mt-0.5" />Er ontbreken gegevens (zie hieronder). Ik heb ze toch volledig opgemaakt.</label>}
+              <FactuurMaken itemId={data.id} klantId={data.client_id} nummer={extern} credit={!!credit} kmOk={nagekeken}
                 onKlantGewijzigd={() => { onGewijzigd(); void laadItem(moment.id).then(setData).catch(() => {}) }}
                 onVerstuurd={(nr) => { void actie('verstuurd', { extern_nummer: nr }, 'Via Peppol verstuurd en gemarkeerd als gefactureerd.') }} />
               <p className="text-[11px] text-gray-500">Gefactureerd = extern aangemaakt en verstuurd.</p>
@@ -202,9 +215,10 @@ export function ItemDetail({ moment, onSluit, onGewijzigd, onBewerk, onEigenArti
                 <button type="button" disabled={bezig || extern === (data.detail.extern_factuurnummer ?? '')} onClick={() => actie('extern_nummer', { extern_nummer: extern }, 'Factuurnummer bewaard.')} className="btn-secondary text-sm">Bewaren</button>
                 <button type="button" disabled={bezig} onClick={() => setVraag('heropen')} className="btn-secondary text-sm"><RotateCcw className="h-4 w-4" />Terugzetten</button>
               </div>
-              <div className="text-gray-900"><FactuurMaken itemId={data.id} klantId={data.client_id} nummer={data.detail.extern_factuurnummer ?? ''} /></div>
+              <div className="text-gray-900"><FactuurMaken itemId={data.id} klantId={data.client_id} nummer={data.detail.extern_factuurnummer ?? ''} credit={!!credit} /></div>
             </div>
           )}
+          {tab === 'gefactureerd' && !credit && <CreditnotaBlok key={data.id} itemId={data.id} onOpen={onBekijkDubbel} onGemaakt={() => onGewijzigd()} />}
 
           <ItemInhoud data={data} metBijlagen={false} />
 

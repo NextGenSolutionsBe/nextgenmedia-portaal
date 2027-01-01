@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { PaginaLink } from '@/components/admin/mijn-modules'
+import { RolCijfer } from '@/components/ui/rol-cijfer'
 
 const EURO = new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 const euro = (n: number) => EURO.format(n).replace(/[  ]/g, ' ')
@@ -220,7 +221,7 @@ function Tegel({ icoon: Icoon, titel, periode, cijfer, sub, actief, onKlik }: { 
         <span className="tegel-titel">{titel}</span>
         <span className="tegel-periode hidden 2xl:inline">{periode}</span>
       </div>
-      <div className="tegel-cijfer whitespace-nowrap !text-lg sm:!text-[26px]">{cijfer}</div>
+      <div className="tegel-cijfer whitespace-nowrap !text-lg sm:!text-[26px]"><RolCijfer tekst={cijfer} /></div>
       {sub && <div className={cn('text-xs text-gray-500 -mt-1 leading-snug')}>{sub}</div>}
     </>
   )

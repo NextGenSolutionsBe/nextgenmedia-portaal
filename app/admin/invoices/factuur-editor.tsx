@@ -508,7 +508,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-5 space-y-3">
             <h4 className="font-semibold">{vraag.naar === 'gecrediteerd' ? 'Factuur crediteren' : 'Factuur annuleren'}</h4>
             <p className="text-sm text-gray-600">{vraag.naar === 'gecrediteerd' ? 'De factuur wordt als geheel gecrediteerd gemarkeerd en telt nergens meer mee als te ontvangen omzet.' : 'De factuur hoeft niet meer verstuurd te worden en telt niet meer mee als te versturen omzet.'} Geef een reden op; die komt in de historiek.</p>
-            {vertrokken && <p className="text-sm text-amber-800">De klant heeft deze factuur al ({vertrokken}). Annuleren in de app volstaat niet: er moet ook een creditnota naar de klant en naar de boekhouding. Die maakt de app niet.</p>}
+            {vertrokken && <p className="text-sm text-amber-800">De klant heeft deze factuur al ({vertrokken}). Annuleren in de app volstaat niet: er moet een creditnota naar de klant en naar de boekhouding. Die maak je bij de factuur zelf, met de knop Creditnota maken.</p>}
             <textarea rows={3} className={INP} value={reden} onChange={(e) => setReden(e.target.value)} placeholder="Reden…" autoFocus />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => { setVraag(null); setReden('') }} className="btn-secondary text-sm">Terug</button>

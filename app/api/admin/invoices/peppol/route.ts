@@ -7,9 +7,9 @@ import { stopBijLeesfout } from '@/lib/leesfout'
 import { magItemZien } from '@/lib/facturatie/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { bereidFactuur, isVoorbereid } from '@/lib/facturen/factuur-server'
-import { factuurBestandsnaam, landCodeVan, MERK_INFO } from '@/lib/facturen/factuur-document'
+import { docWoord, factuurBestandsnaam, landCodeVan, MERK_INFO } from '@/lib/facturen/factuur-document'
 import { maakFactuurPdf } from '@/lib/facturen/factuur-pdf'
-import { kiesPeppolBijlagen, peppolAdres, recommandFactuur, verzendSleutel, waaromGeenPeppol } from '@/lib/facturen/peppol'
+import { kiesPeppolBijlagen, peppolAdres, recommandCreditnota, recommandFactuur, verzendSleutel, waaromGeenPeppol } from '@/lib/facturen/peppol'
 import { isGekoppeld, laatsteVerzending, opPeppol, recommandBedrijf, verstuurViaPeppol } from '@/lib/facturen/peppol-server'
 import { normalizeBtw } from '@/lib/btw'
 import { clearfactsStand, clearfactsVerkoopAdres } from '@/lib/facturen/clearfacts-verkoop-server'
@@ -129,7 +129,7 @@ export async function POST(req: NextRequest) {
     const av = await voorwaardenPdf()
     if (!av) return NextResponse.json({ error: 'De algemene voorwaarden konden niet gelezen worden. Er is niets verstuurd; probeer zo opnieuw.' }, { status: 409 })
     bijlagen.push({ naam: VOORWAARDEN_BESTAND, mime: 'application/pdf', base64: Buffer.from(av).toString('base64') })
-    const body = recommandFactuur(v.doc, { base64: Buffer.from(pdf).toString('base64'), bestandsnaam }, bijlagen)
+    const body = (v.doc.credit ? recommandCreditnota : recommandFactuur)(v.doc, { base64: Buffer.from(pdf).toString('base64'), bestandsnaam }, bijlagen)
     const u = await verstuurViaPeppol(admin, {
       itemId: v.item.id, invoiceId: v.item.invoice_id, recurringId: v.item.invoice_id ? null : v.item.recurring_id, maand: v.item.invoice_id ? null : v.item.maand,
       nummer: v.nummer, merk: v.doc.merk, ontvanger: body.recipient, totaalIncl: v.doc.totalen.incl, door: actor.email ?? null,
@@ -137,7 +137,7 @@ export async function POST(req: NextRequest) {
     })
     await logAudit({
       action: u.ok ? 'invoice.peppol' : 'invoice.peppol.mislukt', entityType: 'invoice', entityId: v.item.invoice_id ?? v.item.recurring_id ?? null,
-      summary: u.ok ? `Factuur ${v.nummer} via Peppol verstuurd naar ${body.recipient} (${MERK_INFO[v.doc.merk].naam})` : `Factuur ${v.nummer} niet via Peppol verstuurd: ${u.fout}`,
+      summary: u.ok ? `${docWoord(v.doc)} ${v.nummer} via Peppol verstuurd naar ${body.recipient} (${MERK_INFO[v.doc.merk].naam})` : `${docWoord(v.doc)} ${v.nummer} niet via Peppol verstuurd: ${u.fout}`,
       actorUserId: actor.userId, actorEmail: actor.email, metadata: { item: v.item.id, nummer: v.nummer, ontvanger: body.recipient, totaal_incl: v.doc.totalen.incl }, ...requestMeta(req),
     }).catch(() => {})
     if (!u.ok) return NextResponse.json({ error: u.fout, fouten: u.fouten ?? [], verzending: u.verzending ?? null }, { status: u.status })

@@ -1,4 +1,5 @@
 import { toast } from 'sonner'
+import { toonGekopieerd } from '@/lib/beweging'
 
 /**
  * Tekst naar het klembord. Weigert de browser dat (geen toestemming, een ouder toestel), dan nog eens via een
@@ -14,8 +15,10 @@ export async function naarKlembord(tekst: string): Promise<boolean> {
 
 /** Kopiëren met een melding: ook als het niet lukt, want anders plak je zonder het te weten iets van daarvoor. */
 export async function kopieer(tekst: string, melding = 'Gekopieerd.'): Promise<boolean> {
+  // Nu al onthouden welke knop het was: na het kopiëren is de klik voorbij (Safari geeft een knop ook geen focus).
+  const knop = (globalThis.event?.target as Element | null | undefined) ?? document.activeElement ?? null
   const gelukt = await naarKlembord(tekst)
-  if (gelukt) toast.success(melding)
+  if (gelukt) { toonGekopieerd(knop); toast.success(melding) }
   else toast.error('Kopiëren lukte niet. Selecteer de tekst en kopieer ze zelf.')
   return gelukt
 }

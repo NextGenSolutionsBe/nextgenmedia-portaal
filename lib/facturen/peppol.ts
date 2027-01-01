@@ -9,7 +9,7 @@
 
 import { berekenRegel, type FactuurRegel } from '@/lib/facturen/regels'
 import { isValidBelgianBtw, normalizeBtw } from '@/lib/btw'
-import { FACTUUR_AFZENDER, datumBe, type BtwRegime, type FactuurDocument } from '@/lib/facturen/factuur-document'
+import { FACTUUR_AFZENDER, datumBe, docWoord, type BtwRegime, type FactuurDocument } from '@/lib/facturen/factuur-document'
 
 /** Het Peppol-adres van een Belgische onderneming: 0208 + ondernemingsnummer (10 cijfers). */
 export function peppolAdres(btw: string | null | undefined): string | null {
@@ -120,7 +120,7 @@ export function recommandFactuur(doc: FactuurDocument, pdf: { base64: string; be
         id: doc.nummer.replace(/[^\x21-\x7E]/g, '').slice(0, 60) || 'factuur',
         mimeCode: 'application/pdf',
         filename: pdf.bestandsnaam.replace(/[^\x20-\x7E]/g, '_'),
-        description: `Factuur ${doc.nummer}`,
+        description: `${docWoord(doc)} ${doc.nummer}`,
         embeddedDocument: pdf.base64,
       }, ...bijlagen.map((b, i) => ({
         id: `BIJLAGE-${i + 1}`,
@@ -129,6 +129,23 @@ export function recommandFactuur(doc: FactuurDocument, pdf: { base64: string; be
         description: b.naam.replace(/[^\x20-\x7E]/g, '_').slice(0, 100),
         embeddedDocument: b.base64,
       }))],
+    },
+  }
+}
+
+/** De body voor een creditnota: dezelfde koper, regels en bijlagen, met een verwijzing naar de factuur en zonder betaling. */
+export function recommandCreditnota(doc: FactuurDocument, pdf: { base64: string; bestandsnaam: string }, bijlagen: { naam: string; mime: string; base64: string }[] = []) {
+  if (!doc.credit) throw new Error('Dit is geen creditnota.')
+  const { recipient, document: f } = recommandFactuur(doc, pdf, bijlagen)
+  return {
+    recipient, documentType: 'creditNote' as const,
+    document: {
+      creditNoteNumber: f.invoiceNumber, issueDate: f.issueDate, currency: f.currency,
+      note: [`Creditnota op factuur ${doc.credit.nummer} van ${datumBe(doc.credit.datum)}.`, doc.credit.reden ? `Reden: ${doc.credit.reden}` : null, 'note' in f ? f.note : null].filter(Boolean).join('\n').slice(0, 1000),
+      invoiceReferences: [{ id: doc.credit.nummer, issueDate: doc.credit.datum }],
+      ...('purchaseOrderReference' in f ? { purchaseOrderReference: f.purchaseOrderReference } : {}),
+      ...('billingPeriod' in f ? { billingPeriod: f.billingPeriod } : {}),
+      buyer: f.buyer, lines: f.lines, attachments: f.attachments,
     },
   }
 }

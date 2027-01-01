@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Layers, Loader2, X } from 'lucide-react'
+import { RolCijfer } from '@/components/ui/rol-cijfer'
 import { NaarBody } from '@/components/admin/naar-body'
 import { INP } from '@/app/admin/instellingen/ui'
 import { datumNl, euro2, type Moment } from '@/lib/facturatie/planner-model'
@@ -33,11 +34,11 @@ export function SamenvoegBalk({ gekozen, vanKlant, onAlleVanKlant, onWis, onSame
   return (
     <NaarBody>
       <div className="fixed inset-x-0 bottom-3 z-[60] flex justify-center px-3 pointer-events-none">
-        <div role="region" aria-label="Facturen samenvoegen" className="pointer-events-auto w-full max-w-3xl rounded-2xl bg-gray-900 text-white shadow-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
+        <div role="region" aria-label="Facturen samenvoegen" className="m-op pointer-events-auto w-full max-w-3xl rounded-2xl bg-gray-900 text-white shadow-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
           <div className="min-w-0 flex-1 flex items-start gap-2.5">
             <Layers className="h-4 w-4 shrink-0 mt-0.5" />
             <div className="min-w-0">
-              <div className="text-sm font-semibold">{gekozen.length} {gekozen.length === 1 ? 'factuur' : 'facturen'} aangeduid · <span className="whitespace-nowrap">{euro2(totaal)} excl. btw</span></div>
+              <div className="text-sm font-semibold"><RolCijfer tekst={String(gekozen.length)} /> {gekozen.length === 1 ? 'factuur' : 'facturen'} aangeduid · <span className="whitespace-nowrap"><RolCijfer tekst={euro2(totaal)} /> excl. btw</span></div>
               <div className="text-[11px] text-gray-300">
                 {reden ?? (gekozen.length < 2 ? `Duid nog een factuur van ${klant} aan om samen te voegen.` : `Wordt één factuur voor ${klant}.`)}
               </div>

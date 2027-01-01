@@ -15,6 +15,8 @@ import { geopendTekst } from '@/lib/klant-geopend'
 import { datumKort, type KaartOpdracht } from './types'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { opvolgRegel } from '@/lib/opdrachten-opvolgtaak'
+import { vloei } from '@/lib/beweging'
+import { RolCijfer } from '@/components/ui/rol-cijfer'
 
 const PER_KOLOM = 30
 
@@ -94,10 +96,10 @@ export function KanbanBord({ kaarten, laden, onOpen, onVerplaats, onNieuw, onVer
               <div className="flex items-center gap-2 min-w-0">
                 <span className={`h-2 w-2 rounded-full shrink-0 ${FASE_STIP[kol.key]}`} />
                 <span className="text-[13px] font-semibold text-gray-900 truncate">{kol.label}</span>
-                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-white text-[11px] font-semibold text-gray-700 inline-flex items-center justify-center tabular-nums">{lijst.length}</span>
+                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-white text-[11px] font-semibold text-gray-700 inline-flex items-center justify-center tabular-nums"><RolCijfer tekst={String(lijst.length)} /></span>
               </div>
               <div className="flex items-center gap-0.5 shrink-0">
-                {!zonderBedragen && <span className={`text-xs tabular-nums ${waarde ? 'text-gray-600' : 'text-gray-300'}`} title="Waarde excl. btw">{formatEuro(waarde)}</span>}
+                {!zonderBedragen && <span className={`text-xs tabular-nums ${waarde ? 'text-gray-600' : 'text-gray-300'}`} title="Waarde excl. btw"><RolCijfer tekst={formatEuro(waarde)} /></span>}
                 {(kol.key === 'potentieel' || kol.key === 'offerte') && (
                   <button type="button" onClick={() => onNieuw(kol.key)} title={`Nieuwe kaart in ${kol.label}`} aria-label={`Nieuwe kaart in ${kol.label}`}
                     className="h-6 w-6 rounded-md flex items-center justify-center text-gray-500 hover:bg-white hover:text-black">
@@ -106,7 +108,7 @@ export function KanbanBord({ kaarten, laden, onOpen, onVerplaats, onNieuw, onVer
                 )}
               </div>
             </header>
-            <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-2">
+            <div ref={vloei} className="flex-1 overflow-y-auto px-2 pb-2 space-y-2">
               {lijst.slice(0, max).map((o) => (
                 <Kaart key={o.id} o={o} sleept={sleepId === o.id} menuOpen={menuId === o.id} opvolging={opvolging?.[o.id]}
                   onOpen={() => onOpen(o)}
@@ -256,7 +258,7 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
       onClick={onOpen}
       onKeyDown={(e) => { if (e.key === 'Enter') onOpen() }}
       tabIndex={0}
-      className={`group relative rounded-xl border border-black/[0.07] hover:border-black/[0.16] bg-white pl-3.5 pr-3 py-2.5 cursor-pointer select-none shadow-[0_1px_2px_rgba(15,15,15,0.04)] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 ${sleept ? 'opacity-40' : ''}`}>
+      className={`group relative rounded-xl border border-black/[0.07] hover:border-black/[0.16] bg-white pl-3.5 pr-3 py-2.5 cursor-pointer select-none shadow-[0_1px_2px_rgba(15,15,15,0.04)] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 ${sleept ? 'opacity-40 m-sleept' : ''}`}>
       {/* Het bedrijf als streep links (blauw = Solutions, geel = Media), zoals vroeger het randje. */}
       <span aria-hidden title={bedrijf === 'nextgensolutions' ? 'NextGenSolutions' : bedrijf === 'nextgenmedia' ? 'NextGenMedia' : undefined}
         className={`absolute -left-px -top-px -bottom-px w-[4px] rounded-l-xl ${rand}`} />

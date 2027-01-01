@@ -1,5 +1,6 @@
 'use client'
 
+import { RolCijfer } from '@/components/ui/rol-cijfer'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -17,6 +18,7 @@ import { LijstVenster } from './lijst-venster'
 import { cn } from '@/lib/utils'
 import { dagBrussel } from '@/lib/personeel/tijd'
 import { PaginaLink } from '@/components/admin/mijn-modules'
+import { vloei } from '@/lib/beweging'
 
 type LijstData = { lijst: Lijst; leads: Lead[]; agendaLijsten: AgendaLijsten; vast: BelBedrijf | null; vandaag: string; rechten: Rechten }
 type Dialoog = { soort: 'geen' | 'terug' | 'afspraak'; lead: Lead } | null
@@ -136,7 +138,7 @@ export function LijstScherm({ id, startLead, startFocus, startImport }: { id: st
 
       {gekozen.size > 0 && rechten.aanpassen && (
         <div className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-2xl border border-gray-200 bg-white/95 backdrop-blur px-3 py-2 shadow-sm">
-          <span className="text-sm font-medium">{gekozen.size} gekozen</span>
+          <span className="text-sm font-medium"><RolCijfer tekst={String(gekozen.size)} /> gekozen</span>
           {filter === 'archief'
             ? <button type="button" onClick={() => void archiveer([...gekozen], true)} className="btn-secondary px-3 py-1.5 text-xs"><ArchiveRestore className="h-3.5 w-3.5" />Terug in de lijst</button>
             : <button type="button" onClick={() => void archiveer([...gekozen])} className="btn-secondary px-3 py-1.5 text-xs"><Archive className="h-3.5 w-3.5" />Archiveren</button>}
@@ -173,7 +175,7 @@ export function LijstScherm({ id, startLead, startFocus, startImport }: { id: st
                   <th className="table-th text-right">Uitkomst</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody ref={vloei} className="divide-y divide-gray-100">
                 {zichtbaar.slice(0, aantal).map((l) => (
                   <tr key={l.id} onClick={() => (filter === 'archief' ? undefined : openFocus(l.id))} className={cn('hover:bg-gray-50/80 align-top', filter !== 'archief' && 'cursor-pointer', gekozen.has(l.id) && 'bg-gray-50')}>
                     {rechten.aanpassen && (

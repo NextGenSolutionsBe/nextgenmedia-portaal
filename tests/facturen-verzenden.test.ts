@@ -97,9 +97,11 @@ test('een korting op een regel is geen verschil met de factuur', () => {
     assert.deepEqual(r.waarschuwingen, [])
     assert.equal(r.status, 'geen_directe_kosten')
   }
-  // Een echt verschil blijft een waarschuwing, en een negatieve lijn (creditnota) blijft negatief.
+  // Een echt verschil blijft een waarschuwing, en een lijn van een creditnota is het omgekeerde van die op de factuur, ook met korting.
   assert.equal(reken(1000, lijn({ korting_pct: 10 })).status, 'controle_vereist')
-  assert.equal(reken(-100, lijn({ prijs_excl: -100, korting_pct: 10 })).lijnenTotaal, -100)
+  const credit = reken(-90, lijn({ prijs_excl: -100, korting_pct: 10 }))
+  assert.deepEqual([credit.lijnenTotaal, credit.waarschuwingen], [-90, []])
+  assert.equal(reken(-100, lijn({ prijs_excl: -100 })).lijnenTotaal, -100)
 })
 
 type Rij = Record<string, unknown>

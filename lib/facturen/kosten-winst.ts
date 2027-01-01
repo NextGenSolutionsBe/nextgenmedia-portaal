@@ -152,9 +152,9 @@ export function stelClassificatieVoor(omschrijving: string | null | undefined): 
 
 /** Verkoop van een lijn na korting. Een korting maakt een lijn nooit negatief. */
 function verkoopVan(l: Pick<Lijn, 'aantal' | 'prijs_excl' | 'korting_pct' | 'korting_eur'>): number {
-  const bruto = n(l.aantal) * n(l.prijs_excl)
+  const bruto = n(l.aantal) * Math.abs(n(l.prijs_excl)), teken = n(l.prijs_excl) < 0 ? -1 : 1 // negatief = een creditnota
   const pct = Math.min(100, Math.max(0, n(l.korting_pct))), eur = Math.max(0, n(l.korting_eur))
-  return bruto > 0 && (pct > 0 || eur > 0) ? Math.max(0, rond2(bruto * (1 - pct / 100) - eur)) : bruto
+  return teken * (bruto > 0 && (pct > 0 || eur > 0) ? Math.max(0, rond2(bruto * (1 - pct / 100) - eur)) : bruto)
 }
 
 export function berekenKostenWinst(f: FactuurInvoer): FactuurKostenWinst {
@@ -199,7 +199,7 @@ export function berekenKostenWinst(f: FactuurInvoer): FactuurKostenWinst {
   if (dubbels.length) waarschuwingen.push(`Mogelijk dubbel gekoppeld: ${dubbels.join(', ')}.`)
   if (lijnenTotaal !== null && Math.abs(lijnenTotaal - lijnenBedrag) > 0.005) waarschuwingen.push(`De lijnen tellen op tot ${rond2(lijnenTotaal)}, de factuur staat op ${rond2(lijnenBedrag)}.`)
   if (f.geenDirecteKostenBevestigd && actief.length > 0) waarschuwingen.push('Er is bevestigd dat er geen directe kosten zijn, maar er hangen wél kosten aan deze factuur.')
-  for (const l of perLijn) if (l.winst < 0) waarschuwingen.push(`Negatieve marge op lijn "${l.omschrijving}" (${rond2(l.winst)}).`)
+  for (const l of perLijn) if (l.winst < 0 && l.verkoop >= 0) waarschuwingen.push(`Negatieve marge op lijn "${l.omschrijving}" (${rond2(l.winst)}).`)
 
   const controle = (directeKosten > omzetExcl && omzetExcl > 0) || dubbels.length > 0
     || (lijnenTotaal !== null && Math.abs(lijnenTotaal - lijnenBedrag) > 0.005)

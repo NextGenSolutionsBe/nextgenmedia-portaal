@@ -26,6 +26,7 @@ export function nepBank(rijen: Record<string, Rij[]>, fouten: Record<string, Fou
       eq: (k: string, v: unknown) => { eisen.push((r) => r[k] === v); return q },
       neq: (k: string, v: unknown) => { eisen.push((r) => (r[k] ?? null) !== null && r[k] !== v); return q },
       is: (k: string, v: unknown) => { eisen.push((r) => (r[k] ?? null) === v); return q },
+      not: (k: string, op: string, v: unknown) => { eisen.push((r) => (op === 'is' ? (r[k] ?? null) !== v : !String(v).slice(1, -1).split(',').includes(String(r[k])))); return q },
       in: (k: string, v: unknown[]) => { eisen.push((r) => v.includes(r[k])); return q },
       gte: (k: string, v: string) => { eisen.push((r) => String(r[k]) >= v); return q },
       lte: (k: string, v: string) => { eisen.push((r) => String(r[k]) <= v); return q },

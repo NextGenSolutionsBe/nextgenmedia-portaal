@@ -14,6 +14,7 @@ import { heeftKilometers } from '@/lib/facturen/regels'
 import { KilometerCheck } from './kilometer-check'
 import { InterneKostCheck } from './interne-kost'
 import { FactuurMaken } from './factuur-maken'
+import { Stempel } from '@/components/ui/stempel'
 
 /**
  * Facturatieronde: Bram werkt alles af wat t.e.m. vandaag gefactureerd moet
@@ -68,8 +69,8 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
   const markeer = async (vertrokkenNr?: string) => {
     if (!huidig || !data) return
     if (data.ontbrekend.length > 0 && !bevestigd.has(huidig.id)) { toast.error('Er ontbreken gegevens. Vink eerst aan dat je de factuur toch volledig opmaakte.'); return }
-    if (!kmOk.has(huidig.id)) { toast.error('Vink eerst aan dat je de kilometervergoeding nakeek.'); return }
-    if (!kostOk.has(huidig.id)) { toast.error('Vul eerst de interne kost in, of kies Geen interne kost.'); return }
+    if (!huidig.creditVan && !kmOk.has(huidig.id)) { toast.error('Vink eerst aan dat je de kilometervergoeding nakeek.'); return }
+    if (!huidig.creditVan && !kostOk.has(huidig.id)) { toast.error('Vul eerst de interne kost in, of kies Geen interne kost.'); return }
     setBezig(true)
     try {
       // Vertrok de factuur al, dan geldt het nummer dat de klant kreeg.
@@ -151,7 +152,7 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
             </div>
           )}
           {!klaar && huidig && (
-            <div className={`rounded-2xl border p-4 sm:p-6 space-y-4 transition-colors ${isKlaar ? 'bg-[#166534] border-[#166534]' : 'bg-white border-gray-200'}`}>
+            <div className={`relative rounded-2xl border p-4 sm:p-6 space-y-4 transition-colors ${isKlaar ? 'bg-[#166534] border-[#166534]' : 'bg-white border-gray-200'}`}>
               <div className="flex items-start justify-between gap-3 flex-wrap">
                 <div className={isKlaar ? 'text-white' : ''}>
                   <div className={`text-xs ${isKlaar ? 'text-[#dcfce7]' : 'text-gray-500'}`}>Item {index + 1} van {lijst.length} · gepland {datumNl(huidig.datum)}</div>
@@ -164,6 +165,7 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
                   : <StatusBadge status={huidig.status} />}
               </div>
 
+              {isKlaar && <Stempel tekst={huidig.creditVan ? 'Verstuurd' : 'Gefactureerd'} />}
               {!isKlaar && dubbels && <DubbelMelding metLink regels={dubbels(huidig.id)} />}
               {fout && !data && <div className="text-sm text-red-700">{fout}</div>}
               {!data && !fout && <div className="py-10 text-center text-gray-400"><Loader2 className="h-5 w-5 animate-spin mx-auto" /></div>}
@@ -172,7 +174,7 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
                   <div className="mb-3 space-y-2">
                     <KopieerKnop tekst={factuurTekst(data)} label="Kopieer factuurgegevens" melding="Factuurgegevens gekopieerd (zonder interne notities)." />
                     <FactuurMaken key={huidig.id} itemId={data.id} klantId={data.client_id} nummer={isKlaar ? (data.detail.extern_factuurnummer ?? extern[huidig.id] ?? '') : (huidig.id in extern ? extern[huidig.id] : voorstelNr ?? '')}
-                      kmOk={kmOk.has(huidig.id) && kostOk.has(huidig.id)} onGemaild={isKlaar ? undefined : (nr) => zetVertrokken(huidig.id, nr)}
+                      credit={!!huidig.creditVan} kmOk={!!huidig.creditVan || (kmOk.has(huidig.id) && kostOk.has(huidig.id))} onGemaild={isKlaar ? undefined : (nr) => zetVertrokken(huidig.id, nr)}
                       onKlantGewijzigd={() => { onGewijzigd(); setCache((c) => { const n = { ...c }; delete n[huidig.id]; return n }) }}
                       onVerstuurd={isKlaar ? undefined : (nr) => { zetVertrokken(huidig.id, nr); void markeer(nr) }} />
                   </div>
@@ -194,7 +196,7 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
                 <span><b className="inline-flex items-center gap-1"><AlertTriangle className="h-3.5 w-3.5" />Gegevens ontbreken.</b> Ik heb de factuur toch volledig opgemaakt en wil dit item afwerken.</span>
               </label>
             )}
-            {data && !isKlaar && (
+            {data && !isKlaar && !huidig.creditVan && (
               <KilometerCheck aan={kmOk.has(huidig.id)} heeftKm={heeftKilometers(data.detail.regels)} momentId={huidig.id} titel={data.detail.titel}
                 onKm={(nieuw) => {
                   onGewijzigd()
@@ -210,7 +212,7 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
                 }}
                 onChange={(aan) => setKmOk((s) => { const n = new Set(s); if (aan) n.add(huidig.id); else n.delete(huidig.id); return n })} />
             )}
-            {data && !isKlaar && (
+            {data && !isKlaar && !huidig.creditVan && (
               <InterneKostCheck momentId={huidig.id} onStatus={(ok) => setKostOk((s) => { if (s.has(huidig.id) === ok) return s; const n = new Set(s); if (ok) n.add(huidig.id); else n.delete(huidig.id); return n })} />
             )}
             <div className="flex items-end gap-2 flex-wrap">
@@ -226,7 +228,7 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
               {!isKlaar && <button type="button" onClick={sla} disabled={bezig} className="btn-secondary text-sm"><SkipForward className="h-4 w-4" />Overslaan</button>}
               <button type="button" onClick={() => ga(index + 1 < lijst.length ? index + 1 : -1)} className="btn-secondary text-sm">Volgende<ChevronRight className="h-4 w-4" /></button>
               {!isKlaar && (
-                <button type="button" onClick={() => { void markeer() }} disabled={bezig || !data || (data.ontbrekend.length > 0 && !bevestigd.has(huidig.id)) || !kmOk.has(huidig.id) || !kostOk.has(huidig.id)}
+                <button type="button" onClick={() => { void markeer() }} disabled={bezig || !data || (data.ontbrekend.length > 0 && !bevestigd.has(huidig.id)) || (!huidig.creditVan && (!kmOk.has(huidig.id) || !kostOk.has(huidig.id)))}
                   className="btn-primary text-sm bg-[#166534] hover:bg-[#14532d] text-white border-[#166534]">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}Markeren als gefactureerd</button>
               )}
             </div>

@@ -8,6 +8,7 @@ import {
 } from '@/lib/vennoot-uitgaven'
 import type { VennotenData } from '@/lib/vennoot-uitgaven-server'
 import { AkkoordChips, dag, eur, eurKort } from './gedeeld'
+import { RolCijfer } from '@/components/ui/rol-cijfer'
 
 /**
  * Het rekeningoverzicht van Uitgaven vennoten: zoals een bankafschrift, met
@@ -47,7 +48,7 @@ export function Samenvatting({ per, alles, tot, verwacht, wachtTotaal }: {
         </div>
         <div className="min-w-0 ml-auto text-right">
           <div className="text-[11px] text-gray-500">{eindeLabel}</div>
-          <div className={`text-lg sm:text-2xl font-semibold tabular-nums whitespace-nowrap ${per.einde < 0 ? 'text-red-600' : 'text-gray-900'}`}>{eur(per.einde)}</div>
+          <div className={`text-lg sm:text-2xl font-semibold tabular-nums whitespace-nowrap ${per.einde < 0 ? 'text-red-600' : 'text-gray-900'}`}><RolCijfer tekst={eur(per.einde)} /></div>
         </div>
       </div>
       {verwacht && <p className="text-[11px] text-gray-500">Als er niets anders uitgegeven wordt: het maandbudget, goedgekeurd extra budget en de vaste uitgaven die gepland staan.</p>}

@@ -13,7 +13,7 @@ import QRCode from 'qrcode'
 import { ngmFonts, ngmLogo, ngsFonts, ngsLogo, NGM_PDF, NGS_PDF, type NgmFonts } from '@/lib/pdf-merk'
 import { eenheidTekst } from '@/lib/facturen/regels'
 import {
-  FACTUUR_AFZENDER, MERK_INFO, datumBe, eenheidsprijsBe, euroBe, getalBe, onderaanTeksten, regelBedrag, type FactuurDocument,
+  FACTUUR_AFZENDER, MERK_INFO, datumBe, docWoord, eenheidsprijsBe, euroBe, getalBe, onderaanTeksten, regelBedrag, type FactuurDocument,
 } from '@/lib/facturen/factuur-document'
 import { VOORWAARDEN_URL } from '@/lib/facturen/voorwaarden'
 import { passendeTekens } from '@/lib/pdf-knip'
@@ -99,8 +99,9 @@ export async function maakFactuurPdf(doc: FactuurDocument): Promise<Uint8Array> 
   const regular = f.font
   const sterk = f.nadruk
 
-  pdf.setTitle(`Factuur ${doc.nummer}`)
-  pdf.setSubject(`Factuur ${doc.nummer} van ${merk.naam} (${a.vennootschap}) aan ${doc.klant.naam}`)
+  const woordDoc = docWoord(doc)
+  pdf.setTitle(`${woordDoc} ${doc.nummer}`)
+  pdf.setSubject(`${woordDoc} ${doc.nummer} van ${merk.naam} (${a.vennootschap}) aan ${doc.klant.naam}`)
   pdf.setAuthor(a.vennootschap)
   pdf.setCreator('NextGen Agency')
   pdf.setProducer('NextGen Agency')
@@ -140,7 +141,7 @@ export async function maakFactuurPdf(doc: FactuurDocument): Promise<Uint8Array> 
     tekst(p, 'RPR Antwerpen,', 18, y, { size: 7.5, kleur: S.opKolomZacht }); y -= 10
     tekst(p, 'afdeling Hasselt', 18, y, { size: 7.5, kleur: S.opKolomZacht })
     // "Factuur" verticaal, van onder naar boven, boven het nummer.
-    const woord = veilig('Factuur', f.titel)
+    const woord = veilig(woordDoc, f.titel)
     const groot = 76
     p.drawText(woord, { x: 18 + groot * 0.78, y: 92, size: groot, font: f.titel, color: S.opKolom, rotate: degrees(90) })
     tekst(p, doc.nummer, 18, VOET, { size: 13, font: f.vet, kleur: S.nummer })
@@ -159,7 +160,9 @@ export async function maakFactuurPdf(doc: FactuurDocument): Promise<Uint8Array> 
   // Factuurgegevens.
   y -= 18
   const meta: [string, string][] = [
-    ['Factuurnummer', doc.nummer], ['Factuurdatum', datumBe(doc.datum)], ['Vervaldatum', datumBe(doc.vervaldatum)],
+    ...(doc.credit
+      ? [['Creditnotanummer', doc.nummer], ['Datum', datumBe(doc.datum)], ['Op factuur', doc.credit.nummer], ['Van', datumBe(doc.credit.datum)]] as [string, string][]
+      : [['Factuurnummer', doc.nummer], ['Factuurdatum', datumBe(doc.datum)], ['Vervaldatum', datumBe(doc.vervaldatum)]] as [string, string][]),
   ]
   if (doc.bestelbon) meta.push(['Bestelbon', doc.bestelbon])
   if (doc.referentie) meta.push(['Uw referentie', doc.referentie])
@@ -225,13 +228,14 @@ export async function maakFactuurPdf(doc: FactuurDocument): Promise<Uint8Array> 
     tekst(p, b.pct === 0 && doc.regime === 'eu_verlegd' ? `Btw verlegd op ${euroBe(b.excl)}` : `Btw ${getalBe(b.pct)}% op ${euroBe(b.excl)}`, tl, y, { size: 8, kleur: S.zacht })
     tekst(p, euroBe(b.btw), R, y, { size: 8, kleur: S.zacht, rechts: true }); y -= 12
   }
-  tekst(p, 'Totaal (te betalen)', tl, y, { size: 10, font: f.vet }); tekst(p, euroBe(t.incl), R, y, { size: 10, font: f.vet, rechts: true })
+  tekst(p, doc.credit ? 'Totaal creditnota' : 'Totaal (te betalen)', tl, y, { size: 10, font: f.vet }); tekst(p, euroBe(t.incl), R, y, { size: 10, font: f.vet, rechts: true })
   p.drawLine({ start: { x: tl, y: y - 5 }, end: { x: R, y: y - 5 }, thickness: 1.6, color: S.accent })
   y -= 30
 
   // Onderaan: betaling, extra gegevens, opmerkingen en vermeldingen (verankerd aan de onderkant).
   const vast = onderaanTeksten(doc)
   const opm: { t: string; font: PDFFont }[] = []
+  if (doc.credit?.reden) opm.push({ t: `Reden: ${doc.credit.reden}`, font: sterk })
   if (doc.opmerking) opm.push({ t: doc.opmerking, font: regular })
   opm.push({ t: vast.betaling, font: regular })
   if (vast.overgang) opm.push({ t: vast.overgang, font: regular })
@@ -239,13 +243,14 @@ export async function maakFactuurPdf(doc: FactuurDocument): Promise<Uint8Array> 
   const opmRegels = opm.map((o) => ({ font: o.font, regels: wikkel(o.font, veilig(o.t, o.font), 8, BREED) }))
   const bedrijfRegels = wikkel(regular, veilig(vast.bedrijf, regular), 8, BREED)
   const QR = 64
-  const blokHoogte = (QR + 26) + 16 + 12 + bedrijfRegels.length * 10 + 14 + 12 + opmRegels.reduce((n, o) => n + o.regels.length * 10 + 5, 0) + 10 + 12
+  const blokHoogte = (doc.credit ? 0 : QR + 26) + 16 + 12 + bedrijfRegels.length * 10 + 14 + 12 + opmRegels.reduce((n, o) => n + o.regels.length * 10 + 5, 0) + 10 + 12
   const onderTop = VOET + 22 + blokHoogte
   if (y < onderTop) { p = nieuwePagina() }
   let yb = onderTop
 
   // QR en betalingsinstructies.
-  const instr: [string, string][] = [['Mededeling', doc.mededeling ?? doc.nummer], ['Rekeningnummer (IBAN)', a.iban], ['BIC', a.bic]]
+  // Een creditnota vraagt geen betaling.
+  const instr: [string, string][] = doc.credit ? [] : [['Mededeling', doc.mededeling ?? doc.nummer], ['Rekeningnummer (IBAN)', a.iban], ['BIC', a.bic]]
   const qx = R - 300
   if (doc.qr) {
     try {
@@ -260,13 +265,13 @@ export async function maakFactuurPdf(doc: FactuurDocument): Promise<Uint8Array> 
     } catch { /* zonder QR-code: de instructies volstaan */ }
   }
   const ix = qx + QR + 14
-  tekst(p, 'Betalingsinstructies', R, yb - 8, { size: 9, font: f.vet, rechts: true })
+  if (!doc.credit) tekst(p, 'Betalingsinstructies', R, yb - 8, { size: 9, font: f.vet, rechts: true })
   instr.forEach(([l, w], i) => {
     const yy = yb - 24 - i * 12
     tekst(p, l, ix, yy, { size: 8.5, font: sterk })
     tekst(p, w, R, yy, { size: 8.5, rechts: true })
   })
-  yb -= QR + 30
+  if (!doc.credit) yb -= QR + 30
 
   tekst(p, 'Extra bedrijfsgegevens', L, yb, { size: 8.5, font: f.vet }); yb -= 12
   for (const r of bedrijfRegels) { tekst(p, r, L, yb, { size: 8, kleur: S.zacht }); yb -= 10 }

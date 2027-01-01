@@ -251,9 +251,9 @@ function NavItem({
       <span className="flex-1">{item.label}</span>
       {/* Rood telbolletje: iets is te laat en vraagt aandacht. */}
       {badge > 0 && (
-        <span
+        <span key={badge}
           title={`${badge} ${badge === 1 ? 'opdracht is' : 'opdrachten zijn'} te laat`}
-          className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+          className="m-plof ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
           {badge > 99 ? '99+' : badge}
         </span>
       )}
@@ -452,7 +452,7 @@ export function AdminSidebar({ allowedModules, isEmployee = false, naam, email, 
         <BedrijfSchakelaar huidig={bedrijfFilter} vast={bedrijfVast} links={linksPerWeergave} onKies={setWeergave} />
 
         {/* Navigation */}
-        <nav className="flex-1 px-3 py-3 overflow-y-auto no-scrollbar">
+        <nav className="glij-nav flex-1 px-3 py-3 overflow-y-auto no-scrollbar">
           {/* Wie ook een personeelsdossier heeft: inklokken, planning en
               beschikbaarheid, met dezelfde login als het portaal. */}
           {mijnWerk && (

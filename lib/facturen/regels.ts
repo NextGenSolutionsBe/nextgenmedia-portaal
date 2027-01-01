@@ -70,14 +70,16 @@ export function getal(v: unknown, standaard = 0): number {
 const rondAantal = (n: number): number => Math.round(n * 10000) / 10000
 const rondPct = (n: number): number => Math.round(Math.min(100, Math.max(0, n || 0)) * 100) / 100
 
+/** Btw in centen, even ver afgerond voor een creditnota (negatief) als voor de factuur. */
+const btwCenten = (excl: number, pct: number): number => Math.sign(excl) * Math.round(Math.abs(excl) * (pct || 0) / 100) || 0
+
 /** De centen van één regel: aantal × prijs, min korting, dan btw op het afgeronde exclusieve bedrag. */
 function regelCenten(r: Pick<FactuurRegel, 'aantal' | 'prijs_excl' | 'btw_pct' | 'korting_pct' | 'korting_eur'>): { excl: number; btw: number } {
-  const bruto = rondAantal(r.aantal) * r.prijs_excl
+  const bruto = rondAantal(r.aantal) * Math.abs(r.prijs_excl)
   const netto = bruto * (1 - rondPct(r.korting_pct) / 100) - Math.max(0, r.korting_eur || 0)
-  // Een korting maakt een regel nooit negatief.
-  const excl = Math.max(0, centen(netto))
-  const btw = Math.round(excl * (r.btw_pct || 0) / 100)
-  return { excl, btw }
+  // Een korting maakt een regel nooit negatief. Een regel van een creditnota (negatieve prijs) is exact het omgekeerde van die op de factuur.
+  const excl = Math.max(0, centen(netto)) * (r.prijs_excl < 0 ? -1 : 1) || 0
+  return { excl, btw: btwCenten(excl, r.btw_pct) }
 }
 
 export function berekenRegel(r: Pick<FactuurRegel, 'aantal' | 'prijs_excl' | 'btw_pct' | 'korting_pct' | 'korting_eur'>): Bedragen {
@@ -101,9 +103,9 @@ export function berekenTotalen(regels: FactuurRegel[]): Totalen {
     per.set(r.btw_pct, p)
   }
   for (const [pct, p] of per) {
-    p.btw = Math.round(p.excl * (pct || 0) / 100)
+    p.btw = btwCenten(p.excl, pct)
     btw += p.btw
-    eBtw += Math.round(p.extra * (pct || 0) / 100)
+    eBtw += btwCenten(p.extra, pct)
   }
   const cBtw = btw - eBtw
   const b = (e: number, t: number): Bedragen => ({ excl: euro(e), btw: euro(t), incl: euro(e + t) })

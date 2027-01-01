@@ -9,6 +9,7 @@ import type { OpvolgGroep, OpvolgItem } from '@/lib/notifications'
 import { dagLangNaam, standaardTaakDag, type LabelToon, type OpvolgLabel } from '@/lib/opvolging-label'
 import { NieuweTaak } from '@/components/admin/clickup-taken'
 import { PaginaLink } from '@/components/admin/mijn-modules'
+import { vloei } from '@/lib/beweging'
 
 // "Op te volgen" — bovenaan het Command Center: per soort wat er nu ligt, met
 // namen en per regel wanneer het moet gebeuren. Elke regel kan een taak krijgen
@@ -68,7 +69,7 @@ export function OpvolgingKaarten({ groepen: alle }: { groepen: OpvolgGroep[] }) 
               {g.items.length === 0 ? (
                 <p className="text-sm text-gray-400 py-1">{g.leeg}</p>
               ) : (
-                <ul className="-mx-2 flex-1">
+                <ul ref={vloei} className="-mx-2 flex-1">
                   {g.items.map((i) => (
                     <li key={i.id} className="flex items-start gap-1 rounded-lg hover:bg-gray-50">
                       <PaginaLink href={i.href} className="min-w-0 flex-1 px-2 py-1.5">

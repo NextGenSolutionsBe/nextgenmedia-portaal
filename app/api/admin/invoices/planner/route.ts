@@ -255,8 +255,8 @@ async function postHandler(req: NextRequest) {
         // Vertrok ze al eerder (gemaild of via Peppol), dan houdt ze dat nummer en die dag.
         const vertrek = await nummerVanVertrek(admin, await vertrekSleutels(admin, inv.id), externNr === undefined ? inv.extern_factuurnummer : externNr)
         if (vertrek.bots) return NextResponse.json({ error: alMetNummer(vertrek.bots) }, { status: 409 })
-        // Vertrok ze nog niet via de app, dan moet de btw juist zijn voor deze klant.
-        if (!vertrek.op) {
+        // Vertrok ze nog niet via de app, dan moet de btw juist zijn voor deze klant. Een creditnota volgt de btw van haar factuur.
+        if (!vertrek.op && !inv.credit_van) {
           const lijnen = await lijstOfFout<{ btw_pct: number | null }>(admin.from('invoice_lines').select('btw_pct').eq('invoice_id', inv.id))
           const btwFout = await waaromBtwNiet(admin, inv.client_id, lijnen.length ? lijnen.map((l) => Number(l.btw_pct ?? inv.vat_pct)) : [Number(inv.vat_pct)])
           if (btwFout) return NextResponse.json({ error: btwFout }, { status: 409 })

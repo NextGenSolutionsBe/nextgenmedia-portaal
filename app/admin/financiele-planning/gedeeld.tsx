@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { NaarBody } from '@/components/admin/naar-body'
+import { RolCijfer } from '@/components/ui/rol-cijfer'
 
 export const e0 = (x: number) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(Math.round(x))
 export const e2 = (x: number) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(x)
@@ -142,7 +143,7 @@ export function Tegel({ titel, cijfer, info, voet, sub, spark, periode, toon, on
         {periode && <span className="tegel-periode">{periode}</span>}
       </div>
       <div className="min-w-0">
-        <div className={`tegel-cijfer whitespace-nowrap !text-xl sm:!text-[26px] ${toon === 'goed' ? '!text-green-700' : toon === 'slecht' ? '!text-red-600' : ''}`}>{teken && <span className="text-gray-300 font-semibold mr-1.5" aria-hidden>{teken}</span>}{cijfer}</div>
+        <div className={`tegel-cijfer whitespace-nowrap !text-xl sm:!text-[26px] ${toon === 'goed' ? '!text-green-700' : toon === 'slecht' ? '!text-red-600' : ''}`}>{teken && <span className="text-gray-300 font-semibold mr-1.5" aria-hidden>{teken}</span>}<RolCijfer tekst={cijfer} /></div>
         {onder && <div className="text-xs text-gray-500 mt-1.5 truncate">{onder}</div>}
       </div>
       {spark}

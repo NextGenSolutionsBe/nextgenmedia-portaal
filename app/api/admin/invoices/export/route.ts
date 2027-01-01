@@ -33,11 +33,11 @@ export async function GET(req: NextRequest) {
     const van = req.nextUrl.searchParams.get('van'), tot = req.nextUrl.searchParams.get('tot')
     if (!isDatum(van) || !isDatum(tot) || van! > tot!) return NextResponse.json({ error: 'Kies een periode (van en tot).' }, { status: 400 })
     const admin = createAdminSupabaseClient()
-    type F = { id: string; client_id: string | null; invoice_date: string; sent_at: string | null; description: string | null; kind: string | null; amount_excl: number | null; vat_pct: number | null; service_slug: string | null; extern_factuurnummer: string | null; reference: string | null; klant_referentie: string | null; bedrijf: string | null; dienst: string | null; created_by: string | null }
+    type F = { id: string; client_id: string | null; invoice_date: string; sent_at: string | null; description: string | null; kind: string | null; amount_excl: number | null; vat_pct: number | null; service_slug: string | null; extern_factuurnummer: string | null; reference: string | null; klant_referentie: string | null; bedrijf: string | null; dienst: string | null; created_by: string | null; credit_van: string | null }
     const [vast, inv, maanden] = await Promise.all([
       vastVoor(p.userId),
       alleRijen<F>((a, b) => admin.from('invoices')
-        .select('id, client_id, invoice_date, sent_at, description, status, kind, amount_excl, vat_pct, service_slug, extern_factuurnummer, reference, klant_referentie, bedrijf, dienst, created_by')
+        .select('id, client_id, invoice_date, sent_at, description, status, kind, amount_excl, vat_pct, service_slug, extern_factuurnummer, reference, klant_referentie, bedrijf, dienst, created_by, credit_van')
         .in('status', UITGEREIKT).order('id').range(a, b)),
       alleRijen<ExportMaand>((a, b) => admin.from('recurring_invoice_months')
         .select('*')
@@ -74,7 +74,7 @@ export async function GET(req: NextRequest) {
       if (!eigen.length || Math.abs(eigen.reduce((t, r) => t + r.be.excl, 0) - (Number(f.amount_excl) || 0)) > 0.02) {
         const excl = Number(f.amount_excl) || 0, pct = Number(f.vat_pct ?? 21)
         const b = bedrijf(f.bedrijf)
-        uit.push({ ...basis, handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(f.dienst ?? f.service_slug), omschrijving: f.description ?? '', aantal: 1, eenheidsprijs: excl, btw_pct: pct, excl, btw: Math.round(excl * pct) / 100, incl: Math.round(excl * (100 + pct)) / 100, ...btwVakVan(k ?? null, pct) })
+        uit.push({ ...basis, handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(f.dienst ?? f.service_slug), omschrijving: f.description ?? '', aantal: 1, eenheidsprijs: excl, btw_pct: pct, excl, btw: Math.round(excl * pct) / 100, incl: Math.round(excl * (100 + pct)) / 100, ...btwVakVan(k ?? null, pct, !!f.credit_van) })
         continue
       }
       const begin = uit.length
@@ -83,7 +83,7 @@ export async function GET(req: NextRequest) {
         uit.push({
           ...basis, handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(r.dienst ?? r.service_slug ?? f.dienst ?? f.service_slug),
           omschrijving: [r.artikel, r.omschrijving].filter(Boolean).join(' · ') || f.description || '', aantal: Number(r.aantal) || 0, eenheidsprijs: Number(r.prijs_excl) || 0,
-          btw_pct: Number(r.btw_pct) || 0, excl: be.excl, btw: be.btw, incl: be.incl, ...btwVakVan(k ?? null, Number(r.btw_pct) || 0),
+          btw_pct: Number(r.btw_pct) || 0, excl: be.excl, btw: be.btw, incl: be.incl, ...btwVakVan(k ?? null, Number(r.btw_pct) || 0, !!f.credit_van),
         })
       }
       sluitBtwAan(uit, begin)

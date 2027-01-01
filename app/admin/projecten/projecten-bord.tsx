@@ -25,6 +25,7 @@ import { haalKlanten } from '@/lib/klanten-lijst'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { PaginaLink } from '@/components/admin/mijn-modules'
+import { vloei } from '@/lib/beweging'
 
 /**
  * Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf. Bovenaan "Alles"
@@ -193,7 +194,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
                 <h2 className="px-1.5 pb-2 flex items-center justify-between text-[12px] font-semibold text-gray-700">
                   <span className="truncate">{f.label}</span><span className="text-gray-400 tabular-nums">{kaarten.length}</span>
                 </h2>
-                <div className="space-y-2 min-h-[40px]">
+                <div ref={vloei} className="space-y-2 min-h-[40px]">
                   {kaarten.map((k) => (
                     <KaartBlok key={k.id} k={k} fases={soortTab.fases} sleept={sleept === k.id} archief={archief}
                       onOpen={() => setOpen(k.id)} onDrag={(aan) => setSleept(aan ? k.id : null)}
@@ -238,7 +239,7 @@ function KaartBlok({ k, fases, sleept, archief, onOpen, onDrag, onVolgende, onIm
   return (
     <article draggable={!archief} onDragStart={() => onDrag(true)} onDragEnd={() => onDrag(false)} onClick={onOpen} tabIndex={0}
       onKeyDown={(e) => { if (e.key === 'Enter') onOpen() }}
-      className={`group relative rounded-lg border border-gray-200 bg-white px-2.5 py-2 cursor-pointer hover:border-gray-300 hover:shadow-sm transition ${sleept ? 'opacity-40' : ''}`}>
+      className={`group relative rounded-lg border border-gray-200 bg-white px-2.5 py-2 cursor-pointer hover:border-gray-300 hover:shadow-sm transition ${sleept ? 'opacity-40 m-sleept' : ''}`}>
       <p className="text-[13px] font-medium text-gray-900 leading-snug truncate pr-6">{k.klant_naam || k.titel}</p>
       {k.klant_naam && k.titel && k.titel !== k.klant_naam && <p className="text-xs text-gray-500 leading-snug line-clamp-2">{k.titel}</p>}
       {(k.deadline || k.facturatie) && (

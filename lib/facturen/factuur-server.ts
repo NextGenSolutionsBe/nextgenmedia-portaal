@@ -96,12 +96,13 @@ export async function bereidFactuur(admin: Admin, o: { id: string; veld?: string
   const u = bouwFactuur(item.detail, { merk: merk ?? 'nextgenmedia', nummer, datum, uitgereikt })
   // Een onderneming in het buitenland: geen Belgische btw.
   const stand = btwStand(item.detail.klant)
-  const verleggen = !uitgereikt && stand.nul && item.detail.regels.some((r) => r.btw_pct > 0)
+  const isCredit = !!item.detail.credit
+  const verleggen = !uitgereikt && !isCredit && stand.nul && item.detail.regels.some((r) => r.btw_pct > 0)
   if (verleggen) fouten.push(waaromNul(item.detail.klant!))
   const waarschuwingen = verleggen ? u.waarschuwingen.filter((w) => !/Kijk de btw na\.$/.test(w)) : u.waarschuwingen
   // Verleggen kan enkel met een btw-nummer dat nu geldig is: nagekeken vóór er een factuur vertrekt, met bewijs.
   let btw_controle: string | null = null
-  if (!uitgereikt && !verleggen && u.doc?.regime === 'eu_verlegd') {
+  if (!uitgereikt && !isCredit && !verleggen && u.doc?.regime === 'eu_verlegd') {
     const c = await controleerBtwNummer(admin, { naam: u.doc.klant.naam, btw: u.doc.klant.btwRuw, clientId: item.detail.klant?.id })
     if (c.fout) fouten.push(c.fout)
     if (c.waarschuwing) waarschuwingen.push(c.waarschuwing)

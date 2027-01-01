@@ -27,6 +27,8 @@ export type BundelFactuur = {
   invoice_date: string | null
   description: string | null
   amount_excl: number | string | null
+  /** Een creditnota hoort bij haar eigen factuur en blijft altijd apart. */
+  credit_van?: string | null
 }
 
 export const isOpen = (f: Pick<BundelFactuur, 'status' | 'gebundeld_in' | 'wacht_op'>): boolean =>
@@ -35,6 +37,7 @@ export const isOpen = (f: Pick<BundelFactuur, 'status' | 'gebundeld_in' | 'wacht
 /** Waarom een factuur niet bij de hoofdfactuur kan (null = kan wel). Zelfde regels als de databank. */
 export function waaromNietBundelen(h: BundelFactuur, o: BundelFactuur): string | null {
   if (o.id === h.id) return 'Dat is de factuur zelf.'
+  if (h.credit_van || o.credit_van) return 'Een creditnota blijft apart.'
   if ((o.client_id ?? null) !== (h.client_id ?? null)) return 'Andere klant.'
   if (h.contract_id && !o.contract_id) return 'Hangt aan geen contract.'
   if ((o.bedrijf ?? '') !== (h.bedrijf ?? '')) return 'Ander bedrijf.'
@@ -60,8 +63,9 @@ export function kiesHoofd<T extends Pick<BundelFactuur, 'contract_id' | 'invoice
 }
 
 /** Waarom deze keuze niet samen kan (null = kan wel). Enkel open facturen van één klant en één bedrijf. */
-export function waaromNietSamen(lijst: Pick<BundelFactuur, 'client_id' | 'bedrijf'>[]): string | null {
+export function waaromNietSamen(lijst: Pick<BundelFactuur, 'client_id' | 'bedrijf' | 'credit_van'>[]): string | null {
   if (lijst.length < 2) return 'Duid minstens twee facturen aan.'
+  if (lijst.some((f) => f.credit_van)) return 'Een creditnota blijft apart.'
   if (lijst.length > 40) return 'Hoogstens 40 facturen tegelijk.'
   if (new Set(lijst.map((f) => f.client_id ?? '')).size > 1 || !lijst[0].client_id) return 'Enkel facturen van dezelfde klant.'
   if (new Set(lijst.map((f) => f.bedrijf ?? '')).size > 1) return 'Enkel facturen van hetzelfde bedrijf.'

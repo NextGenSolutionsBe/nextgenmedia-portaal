@@ -53,8 +53,14 @@ export function exportMaanden(maanden: ExportMaand[], reeksen: ExportReeks[], va
 /**
  * Voor de boekhouding: het land van de klant, welke btw-regel geldt en het vak van de btw-aangifte
  * (01/02/03 = 6, 12 en 21%; 44 = verlegde diensten in de EU; 47 = buiten de EU). Is het niet zeker, dan "nakijken".
+ * Een creditnota staat in vak 48 (op iets uit vak 44) of 49 (al de rest), met de btw in vak 64.
  */
-export function btwVakVan(klant: { naam?: string | null; btw?: string | null; land?: string | null } | null, pct: number): { land: string; btw_regel: string; vak: string } {
+export function btwVakVan(klant: Parameters<typeof vakVan>[0], pct: number, credit = false): ReturnType<typeof vakVan> {
+  const u = vakVan(klant, pct)
+  if (!credit || u.vak === 'nakijken') return u
+  return { land: u.land, btw_regel: `Creditnota, ${u.btw_regel.charAt(0).toLowerCase()}${u.btw_regel.slice(1)}`, vak: u.vak === '44' ? '48' : pct > 0 ? '49 en 64' : '49' }
+}
+function vakVan(klant: { naam?: string | null; btw?: string | null; land?: string | null } | null, pct: number): { land: string; btw_regel: string; vak: string } {
   const s = btwStand(klant), land = s.landCode ? landNaam(s.landCode) : ''
   if (pct > 0) return { land, btw_regel: 'Belgische btw', vak: ({ 21: '03', 12: '02', 6: '01' } as Record<number, string>)[pct] ?? 'nakijken' }
   if (s.regime === 'eu_verlegd' && s.nul) return { land, btw_regel: 'Btw verlegd (EU)', vak: '44' }
@@ -68,7 +74,8 @@ export function sluitBtwAan(regels: { btw_pct: number; excl: number; btw: number
   for (const r of regels.slice(van)) per.set(r.btw_pct, [...(per.get(r.btw_pct) ?? []), r])
   for (const [pct, l] of per) {
     const c = (n: number) => Math.round(n * 100)
-    const verschil = Math.round(l.reduce((t, r) => t + c(r.excl), 0) * pct / 100) - l.reduce((t, r) => t + c(r.btw), 0)
+    const som = l.reduce((t, r) => t + c(r.excl), 0)
+    const verschil = Math.sign(som) * Math.round(Math.abs(som) * pct / 100) - l.reduce((t, r) => t + c(r.btw), 0)
     const laatste = l[l.length - 1]
     laatste.btw = (c(laatste.btw) + verschil) / 100
     laatste.incl = (c(laatste.incl) + verschil) / 100

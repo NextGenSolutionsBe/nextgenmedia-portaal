@@ -31,13 +31,15 @@ export async function alVertrokken(admin: Admin, ids: string[], zeker = false): 
   const lees = async (kolom: 'invoice_id' | 'item_id', waarden: string[]) => (await Promise.all(([['factuur_links', ['verstuurd', 'bezig', 'onzeker']], ['factuur_peppol', ['verstuurd', 'bezig']]] as const).map(([tabel, statussen]) =>
     rijenBijIds<{ invoice_id: string; item_id: string; nummer: string; status: string; created_at: string | null }>(waarden, (blok, a, b) => admin.from(tabel).select('id, invoice_id, item_id, nummer, status, created_at').in(kolom, blok).in('status', statussen).order('id').range(a, b), 100)
       .then((l) => l.filter((r) => !zeker || tabel !== 'factuur_links' || r.status !== 'bezig' || Date.now() - Date.parse(r.created_at ?? '') < 10 * 60_000))))).flat()
-  const [zelf, maanden] = await Promise.all([
-    lees('invoice_id', ids),
+  // Ook een factuur waar een creditnota bij hoort, ligt vast: die verwijst naar haar nummer en bedrag.
+  const gecrediteerd = (waarden: string[]) => rijenBijIds<{ credit_van: string; credit_van_nummer: string }>(waarden, (blok, a, b) => admin.from('invoices').select('id, credit_van, credit_van_nummer').in('credit_van', blok).not('status', 'in', '(geannuleerd,gecrediteerd)').order('id').range(a, b), 100).then((l) => l.filter((r) => r.credit_van))
+  const [zelf, credits, maanden] = await Promise.all([
+    lees('invoice_id', ids), gecrediteerd(ids.map((i) => `inv:${i}`)),
     rijenBijIds<{ recurring_id: string; month: string; invoice_id: string }>(ids, (blok, a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, invoice_id').in('invoice_id', blok).order('id').range(a, b)),
   ])
   const vanMaand = new Map(maanden.map((m) => [`rec:${m.recurring_id}:${m.month}`, m.invoice_id]))
-  const alsMaand = await lees('item_id', [...vanMaand.keys()])
-  return new Map([...alsMaand.map((r) => [vanMaand.get(r.item_id)!, r.nummer] as const), ...zelf.map((r) => [r.invoice_id, r.nummer] as const)])
+  const [alsMaand, maandCredits] = await Promise.all([lees('item_id', [...vanMaand.keys()]), gecrediteerd([...vanMaand.keys()])])
+  return new Map([...maandCredits.map((r) => [vanMaand.get(r.credit_van)!, r.credit_van_nummer] as const), ...credits.map((r) => [r.credit_van.slice(4), r.credit_van_nummer] as const), ...alsMaand.map((r) => [vanMaand.get(r.item_id)!, r.nummer] as const), ...zelf.map((r) => [r.invoice_id, r.nummer] as const)])
 }
 
 /**

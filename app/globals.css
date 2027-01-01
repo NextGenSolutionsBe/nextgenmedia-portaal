@@ -687,3 +687,144 @@ html[data-weergave-laden] body::after {
 @media (min-width: 768px) {
   .agenda-hoogte { height: calc(100dvh - 72px - var(--topstrook-h, 0px)); }
 }
+
+/* ══ Micro-interacties (2 jan 2027) ═══════════════════════════════════════════
+   Eén bewegingstaal voor de hele app; wat JavaScript nodig heeft staat in lib/beweging.ts.
+   - Kort: indrukken 120 ms, een menu 150, een venster 200, een paneel 280. Verdwijnen gaat meteen.
+   - Enkel opacity, translate, scale en clip-path, zodat er niets verspringt. De losse eigenschappen
+     `translate` en `scale` werken naast de transform-klassen van Tailwind.
+   - Nooit beweging bij iets dat je de hele dag door doet: zoeken met Cmd+K, pijltjes, wisselen van pagina.
+   - "Minder beweging" in het systeem zet alles uit (zie hierboven). */
+:root {
+  --m-uit: cubic-bezier(0.23, 1, 0.32, 1);
+  --m-heen: cubic-bezier(0.77, 0, 0.175, 1);
+  --m-paneel: cubic-bezier(0.32, 0.72, 0, 1);
+}
+@keyframes m-verschijn { from { opacity: 0; } }
+@keyframes m-venster { from { opacity: 0; translate: 0 10px; scale: 0.975; } }
+@keyframes m-blad { from { translate: 0 100%; } }
+@keyframes m-lade { from { translate: 48px 0; opacity: 0; } }
+@keyframes m-menu { from { opacity: 0; translate: 0 -5px; scale: 0.98; } }
+@keyframes m-inhoud { from { opacity: 0; translate: 0 -4px; } }
+@keyframes m-balk { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes m-plof { 0% { scale: 0.4; opacity: 0; } 65% { scale: 1.15; opacity: 1; } 100% { scale: 1; } }
+@keyframes m-rol-op { from { translate: 0 60%; opacity: 0; } }
+@keyframes m-rol-neer { from { translate: 0 -60%; opacity: 0; } }
+@keyframes m-streep { from { text-decoration-color: transparent; } }
+@keyframes m-glans { from { background-position: 100vw 0; } to { background-position: -100vw 0; } }
+@keyframes m-stempel {
+  0% { opacity: 0; scale: 2.1; } 14% { opacity: 1; scale: 0.96; } 20% { scale: 1.02; } 26%, 78% { opacity: 1; scale: 1; } 100% { opacity: 0; scale: 1; }
+}
+
+/* Indrukken: de knop geeft mee onder je vinger. */
+.btn-primary, .btn-secondary, .btn-danger, .tab-pil, .m-druk, button.rounded-full, button[role='switch'] {
+  transition-property: color, background-color, border-color, box-shadow, opacity, scale;
+  transition-duration: 150ms, 150ms, 150ms, 150ms, 150ms, 120ms;
+  transition-timing-function: var(--m-uit);
+}
+:is(.btn-primary, .btn-secondary, .btn-danger, .tab-pil, .m-druk, button.rounded-full):active:not(:disabled) { scale: 0.97; }
+
+/* Vensters: de achtergrond komt op, het venster groeit een beetje; op de gsm schuift een blad van onder in, een lade van rechts. */
+.fixed.inset-0[class*='bg-black/'], .fixed.inset-0 > .absolute.inset-0[class*='bg-black/'] { animation: m-verschijn 160ms ease-out; }
+.fixed.inset-0[class*='bg-black/'].flex > :not(.fixed, .absolute, button) { animation: m-venster 200ms var(--m-uit); }
+.fixed.inset-0[class*='bg-black/'].justify-end > :not(.fixed, .absolute, button),
+.fixed.inset-0 > .absolute.right-0.bg-white { animation: m-lade 280ms var(--m-paneel); }
+@media (max-width: 639px) {
+  .fixed.inset-0[class*='bg-black/'].items-end > :not(.fixed, .absolute, button) { animation: m-blad 300ms var(--m-paneel); }
+}
+
+/* Menu's en keuzelijsten groeien uit hun knop. */
+:is(.absolute, .fixed).bg-white[class*='shadow-'][class*='z-'][class*='rounded']:not([data-item], .inset-0, .right-0.inset-y-0) { animation: m-menu 150ms var(--m-uit); transform-origin: top; }
+
+/* Uitklappen: het pijltje draait, de inhoud komt erbij. */
+details > summary svg { transition: transform 200ms var(--m-uit), rotate 200ms var(--m-uit); }
+details[open] > :not(summary) { animation: m-inhoud 200ms var(--m-uit); }
+
+/* Tabbladen en zijbalk: het gekozen vlak glijdt naar de nieuwe keuze (anders, in een oudere browser, springt het zoals vroeger). */
+@supports (anchor-name: --m) and (anchor-scope: --m) and (inset: anchor(top)) {
+  .tab-strook, .glij-nav { position: relative; isolation: isolate; anchor-scope: --m-keuze; }
+  .tab-strook > :is(.tab-pil.actief, .tab-pil[aria-selected='true']),
+  .glij-nav a.sidebar-item.active { anchor-name: --m-keuze; background-color: transparent; }
+  .tab-strook:has(> :is(.tab-pil.actief, .tab-pil[aria-selected='true']))::before,
+  .glij-nav:has(a.sidebar-item.active)::before {
+    content: ''; position: absolute; z-index: -1; position-anchor: --m-keuze;
+    top: anchor(top); left: anchor(left); width: anchor-size(width); height: anchor-size(height);
+    border-radius: 9999px; background: rgb(var(--c-gray-900));
+    transition: top 240ms var(--m-uit), left 240ms var(--m-uit), width 240ms var(--m-uit), height 240ms var(--m-uit);
+  }
+}
+
+/* Vakjes: het vinkje tekent zich van links naar rechts; een streepje als maar een deel gekozen is. */
+input[type='checkbox']:not(.sr-only) {
+  --vink: rgb(var(--c-gray-900)); --vink-teken: rgb(var(--wit));
+  appearance: none; -webkit-appearance: none; display: inline-grid; place-items: center; flex-shrink: 0; vertical-align: -0.16em;
+  min-width: 14px; min-height: 14px; border: 1.5px solid rgb(var(--c-gray-400)); border-radius: 5px; background-color: rgb(var(--wit)); cursor: pointer;
+  transition: background-color 120ms var(--m-uit), border-color 120ms var(--m-uit), scale 120ms var(--m-uit);
+}
+input[type='checkbox']:not(.sr-only):where(:not([class*='h-'])) { width: 16px; height: 16px; }
+input[type='checkbox']:not(.sr-only)::before {
+  content: ''; width: 78%; height: 78%; background: var(--vink-teken); clip-path: inset(0 100% 0 0);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.4 5.4 4 7.8 8.6 2.4' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.4 5.4 4 7.8 8.6 2.4' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+  transition: clip-path 90ms ease-out;
+}
+input[type='checkbox']:not(.sr-only):is(:checked, :indeterminate) { background-color: var(--vink); border-color: var(--vink); }
+input[type='checkbox']:not(.sr-only):is(:checked, :indeterminate)::before { clip-path: inset(0); transition: clip-path 170ms 40ms var(--m-uit); }
+input[type='checkbox']:not(.sr-only):indeterminate::before { -webkit-mask: none; mask: none; height: 2px; border-radius: 2px; }
+input[type='checkbox']:not(.sr-only):active:not(:disabled) { scale: 0.9; }
+input[type='checkbox']:not(.sr-only):focus-visible { outline: 2px solid var(--vink); outline-offset: 2px; }
+input[type='checkbox']:not(.sr-only):disabled { opacity: 0.45; cursor: not-allowed; }
+.ngm input[type='checkbox'] { --vink: var(--ngm-woud); --vink-teken: #fff; }
+input[type='checkbox'][class*='--cp-klaar'] { --vink: var(--cp-klaar); --vink-teken: #fff; }
+.ngs input[type='checkbox'] { --vink: var(--ngs-blauw); --vink-teken: #fff; }
+@media (forced-colors: active) { input[type='checkbox'] { appearance: auto !important; -webkit-appearance: auto !important; } input[type='checkbox']::before { display: none; } }
+
+/* Schakelaars: het bolletje rekt even uit terwijl het schuift. */
+button[role='switch']:active:not(:disabled) .rounded-full .rounded-full, button[role='switch']:active:not(:disabled) > .h-4.w-4.rounded-full { scale: 1.15 0.95; }
+button[role='switch'] .h-4.w-4.rounded-full { transition: left 220ms var(--m-uit), transform 220ms var(--m-uit), scale 120ms var(--m-uit); }
+
+/* Voortgangsbalken vullen zich één keer en schuiven daarna mee met het cijfer. */
+.rounded-full.overflow-hidden[class*='bg-gray-'] > [style*='width'] { animation: m-balk 600ms var(--m-uit); transition: width 450ms var(--m-uit), background-color 200ms; }
+
+/* Een status kleurt vloeiend om; wat af is krijgt zijn streep. */
+.status-badge { transition: color 200ms, background-color 200ms, border-color 200ms; }
+.line-through { animation: m-streep 260ms ease-out; }
+
+/* Een wieltje komt pas na een kwart seconde: wat snel klaar is, flikkert niet. In een knop staat het er meteen. */
+.animate-spin:not(button *) { animation: spin 1s linear infinite, m-verschijn 150ms 250ms both; }
+
+/* Laadscherm: één rustige glans over alle vlakken samen. */
+.skelet > * * { background-image: linear-gradient(100deg, transparent 42%, rgb(var(--wit) / 0.55) 50%, transparent 58%); background-size: 200vw 100%; background-attachment: fixed; animation: m-glans 1.7s linear infinite; }
+
+/* Een melding komt rustig binnen; een tellertje ploft binnen; een cijfer rolt. */
+[role='alert'], .m-in { animation: m-inhoud 220ms var(--m-uit); }
+.m-plof { animation: m-plof 260ms var(--m-uit); }
+.m-rol-op, .m-rol-neer { display: inline-block; animation: m-rol-op 360ms var(--m-uit); }
+.m-rol-neer { animation-name: m-rol-neer; }
+
+/* Gekopieerd: het icoon in de knop wordt op dezelfde plaats even een vinkje. */
+[data-gekopieerd] svg { background: currentColor; animation: m-plof 220ms var(--m-uit);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat; }
+[data-gekopieerd] svg > * { opacity: 0; }
+
+/* Nieuw in een lijst: een zachte tint die wegtrekt. Een selectiebalk schuift van onder in. */
+@keyframes m-nieuw { from { box-shadow: inset 0 0 0 999px rgb(var(--c-gray-900) / 0.06); } }
+.m-nieuw { animation: m-nieuw 1500ms ease-out; }
+@keyframes m-op { from { translate: 0 120%; opacity: 0; } }
+.m-op { animation: m-op 280ms var(--m-paneel); }
+
+/* Slepen: wat je vasthebt komt los van de rest. */
+.m-sleept { rotate: 1.5deg; scale: 1.02; }
+
+/* De stempel en het papieren vliegtuig: enkel als iets echt vertrokken of gemarkeerd is. */
+.m-stempel {
+  position: absolute; z-index: 30; top: 50%; left: 50%; translate: -50% -50%; rotate: -9deg; pointer-events: none; white-space: nowrap;
+  padding: 0.3em 0.7em; border: 3px solid currentColor; border-radius: 8px; color: #15803d; font-weight: 800; font-size: 26px; letter-spacing: 0.06em; text-transform: uppercase;
+  background: rgb(var(--wit) / 0.82); opacity: 0; animation: m-stempel 1500ms ease-out;
+}
+.m-vliegtuig { position: fixed; z-index: 9999; pointer-events: none; color: rgb(var(--c-gray-900)); }
+@media (prefers-reduced-motion: reduce) { .m-stempel, .m-vliegtuig { display: none; } .animate-spin { opacity: 1 !important; } }
+
+/* Dag en nacht: de nieuwe kleuren groeien als een cirkel vanuit de schakelaar. */
+html[data-cirkel]::view-transition-old(root), html[data-cirkel]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }

@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
     if (r.status === 200 && r.body.ok && !r.body.al_verstuurd) {
       await logAudit({
         action: 'invoice.mail', entityType: 'invoice', entityId: null,
-        summary: `Factuur ${String(r.body.nummer ?? '')} per mail verstuurd naar ${String(b.to_email ?? '')}`,
+        summary: `${r.body.credit ? 'Creditnota' : 'Factuur'} ${String(r.body.nummer ?? '')} per mail verstuurd naar ${String(b.to_email ?? '')}`,
         actorUserId: actor.userId, actorEmail: actor.email, metadata: { item: String(b.id ?? ''), nummer: r.body.nummer, xml: r.body.xml }, ...requestMeta(req),
       }).catch(() => {})
     }

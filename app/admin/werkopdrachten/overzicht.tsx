@@ -10,6 +10,7 @@ import { zoekVeld } from '@/lib/zoekveld'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { NieuwVenster } from './nieuw-venster'
+import { vloei } from '@/lib/beweging'
 
 type Wo = {
   id: string; titel: string; status: WoStatus; prioriteit: string; klant: string | null; project: string | null
@@ -140,7 +141,7 @@ function Bord({ lijst }: { lijst: Wo[] }) {
               <span className="text-xs text-gray-400">{inKolom.length}</span>
               {k === 'aangeboden' && geweigerd.length > 0 && <span className="text-[11px] text-red-600">{geweigerd.length} geweigerd</span>}
             </div>
-            <div className="space-y-2">
+            <div ref={vloei} className="space-y-2">
               {inKolom.map((w) => <Kaart key={w.id} w={w} />)}
               {!inKolom.length && <p className="px-1 text-xs text-gray-400">Niets</p>}
             </div>

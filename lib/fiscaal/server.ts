@@ -179,22 +179,32 @@ async function vervallenMaanden(admin: Admin, vandaag: string): Promise<Vervalle
  * Facturen zelf worden nooit aangeraakt. `maandenGelezen` = false: van de maanden weten we het even niet.
  */
 async function vervallenFacturen(admin: Admin, vandaag: string): Promise<{ rijen: FactuurVoorOpvolging[]; maandenGelezen: boolean }> {
-  type Rij = { id: string; extern_factuurnummer: string | null; due_date: string | null; invoice_date: string | null; sent_at?: string | null; payment_term_days?: number | null; amount_incl: number | null; client_id: string | null }
+  type Rij = { id: string; extern_factuurnummer: string | null; due_date: string | null; invoice_date: string | null; sent_at?: string | null; payment_term_days?: number | null; amount_incl: number | null; client_id: string | null; credit_van?: string | null }
   const [facturen, maanden] = await Promise.all([
-    alleRijen<Rij>((a, b) => admin.from('invoices').select('id, extern_factuurnummer, due_date, invoice_date, sent_at, payment_term_days, amount_incl, client_id, status')
+    alleRijen<Rij>((a, b) => admin.from('invoices').select('id, extern_factuurnummer, due_date, invoice_date, sent_at, payment_term_days, amount_incl, client_id, status, credit_van')
       .eq('status', 'verstuurd').or(`due_date.gte.${MODULE_START},sent_at.gte.${APP_MAAKT_FACTUREN}`).order('id').range(a, b)),
     // Even niet te lezen: de gewone facturen krijgen hun taak toch, deze volgen de volgende ronde.
     vervallenMaanden(admin, vandaag).catch(() => null),
   ])
+  // Een creditnota vraagt geen betaling, en van een factuur die helemaal gecrediteerd is valt niets meer te ontvangen.
+  const credit = new Map<string, number>()
+  for (const f of facturen) if (f.credit_van) credit.set(f.credit_van, (credit.get(f.credit_van) ?? 0) + (Number(f.amount_incl) || 0))
+  const restVan = (sleutel: string, incl: number | null) => (incl === null ? null : Math.round((incl + (credit.get(sleutel) ?? 0)) * 100) / 100)
+  const ontvangen = (sleutel: string, incl: number | null) => credit.has(sleutel) && (restVan(sleutel, incl) ?? 1) <= 0
   const rijen: Vervallen[] = [
     ...facturen.flatMap((r): Vervallen[] => {
+      const sleutel = `inv:${r.id}`
+      if (r.credit_van || ontvangen(sleutel, r.amount_incl === null ? null : Number(r.amount_incl))) return []
       const gepland = r.invoice_date?.slice(0, 10) ?? null
       // De vervaldag die de klant op zijn factuur ziet: vertrok ze later dan gepland, dan heeft hij ook later tijd.
       const vervaldag = gepland ? vervaldagOpFactuur(r.sent_at, gepland, termijnOfStandaard(r.payment_term_days), r.due_date?.slice(0, 10)) : r.due_date?.slice(0, 10)
       if (!vervaldag || vervaldag < MODULE_START || vervaldag > vandaag) return []
-      return [{ id: r.id, nummer: r.extern_factuurnummer, client_id: r.client_id, vervaldag, factuurdatum: gepland ? factuurDag(r.sent_at, gepland) : null, bedrag_incl: r.amount_incl == null ? null : Number(r.amount_incl) }]
+      return [{ id: r.id, nummer: r.extern_factuurnummer, client_id: r.client_id, vervaldag, factuurdatum: gepland ? factuurDag(r.sent_at, gepland) : null, bedrag_incl: r.amount_incl == null ? null : restVan(sleutel, Number(r.amount_incl)) }]
     }),
-    ...(maanden ?? []),
+    ...(maanden ?? []).flatMap((m): Vervallen[] => {
+      const sleutel = `rec:${m.id.slice('reeks:'.length)}`
+      return ontvangen(sleutel, m.bedrag_incl) ? [] : [{ ...m, bedrag_incl: restVan(sleutel, m.bedrag_incl) }]
+    }),
   ]
   const ids = [...new Set(rijen.map((r) => r.client_id).filter((x): x is string => !!x))]
   const kl = ids.length ? await admin.from('clients').select('id, company_name').in('id', ids) : { data: [] }
@@ -210,19 +220,26 @@ const BV_FACTUREERT = '2026-12-01'
  * Facturen van de BV met btw verlegd naar een ander EU-land, per kwartaal en per btw-nummer. Het kwartaal is dat waarin
  * het werk eindigt (Btw-Wetboek art. 22bis, § 2), niet dat van de factuurdatum. Enkel lezen.
  */
+const kwartaalVan = (maand: string) => `${maand.slice(0, 4)}-Q${Math.ceil(Number(maand.slice(5, 7)) / 3)}`
 async function verlegdPerKwartaal(admin: Admin): Promise<Record<string, VerlegdeKlant[]>> {
-  type F = { id: string; client_id: string | null; amount_excl: number | null; invoice_date: string | null; sent_at: string | null; periode: string | null; prestatie_tot: string | null }
+  type F = { id: string; client_id: string | null; amount_excl: number | null; invoice_date: string | null; sent_at: string | null; periode: string | null; prestatie_tot: string | null; credit_van: string | null; credit_van_nummer: string | null }
   type Md = { recurring_id: string; month: string; amount_excl: number | null; vat_pct: number | null; status: string | null }
   const uitgereikt = ['verstuurd', 'gefactureerd', 'betaald']
   const [facturen, maanden] = await Promise.all([
-    alleRijen<F>((a, b) => admin.from('invoices').select('id, client_id, amount_excl, invoice_date, sent_at, periode, prestatie_tot').in('status', uitgereikt).eq('vat_pct', 0).gte('sent_at', BV_FACTUREERT).order('id').range(a, b)),
+    alleRijen<F>((a, b) => admin.from('invoices').select('id, client_id, amount_excl, invoice_date, sent_at, periode, prestatie_tot, credit_van, credit_van_nummer').in('status', uitgereikt).eq('vat_pct', 0).gte('sent_at', BV_FACTUREERT).order('id').range(a, b)),
     alleRijen<Md>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, amount_excl, vat_pct, status').in('status', uitgereikt).is('invoice_id', null).gte('sent_at', BV_FACTUREERT).order('id').range(a, b)),
   ])
   const reeksen = new Map((await rijenBijIds<{ id: string; client_id: string | null; amount_excl: number | null; vat_pct: number | null }>(maanden.map((m) => m.recurring_id),
     (ids, a, b) => admin.from('recurring_invoices').select('id, client_id, amount_excl, vat_pct').in('id', ids).order('id').range(a, b))).map((r) => [r.id, r]))
   const stukken = [
-    ...facturen.map((f) => ({ client_id: f.client_id, bedrag: Number(f.amount_excl) || 0, tot: f.prestatie_tot?.slice(0, 7) ?? (/^\d{4}-\d{2}$/.test(f.periode ?? '') ? f.periode! : factuurDag(f.sent_at, String(f.invoice_date ?? f.sent_at).slice(0, 10)).slice(0, 7)) })),
-    ...maanden.flatMap((m) => { const r = reeksen.get(m.recurring_id); return r && Number(m.vat_pct ?? r.vat_pct) === 0 ? [{ client_id: r.client_id, bedrag: Number(m.amount_excl ?? r.amount_excl) || 0, tot: m.month.slice(0, 7) }] : [] }),
+    ...facturen.map((f) => {
+      const dag = factuurDag(f.sent_at, String(f.invoice_date ?? f.sent_at).slice(0, 10)).slice(0, 7)
+      const werk = f.prestatie_tot?.slice(0, 7) ?? (/^\d{4}-\d{2}$/.test(f.periode ?? '') ? f.periode! : dag)
+      // Een creditnota van later komt in het kwartaal waarin ze vertrekt, apart vermeld met het kwartaal dat ze verbetert.
+      const later = !!f.credit_van && kwartaalVan(dag) > kwartaalVan(werk)
+      return { client_id: f.client_id, bedrag: Number(f.amount_excl) || 0, tot: later ? dag : werk, apart: later ? ` (creditnota op ${f.credit_van_nummer}, verbetert de opgave van ${kwartaalVan(werk)})` : '' }
+    }),
+    ...maanden.flatMap((m) => { const r = reeksen.get(m.recurring_id); return r && Number(m.vat_pct ?? r.vat_pct) === 0 ? [{ client_id: r.client_id, bedrag: Number(m.amount_excl ?? r.amount_excl) || 0, tot: m.month.slice(0, 7), apart: '' }] : [] }),
   ]
   const klanten = new Map((await rijenBijIds<{ id: string; company_name: string; btw_nummer: string | null; adres_land: string | null }>(stukken.map((x) => x.client_id),
     (ids, a, b) => admin.from('clients').select('id, company_name, btw_nummer, adres_land').in('id', ids).order('id').range(a, b))).map((k) => [k.id, k]))
@@ -231,10 +248,10 @@ async function verlegdPerKwartaal(admin: Admin): Promise<Record<string, Verlegde
     const k = x.client_id ? klanten.get(x.client_id) : undefined
     const s = k ? btwStand({ naam: k.company_name, btw: k.btw_nummer, land: k.adres_land }) : null
     if (!k || !s?.nul || s.regime !== 'eu_verlegd') continue
-    const lijst = (uit[`${x.tot.slice(0, 4)}-Q${Math.ceil(Number(x.tot.slice(5, 7)) / 3)}`] ??= []), btw = normalizeBtw(k.btw_nummer)
-    const al = lijst.find((l) => l.btw === btw)
+    const lijst = (uit[kwartaalVan(x.tot)] ??= []), btw = normalizeBtw(k.btw_nummer)
+    const naam = `${k.company_name}${x.apart}`, al = lijst.find((l) => l.btw === btw && l.naam === naam)
     if (al) al.bedrag = Math.round((al.bedrag + x.bedrag) * 100) / 100
-    else lijst.push({ btw, naam: k.company_name, bedrag: x.bedrag })
+    else lijst.push({ btw, naam, bedrag: x.bedrag })
   }
   for (const l of Object.values(uit)) l.sort((a, b) => a.btw.localeCompare(b.btw))
   return uit

@@ -83,7 +83,11 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
   const geladen = new Set(facturen.map((f) => String(f.id)))
   const bestaat = new Set(geladen)
   // Contracten, WAM-info en die facturen tegelijk (ze hangen niet van elkaar af).
+  const credits = new Map<string, number>()
   await Promise.all([
+    (async () => {
+      for (const c of await alleRijen<{ credit_van: string; amount_excl: number | null }>((a, b) => admin.from('invoices').select('id, credit_van, amount_excl').not('credit_van', 'is', null).not('status', 'in', '(geannuleerd,gecrediteerd)').order('id').range(a, b))) credits.set(c.credit_van, (credits.get(c.credit_van) ?? 0) - (Number(c.amount_excl) || 0))
+    })(),
     (async () => {
       const elders = (maandRijen as { invoice_id?: string | null }[]).map((m) => m.invoice_id).filter((id): id is string => !!id && !geladen.has(id))
       for (const f of await rijenBijIds<{ id: string }>(elders, (ids, a, b) => admin.from('invoices').select('id').in('id', ids).order('id').range(a, b))) bestaat.add(f.id)
@@ -122,7 +126,8 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
     const bedrag = Number(i.amount_excl) || 0
     const ontbrekend: string[] = []
     if (!i.client_id) ontbrekend.push('klant ontbreekt')
-    if (bedrag <= 0) ontbrekend.push('bedrag ontbreekt')
+    const creditVan = i.credit_van ? String((i as { credit_van_nummer?: string | null }).credit_van_nummer ?? '') : null
+    if (creditVan === null ? bedrag <= 0 : bedrag >= 0) ontbrekend.push('bedrag ontbreekt')
     let ruwe: string = normalizeInvoiceStatus(i.status as string)
     // Volledig betaald? Dan toont de planner dat ook (groen, "Verstuurd · betaald").
     const betaaldBedrag = Number(i.betaald_bedrag) || 0
@@ -143,7 +148,8 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       client_id: (i.client_id as string | null) ?? null, klant: naam((i.client_id as string | null) ?? null),
       project: i.contract_id ? (contractTitel.get(String(i.contract_id)) || null) : svc((i.service_slug as string | null) ?? null),
       omschrijving: (i.description as string | null) ?? null,
-      type: kind === 'wam' ? 'WAM-factuur' : maandLink ? 'Maandfactuur' : uren ? 'Uren per maand' : (TYPE_LABEL[String(i.factuur_type ?? '')] ?? 'Eenmalig'),
+      ...(creditVan === null ? {} : { creditVan }), ...(credits.has(`inv:${i.id}`) ? { gecrediteerd: credits.get(`inv:${i.id}`) } : {}),
+      type: creditVan !== null ? 'Creditnota' : kind === 'wam' ? 'WAM-factuur' : maandLink ? 'Maandfactuur' : uren ? 'Uren per maand' : (TYPE_LABEL[String(i.factuur_type ?? '')] ?? 'Eenmalig'),
       bedrag_excl: bedrag, btw_pct: Number(i.vat_pct) || 0, bedrag_incl: Number(i.amount_incl) || inclFromExcl(bedrag, Number(i.vat_pct) || 0),
       status, ruweStatus: ruwe, herkomst, terugkerend: !!maandLink, verantwoordelijke: (i.verantwoordelijke as string | null) || verantwoordelijke,
       volledig: ontbrekend.length === 0, ontbrekend,
@@ -199,7 +205,7 @@ export async function laadMomenten(admin: Admin, van: string, tot: string, vanda
       const start = (r.start_month ?? '').slice(0, 7), eind = r.end_month ? r.end_month.slice(0, 7) : null
       const dagLabel = r.invoice_day === 'first' ? 'dag 1' : r.invoice_day === 'mid' ? 'dag 15' : r.invoice_day === 'prev_last' ? 'laatste dag van de maand ervoor' : 'laatste dag'
       uit.push({
-        id: momentSleutel('recurring', r.id, m), bron: 'recurring', bronId: r.id, maand: m, datum, bedrijf: r.bedrijf ?? null,
+        id: momentSleutel('recurring', r.id, m), bron: 'recurring', ...(credits.has(`rec:${r.id}:${m}`) ? { gecrediteerd: credits.get(`rec:${r.id}:${m}`) } : {}), bronId: r.id, maand: m, datum, bedrijf: r.bedrijf ?? null,
         client_id: r.client_id, klant: naam(r.client_id), project: r.contract_id ? (contractTitel.get(r.contract_id) || svc(r.service_slug)) : svc(r.service_slug), omschrijving: vast ? vast.titel : r.description ? verschuifMaanden(r.description, maandAfstand((r.start_month ?? m).slice(0, 7), m)) : r.description,
         type: 'Maandfactuur', bedrag_excl: excl, btw_pct: btw, bedrag_incl: incl,
         status, ruweStatus: ruwe, herkomst: r.contract_id ? 'contract' : 'recurring', terugkerend: true, verantwoordelijke: r.verantwoordelijke || verantwoordelijke,

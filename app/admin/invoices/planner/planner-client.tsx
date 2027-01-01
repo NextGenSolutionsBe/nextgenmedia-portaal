@@ -30,6 +30,8 @@ import { DatumMenu } from '../datum-snel'
 import { SamenvoegBalk, SamenvoegVenster } from './samenvoegen'
 import { PeppolTellerKaart } from './peppol-teller'
 import { DatumInvoer } from '@/components/ui/datum-invoer'
+import { vloei } from '@/lib/beweging'
+import { RolCijfer } from '@/components/ui/rol-cijfer'
 
 /**
  * Facturen = interne facturatieplanner en communicatietool. Het team geeft aan
@@ -46,6 +48,8 @@ type Weergave = 'maand' | 'week' | 'lijst'
 const MAX_DAGEN = 1200
 const sel = 'rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs'
 type WizardStaat = { invoiceId: string } | { recurringMaand: { recurring_id: string; maand: string; momentId: string } } | { datum: string } | null
+
+const CreditLabel = ({ tekst }: { tekst: string }) => <span className="ml-1.5 inline-flex rounded-full bg-gray-100 text-gray-700 px-1.5 py-0.5 text-[10.5px] font-semibold align-middle">{tekst}</span>
 
 export function PlannerClient({ startWeergave, startDatum, startFactuur = null, startBedrijf = 'alles' }: { startCategorie?: string | null; startWeergave: string | null; startDatum: string | null; startFactuur?: string | null; startBedrijf?: BedrijfFilter }) {
   // Weergave Alles / Media / Solutions uit de zijbalk; hier even op Alles te zetten.
@@ -70,11 +74,11 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
   const [teVerwijderen, setTeVerwijderen] = useState<Moment | null>(null)
   // Kilometervergoeding op een factuur in Te factureren (autootje per regel).
   const [kmVoor, setKmVoor] = useState<Moment | null>(null)
-  const kanKm = (m: Moment) => (m.bron === 'invoice' || m.bron === 'recurring') && tabVan(m) === 'te_factureren'
+  const kanKm = (m: Moment) => (m.bron === 'invoice' || m.bron === 'recurring') && tabVan(m) === 'te_factureren' && !m.creditVan
   // Datum snel aanpassen in de lijst: enkel wat nog te factureren is (een verkeerde datum van een gefactureerd item zet je recht in het item zelf).
-  const kanDatum = (m: Moment) => (m.bron === 'invoice' || m.bron === 'recurring') && m.acties.kanVerplaatsen && tabVan(m) === 'te_factureren'
+  const kanDatum = (m: Moment) => (m.bron === 'invoice' || m.bron === 'recurring') && m.acties.kanVerplaatsen && tabVan(m) === 'te_factureren' && !m.creditVan
   // Samenvoegen: facturen in Te factureren aanvinken en samen op één factuur zetten (ook over contracten heen).
-  const kanKiezen = (m: Moment) => m.bron === 'invoice' && !!m.invoice_id && tabVan(m) === 'te_factureren'
+  const kanKiezen = (m: Moment) => m.bron === 'invoice' && !!m.invoice_id && tabVan(m) === 'te_factureren' && !m.creditVan
   const [gekozenIds, setGekozenIds] = useState<string[]>([])
   const [samenvoegen, setSamenvoegen] = useState(false)
   const kies = (m: Moment, aan: boolean) => setGekozenIds((l) => (aan ? (l.includes(m.id) ? l : [...l, m.id]) : l.filter((x) => x !== m.id)))
@@ -329,7 +333,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
             {meter.gefactureerd >= MAAND_DOEL && MAAND_DOEL > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-[#166534] text-white px-2.5 py-0.5 text-[11px] font-semibold"><CheckCircle2 className="h-3 w-3" />Doel bereikt</span>}
           </div>
           <div className="flex items-baseline gap-2 flex-wrap mt-1">
-            <span className="text-2xl font-bold tabular-nums">{euro2(meter.gefactureerd)}</span>
+            <span className="text-2xl font-bold tabular-nums"><RolCijfer tekst={euro2(meter.gefactureerd)} /></span>
             <span className="text-sm text-gray-500 tabular-nums">gefactureerd van {euro(MAAND_DOEL)}</span>
             {MAAND_DOEL > 0 && <span className="text-sm font-semibold tabular-nums">· {Math.round((meter.gefactureerd / MAAND_DOEL) * 100)}%</span>}
           </div>
@@ -338,7 +342,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
             <div className="h-full bg-gray-300" style={{ width: `${meter.vulOpen}%` }} />
           </div>
           <p className="mt-1.5 text-xs text-gray-600 tabular-nums">
-            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-gray-300" />Nog te factureren deze maand: <b className="text-gray-900">{euro2(meter.open)}</b></span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-gray-300" />Nog te factureren deze maand: <b className="text-gray-900"><RolCijfer tekst={euro2(meter.open)} /></b></span>
             {meter.gefactureerd < MAAND_DOEL && (
               <span className="text-gray-500"> · {meter.verwacht >= MAAND_DOEL ? 'als alles vertrokken is, is het doel bereikt' : `ook dan nog ${euro2(MAAND_DOEL - meter.verwacht)} te kort`}</span>
             )}
@@ -467,7 +471,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
                 {kanKiezen(m) && <label className="pl-3 flex items-center cursor-pointer"><input type="checkbox" className="h-4 w-4" checked={gekozenIds.includes(m.id)} onChange={(e) => kies(m, e.target.checked)} aria-label={`${m.klant} aanduiden om samen te voegen`} /></label>}
                 <button type="button" onClick={() => bekijk(m)} className="flex-1 min-w-0 text-left px-3 py-3 space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0"><div className="font-semibold text-sm truncate"><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} /></div><div className="text-xs truncate text-gray-600">{m.project ?? m.dienst ?? m.omschrijving ?? '—'}{m.extern_nr && <span className="hidden md:inline text-gray-500"> · nr {m.extern_nr}</span>}</div>{(m.project ?? m.dienst) && m.omschrijving && <div className="hidden md:block text-xs truncate text-gray-600">{m.omschrijving}</div>}{m.uren && <div className="text-[10.5px] font-semibold text-blue-900">{urenTekst(m.uren, m.datum)}</div>}{m.klant_referentie && <div className="text-[10.5px] font-semibold text-amber-800">Bestelbon {m.klant_referentie}</div>}</div>
+                    <div className="min-w-0"><div className="font-semibold text-sm truncate"><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} />{m.creditVan && <CreditLabel tekst={`Creditnota op ${m.creditVan}`} />}{!!m.gecrediteerd && <CreditLabel tekst={`Gecrediteerd ${euro2(m.gecrediteerd)}`} />}</div><div className="text-xs truncate text-gray-600">{m.project ?? m.dienst ?? m.omschrijving ?? '—'}{m.extern_nr && <span className="hidden md:inline text-gray-500"> · nr {m.extern_nr}</span>}</div>{(m.project ?? m.dienst) && m.omschrijving && <div className="hidden md:block text-xs truncate text-gray-600">{m.omschrijving}</div>}{m.uren && <div className="text-[10.5px] font-semibold text-blue-900">{urenTekst(m.uren, m.datum)}</div>}{m.klant_referentie && <div className="text-[10.5px] font-semibold text-amber-800">Bestelbon {m.klant_referentie}</div>}</div>
                     <div className="font-bold tabular-nums text-sm shrink-0">{euro2(m.bedrag_excl)}</div>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap text-[11px]"><StatusBadge status={m.status} klein /><span>{datumNlKort(m.datum)}</span>{m.terugkerend && <Repeat className="h-3 w-3" aria-label="terugkerend" />}{!m.volledig && !gef && <span className="text-amber-700">gegevens ontbreken</span>}</div>
@@ -493,7 +497,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
                 <th className="px-3 py-2 font-medium text-right sr-only">Actie</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={vloei}>
               {lijst.length === 0 && <tr><td colSpan={8}><LeegLijst tab={tab} onNieuw={() => setWizard({ datum: vandaag })} /></td></tr>}
               {lijst.map((m) => { const gef = tabVan(m) === 'gefactureerd'; const grijs = !tabVan(m); return (
                 <tr key={m.id} onClick={() => bekijk(m)} className={`cursor-pointer border-b ${gef ? 'bg-[#f1f7f3] dark:bg-green-50 text-gray-900 border-gray-100 shadow-[inset_3px_0_0_#166534] hover:bg-[#e7f1ea] dark:hover:bg-green-100' : grijs ? 'bg-gray-50 text-gray-500 border-gray-100 hover:bg-gray-100' : gekozenIds.includes(m.id) ? 'bg-gray-100 border-gray-100 hover:bg-gray-100' : 'bg-white border-gray-100 hover:bg-gray-100'}`}>
@@ -506,7 +510,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
                           className="group inline-flex items-center gap-1 rounded-md -mx-1 px-1 py-0.5 hover:bg-white hover:ring-1 hover:ring-gray-300">{datumNlKort(m.datum)}<CalendarClock className="h-3 w-3 text-gray-400 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" /></DatumMenu>
                       : datumNlKort(m.datum)}
                   </td>
-                  <td className="px-3 py-2.5 font-medium truncate" title={m.klant}><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} /></td>
+                  <td className="px-3 py-2.5 font-medium truncate" title={m.klant}><BedrijfStip bedrijf={m.bedrijf} />{m.klant}<DubbelBadge matches={dubbels.get(m.id)} />{m.creditVan && <CreditLabel tekst={`Creditnota op ${m.creditVan}`} />}{!!m.gecrediteerd && <CreditLabel tekst={`Gecrediteerd ${euro2(m.gecrediteerd)}`} />}</td>
                   <td className="px-3 py-2.5 truncate" title={m.project ?? m.dienst ?? ''}><span className="text-gray-600">{m.project ?? m.dienst ?? '—'}</span>{m.terugkerend && <Repeat className={`h-3 w-3 inline ml-1 -mt-0.5 ${gef ? 'text-gray-500' : 'text-purple-700'}`} aria-label="terugkerend" />}</td>
                   <td className="px-3 py-2.5 truncate" title={m.omschrijving ?? ''}>{m.uren && <span className="block truncate text-[10.5px] font-semibold text-blue-900">{urenTekst(m.uren, m.datum)}</span>}<span className="text-gray-600">{m.omschrijving ?? '—'}</span>{m.opmerking && <StickyNote className="h-3 w-3 inline ml-1 -mt-0.5 text-amber-500" aria-label="interne notitie" />}{m.extern_nr && <span className="ml-1 text-[11px] text-gray-500">· nr {m.extern_nr}</span>}{m.klant_referentie && <span className="ml-1.5 inline-flex rounded-full bg-amber-100 text-amber-900 px-1.5 py-0.5 text-[10.5px] font-semibold" title="Bestelbonnummer">Bestelbon {m.klant_referentie}</span>}</td>
                   <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{euro2(m.bedrag_excl)}</td>
@@ -588,7 +592,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
                   <button type="button" onClick={() => setDag(d)} className="w-full text-left flex items-center justify-between gap-2 mb-2">
                     <span className="text-xs font-semibold text-gray-700">{DAGEN_KORT[i]} {Number(d.slice(8, 10))}</span>{t && <span className="text-[10px] text-gray-500">{t.aantal} · {euro(t.bedrag)}</span>}
                   </button>
-                  <div className="space-y-1">
+                  <div ref={vloei} className="space-y-1">
                     {items.map((m) => (
                       <button key={m.id} type="button" onClick={() => bekijk(m)} draggable={sleepbaar(m)} onDragStart={(e) => sleepStart(e, m)} className={`w-full text-left rounded-lg border px-2 py-1.5 ${STATUS_INFO[m.status].cls} ${dubbels.has(m.id) ? 'ring-1 ring-amber-400' : ''}`}>
                         <div className="text-xs font-medium truncate">{dubbels.has(m.id) && <AlertTriangle className="h-3 w-3 inline -mt-0.5 mr-0.5 text-amber-600" aria-label="lijkt een dubbel" />}{m.klant}</div><div className="text-[10.5px] truncate">{euro(m.bedrag_excl)} · {m.project ?? m.dienst ?? m.type}</div>
@@ -636,7 +640,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
       {geselecteerdMoment && (geselecteerdMoment.bron === 'invoice' || geselecteerdMoment.bron === 'recurring'
         ? <ItemDetail key={geselecteerdMoment.id} moment={geselecteerdMoment} onSluit={() => setGeselecteerd(null)} onGewijzigd={ververs}
             vandaag={vandaag} onDatum={(d) => verplaatsSnel(geselecteerdMoment, d)}
-            dubbels={dubbelRegels(geselecteerdMoment.id)} onBekijkDubbel={(id) => setGeselecteerd(id)} onGeenDubbel={(paar) => { void geenDubbel.zet(paar) }}
+            dubbels={dubbelRegels(geselecteerdMoment.id)} onBekijkDubbel={(id) => { if (perId.has(id)) setGeselecteerd(id); else toast.info('Die staat in een andere periode.') }} onGeenDubbel={(paar) => { void geenDubbel.zet(paar) }}
             onBewerk={(id) => { setGeselecteerd(null); setWizard({ invoiceId: id }) }}
             onEigenArtikelen={(m) => { setGeselecteerd(null); setWizard({ recurringMaand: { recurring_id: m.bronId, maand: m.maand, momentId: m.id } }) }}
             onGeavanceerd={(id) => { setGeselecteerd(null); setGeavanceerd(id) }}

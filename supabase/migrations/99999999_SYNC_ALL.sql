@@ -11647,3 +11647,15 @@ create table if not exists public.btw_controles (
 create index if not exists btw_controles_nummer_idx on public.btw_controles (nummer, gecontroleerd_op desc);
 alter table public.btw_controles enable row level security;
 revoke all on public.btw_controles from anon, authenticated;
+
+-- ── Creditnota's (2 jan 2027) ──
+-- Een creditnota is een gewone rij in invoices met een negatief bedrag. `credit_van` = de factuur waar ze bij hoort
+-- (inv:<id> of rec:<reeks>:<maand>), met haar nummer, haar datum en de reden zoals ze op het document staan.
+-- Hoogstens één creditnota per factuur die nog moet vertrekken. Terugdraaien: supabase/terugdraaien/creditnotas.sql.
+alter table public.invoices add column if not exists credit_van text;
+alter table public.invoices add column if not exists credit_van_nummer text;
+alter table public.invoices add column if not exists credit_van_datum date;
+alter table public.invoices add column if not exists credit_reden text;
+create index if not exists invoices_credit_van_idx on public.invoices (credit_van) where credit_van is not null;
+create unique index if not exists invoices_credit_open_uniek on public.invoices (credit_van)
+  where credit_van is not null and status not in ('verstuurd','gefactureerd','betaald','geannuleerd','gecrediteerd');

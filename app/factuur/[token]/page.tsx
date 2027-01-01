@@ -23,16 +23,17 @@ export default async function FactuurPagina({ params }: { params: { token: strin
   const i = l.info
   const ngs = i.merk === 'nextgensolutions'
   const Schil = ({ children }: { children: React.ReactNode }) => (ngs ? <NgsSchil>{children}<NgsVoet /></NgsSchil> : <NgmSchil>{children}<NgmVoet /></NgmSchil>)
+  const woord = i.credit ? 'Creditnota' : 'Factuur'
   const basis = `/factuur/${params.token}`
   const knop = 'inline-flex items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm font-medium text-gray-800 hover:bg-gray-50'
   return (
     <Schil>
-      {ngs ? <NgsKop label="Factuur" breedte="4xl" /> : <NgmKop label="Factuur" breedte="4xl" />}
+      {ngs ? <NgsKop label={woord} breedte="4xl" /> : <NgmKop label={woord} breedte="4xl" />}
       <main className="max-w-4xl mx-auto px-4 py-6 space-y-5">
         <section className="bg-white rounded-2xl border border-gray-200 p-5 sm:p-6">
-          <p className="text-xs text-gray-500">Factuur {i.nummer} van {MERK_INFO[i.merk].naam} aan {i.klant}</p>
+          <p className="text-xs text-gray-500">{woord} {i.nummer} van {MERK_INFO[i.merk].naam} aan {i.klant}</p>
           <h1 className="text-2xl font-semibold text-gray-900 mt-1">{euroBe(i.bedrag)}</h1>
-          <p className="text-sm text-gray-600 mt-1">Factuurdatum {datumBe(i.datum)} · te betalen tegen {datumBe(i.vervaldatum)}</p>
+          <p className="text-sm text-gray-600 mt-1">{i.credit ? <>Van {datumBe(i.datum)} · gaat af van factuur {i.credit.nummer} van {datumBe(i.credit.datum)}{i.credit.reden && <><br />Reden: {i.credit.reden}</>}</> : <>Factuurdatum {datumBe(i.datum)} · te betalen tegen {datumBe(i.vervaldatum)}</>}</p>
           <div className="mt-5 flex flex-col sm:flex-row gap-3">
             <a href={`${basis}/document?download=1`} className={knop}><Download className="h-4 w-4" />Download pdf</a>
             {l.xml_pad && <a href={`${basis}/xml`} className={knop}><FileCode2 className="h-4 w-4" />Download xml (Peppol)</a>}
@@ -53,11 +54,11 @@ export default async function FactuurPagina({ params }: { params: { token: strin
         )}
 
         <section className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
-          <iframe src={`${basis}/document`} title={`Factuur ${i.nummer}`} className="w-full h-[75vh] min-h-[480px] bg-gray-100" />
+          <iframe src={`${basis}/document`} title={`${woord} ${i.nummer}`} className="w-full h-[75vh] min-h-[480px] bg-gray-100" />
         </section>
 
         <p className="text-xs text-gray-500 text-center">
-          Vragen over deze factuur? Antwoord op de mail. · <a href={VOORWAARDEN_URL} target="_blank" rel="noreferrer" className="underline underline-offset-2">Algemene voorwaarden</a>
+          Vragen over deze {woord.toLowerCase()}? Antwoord op de mail. · <a href={VOORWAARDEN_URL} target="_blank" rel="noreferrer" className="underline underline-offset-2">Algemene voorwaarden</a>
         </p>
       </main>
     </Schil>

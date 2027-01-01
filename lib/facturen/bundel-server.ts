@@ -16,7 +16,7 @@ import { tabVan, type PlannerStatus } from '@/lib/facturatie/planner-model'
 import { bundelFout, bundelTitel, bundelTotalen, isOpen, kiesHoofd, regelsUitRijen, samenvoegTitel, standaardMee, waaromNietBundelen, waaromNietSamen, type BundelFactuur } from '@/lib/facturen/bundel'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
-const KOL = 'id, client_id, contract_id, bedrijf, status, gebundeld_in, wacht_op, invoice_date, description, amount_excl, vat_pct, voorstel_sleutel'
+const KOL = 'id, client_id, contract_id, bedrijf, status, gebundeld_in, wacht_op, invoice_date, description, amount_excl, vat_pct, voorstel_sleutel, credit_van'
 type Rij = BundelFactuur & { vat_pct: number | string | null; voorstel_sleutel?: string | null }
 
 export class BundelFout extends Error {
@@ -72,7 +72,7 @@ export async function bundelStand(admin: Admin, invoiceId: string): Promise<Bund
   const ouder = ouderVan.data
   const gebundeld = ((kinderenVan.data ?? []) as Rij[]).map((r) => ({ id: r.id, titel: titelVan(r), datum: datumVan(r), bedrag_excl: Number(r.amount_excl) || 0 }))
   const leeg: BundelStand = { kan: false, titel: titelVan(hoofd), kandidaten: [], anders: 0, gebundeld, in: ouder ? { id: (ouder as Rij).id, titel: titelVan(ouder as Rij), datum: datumVan(ouder as Rij) } : null }
-  if (!hoofd.client_id || !isOpen(hoofd) || !(await teFactureren(admin, invoiceId))) return leeg
+  if (!hoofd.client_id || hoofd.credit_van || !isOpen(hoofd) || !(await teFactureren(admin, invoiceId))) return leeg
 
   const rijen = await lijstOfFout(admin.from('invoices').select(KOL)
     .eq('client_id', hoofd.client_id).neq('id', invoiceId).is('gebundeld_in', null)

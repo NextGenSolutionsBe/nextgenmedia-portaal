@@ -67,10 +67,11 @@ export async function clearfactsStand(admin: Admin, o: { nummer?: string | null;
 
 const veiligeNaam = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 80) || 'factuur'
 
-function mail(nummer: string, kanaal: 'peppol' | 'pdf') {
+function mail(nummer: string, kanaal: 'peppol' | 'pdf', credit = false) {
+  const wat = credit ? 'Creditnota' : 'Verkoopfactuur'
   return {
-    onderwerp: `Verkoopfactuur ${nummer}`,
-    tekst: `Verkoopfactuur ${nummer}, ${kanaal === 'peppol' ? 'verstuurd via Peppol' : 'verstuurd als pdf'}.\n\nDeze mail komt vanuit de app van NextGen Agency, zodat de factuur in Clearfacts staat.`,
+    onderwerp: `${wat} ${nummer}`,
+    tekst: `${wat} ${nummer}, ${kanaal === 'peppol' ? 'verstuurd via Peppol' : 'verstuurd als pdf'}.\n\nDeze mail komt vanuit de app van NextGen Agency, zodat de ${credit ? 'creditnota' : 'factuur'} in Clearfacts staat.`,
   }
 }
 
@@ -93,6 +94,14 @@ export async function naarClearfacts(admin: Admin, o: {
   if (o.kanaal === 'peppol') {
     const al = await recommandStuurtAl(adres)
     if (al === true) return { ok: true, rij: null, overgeslagen: 'Recommand stuurt zelf al een kopie naar Clearfacts.' }
+  }
+
+  // Factuur of creditnota: gelezen vóór het claimen, zodat een nieuwe poging exact dezelfde mail stuurt.
+  let credit = false
+  if (o.invoiceId) {
+    const { data, error } = await admin.from('invoices').select('credit_van').eq('id', o.invoiceId).maybeSingle()
+    if (error) return { ok: false, fout: 'De kopie naar Clearfacts is niet vertrokken: de factuur kon niet gelezen worden. Probeer het opnieuw.', rij: null }
+    credit = !!(data as { credit_van: string | null } | null)?.credit_van
   }
 
   const pad = `verkoopfacturen/${veiligeNaam(nummer)}.pdf`
@@ -146,10 +155,10 @@ export async function naarClearfacts(admin: Admin, o: {
     return { ok: false, fout: 'De pdf staat niet in de opslag.', rij: r }
   }
 
-  const { onderwerp, tekst } = mail(nummer, o.kanaal)
+  const { onderwerp, tekst } = mail(nummer, o.kanaal, credit)
   const res = await sendEmail({
     to: adres, subject: onderwerp, text: tekst,
-    attachments: [{ filename: `Factuur ${veiligeNaam(nummer)}.pdf`, content: Buffer.from(await bewaardePdf.arrayBuffer()).toString('base64'), contentType: 'application/pdf' }],
+    attachments: [{ filename: `${credit ? 'Creditnota' : 'Factuur'} ${veiligeNaam(nummer)}.pdf`, content: Buffer.from(await bewaardePdf.arrayBuffer()).toString('base64'), contentType: 'application/pdf' }],
     idempotencyKey: `verkoopfactuur-clearfacts-${veiligeNaam(nummer)}`,
   })
   const klaar = new Date().toISOString()

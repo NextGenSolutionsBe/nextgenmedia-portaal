@@ -9,6 +9,7 @@ import { actie, api, focusRing } from './gedeeld'
 import { useEenTegelijk } from '@/lib/een-tegelijk'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { PaginaLink } from '@/components/admin/mijn-modules'
+import { vloei } from '@/lib/beweging'
 
 /**
  * Mijn taken (2 dec 2026): het dashboard van een medewerker. Alle open taken waar
@@ -75,7 +76,7 @@ export function MijnTakenBlok({ begin }: { begin: MijnTaak[] | null }) {
             return (
               <div key={g.key}>
                 <p className={`label-mono text-[11px] uppercase mb-1 ${g.key === 'telaat' ? 'text-red-700' : 'text-gray-500'}`}>{g.label} · {rijen.length}</p>
-                <ul className="divide-y divide-gray-100 rounded-xl border border-gray-100">
+                <ul ref={vloei} className="divide-y divide-gray-100 rounded-xl border border-gray-100">
                   {rijen.map((t) => (
                     <li key={t.id} className="px-3 py-2.5">
                       <div className="flex items-start gap-3">

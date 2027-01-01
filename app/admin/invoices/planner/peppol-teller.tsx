@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Send } from 'lucide-react'
 import { maandNaam } from '@/lib/facturatie/planner-model'
 import type { PeppolTeller } from '@/lib/facturen/peppol-teller'
+import { RolCijfer } from '@/components/ui/rol-cijfer'
 
 /**
  * Hoeveel facturen er in de gekozen maand via Peppol (Recommand) vertrokken, van
@@ -28,7 +29,7 @@ export function PeppolTellerKaart({ maand, versie }: { maand: string; versie: nu
         {t.vol && <span className="rounded-full bg-red-600 text-white px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap">Vol</span>}
       </div>
       <div className="mt-1 flex items-baseline gap-1.5">
-        <span className="text-2xl font-bold tabular-nums">{t.aantal}</span>
+        <span className="text-2xl font-bold tabular-nums"><RolCijfer tekst={String(t.aantal)} /></span>
         <span className="text-sm text-gray-500 tabular-nums">van {t.max} verstuurd</span>
       </div>
       <div className="mt-2 grid gap-[3px]" style={{ gridTemplateColumns: `repeat(${t.max}, minmax(0, 1fr))` }} role="img" aria-label={`${t.aantal} van ${t.max} Peppol-facturen verstuurd`}>

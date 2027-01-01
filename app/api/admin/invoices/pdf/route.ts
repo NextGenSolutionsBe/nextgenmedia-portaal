@@ -5,7 +5,7 @@ import { safeMessage } from '@/lib/api-error'
 import { magItemZien } from '@/lib/facturatie/afscherming-server'
 import { logAudit, requestMeta } from '@/lib/audit'
 import { bereidFactuur, isVoorbereid } from '@/lib/facturen/factuur-server'
-import { factuurBestandsnaam, MERK_INFO } from '@/lib/facturen/factuur-document'
+import { docWoord, factuurBestandsnaam, MERK_INFO } from '@/lib/facturen/factuur-document'
 import { maakFactuurPdf } from '@/lib/facturen/factuur-pdf'
 
 export const dynamic = 'force-dynamic'
@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
     const naam = factuurBestandsnaam(v.doc)
     await logAudit({
       action: 'invoice.pdf', entityType: 'invoice', entityId: v.item.invoice_id ?? v.item.recurring_id ?? null,
-      summary: `Factuur-pdf ${v.nummer} gemaakt (${MERK_INFO[v.doc.merk].naam})`,
+      summary: `${docWoord(v.doc)}-pdf ${v.nummer} gemaakt (${MERK_INFO[v.doc.merk].naam})`,
       actorUserId: actor.userId, actorEmail: actor.email, metadata: { item: v.item.id, nummer: v.nummer, datum: v.datum, merk: v.doc.merk, totaal_incl: v.doc.totalen.incl }, ...requestMeta(req),
     }).catch(() => {})
     const ascii = naam.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_')

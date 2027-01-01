@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Moon, Sun } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { huidigThema, zetThema, THEMA_SLEUTEL, type Thema } from '@/lib/thema/schakelaar'
+import { cirkelWissel } from '@/lib/beweging'
 
 /**
  * Dag of nacht voor de app (9 dec 2026). Twee pillen naast elkaar, zoals de tabbladen.
@@ -25,10 +26,10 @@ export function ThemaSchakelaar({ className }: { className?: string }) {
   }, [])
 
   const knop = (t: Thema, label: string, Icoon: typeof Sun) => (
-    <button type="button" onClick={() => { zetThema(t); setThema(t) }} aria-pressed={thema === t}
+    <button type="button" onClick={(e) => { if (t !== thema) cirkelWissel(e.currentTarget, () => { zetThema(t); setThema(t) }) }} aria-pressed={thema === t}
       className={cn('flex-1 inline-flex items-center justify-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium transition-colors',
         thema === t ? 'bg-gray-900 text-white' : 'text-gray-500 hover:text-gray-900')}>
-      <Icoon className="h-3.5 w-3.5" />{label}
+      <Icoon className={cn('h-3.5 w-3.5 transition-transform duration-500', thema !== t && (t === 'dag' ? '-rotate-90' : 'rotate-45'))} />{label}
     </button>
   )
 

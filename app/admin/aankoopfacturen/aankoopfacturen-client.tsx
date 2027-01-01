@@ -19,6 +19,7 @@ import { FactuurVenster } from './factuur-venster'
 import { InstellingenPaneel, type InstellingenDeel } from './instellingen-paneel'
 import { useNieuwste } from '@/lib/laatste-vraag'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { vloei } from '@/lib/beweging'
 
 const BEDRIJF_FILTERS: { key: EntiteitFilter; label: string }[] = [
   { key: 'alle', label: 'Alle bedrijven' },
@@ -342,7 +343,7 @@ export function AankoopfacturenClient({ begin, gmailMelding }: { begin: Data; gm
                         className="text-xs text-gray-500 hover:text-gray-900 shrink-0">{alle ? 'Niets selecteren' : 'Alles selecteren'}</button>
                     )}
                   </div>
-                  <ul className="space-y-2">
+                  <ul ref={vloei} className="space-y-2">
                     {g.facturen.map((f) => (
                       <FactuurKaart key={f.id} f={f} data={data} dag={dag} bezig={bezig === f.id || !!reeks}
                         gekozen={selectie.has(f.id)} onKies={(aan) => kies(f.id, aan)} onOpen={() => setOpen(f.id)}
@@ -354,7 +355,7 @@ export function AankoopfacturenClient({ begin, gmailMelding }: { begin: Data; gm
             })}
           </div>
         ) : (
-          <ul className="space-y-2">
+          <ul ref={vloei} className="space-y-2">
             {data.facturen.map((f) => (
               <FactuurKaart key={f.id} f={f} data={data} dag={dag} bezig={bezig === f.id} onOpen={() => setOpen(f.id)}
                 onStuur={() => { void stuur(f) }} onZet={(s) => { void zet(f, s) }} onEntiteit={(e) => { void kiesEntiteit(f, e) }} />
@@ -377,7 +378,7 @@ export function AankoopfacturenClient({ begin, gmailMelding }: { begin: Data; gm
       <NaarBody>
         <div className="fixed inset-x-0 bottom-4 z-[60] flex flex-col items-center gap-2 px-4 pointer-events-none">
           {melding && (
-            <div role="status" className={`pointer-events-auto max-w-xl w-full sm:w-auto rounded-2xl px-4 py-3 text-sm flex items-center gap-3 shadow-xl border ${melding.fout ? 'bg-red-50 border-red-200 text-red-800' : 'bg-gray-900 border-gray-900 text-white'}`}>
+            <div role="status" className={`m-op pointer-events-auto max-w-xl w-full sm:w-auto rounded-2xl px-4 py-3 text-sm flex items-center gap-3 shadow-xl border ${melding.fout ? 'bg-red-50 border-red-200 text-red-800' : 'bg-gray-900 border-gray-900 text-white'}`}>
               {melding.fout ? <AlertTriangle className="h-4 w-4 shrink-0" /> : <CheckCircle2 className="h-4 w-4 shrink-0" />}
               <span className="flex-1">{melding.tekst}</span>
               {melding.terug && <button type="button" onClick={melding.terug} className="font-semibold underline underline-offset-2 shrink-0">Ongedaan maken</button>}
@@ -385,7 +386,7 @@ export function AankoopfacturenClient({ begin, gmailMelding }: { begin: Data; gm
             </div>
           )}
           {status === 'te_verwerken' && (gekozen.length > 0 || reeks) && !open && (
-            <div className="pointer-events-auto glas rounded-2xl shadow-xl px-3 py-2.5 flex items-center gap-2 flex-wrap justify-center max-w-full">
+            <div className="m-op pointer-events-auto glas rounded-2xl shadow-xl px-3 py-2.5 flex items-center gap-2 flex-wrap justify-center max-w-full">
               {reeks ? (
                 <span className="text-sm font-medium flex items-center gap-2 px-2"><Loader2 className="h-4 w-4 animate-spin" />{reeks}</span>
               ) : (

@@ -21,7 +21,7 @@ import { handtekeningVoor } from '@/lib/mail-handtekening'
 import { MERK_STIJL } from '@/lib/merk-mail'
 import { laadMerkGegevens } from '@/lib/merk-mail-server'
 import { bereidFactuur, isVoorbereid, type Voorbereid } from './factuur-server'
-import { factuurBestandsnaam } from './factuur-document'
+import { docWoord, factuurBestandsnaam } from './factuur-document'
 import { maakFactuurPdf } from './factuur-pdf'
 import { laatsteVerzending, recommandXml } from './peppol-server'
 import { FACTUUR_BCC, LINK_DAGEN, VERKOOPFACTUUR_KOP, betaalBlokHtml, betaalTekst, clearfactsNaMail, factuurBlokHtml, factuurMailVoorstel, mailInfo, type FactuurMailInfo } from './factuur-mail'
@@ -72,7 +72,7 @@ export async function factuurMailVoorbereid(admin: Admin, o: { id: string; numme
     status: 200,
     body: {
       aan: v.doc.klant.email ?? '', ...voorstel, merk: v.doc.merk, nummer: v.nummer, bedrag: info.bedrag,
-      bijlagen: [factuurBestandsnaam(v.doc), ...(peppol ? [`Factuur ${v.nummer}.xml`] : [])],
+      bijlagen: [factuurBestandsnaam(v.doc), ...(peppol ? [`${docWoord(v.doc)} ${v.nummer}.xml`] : [])],
       viaPeppol: !!peppol, eerder: eerder ?? [],
       blokHtml: factuurBlokHtml(info), naKnopHtml: betaalBlokHtml(info, { qrUrl: qrVoorbeeld, voorwaarden: VOORWAARDEN_URL }),
     },
@@ -210,7 +210,7 @@ async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorber
   const merk = doc.merk
   await laadMerkGegevens()
   const handtekening = handtekeningVoor(o.door.email, merk)
-  const knop = o.knop.trim() || 'Bekijk factuur'
+  const knop = o.knop.trim() || `Bekijk ${docWoord(doc).toLowerCase()}`
   const opts = {
     bodyText: tekst, ctaText: knop, ctaLink: link, merk, handtekening,
     blokHtml: factuurBlokHtml(info), naKnopHtml: betaalBlokHtml(info, { qrUrl, voorwaarden: VOORWAARDEN_URL }), naKnopTekst: betaalTekst(info, VOORWAARDEN_URL),
@@ -226,7 +226,7 @@ async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorber
   bijlagen.push({ filename: pdfNaam, path: pl.signedUrl })
   if (xmlPad) {
     const { data: xl } = await admin.storage.from(BUCKET).createSignedUrl(xmlPad, 3600)
-    if (xl?.signedUrl) bijlagen.push({ filename: `Factuur ${v.nummer}.xml`, path: xl.signedUrl })
+    if (xl?.signedUrl) bijlagen.push({ filename: `${docWoord(doc)} ${v.nummer}.xml`, path: xl.signedUrl })
   }
 
   const van = merk === 'nextgenmedia' ? EMAIL_FROM : MERK_STIJL[merk].van
@@ -272,7 +272,7 @@ async function verstuur(admin: Admin, v: Voorbereid & { doc: NonNullable<Voorber
       clearfactsMislukt = !u.ok && u.rij === null
     } catch (e) { clearfactsMislukt = true; console.error('[factuurmail:clearfacts]', e) }
   }
-  return { status: 200, body: { ok: true, id: logId, nummer: v.nummer, xml: !!xmlPad, clearfacts: naarCf, clearfacts_mislukt: clearfactsMislukt, verstuurd_op: t() } }
+  return { status: 200, body: { ok: true, id: logId, nummer: v.nummer, credit: !!v.doc?.credit, xml: !!xmlPad, clearfacts: naarCf, clearfacts_mislukt: clearfactsMislukt, verstuurd_op: t() } }
 }
 
 /** De link van de klant (publieke pagina en downloads). null = onbekend, verlopen of een mail die niet vertrok. */

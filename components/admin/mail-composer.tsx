@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Mail, X, Loader2, Send, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { renderTemplate, type MailVars } from '@/lib/email-render'
 import { DEFAULT_TEMPLATES } from '@/lib/email-templates-defaults'
@@ -16,6 +16,7 @@ import { standaardShootKeuze } from '@/lib/shoots/model'
 import { naControle } from '@/components/admin/ter-controle'
 import { createClient } from '@/lib/supabase/client'
 import { handtekeningVoor, handtekeningHtml, splitsAfsluiter, type Handtekening } from '@/lib/mail-handtekening'
+import { vliegWeg } from '@/lib/beweging'
 
 // Eén gedeelde mailcomponent voor ALLE handmatige mails (klant/contract/taak/
 // toegang/algemeen). Altijd preview + handmatige bevestiging; nooit automatisch.
@@ -102,6 +103,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
   const [cc, setCc] = useState('')
   const [kopieNaarMij, setKopieNaarMij] = useState(false)
   const [sending, setSending] = useState(false)
+  const verstuurKnop = useRef<HTMLButtonElement>(null)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
   const [vars, setVars] = useState<MailVars>({})
@@ -437,6 +439,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
       return
     }
     setToEmail(gelukt.join(', '))
+    vliegWeg(verstuurKnop.current)
     setDone(true)
     if (laatste) onSent?.(laatste)
   }
@@ -564,6 +567,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
         })
       }
       const j = await res.json(); if (!res.ok) throw new Error(j.error || 'Verzenden mislukt')
+      if (j.al_verstuurd !== true) vliegWeg(verstuurKnop.current)
       setDone(true)
       onSent?.({ id: j.id ?? null, verstuurd_op: j.verstuurd_op ?? null, al_verstuurd: j.al_verstuurd === true, clearfacts_mislukt: j.clearfacts_mislukt === true })
       if (context.type === 'contract') setTimeout(() => window.location.reload(), 1000)
@@ -719,7 +723,7 @@ export function MailDialog({ context, onClose, onSent, waarschuwBijSluiten, uitl
           </div>
           {/* De verzendknop staat altijd onderaan in beeld, groot en duidelijk (9 dec 2026). */}
           <div className="shrink-0 border-t border-gray-100 bg-white px-5 pt-3 pb-4 space-y-2">
-            <button onClick={send} disabled={!kanVersturen} className="btn-primary w-full justify-center !py-3.5 !text-base !font-semibold">
+            <button ref={verstuurKnop} onClick={send} disabled={!kanVersturen} className="btn-primary w-full justify-center !py-3.5 !text-base !font-semibold">
               {sending ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
               {sending ? 'Bezig met versturen…' : naar.length > 1 ? `Mail versturen naar ${naar.length} personen` : 'Mail versturen'}
             </button>

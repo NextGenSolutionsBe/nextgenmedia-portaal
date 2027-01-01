@@ -109,6 +109,11 @@ export function bouwFeiten(facturen: RuweFactuur[], regels: RuweRegel[], reeksen
     const status: FeitStatus = gecrediteerd ? 'gecrediteerd' : openTot === 0 ? 'betaald' : ontvangenTot > 0 ? 'gedeeltelijk' : 'open'
     const recurring = f.source === 'recurring' || f.factuur_type === 'terugkerend' || f.terugkerende_omzet === true || maandFactuur.has(f.id)
     const basis = { factuur: `inv:${f.id}`, invoice_id: f.id, recurring_id: null, ref: f.extern_factuurnummer || f.reference || null, client_id: f.client_id, recurring }
+    // Een creditnota uit de app is een eigen rij met een negatief bedrag: er valt niets te ontvangen.
+    if (totaal < 0) {
+      delen.forEach((d) => uit.push({ ...basis, sleutel: `inv:${d.sleutel}`, omschrijving: `Creditnota: ${d.tekst}`, dienst: d.dienst, datum: dag(f.invoice_date)!, soort: 'credit', bedrag: d.cent, ontvangen: 0, betaaldatum: null, open: 0, status: 'gecrediteerd', bedrijf: d.bedrijf }))
+      continue
+    }
     delen.forEach((d, i) => {
       uit.push({ ...basis, sleutel: `inv:${d.sleutel}`, omschrijving: d.tekst, dienst: d.dienst, datum: dag(f.invoice_date)!, soort: 'factuur', bedrag: d.cent, ontvangen: ontvangenDelen[i], betaaldatum: ontvangenDelen[i] ? dag(f.betaald_op) : null, open: openDelen[i], status, bedrijf: d.bedrijf })
       if (gecrediteerd) uit.push({ ...basis, sleutel: `cred:${d.sleutel}`, omschrijving: `Creditnota — ${d.tekst}`, dienst: d.dienst, datum: dag(f.credited_at) ?? dag(f.invoice_date)!, soort: 'credit', bedrag: -d.cent, ontvangen: 0, betaaldatum: null, open: 0, status, bedrijf: d.bedrijf })

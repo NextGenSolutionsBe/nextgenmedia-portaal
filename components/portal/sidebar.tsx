@@ -163,7 +163,7 @@ export function PortalSidebar({
           </div>
         </div>
 
-        <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto no-scrollbar">
+        <nav className="glij-nav flex-1 px-3 py-3 space-y-0.5 overflow-y-auto no-scrollbar">
           {visibleNav.map((item) => {
             const isActive = item.exact ? pathname === item.href : pathname.startsWith(item.href)
             return (
