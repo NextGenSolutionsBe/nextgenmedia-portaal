@@ -131,3 +131,17 @@ test('contentkalender: keurt het team net goed terwijl de klant bewaart, dan ver
   assert.equal((await bewaar(klant, { caption: 'Te laat' }))[0], 409)
   assert.equal(bank.tabellen.social_content_items[0].caption, 'Oude tekst')
 })
+
+test('websiteaanvraag: dezelfde aanvraag twee keer tegelijk geeft één kaart met één bericht', async () => {
+  zet({ opdrachten: [], opdracht_notities: [], clients: [] })
+  const from = bank.from.bind(bank)
+  bank.from = (t: string) => {
+    const q = from(t), { insert } = q
+    if (t === 'opdrachten') q.insert = (r: any) => (bank.tabellen.opdrachten.some((x: any) => x.id === r.id) ? { select: () => ({ single: async () => ({ data: null, error: { code: '23505', message: 'duplicate key value' } }) }) } : insert(r))
+    return q
+  }
+  const stuur = (bericht: string) => website(new NextRequest('http://app.test/api/leads/website', { method: 'POST', headers: { 'x-lead-token': 'proef', 'content-type': 'application/json' }, body: JSON.stringify({ site: 'media', bedrijf: 'Slagerij Voorbeeld', naam: 'Jo', email: ['jo', 'slagerij.test'].join('@'), bericht }) }))
+  const uit = await Promise.all([stuur('Nieuwe website'), stuur('Nieuwe website')])
+  assert.deepEqual(uit.map((r) => r.status), [200, 200])
+  assert.deepEqual([bank.tabellen.opdrachten.length, bank.tabellen.opdracht_notities.length], [1, 1])
+})

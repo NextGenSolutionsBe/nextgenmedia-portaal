@@ -2,10 +2,11 @@ export const dynamic = 'force-dynamic'
 
 import { redirect } from 'next/navigation'
 import { FolderUp } from 'lucide-react'
-import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
 import { MappenView, type KlantMap } from './mappen-view'
 import { NIET_TOEGEWEZEN, isUuid, laadKlanten, laadTelling } from './laad'
 import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
+import { mijnKlanten } from '@/lib/bedrijven/afscherming-server'
 
 /**
  * Klantuploads als mappen: één map per klant, zoals een gedeelde schijf.
@@ -30,12 +31,13 @@ export default async function AdminUploadsPage({
   if (oud && isUuid(oud)) redirect(`/admin/uploads/${oud}`)
 
   const admin = createAdminSupabaseClient()
-  const [klanten, telling] = await Promise.all([laadKlanten(admin), laadTelling(admin)])
+  // Wie aan NextGenMedia vastzit, ziet geen map van een klant die enkel bij NextGenSolutions hoort.
+  const [klanten, telling, mijn] = await Promise.all([laadKlanten(admin), laadTelling(admin), getSessionUser().then((u) => mijnKlanten(u?.id))])
 
   const mistTabel = !!telling.error && /client_uploads|does not exist|could not find/i.test(telling.error.message)
 
   const mappen: KlantMap[] = klanten
-    .filter((k) => !k.archived_at)
+    .filter((k) => !k.archived_at && (!mijn || mijn.has(k.id)))
     .map((k) => {
       const t = telling.perKlant.get(k.id)
       return { id: k.id, naam: k.naam, aantal: t?.aantal ?? 0, laatste: t?.laatste ?? null }
@@ -47,7 +49,7 @@ export default async function AdminUploadsPage({
   const bekend = new Set(klanten.map((k) => k.id))
   let wees: KlantMap | null = null
   for (const [clientId, t] of telling.perKlant) {
-    if (bekend.has(clientId)) continue
+    if (mijn || bekend.has(clientId)) continue
     if (!wees) wees = { id: NIET_TOEGEWEZEN, naam: 'Niet toegewezen', aantal: 0, laatste: null }
     wees.aantal += t.aantal
     if (t.laatste && (!wees.laatste || t.laatste > wees.laatste)) wees.laatste = t.laatste

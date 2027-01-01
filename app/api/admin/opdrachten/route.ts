@@ -37,6 +37,7 @@ import { gaatInUitvoering } from '@/lib/uitvoering/model'
 import { maakUitvoeringKaarten } from '@/lib/uitvoering/server'
 import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { opNieuwste } from '@/lib/op-nieuwste'
+import { rijenBijIds } from '@/lib/alle-rijen'
 
 export const dynamic = 'force-dynamic'
 
@@ -163,11 +164,12 @@ async function laadKoppelingen(admin: Admin, rijen: Rij[]): Promise<Map<string, 
 
   const [contractenR, perContractR, losR, openR] = await Promise.all([
     contractIds.length ? leesContracten(admin, contractIds) : { data: [], error: null },
-    contractIds.length ? admin.from('invoices').select('id, status, invoice_date, amount_incl, amount_excl, description, contract_id').in('contract_id', contractIds) : { data: [], error: null },
-    invoiceIds.length ? admin.from('invoices').select('id, status, invoice_date, amount_incl, amount_excl, description, contract_id').in('id', invoiceIds) : { data: [], error: null },
+    // Per 1000 en in blokken: anders bleef de factuurstand van een kaart stil onvolledig.
+    rijenBijIds(contractIds, (blok, a, b) => admin.from('invoices').select('id, status, invoice_date, amount_incl, amount_excl, description, contract_id').in('contract_id', blok).order('id').range(a, b)).then((data) => ({ data })),
+    rijenBijIds(invoiceIds, (blok, a, b) => admin.from('invoices').select('id, status, invoice_date, amount_incl, amount_excl, description, contract_id').in('id', blok).order('id').range(a, b)).then((data) => ({ data })),
     contractIds.length ? admin.from('contract_facturatie_opdrachten').select('contract_id, status, factuurdatum').in('contract_id', contractIds).in('status', ['open', 'controle_vereist']) : { data: [], error: null },
   ])
-  stopBijLeesfout(contractenR, perContractR, losR, openR)
+  stopBijLeesfout(contractenR, openR)
   const contractVan = new Map<string, ContractKoppeling>()
   for (const c of (contractenR.data ?? []) as { id: string; title: string | null; status: string | null; klant_geopend_op?: string | null }[]) {
     const key = canonicalStatus(c.status)

@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { signedUrlMap } from '@/lib/supabase/server'
 import { BUCKET, LOSSE_BESTANDEN } from '@/lib/client-uploads'
 import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { alleRijen } from '@/lib/alle-rijen'
 import type { AdminUpload } from './uploads-view'
 
 /**
@@ -43,14 +44,13 @@ export async function laadTelling(admin: Admin): Promise<{
   error: { message: string } | null
 }> {
   const perKlant = new Map<string, { aantal: number; laatste: string | null }>()
-  const { data, error } = await admin
-    .from('client_uploads').select('client_id, created_at')
-    .order('created_at', { ascending: false }).limit(20000)
-  if (error) return { perKlant, error }
-  for (const r of (data ?? []) as { client_id: string; created_at: string }[]) {
+  // In blokken: de databank geeft er hoogstens 1000 per keer, en dan leek een map met enkel oudere bestanden leeg.
+  let rijen: { client_id: string; created_at: string }[]
+  try { rijen = await alleRijen((van, tot) => admin.from('client_uploads').select('client_id, created_at').order('id').range(van, tot)) } catch (e) { return { perKlant, error: { message: (e as Error).message } } }
+  for (const r of rijen) {
     const huidig = perKlant.get(r.client_id)
-    if (huidig) huidig.aantal++
-    else perKlant.set(r.client_id, { aantal: 1, laatste: r.created_at })
+    if (!huidig) perKlant.set(r.client_id, { aantal: 1, laatste: r.created_at })
+    else { huidig.aantal++; if (!huidig.laatste || r.created_at > huidig.laatste) huidig.laatste = r.created_at }
   }
   return { perKlant, error: null }
 }

@@ -11,14 +11,15 @@ import { leesPersoon } from '@/lib/instellingen/laden'
 import { leesBedrijfFilter } from '@/lib/bedrijven/weergave'
 import { vastVoor, klantenVoor } from '@/lib/bedrijven/afscherming-server'
 import { klantBedrijven, klantBedrijfLabel, MEDIA, SOLUTIONS } from '@/lib/bedrijven/model'
-import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { stopBijLeesfout } from '@/lib/leesfout'
+import { alleRijen } from '@/lib/alle-rijen'
 
 /** Bij welk van onze bedrijven is elke klant klant? Uit de bedrijven van zijn projecten, contracten en facturen, en wat hij bij NextGenSolutions afneemt. */
 async function klantBedrijvenMap(): Promise<Map<string, string[]>> {
   const admin = createAdminSupabaseClient()
-  const lees = (tabel: string) => lijstOfFout<{ client_id: string; bedrijf: string }>(admin.from(tabel).select('client_id, bedrijf').not('client_id', 'is', null).not('bedrijf', 'is', null).limit(5000))
+  const lees = (tabel: string) => alleRijen<{ client_id: string; bedrijf: string }>((a, b) => admin.from(tabel).select('client_id, bedrijf').not('client_id', 'is', null).not('bedrijf', 'is', null).order('id').range(a, b))
   // Aangeduid als klant van NextGenSolutions (AI software op maat of Opleiding, 13 dec 2026).
-  const ngs = async () => (await lijstOfFout<{ id: string; ngs_diensten: string[] | null }>(admin.from('clients').select('id, ngs_diensten').limit(5000)))
+  const ngs = async () => (await alleRijen<{ id: string; ngs_diensten: string[] | null }>((a, b) => admin.from('clients').select('id, ngs_diensten').order('id').range(a, b)))
     .filter((c) => (c.ngs_diensten ?? []).length > 0).map((c) => ({ client_id: c.id, bedrijf: 'nextgensolutions' }))
   const rijen = (await Promise.all([lees('opdrachten'), lees('contracts'), lees('invoices'), ngs()])).flat()
   const per = new Map<string, string[]>()

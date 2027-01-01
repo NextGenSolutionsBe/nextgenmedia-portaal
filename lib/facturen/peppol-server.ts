@@ -14,6 +14,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { FACTUUR_AFZENDER } from '@/lib/facturen/factuur-document'
 import { stopBijLeesfout } from '@/lib/leesfout'
 import { isLeverStatus, nogBezig, recommandFouten, type LeverStatus } from '@/lib/facturen/peppol'
+import { tochBewaard } from '@/lib/toch-bewaard'
 
 type Admin = ReturnType<typeof createAdminSupabaseClient>
 const BASIS = 'https://app.recommand.eu/api'
@@ -161,6 +162,7 @@ export async function verstuurViaPeppol(admin: Admin, o: {
   const j = (r.json ?? {}) as { success?: boolean; id?: string; deliveryStatus?: unknown; code?: string }
   if (r.status < 300 && j.success) {
     const v = await bewaar({ status: 'verstuurd', recommand_id: j.id ?? null, levering: isLeverStatus(j.deliveryStatus) ? j.deliveryStatus : 'pending', fout: null, verstuurd_op: new Date().toISOString() })
+      ?? (await tochBewaard<PeppolVerzending>(() => admin.from('factuur_peppol').select(VELDEN).eq('id', id).eq('status', 'verstuurd')))[0] ?? null
     // Niet bewaard = ze blijft op bezig staan: opnieuw proberen geeft hetzelfde antwoord en maakt het af.
     if (!v) return { ok: false, status: 500, fout: `Recommand nam de factuur aan, maar dat kon niet bewaard worden. ${straks}` }
     return { ok: true, verzending: v }

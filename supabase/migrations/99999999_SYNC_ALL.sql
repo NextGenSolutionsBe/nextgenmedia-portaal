@@ -11619,3 +11619,16 @@ ALTER TABLE public.client_uploads ADD COLUMN IF NOT EXISTS van_team boolean;
 -- Wat er op de lead stond (dag, uur, notitie, wie, taak) op het moment van het belletje; leeg = niets.
 -- Terugdraaien: supabase/terugdraaien/belnotitie-vorige.sql.
 ALTER TABLE public.abm_notities ADD COLUMN IF NOT EXISTS vorige jsonb;
+
+-- ── Een login leest de eigen rij niet meer rechtstreeks (26 dec 2026) ──
+-- De app leest dit altijd via de server, die zelf kiest wat iemand ziet. Rechtstreeks met de eigen login kon een medewerker of
+-- partner ook de interne velden van de eigen rij opvragen. De partnerpagina's vragen enkel deze zes kolommen van freelancers.
+-- Terugdraaien: supabase/terugdraaien/eigen-rij-20261226.sql.
+DROP POLICY IF EXISTS "staff self read" ON public.staff_members;
+DROP POLICY IF EXISTS "ledger partner read own" ON public.partner_ledger_entries;
+DROP POLICY IF EXISTS "settlements partner read own" ON public.partner_settlements;
+DROP POLICY IF EXISTS "commission deals partner read" ON public.partner_commission_deals;
+DROP POLICY IF EXISTS "commission sales partner read" ON public.partner_commission_sales;
+DROP POLICY IF EXISTS "partner payments partner read" ON public.partner_payments;
+REVOKE SELECT ON public.freelancers FROM PUBLIC, anon, authenticated;
+GRANT SELECT (id, user_id, name, commission_pct, hourly_rate, active) ON public.freelancers TO authenticated;

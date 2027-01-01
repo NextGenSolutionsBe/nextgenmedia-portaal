@@ -6,6 +6,7 @@
  */
 import { nepDatabank, type Rij } from './hulp-nepdatabank'
 import { metKolommen, type Db } from './hulp-factuurroutes'
+import { antwoordWeg } from './hulp-antwoord-weg'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FACTUUR_AFZENDER } from '../lib/facturen/factuur-document'
@@ -97,6 +98,14 @@ test('Recommand nam ze aan, maar dat bewaren lukt niet: dat staat er, en na drie
   later(db)
   assert.equal((await stuur(db, GELUKT)).ok, true)
   assert.deepEqual([stand(db), sleutels.length, sleutels[0] === sleutels[1]], [[[NR, 'verstuurd']], 2, true])
+})
+
+test('bewaard, maar het antwoord van de databank viel weg: gewoon verstuurd, dus de klant krijgt zijn bevestiging', async () => {
+  const db = wereld()
+  antwoordWeg(db, 'factuur_peppol', (r) => r.status === 'verstuurd')
+  const u = await stuur(db, GELUKT)
+  assert.ok(u.ok && u.verzending.status === 'verstuurd', JSON.stringify(u))
+  assert.deepEqual([stand(db), sleutels.length], [[[NR, 'verstuurd']], 1])
 })
 
 test('een echte weigering is mislukt: verbeteren en meteen opnieuw versturen kan', async () => {
