@@ -7,6 +7,7 @@ import {
   normaliseerVelden, normaliseerInstellingen, geldigeDienst, isFormulierStatus, FORMULIER_STATUS_INFO, linkStatusVan,
 } from '@/lib/formulieren/model'
 import { samenLijst, samenObject } from '@/lib/samen-wijzigen'
+import { mijnKlanten } from '@/lib/bedrijven/afscherming-server'
 import { lijstOfFout, nietTeLezen } from '@/lib/leesfout'
 import { alleRijen } from '@/lib/alle-rijen'
 
@@ -25,10 +26,12 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
     if (error) return migratieAntwoord(error.message) ?? NextResponse.json({ error: safeMessage(error, 'formulier') }, { status: 500 })
     if (!f) return NextResponse.json({ error: 'Formulier niet gevonden' }, { status: 404 })
 
-    const [links, inz] = await Promise.all([
+    const [alleLinks, inz, mijn] = await Promise.all([
       lijstOfFout<{ id: string; client_id: string | null; token: string; label: string | null; verloopt_op: string | null; ingetrokken_op: string | null; eenmalig: boolean; created_at: string }>(admin.from('formulier_links').select('id, client_id, token, label, verloopt_op, ingetrokken_op, eenmalig, created_at').eq('formulier_id', params.id).order('created_at', { ascending: false })),
       alleRijen<{ link_id: string | null; status: string }>((a, b) => admin.from('formulier_inzendingen').select('link_id, status').eq('formulier_id', params.id).order('id').range(a, b)),
+      mijnKlanten(g.actor.userId),
     ])
+    const links = alleLinks.filter((l) => !mijn || !l.client_id || mijn.has(l.client_id))
     const perLink = new Map<string, number>()
     let totaal = 0, nieuw = 0
     for (const r of inz) {

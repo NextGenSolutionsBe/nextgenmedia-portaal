@@ -5,6 +5,7 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { formulierGuard, isUuid, BUCKET } from '@/lib/formulieren/server'
 import { normaliseerVelden, isInzendingStatus, INZENDING_STATUS_INFO, naamMetExtensie, type BestandAntwoord } from '@/lib/formulieren/model'
 import { padOnder } from '@/lib/veilig-pad'
+import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import { nietTeLezen } from '@/lib/leesfout'
 
 export const dynamic = 'force-dynamic'
@@ -26,7 +27,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       .select('id, formulier_id, link_id, client_id, antwoorden, velden_snapshot, naam, email, status, admin_notitie, created_at')
       .eq('id', params.inzendingId).eq('formulier_id', params.id).maybeSingle()
     if (error) return NextResponse.json({ error: safeMessage(error, 'formulier-inzending') }, { status: 500 })
-    if (!r) return NextResponse.json({ error: 'Inzending niet gevonden' }, { status: 404 })
+    if (!r || (r.client_id && !(await magKlantZien(g.actor.userId, r.client_id)))) return NextResponse.json({ error: 'Inzending niet gevonden' }, { status: 404 })
 
     let status = r.status as string
     if (status === 'nieuw') {
@@ -77,9 +78,9 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Niets om aan te passen' }, { status: 400 })
 
     const admin = createAdminSupabaseClient()
-    const { data: oud, error: oudLeesfout } = await admin.from('formulier_inzendingen').select('id, status, naam').eq('id', params.inzendingId).eq('formulier_id', params.id).maybeSingle()
+    const { data: oud, error: oudLeesfout } = await admin.from('formulier_inzendingen').select('id, status, naam, client_id').eq('id', params.inzendingId).eq('formulier_id', params.id).maybeSingle()
     nietTeLezen(oudLeesfout)
-    if (!oud) return NextResponse.json({ error: 'Inzending niet gevonden' }, { status: 404 })
+    if (!oud || (oud.client_id && !(await magKlantZien(g.actor.userId, oud.client_id)))) return NextResponse.json({ error: 'Inzending niet gevonden' }, { status: 404 })
     const { error } = await admin.from('formulier_inzendingen').update(patch).eq('id', oud.id)
     if (error) return NextResponse.json({ error: safeMessage(error, 'formulier-inzending') }, { status: 500 })
 
@@ -110,7 +111,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
       .select('id, naam, email, client_id, link_id, antwoorden, velden_snapshot, created_at')
       .eq('id', params.inzendingId).eq('formulier_id', params.id).maybeSingle()
     if (oudFout) return NextResponse.json({ error: safeMessage(oudFout, 'formulier-inzending') }, { status: 500 })
-    if (!oud) return NextResponse.json({ error: 'Inzending niet gevonden' }, { status: 404 })
+    if (!oud || (oud.client_id && !(await magKlantZien(g.actor.userId, oud.client_id)))) return NextResponse.json({ error: 'Inzending niet gevonden' }, { status: 404 })
 
     // Bestandspaden verzamelen vóór het wissen (enkel binnen de map van dit formulier).
     const velden = normaliseerVelden(oud.velden_snapshot ?? [])
