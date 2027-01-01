@@ -1,4 +1,5 @@
 import 'server-only'
+import { btwStand } from '@/lib/facturen/factuur-document'
 import { betaaltermijnVan } from '@/lib/bedrijven/betaaltermijn-server'
 import { randomUUID } from 'node:crypto'
 import { MERK_STIJL, mailMerkVan, type MailMerk } from '@/lib/merk-mail'
@@ -111,14 +112,15 @@ async function nummerVrij(admin: Admin, nummer: string, behalve: string | null):
 
 // ── Klant ───────────────────────────────────────────────────────────────────
 
-type KlantPdf = { naam: string; contact: string | null; email: string | null; telefoon: string | null; adres: string | null; btw: string | null }
+type KlantPdf = { naam: string; contact: string | null; email: string | null; telefoon: string | null; adres: string | null; btw: string | null; /** Geen Belgische btw: verlegd (EU) of niet onderworpen (buiten de EU). */ geenBtw?: 'verlegd' | 'buiten_eu' | null }
 
 async function klantVoorPdf(admin: Admin, clientId: string | null, vrij: string | null): Promise<KlantPdf | null> {
   if (!clientId) return vrij ? { naam: vrij, contact: null, email: null, telefoon: null, adres: null, btw: null } : null
-  const k = rijOfFout(await admin.from('clients').select('company_name, contact_name, email, telefoon, adres_straat, adres_postcode, adres_gemeente, btw_nummer').eq('id', clientId).maybeSingle()) as Record<string, string | null> | null
+  const k = rijOfFout(await admin.from('clients').select('company_name, contact_name, email, telefoon, adres_straat, adres_postcode, adres_gemeente, adres_land, btw_nummer').eq('id', clientId).maybeSingle()) as Record<string, string | null> | null
   if (!k) return null
   const adres = [k.adres_straat, [k.adres_postcode, k.adres_gemeente].filter(Boolean).join(' ')].filter(Boolean).join(', ') || null
-  return { naam: k.company_name ?? vrij ?? 'Klant', contact: k.contact_name, email: k.email, telefoon: k.telefoon, adres, btw: k.btw_nummer }
+  const s = btwStand({ naam: k.company_name, btw: k.btw_nummer, land: k.adres_land })
+  return { naam: k.company_name ?? vrij ?? 'Klant', contact: k.contact_name, email: k.email, telefoon: k.telefoon, adres, btw: k.btw_nummer, geenBtw: s.nul ? (s.regime === 'buiten_eu' ? 'buiten_eu' : 'verlegd') : null }
 }
 
 // ── Pdf ─────────────────────────────────────────────────────────────────────
@@ -150,6 +152,7 @@ export async function voorbeeldPdf(admin: Admin, b: Record<string, unknown>): Pr
   const inhoud = leesInhoud(b.inhoud)
   const clientId = typeof b.client_id === 'string' && UUID.test(b.client_id) ? b.client_id : null
   const klant = (await klantVoorPdf(admin, clientId, String(b.klant_naam ?? '').trim() || null)) ?? { naam: 'Klant', contact: null, email: null, telefoon: null, adres: null, btw: null }
+  if (klant.geenBtw) inhoud.prijs.btw = '0'
   const verantwoordelijke = isVerantwoordelijke(b.verantwoordelijke) ? b.verantwoordelijke : 'bram'
   const nummer = String(inhoud.algemeen.offertenummer ?? '') || await volgendNummer(admin)
   return bouwOffertePdf(admin, { inhoud, merk: mailMerkVan(b.merk), verantwoordelijke, nummer, klant, voorbeeld: true })
@@ -174,6 +177,8 @@ async function leesInvoer(admin: Admin, b: Record<string, unknown>, behalve: str
   const fouten = controleerOpmaak(inhoud, { klant: !!(clientId || klantNaam), verantwoordelijke: b.verantwoordelijke, vandaag: vandaagBrussel() })
   if (fouten.length) throw new OfferteFout(fouten[0].fout)
   if (!inhoud.algemeen.datum) inhoud.algemeen.datum = vandaagBrussel()
+  // Een onderneming in het buitenland: zoals op de factuur, zonder Belgische btw.
+  if ((await klantVoorPdf(admin, clientId, klantNaam))?.geenBtw) inhoud.prijs.btw = '0'
   let nummer = String(inhoud.algemeen.offertenummer ?? '').toUpperCase()
   if (!nummer) nummer = await volgendNummer(admin)
   if (!(await nummerVrij(admin, nummer, behalve))) throw new OfferteFout(`Offertenummer ${nummer} bestaat al. Het volgende vrije is ${await volgendNummer(admin)}.`, 409)

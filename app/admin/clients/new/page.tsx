@@ -46,6 +46,7 @@ export default function NewClientPage() {
     adres_straat: '',
     adres_postcode: '',
     adres_gemeente: '',
+    adres_land: '',
     services: [] as string[],
     platforms: [] as string[],
     posts_per_month: '0',
@@ -122,6 +123,7 @@ export default function NewClientPage() {
           adres_straat: form.adres_straat,
           adres_postcode: form.adres_postcode,
           adres_gemeente: form.adres_gemeente,
+          adres_land: form.adres_land,
           services: form.services,
           platforms: form.platforms,
           posts_per_month: parseInt(form.posts_per_month) || 0,
@@ -201,7 +203,7 @@ export default function NewClientPage() {
               {/* Naam en adres uit het btw-register: vult enkel wat nog leeg is. */}
               <BtwOpzoeken btw={form.btw_nummer} onNetjes={(x) => setForm((p) => ({ ...p, btw_nummer: x }))} onGevonden={(g) => setForm((p) => ({
                 ...p, company_name: p.company_name.trim() || g.naam || '', adres_straat: p.adres_straat || g.straat || '',
-                adres_postcode: p.adres_postcode || g.postcode || '', adres_gemeente: p.adres_gemeente || g.gemeente || '',
+                adres_postcode: p.adres_postcode || g.postcode || '', adres_gemeente: p.adres_gemeente || g.gemeente || '', adres_land: p.adres_land || g.land || '',
               }))} />
             </div>
             <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-[2fr_1fr_2fr] gap-4">
@@ -216,6 +218,10 @@ export default function NewClientPage() {
               <div>
                 <label className={lbl}>Gemeente</label>
                 <input className={inp} value={form.adres_gemeente} autoComplete="address-level2" onChange={e => setForm(p => ({ ...p, adres_gemeente: e.target.value }))} />
+              </div>
+              <div>
+                <label className={lbl}>Land</label>
+                <input className={inp} value={form.adres_land} autoComplete="country-name" placeholder="België" onChange={e => setForm(p => ({ ...p, adres_land: e.target.value }))} />
               </div>
             </div>
           </div>

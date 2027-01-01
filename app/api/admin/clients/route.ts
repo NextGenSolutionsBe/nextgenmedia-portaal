@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createAdminSupabaseClient, isActiveStaff, insertResilient } from '@/lib/supabase/server'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
-import { validateBtw } from '@/lib/btw'
+import { validateKlantBtw } from '@/lib/facturen/btw-klant'
 import { encryptSecret } from '@/lib/crypto'
 import { bewaarDienstContracten, dienstContract } from '@/lib/klanten/dienst-contracten'
 import { haalLoginWeg } from '@/lib/login-weg'
@@ -30,6 +30,7 @@ const CreateClientSchema = z.object({
   adres_straat: z.string().max(200).optional().or(z.literal('')),
   adres_postcode: z.string().max(12).optional().or(z.literal('')),
   adres_gemeente: z.string().max(120).optional().or(z.literal('')),
+  adres_land: z.string().max(80).optional().or(z.literal('')),
   services: z.array(z.string()).min(1),
   platforms: z.array(z.string()).optional().default([]),
   posts_per_month: z.number().int().min(0).max(60).optional().default(0),
@@ -67,7 +68,7 @@ export async function POST(req: NextRequest) {
     const admin = createAdminSupabaseClient()
 
     // BTW valideren (optioneel).
-    const btw = validateBtw(data.btw_nummer)
+    const btw = validateKlantBtw(data.btw_nummer, data.adres_land)
     if (!btw.ok) return NextResponse.json({ error: btw.error }, { status: 400 })
 
     // Dezelfde onderneming nooit twee keer (zoals bij de snelle klant): anders raken contracten, facturen en kaarten verdeeld over twee fiches.
@@ -123,6 +124,7 @@ export async function POST(req: NextRequest) {
         adres_straat: data.adres_straat?.trim() || null,
         adres_postcode: data.adres_postcode?.trim() || null,
         adres_gemeente: data.adres_gemeente?.trim() || null,
+        adres_land: data.adres_land?.trim() || null,
         // Website-administratie. Framer-velden enkel bewaren bij een Framer-site;
         // de beheerlink enkel bij custom code — zo blijft de data eenduidig.
         website_platform: data.website_platform ?? null,

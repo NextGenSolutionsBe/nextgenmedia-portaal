@@ -138,7 +138,7 @@ test('Met pdf-lezing: wat het team invulde gaat voor op de hoofdpost', () => {
 test('Klant buiten België: 0% btw met opmerking', () => {
   const r = postenVoorContract({ duration_type: 'eenmalig', contract_waarde_excl: 500 }, null, 'NL123456789B01')
   assert.equal(r.btwPct, 0)
-  assert.match(r.opmerkingen.join(' '), /buiten België/)
+  assert.match(r.opmerkingen.join(' '), /ander EU-land: 0% btw/)
   assert.equal(postenVoorContract({ duration_type: 'eenmalig', contract_waarde_excl: 500 }, null, 'BE0123456789').btwPct, 21)
 })
 

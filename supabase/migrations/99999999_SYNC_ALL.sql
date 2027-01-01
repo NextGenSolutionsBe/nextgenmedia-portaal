@@ -11632,3 +11632,18 @@ DROP POLICY IF EXISTS "commission sales partner read" ON public.partner_commissi
 DROP POLICY IF EXISTS "partner payments partner read" ON public.partner_payments;
 REVOKE SELECT ON public.freelancers FROM PUBLIC, anon, authenticated;
 GRANT SELECT (id, user_id, name, commission_pct, hourly_rate, active) ON public.freelancers TO authenticated;
+
+-- ── Controles van btw-nummers in het Europese register (2 jan 2027): bewijs bij verlegde btw, enkel toevoegen ──
+create table if not exists public.btw_controles (
+  id uuid primary key default gen_random_uuid(),
+  nummer text not null,
+  geldig boolean not null,
+  naam text,
+  adres text,
+  raadpleging text,
+  client_id uuid references public.clients(id) on delete set null,
+  gecontroleerd_op timestamptz not null default now()
+);
+create index if not exists btw_controles_nummer_idx on public.btw_controles (nummer, gecontroleerd_op desc);
+alter table public.btw_controles enable row level security;
+revoke all on public.btw_controles from anon, authenticated;

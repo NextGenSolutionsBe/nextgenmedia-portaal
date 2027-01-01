@@ -7,7 +7,7 @@ import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
 import { berekenRegel } from '@/lib/facturen/regels'
-import { exportMaanden, factuurDag, type ExportMaand, type ExportReeks } from '@/lib/facturen/export'
+import { btwVakVan, exportMaanden, factuurDag, sluitBtwAan, type ExportMaand, type ExportReeks } from '@/lib/facturen/export'
 import { laadCatalogus } from '@/lib/bedrijven/server'
 import { dienstLabel } from '@/lib/omzet/diensten'
 import { naarCsv, type ExportRegel } from '@/lib/financieel/fase7'
@@ -56,9 +56,9 @@ export async function GET(req: NextRequest) {
       rijenBijIds<ExportReeks>(maanden.map((m) => m.recurring_id), (ids, a, b) => admin.from('recurring_invoices').select('id, client_id, description, service_slug, dienst, bedrijf, klant_referentie, start_month, invoice_day, amount_excl, vat_pct, created_by').in('id', ids).order('id').range(a, b)),
     ])
     const vanReeks = exportMaanden(maanden, reeksen.filter((r) => rijVanVast(vast, p.userId, r)), van!, tot!)
-    const klantRijen = await rijenBijIds<{ id: string; company_name: string; btw_nummer: string | null }>([...facturen.map((f) => f.client_id), ...vanReeks.map((m) => m.reeks.client_id)],
-      (ids, a, b) => admin.from('clients').select('id, company_name, btw_nummer').in('id', ids).order('id').range(a, b))
-    const klanten = new Map(klantRijen.map((k) => [k.id, { naam: k.company_name, btw: k.btw_nummer ?? '' }]))
+    const klantRijen = await rijenBijIds<{ id: string; company_name: string; btw_nummer: string | null; adres_land: string | null }>([...facturen.map((f) => f.client_id), ...vanReeks.map((m) => m.reeks.client_id)],
+      (ids, a, b) => admin.from('clients').select('id, company_name, btw_nummer, adres_land').in('id', ids).order('id').range(a, b))
+    const klanten = new Map(klantRijen.map((k) => [k.id, { naam: k.company_name, btw: k.btw_nummer ?? '', land: k.adres_land }]))
     const cat = await laadCatalogus(admin)
     const bedrijf = (slug: string | null) => cat.bedrijven.find((b) => b.slug === slug)
     const dienstNaam = (slug: string | null) => (slug ? cat.diensten.find((d) => d.slug === slug)?.naam ?? dienstLabel(slug) : '')
@@ -74,21 +74,23 @@ export async function GET(req: NextRequest) {
       if (!eigen.length || Math.abs(eigen.reduce((t, r) => t + r.be.excl, 0) - (Number(f.amount_excl) || 0)) > 0.02) {
         const excl = Number(f.amount_excl) || 0, pct = Number(f.vat_pct ?? 21)
         const b = bedrijf(f.bedrijf)
-        uit.push({ ...basis, handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(f.dienst ?? f.service_slug), omschrijving: f.description ?? '', aantal: 1, eenheidsprijs: excl, btw_pct: pct, excl, btw: Math.round(excl * pct) / 100, incl: Math.round(excl * (100 + pct)) / 100 })
+        uit.push({ ...basis, handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(f.dienst ?? f.service_slug), omschrijving: f.description ?? '', aantal: 1, eenheidsprijs: excl, btw_pct: pct, excl, btw: Math.round(excl * pct) / 100, incl: Math.round(excl * (100 + pct)) / 100, ...btwVakVan(k ?? null, pct) })
         continue
       }
+      const begin = uit.length
       for (const { be, ...r } of eigen) {
         const b = bedrijf(r.bedrijf ?? f.bedrijf)
         uit.push({
           ...basis, handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(r.dienst ?? r.service_slug ?? f.dienst ?? f.service_slug),
           omschrijving: [r.artikel, r.omschrijving].filter(Boolean).join(' · ') || f.description || '', aantal: Number(r.aantal) || 0, eenheidsprijs: Number(r.prijs_excl) || 0,
-          btw_pct: Number(r.btw_pct) || 0, excl: be.excl, btw: be.btw, incl: be.incl,
+          btw_pct: Number(r.btw_pct) || 0, excl: be.excl, btw: be.btw, incl: be.incl, ...btwVakVan(k ?? null, Number(r.btw_pct) || 0),
         })
       }
+      sluitBtwAan(uit, begin)
     }
     for (const m of vanReeks) {
       const k = m.reeks.client_id ? klanten.get(m.reeks.client_id) : undefined, b = bedrijf(m.reeks.bedrijf)
-      uit.push({ factuurnummer: m.nummer, datum: m.datum, klant: k?.naam ?? '', btw_nummer: k?.btw ?? '', referentie: m.referentie, handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(m.reeks.dienst ?? m.reeks.service_slug), omschrijving: m.omschrijving, aantal: 1, eenheidsprijs: m.excl, btw_pct: m.pct, excl: m.excl, btw: Math.round(m.excl * m.pct) / 100, incl: Math.round(m.excl * (100 + m.pct)) / 100 })
+      uit.push({ factuurnummer: m.nummer, datum: m.datum, klant: k?.naam ?? '', btw_nummer: k?.btw ?? '', referentie: m.referentie, handelsnaam: b?.handelsnaam ?? b?.naam ?? '', bedrijf: b?.naam ?? '', dienst: dienstNaam(m.reeks.dienst ?? m.reeks.service_slug), omschrijving: m.omschrijving, aantal: 1, eenheidsprijs: m.excl, btw_pct: m.pct, excl: m.excl, btw: Math.round(m.excl * m.pct) / 100, incl: Math.round(m.excl * (100 + m.pct)) / 100, ...btwVakVan(k ?? null, m.pct) })
     }
     // Op factuurdatum; de regels van één factuur blijven bij elkaar.
     uit.sort((a, b) => a.datum.localeCompare(b.datum))

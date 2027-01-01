@@ -1,4 +1,4 @@
-// Nederlands bedrijf: de btw is altijd verlegd (0%), ook als het scherm of het contract 21% zegt. Wat de klant al kreeg, blijft.
+// Onderneming in het buitenland (hier Nederland; de andere landen in btw-regels.test.ts): de btw is altijd verlegd (0%), ook als het scherm of het contract 21% zegt. Wat de klant al kreeg, blijft.
 // Uitvoeren: npx tsx --test tests/btw-verlegd-nl.test.ts
 import { nepDatabank, type Rij } from './hulp-nepdatabank'
 import { metKolommen, roep } from './hulp-factuurroutes'
@@ -7,22 +7,24 @@ import assert from 'node:assert/strict'
 import { btwVoorKlant, isBtwVerlegd } from '../lib/facturen/btw-klant'
 import { postenVoorContract } from '../lib/facturatie/contract-plan'
 /* eslint-disable @typescript-eslint/no-require-imports */
-const { bereidFactuur, BTW_VERLEGGEN } = require('../lib/facturen/factuur-server') as typeof import('../lib/facturen/factuur-server')
+const { bereidFactuur } = require('../lib/facturen/factuur-server') as typeof import('../lib/facturen/factuur-server')
 
 const NL = '11111111-1111-4111-8111-111111111111', BE = '22222222-2222-4222-8222-222222222222', F = '33333333-3333-4333-8333-333333333333'
 const klant = (id: string, btw: string, land: string | null = null) => ({ id, company_name: 'Voorbeeld', btw_nummer: btw, adres_straat: 'Dorpsstraat 1', adres_postcode: '6041', adres_gemeente: 'Roermond', adres_land: land })
 const wereld = (tabellen: Record<string, Rij[]> = {}) => metKolommen(nepDatabank({
   clients: [klant(NL, 'NL857398957B01'), klant(BE, 'BE0403170701', 'België')],
-  invoices: [], invoice_lines: [], recurring_invoices: [], recurring_invoice_months: [], invoice_wijzigingen: [], factuur_links: [], factuur_peppol: [], factuur_clearfacts: [], revenue_entries: [], ...tabellen,
+  invoices: [], invoice_lines: [], recurring_invoices: [], recurring_invoice_months: [], invoice_wijzigingen: [], factuur_links: [], factuur_peppol: [], factuur_clearfacts: [], revenue_entries: [],
+  // Het nummer werd vandaag al nagekeken in het Europese register.
+  btw_controles: [{ nummer: 'NL857398957B01', geldig: true, gecontroleerd_op: new Date().toISOString(), raadpleging: 'WAPI123' }], ...tabellen,
 }))
 const regel = (btw: number) => ({ artikel: 'Social media', omschrijving: 'Social media', aantal: 1, eenheid: 'stuk', prijs_excl: 1247.5, btw_pct: btw, classificatie: 'dienst' })
 const factuur = (client_id: string, extra: Rij = {}) => ({ id: F, client_id, invoice_date: '2027-01-31', invoice_month: '2027-01', description: 'Social media', amount_excl: 1247.5, vat_pct: 21, amount_incl: 1509.48, status: 'te_versturen', bedrijf: 'nextgenmedia', ...extra })
 const lijn = { id: 'l1', invoice_id: F, volgnr: 1, ...regel(21) }
 
-test('enkel een Nederlands bedrijf met een volledig Nederlands btw-nummer', () => {
+test('enkel een onderneming waarvan land en btw-nummer zeker zijn', () => {
   assert.equal(isBtwVerlegd({ btw: 'NL 8573.98.957.B01' }), true)
   assert.equal(isBtwVerlegd({ btw: 'NL857398957B01', land: 'Nederland' }), true)
-  for (const k of [{ btw: null, land: 'Nederland' }, { btw: 'NL857398957', land: 'NL' }, { btw: 'BE0403170701' }, { btw: 'NL857398957B01', land: 'België' }, { btw: 'DE123456789' }, null]) assert.equal(isBtwVerlegd(k), false, JSON.stringify(k))
+  for (const k of [{ btw: null, land: 'Nederland' }, { btw: 'NL857398957', land: 'NL' }, { btw: 'BE0403170701' }, { btw: 'NL857398957B01', land: 'België' }, { btw: 'DE12345678' }, null]) assert.equal(isBtwVerlegd(k), false, JSON.stringify(k))
   assert.deepEqual([btwVoorKlant({ btw: 'NL857398957B01' }, 21), btwVoorKlant({ btw: 'BE0403170701' }, 21)], [0, 21])
 })
 
@@ -59,10 +61,11 @@ test('Factuur maken: met 21% voor een Nederlands bedrijf kan niet, met 0% wel, e
     return v
   }
   const fout = await maak(NL, {})
-  assert.deepEqual([fout.verleggen, fout.fouten.includes(BTW_VERLEGGEN), fout.waarschuwingen.some((w) => /verlegd/.test(w))], [true, true, false])
+  assert.deepEqual([fout.verleggen, fout.fouten.some((f) => /Nederland: de btw is verlegd \(0%\)/.test(f)), fout.waarschuwingen.some((w) => /verlegd/.test(w))], [true, true, false])
   const goed = await maak(NL, {}, 0)
   assert.deepEqual([goed.verleggen, goed.fouten], [false, []])
   assert.match(goed.doc!.vermeldingen.join(' '), /Btw verlegd/)
+  assert.match(goed.btw_controle ?? '', /raadpleging WAPI123/)
   const oud = await maak(NL, { status: 'verstuurd', extern_factuurnummer: '2026-114', sent_at: '2026-11-04T12:00:00Z' })
   assert.deepEqual([oud.verleggen, oud.fouten], [false, []])
   assert.equal((await maak(BE, {})).verleggen, false)

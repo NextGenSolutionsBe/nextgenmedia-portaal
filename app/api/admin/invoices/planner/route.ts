@@ -15,10 +15,10 @@ import { kostenPerFactuur, rijSleutel } from '@/lib/facturen/kosten-data'
 import { leesGetal } from '@/lib/getal'
 import { leesActorNamen } from '@/lib/actor-namen'
 import { nummerAlGebruikt, nummerVanVertrek, uitgegevenNummer, vertrekSleutels } from '@/lib/facturatie/factuurnummer-server'
-import { klantBtwVerlegd } from '@/lib/facturen/btw-klant-server'
-import { alMetNummer, alVertrokken, reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
+import { klantBtwVerlegd, waaromBtwNiet } from '@/lib/facturen/btw-klant-server'
+import { NIET_TERUG, alMetNummer, alVertrokken, reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { auditElders } from '@/lib/ngs/facturatie-server'
-import { rijOfFout } from '@/lib/leesfout'
+import { lijstOfFout, rijOfFout } from '@/lib/leesfout'
 import { isNummerBezet } from '@/lib/facturatie/factuurnummer'
 import { heeftEigenBedrag } from '@/lib/facturatie/reeks'
 import { magItemZien } from '@/lib/facturatie/afscherming-server'
@@ -217,6 +217,18 @@ async function postHandler(req: NextRequest) {
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
       if (b.actie === 'heropen') {
+        // De klant heeft ze: terug op Te factureren zou ze uit de btw halen.
+        const weg = (await alVertrokken(admin, [inv.id as string], true)).get(inv.id as string)
+        if (weg && definitief) return NextResponse.json({ error: NIET_TERUG(weg) }, { status: 409 })
+        if (weg) {
+          // Per vergissing geannuleerd: ze komt terug zoals ze bij de klant is, met haar nummer en haar dag.
+          const vertrek = await nummerVanVertrek(admin, await vertrekSleutels(admin, inv.id), weg)
+          const { error } = await admin.from('invoices').update({ status: 'verstuurd', extern_factuurnummer: weg, sent_at: vertrek.op, sent_by_email: actor.email ?? null, cancelled_at: null, cancelled_by_email: null, status_reden: null, updated_at: new Date().toISOString() }).eq('id', inv.id)
+          if (error) throw new Error(error.message)
+          try { await admin.from('invoice_wijzigingen').insert({ invoice_id: inv.id, actie: 'aangepast', veld: 'status', oud: String(inv.status), nieuw: 'verstuurd', reden: 'Annulering ongedaan gemaakt: de klant heeft deze factuur al', actor_email: actor.email ?? null }) } catch { /* */ }
+          await audit('Annulering ongedaan gemaakt: factuur terug op gefactureerd', { extern_nummer: weg })
+          klaar(); return NextResponse.json({ ok: true, waarschuwingen, melding: `De klant heeft deze factuur al (${weg}), dus ze staat terug op gefactureerd.` })
+        }
         const elders = definitief ? null : await auditElders(admin, inv.id)
         if (elders) return NextResponse.json({ error: elders }, { status: 409 })
         const { error } = await admin.from('invoices').update({ status: 'te_versturen', sent_at: null, sent_by_email: null, cancelled_at: null, cancelled_by_email: null, status_reden: null, updated_at: new Date().toISOString() }).eq('id', inv.id)
@@ -228,6 +240,8 @@ async function postHandler(req: NextRequest) {
       }
       { const bezet = await dubbel({ invoice_id: inv.id as string, bewaard: inv.extern_factuurnummer }); if (bezet && !(b.actie === 'verstuurd' && definitief)) return bezet }
       if (b.actie === 'extern_nummer') {
+        const vast = (await nummerVanVertrek(admin, await vertrekSleutels(admin, inv.id), externNr ?? null)).bots ?? (externNr ? null : await uitgegevenNummer(admin, await vertrekSleutels(admin, inv.id)))
+        if (vast) return NextResponse.json({ error: alMetNummer(vast) }, { status: 409 })
         const { error } = await admin.from('invoices').update({ extern_factuurnummer: externNr ?? null, updated_at: new Date().toISOString() }).eq('id', inv.id)
         if (isNummerBezet(error)) return bezetFout('een andere factuur')
         if (error) throw new Error(error.message)
@@ -241,6 +255,12 @@ async function postHandler(req: NextRequest) {
         // Vertrok ze al eerder (gemaild of via Peppol), dan houdt ze dat nummer en die dag.
         const vertrek = await nummerVanVertrek(admin, await vertrekSleutels(admin, inv.id), externNr === undefined ? inv.extern_factuurnummer : externNr)
         if (vertrek.bots) return NextResponse.json({ error: alMetNummer(vertrek.bots) }, { status: 409 })
+        // Vertrok ze nog niet via de app, dan moet de btw juist zijn voor deze klant.
+        if (!vertrek.op) {
+          const lijnen = await lijstOfFout<{ btw_pct: number | null }>(admin.from('invoice_lines').select('btw_pct').eq('invoice_id', inv.id))
+          const btwFout = await waaromBtwNiet(admin, inv.client_id, lijnen.length ? lijnen.map((l) => Number(l.btw_pct ?? inv.vat_pct)) : [Number(inv.vat_pct)])
+          if (btwFout) return NextResponse.json({ error: btwFout }, { status: 409 })
+        }
         const patch: Record<string, unknown> = { status: 'verstuurd', sent_at: vertrek.op ?? new Date().toISOString(), sent_by_email: actor.email ?? null, updated_at: new Date().toISOString() }
         if (vertrek.op || externNr !== undefined) patch.extern_factuurnummer = vertrek.nummer
         // Voorwaardelijk: enkel als het nog niet gefactureerd is (geen dubbele statusactie), en niet als een collega ze net annuleerde of samenvoegde.
@@ -312,7 +332,7 @@ async function postHandler(req: NextRequest) {
         const terug = b.bedrag_excl === null || b.bedrag_excl === ''
         const excl = terug ? null : leesGetal(b.bedrag_excl)
         let vat = terug ? null : (b.btw_pct === undefined || b.btw_pct === '' ? Number(rec.vat_pct ?? 21) : leesGetal(b.btw_pct))
-        // Nederlands bedrijf: de btw is verlegd, ook voor een eigen bedrag.
+        // Onderneming in het buitenland: geen Belgische btw, ook niet voor een eigen bedrag.
         if (!terug && await klantBtwVerlegd(admin, rec.client_id)) vat = 0
         if (!terug && (excl === null || excl < 0)) return NextResponse.json({ error: 'Geef een geldig bedrag (bv. 1250,50).' }, { status: 400 })
         if (!terug && (vat === null || vat < 0 || vat > 100)) return NextResponse.json({ error: 'Btw moet tussen 0 en 100 % liggen.' }, { status: 400 })
@@ -358,6 +378,8 @@ async function postHandler(req: NextRequest) {
         klaar(); return NextResponse.json({ ok: true, waarschuwingen })
       }
       if (b.actie === 'heropen') {
+        const weg = gefactureerd ? await uitgegevenNummer(admin, [`rec:${rec.id}:${sleutel.maand}`]) : null
+        if (weg) return NextResponse.json({ error: NIET_TERUG(weg) }, { status: 409 })
         // Bij het factureren werden bedrag en datum van dat moment bewaard. Is dat gewoon het bedrag en de dag van de
         // reeks, dan volgt de maand die weer; een eigen bedrag of een verzette datum blijft staan.
         const bewaard = {
@@ -376,6 +398,8 @@ async function postHandler(req: NextRequest) {
       }
       { const bezet = await dubbel({ recurring_id: rec.id as string, maand: sleutel.maand, bewaard: rij?.extern_factuurnummer }); if (bezet && !(b.actie === 'verstuurd' && gefactureerd)) return bezet }
       if (b.actie === 'extern_nummer') {
+        const vast = (await nummerVanVertrek(admin, [`rec:${rec.id}:${sleutel.maand}`], externNr ?? null)).bots ?? (externNr ? null : await uitgegevenNummer(admin, [`rec:${rec.id}:${sleutel.maand}`]))
+        if (vast) return NextResponse.json({ error: alMetNummer(vast) }, { status: 409 })
         const { ok, error } = await zetMaandVelden({ extern_factuurnummer: externNr ?? null })
         if (isNummerBezet(error)) return bezetFout('een andere maand')
         if (error) throw new Error(error.message)
@@ -390,6 +414,8 @@ async function postHandler(req: NextRequest) {
         // Alles in één keer: nummer, dag en het bedrag van nu (een latere prijs van de reeks raakt deze maand dan niet meer).
         // Is het nummer net gebruikt, of maakte een collega er net een eigen factuur van, dan blijft de maand te factureren.
         const excl = Number(rij?.amount_excl ?? rec.amount_excl) || 0, btw = Number(rij?.vat_pct ?? rec.vat_pct) || 0
+        const btwFout = vertrek.op ? null : await waaromBtwNiet(admin, rec.client_id, [btw])
+        if (btwFout) return NextResponse.json({ error: btwFout }, { status: 409 })
         const gemarkeerd = {
           status: 'verstuurd', amount_excl: excl, vat_pct: btw, amount_incl: inclFromExcl(excl, btw), billing_date: huidigeDatum, cancelled_at: null, cancelled_by_email: null,
           sent_at: vertrek.op ?? new Date().toISOString(), sent_by_email: actor.email ?? null, ...(vertrek.op || externNr !== undefined ? { extern_factuurnummer: vertrek.nummer } : {}),

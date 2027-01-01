@@ -165,12 +165,15 @@ export function verlengingDeadline(eind: string, vandaag: string): string {
 export type ExportRegel = {
   factuurnummer: string; datum: string; klant: string; btw_nummer: string; handelsnaam: string; bedrijf: string; dienst: string
   omschrijving: string; aantal: number; eenheidsprijs: number; btw_pct: number; excl: number; btw: number; incl: number; referentie: string
+  /** Land van de klant, welke btw-regel geldt en in welk vak van de btw-aangifte de regel hoort. */
+  land?: string; btw_regel?: string; vak?: string
 }
 
 const KOPPEN: [keyof ExportRegel, string][] = [
   ['factuurnummer', 'Factuurnummer'], ['datum', 'Factuurdatum'], ['klant', 'Klant'], ['btw_nummer', 'Btw-nummer klant'], ['handelsnaam', 'Handelsnaam'],
   ['bedrijf', 'Bedrijf'], ['dienst', 'Dienst'], ['omschrijving', 'Omschrijving'], ['aantal', 'Aantal'], ['eenheidsprijs', 'Eenheidsprijs excl. btw'],
   ['btw_pct', 'Btw %'], ['excl', 'Totaal excl. btw'], ['btw', 'Btw'], ['incl', 'Totaal incl. btw'], ['referentie', 'Referentie klant'],
+  ['land', 'Land klant'], ['btw_regel', 'Btw-regel'], ['vak', 'Vak btw-aangifte'],
 ]
 
 /** CSV met puntkomma's en komma als decimaal (zoals Excel en Belgische boekhoudpakketten het lezen). */

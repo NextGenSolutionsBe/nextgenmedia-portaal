@@ -13,11 +13,11 @@ export type KlantKaartInfo = KlantVoorKaart & { id: string; contact: string | nu
 export async function klantVoorKaart(admin: Admin, clientId: string | null | undefined): Promise<KlantKaartInfo | null> {
   if (!clientId) return null
   const { data, error } = await admin.from('clients')
-    .select('id, company_name, contact_name, btw_nummer, adres_straat, adres_postcode, adres_gemeente').eq('id', clientId).maybeSingle()
+    .select('id, company_name, contact_name, btw_nummer, adres_straat, adres_postcode, adres_gemeente, adres_land').eq('id', clientId).maybeSingle()
   nietTeLezen(error)
   if (!data) return null
-  const r = data as { id: string; company_name: string | null; contact_name: string | null; btw_nummer: string | null; adres_straat: string | null; adres_postcode: string | null; adres_gemeente: string | null }
-  const k: KlantVoorKaart = { naam: r.company_name, btw: r.btw_nummer, straat: r.adres_straat, postcode: r.adres_postcode, gemeente: r.adres_gemeente }
+  const r = data as { id: string; company_name: string | null; contact_name: string | null; btw_nummer: string | null; adres_straat: string | null; adres_postcode: string | null; adres_gemeente: string | null; adres_land?: string | null }
+  const k: KlantVoorKaart = { naam: r.company_name, btw: r.btw_nummer, straat: r.adres_straat, postcode: r.adres_postcode, gemeente: r.adres_gemeente, land: r.adres_land ?? null }
   const test = TESTKLANT.test(String(r.company_name ?? '').trim())
   return { ...k, id: r.id, contact: r.contact_name, ontbreekt: test ? [] : klantOntbreekt(k), test }
 }

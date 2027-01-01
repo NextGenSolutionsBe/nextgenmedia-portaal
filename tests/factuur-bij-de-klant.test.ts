@@ -77,12 +77,14 @@ test('dit item en de volgende verwijderen: een latere factuur die al vertrok, bl
   assert.match(r.body.waarschuwingen[0], /blijft staan\. Deze factuur vertrok al als 2027-0020/)
   await weigert(db, 'de factuur zelf weg', () => roep(db, '/[id]', 'DELETE', { id: F }))
   await weigert(db, 'de factuur annuleren', () => planner(db, { actie: 'annuleer', id: `inv:${F}` }))
-  // Staat ze op gefactureerd, dan mag wie dat recht heeft ze nog altijd weghalen (het venster zegt dat het dat toonde).
+  // Ook op gefactureerd blijft ze: de klant heeft ze, dus ze moet bewaard blijven. Enkel gemarkeerd (nooit vertrokken) mag nog weg.
   Object.assign(db.tabellen.invoices[0], { status: 'verstuurd' })
+  await weigert(db, 'de gefactureerde factuur weg', () => roep(db, '/[id]', 'DELETE', { id: F, qs: '?gezien=verstuurd' }))
+  db.tabellen.factuur_links = []
   assert.equal((await roep(db, '/[id]', 'DELETE', { id: F, qs: '?gezien=verstuurd' })).status, 200)
 })
 
-test('de inhoud van een factuur die al vertrok, verandert enkel vanuit een venster dat dat zegt', async () => {
+test('de inhoud van een factuur die al vertrok, verandert nooit; enkel gemarkeerd kan het vanuit een venster dat dat zegt', async () => {
   for (const [links, status] of [[[mail(`inv:${F}`)], 'te_versturen'], [[mail(`inv:${F}`)], 'verstuurd'], [[], 'verstuurd']] as const) {
     const db = wereld({ factuur_links: [...links], invoices: [factuur(F, { status, extern_factuurnummer: status === 'verstuurd' ? NR : null })] })
     const { regels, vertrokken } = (await roep(db, '/[id]', 'GET', { id: F })).body
@@ -93,6 +95,7 @@ test('de inhoud van een factuur die al vertrok, verandert enkel vanuit een venst
     }
     // Referentie, notitie en datum mogen altijd, ook met dezelfde regels erbij; en wat enkel intern is ook.
     assert.equal((await bewaar(db, { regels: [{ ...regels[0], opmerking: 'intern' }], client_id: K, vat_pct: 21, note: 'nabellen', klant_referentie: 'PO 12' })).status, 200)
+    if (links.length) { await weigert(db, 'ook vanuit Factuur bewerken', () => bewaar(db, { regels: [{ ...regels[0], prijs_excl: 150 }], al_vertrokken: true })); continue }
     assert.equal((await bewaar(db, { regels: [{ ...regels[0], prijs_excl: 150 }], al_vertrokken: true })).status, 200)
     assert.equal(db.tabellen.invoices[0].amount_excl, 150)
   }

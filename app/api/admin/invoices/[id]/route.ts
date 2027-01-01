@@ -7,21 +7,22 @@ import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { magIk } from '@/lib/instellingen/laden'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { btwOfStandaard, termijnOfStandaard } from '@/lib/invoices'
+import { DEFAULT_VAT, btwOfStandaard, termijnOfStandaard } from '@/lib/invoices'
 import { factuurAnders, normaliseerRegels, berekenTotalen, regelUitBedrag, regelsIntussenAnders, regelZonderNaam, samengevoegdeRegels, verschillen, type FactuurRegel } from '@/lib/facturen/regels'
 import { normaliseerVerzendstatus, afgeleideBetaalstatus, magInhoudBewerken, magNaar, redenVerplicht, type Verzendstatus, type Betaalstatus } from '@/lib/facturen/status'
 import { vandaagBrussel } from '@/lib/facturatie/planner-model'
 import { isFactuurType } from '@/lib/facturatie/item-model'
 import { verwijderFactuur, VerwijderFout } from '@/lib/facturen/verwijder'
 import { nummerAlGebruikt, nummerVanVertrek, vertrekSleutels } from '@/lib/facturatie/factuurnummer-server'
-import { alMetNummer, alVertrokken } from '@/lib/facturen/nummer-vertrokken'
+import { dagBrussel } from '@/lib/personeel/tijd'
+import { NIET_TERUG, alMetNummer, alVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { auditElders } from '@/lib/ngs/facturatie-server'
-import { isNummerBezet } from '@/lib/facturatie/factuurnummer'
+import { isNummerBezet, zelfdeFactuurnummer } from '@/lib/facturatie/factuurnummer'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
 import { urenItemZelfAangepast } from '@/lib/facturatie/uren-item-server'
 import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { leesVerplaatsing, regelsAangepast } from '@/lib/facturen/kilometers'
-import { klantBtwVerlegd, zetInvoerVerlegd } from '@/lib/facturen/btw-klant-server'
+import { klantBtwVerlegd, waaromBtwNiet, zetInvoerVerlegd } from '@/lib/facturen/btw-klant-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -130,8 +131,21 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     if (!inv || !(await magRijZien(actor.userId, 'invoices', id))) return NextResponse.json({ error: 'Factuur niet gevonden' }, { status: 404 })
     const status = normaliseerVerzendstatus(inv.status)
     const inhoudOk = magInhoudBewerken(status)
-    // Nederlands bedrijf: de btw is verlegd. Een factuur die de klant al kreeg, houdt haar btw (ook gecrediteerd of geannuleerd).
-    if (status === 'te_versturen' && b.al_vertrokken !== true && ['regels', 'amount_excl', 'vat_pct'].some((k) => k in b) && await klantBtwVerlegd(admin, 'client_id' in b ? b.client_id : inv.client_id)) zetInvoerVerlegd(b)
+    // Onderneming in het buitenland: geen Belgische btw. Een factuur die de klant al kreeg, houdt haar btw (ook gecrediteerd of geannuleerd).
+    const andereKlant = 'client_id' in b && (b.client_id || null) !== inv.client_id
+    if (status === 'te_versturen' && b.al_vertrokken !== true && (andereKlant || ['regels', 'amount_excl', 'vat_pct'].some((k) => k in b))) {
+      const verlegd = await klantBtwVerlegd(admin, 'client_id' in b ? b.client_id : inv.client_id)
+      // Gaat ze naar een andere klant zonder dat de artikelen meekomen, dan volgt de btw die klant: naar 0%, of terug naar het gewone tarief.
+      if (andereKlant && !('regels' in b) && !('amount_excl' in b) && (verlegd || await klantBtwVerlegd(admin, inv.client_id))) {
+        const { data, error } = await admin.from('invoice_lines').select('*').eq('invoice_id', id).order('volgnr')
+        if (error) throw new Error(error.message)
+        const nu = uitLijnen(data, btwOfStandaard(inv.vat_pct))
+        if (nu.length) b.regels = nu.map((r) => ({ ...r, btw_pct: r.btw_pct === 0 ? DEFAULT_VAT : r.btw_pct }))
+        else b.amount_excl = inv.amount_excl
+        b.vat_pct = DEFAULT_VAT
+      }
+      if (verlegd) zetInvoerVerlegd(b)
+    }
 
     const patch: Record<string, unknown> = {}
     // Altijd aanpasbaar.
@@ -151,11 +165,15 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
       patch.extern_factuurnummer = tekst(b.extern_factuurnummer, 60)
       const waar = await nummerAlGebruikt(admin, patch.extern_factuurnummer as string | null, { invoice_id: id, bewaard: inv.extern_factuurnummer })
       if (waar) return NextResponse.json({ error: `Factuurnummer ${patch.extern_factuurnummer} staat al op ${waar}.`, code: 'nummer_bezet' }, { status: 409 })
+      if (patch.extern_factuurnummer !== (inv.extern_factuurnummer ?? null)) {
+        const al = (await alVertrokken(admin, [id])).get(id)
+        if (al && !zelfdeFactuurnummer(al, patch.extern_factuurnummer as string | null)) return NextResponse.json({ error: alMetNummer(al) }, { status: 409 })
+      }
     }
     if ('prestatie_van' in b) { const d = datum(b.prestatie_van); if (d === undefined) return NextResponse.json({ error: 'Ongeldige startdatum van de prestatieperiode.' }, { status: 400 }); patch.prestatie_van = d }
     if ('prestatie_tot' in b) { const d = datum(b.prestatie_tot); if (d === undefined) return NextResponse.json({ error: 'Ongeldige einddatum van de prestatieperiode.' }, { status: 400 }); patch.prestatie_tot = d }
     // Werkelijke verzenddatum: bij een verstuurde factuur aanpasbaar (verwacht binnen rekent daarmee).
-    if ('sent_at' in b && status === 'verstuurd') { const d = datum(b.sent_at); if (d === undefined || d === null) return NextResponse.json({ error: 'Ongeldige verzenddatum.' }, { status: 400 }); patch.sent_at = `${d}T12:00:00Z` }
+    if ('sent_at' in b && status === 'verstuurd') { const d = datum(b.sent_at); if (d === undefined || d === null) return NextResponse.json({ error: 'Ongeldige verzenddatum.' }, { status: 400 }); patch.sent_at = `${d}T12:00:00Z`; if (d !== dagBrussel(inv.sent_at) && (await alVertrokken(admin, [id])).has(id)) return NextResponse.json({ error: 'De klant heeft deze factuur al, met haar datum erop. Die kan niet meer veranderen.' }, { status: 409 }) }
     // Koppeling aan een contract mag altijd (ook achteraf, ook na versturen): het verandert de factuur zelf niet.
     if ('contract_id' in b) { const c = b.contract_id ? String(b.contract_id) : null; if (c && !rijOfFout(await admin.from('contracts').select('id').eq('id', c).maybeSingle())) return NextResponse.json({ error: 'Contract niet gevonden.' }, { status: 400 }); patch.contract_id = c }
     if ('payment_term_days' in b) { const n = num(b.payment_term_days); patch.payment_term_days = n === null ? null : Math.max(0, Math.round(n)) }
@@ -205,7 +223,13 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     }
     // Wat de klant al kreeg, verandert enkel vanuit een venster dat dat zegt (Factuur bewerken): nooit door een venster dat nog openstond of een los knopje.
     const wasRegels = bewaard.length ? bewaard : [regelUitBedrag(String(inv.description ?? 'Factuur'), Number(inv.amount_excl) || 0, btwOfStandaard(inv.vat_pct))]
-    if (b.al_vertrokken !== true && ((regels && factuurAnders(wasRegels, regels)) || ('client_id' in patch && patch.client_id !== inv.client_id) || ('vat_pct' in patch && patch.vat_pct !== btwOfStandaard(inv.vat_pct)))) {
+    const inhoudAnders = (regels && factuurAnders(wasRegels, regels)) || ('client_id' in patch && patch.client_id !== inv.client_id) || ('vat_pct' in patch && patch.vat_pct !== btwOfStandaard(inv.vat_pct))
+    if (inhoudAnders) {
+      // Via de app gemaild of via Peppol verstuurd: wat de klant en zijn boekhouding hebben, verandert nooit meer.
+      const weg = (await alVertrokken(admin, [id], true)).get(id)
+      if (weg) return NextResponse.json({ error: `Deze factuur vertrok al als ${weg}, dus klant, artikelen, bedrag en btw liggen vast. Verbeteren kan enkel met een creditnota en een nieuwe factuur.` }, { status: 409 })
+    }
+    if (b.al_vertrokken !== true && inhoudAnders) {
       const nr = (await alVertrokken(admin, [id])).get(id) ?? (status === 'verstuurd' ? inv.extern_factuurnummer : null)
       if (nr || status === 'verstuurd') return NextResponse.json({ error: `Deze factuur ${nr ? `vertrok al als ${nr}` : 'is al gefactureerd'}. Wil je ze toch aanpassen, open ze dan opnieuw met Factuur bewerken.` }, { status: 409 })
     }
@@ -355,7 +379,17 @@ async function postHandler(req: NextRequest, { params }: { params: Promise<{ id:
         const vertrek = await nummerVanVertrek(admin, await vertrekSleutels(admin, id), nummer)
         if (vertrek.bots) return NextResponse.json({ error: alMetNummer(vertrek.bots) }, { status: 409 })
         if (vertrek.nummer !== nummer) patch.extern_factuurnummer = nummer = vertrek.nummer
+        if (!vertrek.op && van !== 'verstuurd') {
+          const { data: lijnen, error: lf } = await admin.from('invoice_lines').select('btw_pct').eq('invoice_id', id)
+          if (lf) throw new Error(lf.message)
+          const btwFout = await waaromBtwNiet(admin, inv.client_id, lijnen?.length ? lijnen.map((l) => Number(l.btw_pct ?? inv.vat_pct)) : [btwOfStandaard(inv.vat_pct)])
+          if (btwFout) return NextResponse.json({ error: btwFout }, { status: 409 })
+        }
         patch.sent_at = gekozenVerzend ? `${gekozenVerzend}T12:00:00Z` : (inv.sent_at ?? vertrek.op ?? nu)
+      }
+      if (naar === 'te_versturen') {
+        const weg = (await alVertrokken(admin, [id], true)).get(id)
+        if (weg) return NextResponse.json({ error: `${NIET_TERUG(weg)}${van === 'verstuurd' ? '' : ' Annuleerde je ze per vergissing, zet ze dan op Verstuurd.'}` }, { status: 409 })
       }
       if ((naar === 'te_versturen' || naar === 'verstuurd') && (van === 'geannuleerd' || van === 'gecrediteerd')) { const elders = await auditElders(admin, id); if (elders) return NextResponse.json({ error: elders }, { status: 409 }) }
       if (naar === 'verstuurd') { patch.sent_by_email = actor.email ?? null; if (!inv.due_date) { const d = new Date(String(inv.invoice_date).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + termijnOfStandaard(inv.payment_term_days)); patch.due_date = d.toISOString().slice(0, 10) } }

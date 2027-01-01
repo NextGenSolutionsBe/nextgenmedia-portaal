@@ -89,7 +89,7 @@ async function laad(admin: Admin, id: string) {
     frequentie: freq ? (c.invoice_frequency ? 'Facturatiefrequentie in de app' : 'Afgeleid uit het looptijdtype') : 'Niet gevonden',
     duurMaanden: duur ? (/^\d+m$/.test(String(c.duration_type)) ? `Looptijd ${c.duration_type}` : 'Afgeleid uit start- en einddatum') : 'Niet gevonden',
     bedrag: perFactuur !== null ? 'Bedrag per factuur in de app' : afgeleid !== null ? `Afgeleid: contractwaarde ÷ ${stappen} periodes — controleer` : 'Niet gevonden',
-    btwPct: verlegd ? 'Nederlands bedrijf: btw verlegd' : 'Nog te bevestigen', moment: 'Nog te bevestigen',
+    btwPct: verlegd ? 'Onderneming in het buitenland: 0% btw' : 'Nog te bevestigen', moment: 'Nog te bevestigen',
   }
   return {
     contract: { id: c.id, title: c.title, start_date: c.start_date, end_date: c.end_date, signed_at: c.signed_at, waarde, status: c.status },

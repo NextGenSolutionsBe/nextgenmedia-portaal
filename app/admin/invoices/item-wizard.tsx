@@ -23,6 +23,7 @@ import { ArtikelVenster } from './artikel-venster'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { isBtwVerlegd, regelsVerlegd } from '@/lib/facturen/btw-klant'
+import { waaromNul } from '@/lib/facturen/factuur-document'
 
 /**
  * Een facturatie-item toevoegen of aanpassen, in vier duidelijke stappen:
@@ -105,7 +106,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const [mededeling, setMededeling] = useState('')
   const [notitie, setNotitie] = useState('')
   const [bijlagen, setBijlagen] = useState<File[]>([])
-  // Nederlands bedrijf: de btw is verlegd, dus elk artikel staat op 0%. Kies je daarna een andere klant, dan komt het gewone tarief terug.
+  // Onderneming in het buitenland: geen Belgische btw, dus elk artikel staat op 0%. Kies je daarna een andere klant, dan komt het gewone tarief terug.
   const [afgesloten, setAfgesloten] = useState(false) // gecrediteerd of geannuleerd: die blijft zoals ze was
   const verlegd = isBtwVerlegd(klant) && !vertrokken && !afgesloten
   const btw = verlegd ? 0 : inst.standaard_btw_pct
@@ -357,12 +358,12 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
             </div>
           ) : (
             <div className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6 space-y-5">
-              {vertrokken && <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900">Deze factuur is al verstuurd{vertrokken.nummer && ` als ${vertrokken.nummer}`}. Vergeet niet dezelfde wijziging in de boekhouding door te voeren.</div>}
+              {vertrokken && <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900">Deze factuur is al verstuurd{vertrokken.nummer && ` als ${vertrokken.nummer}`}. {vertrokken.nummer ? 'Klant, artikelen, bedrag en btw liggen vast; enkel de rest kan je nog aanpassen. Klopt er iets niet, dan heb je een creditnota en een nieuwe factuur nodig.' : 'Vergeet niet dezelfde wijziging in de boekhouding door te voeren.'}</div>}
               {stap === 0 && <StapKlant klant={klant} klanten={klanten} onKies={kiesKlant} onKlant={(k) => { vraagKlant(); setKlant(k); setKlanten((l) => (l.some((x) => x.id === k.id) ? l.map((x) => (x.id === k.id ? { id: k.id, naam: k.naam, btw: k.btw } : x)) : [...l, { id: k.id, naam: k.naam, btw: k.btw }].sort((a, b) => a.naam.localeCompare(b.naam, 'nl')))) }} vastgezet={!!recurringMaand} />}
               {stap === 1 && <StapBasis basis={basis} setBasis={setBasis} contracten={contracten.filter((c) => !klant || !c.client_id || c.client_id === klant.id)} nieuw={!bewerken && !recurringMaand} />}
               {stap === 2 && <StapArtikelen regels={regels} setRegels={setRegels} btw={btw} inst={inst} artikelen={artikelen} setArtikelen={setArtikelen} kosten={kosten} setKosten={setKosten} datum={basis.datum}
                 kostVerplicht={!bewerken && !maandKost} maandKost={maandKost} geenKost={geenKost} setGeenKost={setGeenKost} reeks={nieuweReeks ? { maanden: reeksMaanden(basis.datum.slice(0, 7), basis.eind_maand || null).length, open: !basis.eind_maand } : null} />}
-              {stap === 2 && verlegd && <p className="mt-3 text-xs text-gray-500">{klant!.naam} is een Nederlands bedrijf: de btw is verlegd, dus alles staat op 0%.</p>}
+              {stap === 2 && verlegd && <p className="mt-3 text-xs text-gray-500">{waaromNul(klant!)}</p>}
               {stap === 3 && (
                 <StapControle klant={klant} basis={basis} regels={regels} totalen={totalen} kosten={kosten} ontbrekend={ontbrekend}
                   mededeling={mededeling} setMededeling={setMededeling} notitie={notitie} setNotitie={setNotitie} bijlagen={bijlagen} setBijlagen={setBijlagen} reeks={nieuweReeks} gaNaar={setStap} />

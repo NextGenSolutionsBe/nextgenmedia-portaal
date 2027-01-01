@@ -357,7 +357,19 @@ export type GeneratorOpties = {
   vandaag: string
   /** Bestaande taken die de generator nodig heeft (goedkeuring van de jaarrekening). */
   goedkeuring?: Record<string, string>
+  /** Verlegde facturen van de BV per kwartaal ("2027-Q1"): dan is de intracommunautaire opgave verplicht. */
+  verlegd?: Record<string, VerlegdeKlant[]>
 }
+
+/** Wat in de intracommunautaire opgave komt: per btw-nummer het bedrag aan diensten (code S). */
+export type VerlegdeKlant = { btw: string; naam: string; bedrag: number }
+
+const opgaveTekst = (l: VerlegdeKlant[]): string => [
+  'Verplicht: in dit kwartaal zijn er diensten met btw verlegd naar een ander EU-land. Dit komt erin (code S), en hetzelfde totaal hoort in vak 44 van de btw-aangifte:',
+  ...l.map((k) => `${k.btw} · ${k.naam} · € ${k.bedrag.toLocaleString('nl-BE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`),
+  'Het kwartaal volgt de maand waarin het werk gebeurt, niet de factuurdatum. Betaalde de klant vroeger, dan telt het kwartaal van de betaling. Laat de boekhouder dit bevestigen.',
+].join('\n')
+
 
 type Groep = Sjabloon[]
 
@@ -506,11 +518,12 @@ export function genereer(inst: Instellingen, o: GeneratorOpties): Sjabloon[] {
             titel: `Controleren of intracommunautaire opgave nodig is (${kwartaalLabel(j, q)})`, aangifteperiode: kwartaalLabel(j, q), herhaling: 'kwartaal',
             startdatum: start, wettelijke_deadline: wet, interne_deadline: plusDagen(wet, -10), checklist: CHECK_IC, platform_link: LINKS.myminfin,
           }))
-          if (s.ic) groep.push(sj({
+          const verlegd = ond === 'bv' ? o.verlegd?.[p] : undefined
+          if (s.ic || verlegd?.length) groep.push(sj({
             sleutel: `ic:${ok}:${p}`, serie: serieVan('ic', ond), soort: 'aangifte', onderneming: ond, categorie: 'Intracommunautaire verplichtingen',
             titel: `Intracommunautaire opgave ${kwartaalLabel(j, q)}`, aangifteperiode: kwartaalLabel(j, q), herhaling: 'kwartaal',
             startdatum: start, wettelijke_deadline: wet, interne_deadline: plusDagen(wet, -10), platform_link: LINKS.myminfin,
-            uitleg: 'Alleen verplicht wanneer in de betreffende periode intracommunautaire leveringen of diensten werden verricht die in de opgave moeten staan.',
+            uitleg: verlegd?.length ? opgaveTekst(verlegd) : 'Alleen verplicht wanneer in de betreffende periode intracommunautaire leveringen of diensten werden verricht die in de opgave moeten staan.',
           }))
           groepen.push(groep)
         }
@@ -534,11 +547,12 @@ export function genereer(inst: Instellingen, o: GeneratorOpties): Sjabloon[] {
             titel: `Controleren of intracommunautaire opgave nodig is (${kwartaalLabel(j, q)})`, aangifteperiode: kwartaalLabel(j, q), herhaling: 'kwartaal',
             startdatum: start, wettelijke_deadline: wet, interne_deadline: plusDagen(wet, -10), checklist: CHECK_IC, platform_link: LINKS.myminfin,
           })]
-          if (s.ic) groep.push(sj({
+          const verlegd = ond === 'bv' ? o.verlegd?.[p] : undefined
+          if (s.ic || verlegd?.length) groep.push(sj({
             sleutel: `ic:${ok}:${p}`, serie: serieVan('ic', ond), soort: 'aangifte', onderneming: ond, categorie: 'Intracommunautaire verplichtingen',
             titel: `Intracommunautaire opgave ${kwartaalLabel(j, q)}`, aangifteperiode: kwartaalLabel(j, q), herhaling: 'kwartaal',
             startdatum: start, wettelijke_deadline: wet, interne_deadline: plusDagen(wet, -10), platform_link: LINKS.myminfin,
-            uitleg: 'Alleen verplicht wanneer in de betreffende periode intracommunautaire leveringen of diensten werden verricht die in de opgave moeten staan.',
+            uitleg: verlegd?.length ? opgaveTekst(verlegd) : 'Alleen verplicht wanneer in de betreffende periode intracommunautaire leveringen of diensten werden verricht die in de opgave moeten staan.',
           }))
           groepen.push(groep)
         }

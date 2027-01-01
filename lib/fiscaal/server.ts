@@ -9,11 +9,14 @@ import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/lees
 import { billingDateFor, termijnOfStandaard } from '@/lib/invoices'
 import { maandInhoud } from '@/lib/facturatie/reeks'
 import { APP_MAAKT_FACTUREN, factuurDag, vervaldagOpFactuur } from '@/lib/facturen/export'
+import { btwStand } from '@/lib/facturen/factuur-document'
+import { normalizeBtw } from '@/lib/btw'
+import { rijenBijIds } from '@/lib/alle-rijen'
 import { alleRijen } from '@/lib/alle-rijen'
 import {
   MODULE_START, afdrukVan, bijwerking, controleerWijziging, dimona, dividend, eindstatus, factuurOpvolging, genereer, isAfgewerkt,
   isNietMeerVervallen, isReeksOpvolging, isUboBevestiging, isVervallen, leesInstellingen, nieuweRij, spiegelSlot, spiegelVan, uboNaHeropenen, uboNaIndienen, uboWijziging, isDatum, plusDagen, UBO_WIJZIGINGEN,
-  type FactuurVoorOpvolging, type FiscaleTaak, type Instellingen, type Onderneming, type Sjabloon, type Status,
+  type FactuurVoorOpvolging, type VerlegdeKlant, type FiscaleTaak, type Instellingen, type Onderneming, type Sjabloon, type Status,
 } from '@/lib/fiscaal/model'
 
 /**
@@ -200,6 +203,43 @@ async function vervallenFacturen(admin: Admin, vandaag: string): Promise<{ rijen
   return { rijen: rijen.map(({ client_id, ...f }) => ({ ...f, klant: client_id ? naam.get(client_id) ?? null : null })), maandenGelezen: !!maanden }
 }
 
+/** Facturen van de BV: vóór deze dag factureerde de eenmanszaak. */
+const BV_FACTUREERT = '2026-12-01'
+
+/**
+ * Facturen van de BV met btw verlegd naar een ander EU-land, per kwartaal en per btw-nummer. Het kwartaal is dat waarin
+ * het werk eindigt (Btw-Wetboek art. 22bis, § 2), niet dat van de factuurdatum. Enkel lezen.
+ */
+async function verlegdPerKwartaal(admin: Admin): Promise<Record<string, VerlegdeKlant[]>> {
+  type F = { id: string; client_id: string | null; amount_excl: number | null; invoice_date: string | null; sent_at: string | null; periode: string | null; prestatie_tot: string | null }
+  type Md = { recurring_id: string; month: string; amount_excl: number | null; vat_pct: number | null; status: string | null }
+  const uitgereikt = ['verstuurd', 'gefactureerd', 'betaald']
+  const [facturen, maanden] = await Promise.all([
+    alleRijen<F>((a, b) => admin.from('invoices').select('id, client_id, amount_excl, invoice_date, sent_at, periode, prestatie_tot').in('status', uitgereikt).eq('vat_pct', 0).gte('sent_at', BV_FACTUREERT).order('id').range(a, b)),
+    alleRijen<Md>((a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, amount_excl, vat_pct, status').in('status', uitgereikt).is('invoice_id', null).gte('sent_at', BV_FACTUREERT).order('id').range(a, b)),
+  ])
+  const reeksen = new Map((await rijenBijIds<{ id: string; client_id: string | null; amount_excl: number | null; vat_pct: number | null }>(maanden.map((m) => m.recurring_id),
+    (ids, a, b) => admin.from('recurring_invoices').select('id, client_id, amount_excl, vat_pct').in('id', ids).order('id').range(a, b))).map((r) => [r.id, r]))
+  const stukken = [
+    ...facturen.map((f) => ({ client_id: f.client_id, bedrag: Number(f.amount_excl) || 0, tot: f.prestatie_tot?.slice(0, 7) ?? (/^\d{4}-\d{2}$/.test(f.periode ?? '') ? f.periode! : factuurDag(f.sent_at, String(f.invoice_date ?? f.sent_at).slice(0, 10)).slice(0, 7)) })),
+    ...maanden.flatMap((m) => { const r = reeksen.get(m.recurring_id); return r && Number(m.vat_pct ?? r.vat_pct) === 0 ? [{ client_id: r.client_id, bedrag: Number(m.amount_excl ?? r.amount_excl) || 0, tot: m.month.slice(0, 7) }] : [] }),
+  ]
+  const klanten = new Map((await rijenBijIds<{ id: string; company_name: string; btw_nummer: string | null; adres_land: string | null }>(stukken.map((x) => x.client_id),
+    (ids, a, b) => admin.from('clients').select('id, company_name, btw_nummer, adres_land').in('id', ids).order('id').range(a, b))).map((k) => [k.id, k]))
+  const uit: Record<string, VerlegdeKlant[]> = {}
+  for (const x of stukken) {
+    const k = x.client_id ? klanten.get(x.client_id) : undefined
+    const s = k ? btwStand({ naam: k.company_name, btw: k.btw_nummer, land: k.adres_land }) : null
+    if (!k || !s?.nul || s.regime !== 'eu_verlegd') continue
+    const lijst = (uit[`${x.tot.slice(0, 4)}-Q${Math.ceil(Number(x.tot.slice(5, 7)) / 3)}`] ??= []), btw = normalizeBtw(k.btw_nummer)
+    const al = lijst.find((l) => l.btw === btw)
+    if (al) al.bedrag = Math.round((al.bedrag + x.bedrag) * 100) / 100
+    else lijst.push({ btw, naam: k.company_name, bedrag: x.bedrag })
+  }
+  for (const l of Object.values(uit)) l.sort((a, b) => a.btw.localeCompare(b.btw))
+  return uit
+}
+
 export type SyncResultaat = { nieuw: number; bijgewerkt: number; vervallen: number; agenda: number; fouten: string[] }
 
 /**
@@ -209,14 +249,14 @@ export type SyncResultaat = { nieuw: number; bijgewerkt: number; vervallen: numb
 export async function synchroniseer(admin: Admin): Promise<SyncResultaat> {
   const vandaag = vandaagBrussel()
   const res: SyncResultaat = { nieuw: 0, bijgewerkt: 0, vervallen: 0, agenda: 0, fouten: [] }
-  const [inst, bestaande, wie, facturen] = await Promise.all([leesFiscaal(admin), alleTaken(admin), standaardWie(admin), vervallenFacturen(admin, vandaag).catch(() => null)])
+  const [inst, bestaande, wie, facturen, verlegd] = await Promise.all([leesFiscaal(admin), alleTaken(admin), standaardWie(admin), vervallenFacturen(admin, vandaag).catch(() => null), verlegdPerKwartaal(admin).catch(() => null)])
   const opSleutel = new Map(bestaande.map((t) => [t.sleutel, t]))
   const goedkeuring: Record<string, string> = {}
   for (const t of bestaande) {
     const m = /^jr:bv:(\d{4}-\d{2}-\d{2}):goedkeuren$/.exec(t.sleutel)
     if (m && t.indieningsdatum) goedkeuring[m[1]] = t.indieningsdatum
   }
-  const sjablonen: Sjabloon[] = [...genereer(inst, { vandaag, goedkeuring }), ...(facturen?.rijen ?? []).map((f) => factuurOpvolging(f, vandaag, inst))]
+  const sjablonen: Sjabloon[] = [...genereer(inst, { vandaag, goedkeuring, verlegd: verlegd ?? undefined }), ...(facturen?.rijen ?? []).map((f) => factuurOpvolging(f, vandaag, inst))]
   const gemaakt = new Set(sjablonen.map((s) => s.sleutel))
 
   // Nieuw (in stukken van 200).
@@ -229,13 +269,14 @@ export async function synchroniseer(admin: Admin): Promise<SyncResultaat> {
   const updates: { id: string; patch: Record<string, unknown> }[] = []
   for (const s of sjablonen) {
     const t = opSleutel.get(s.sleutel)
-    if (!t) continue
+    // Konden de verlegde facturen niet gelezen worden, dan verandert er niets aan de intracommunautaire opgave.
+    if (!t || (!verlegd && s.sleutel.startsWith('ic:'))) continue
     const p = bijwerking(t, s)
     if (p) updates.push({ id: t.id, patch: { ...p, updated_at: nu() } })
   }
   // Een factuur die we niet konden lezen, is niet "niet meer vervallen".
   const gelezen = (t: FiscaleTaak) => (isReeksOpvolging(t.sleutel) ? !!facturen?.maandenGelezen : !!facturen)
-  for (const t of bestaande) if (isVervallen(t, gemaakt, vandaag) || (isNietMeerVervallen(t, gemaakt) && gelezen(t))) { updates.push({ id: t.id, patch: { actief: false, updated_at: nu() } }); res.vervallen++ }
+  for (const t of bestaande) if (!verlegd && t.sleutel.startsWith('ic:')) continue; else if (isVervallen(t, gemaakt, vandaag) || (isNietMeerVervallen(t, gemaakt) && gelezen(t))) { updates.push({ id: t.id, patch: { actief: false, updated_at: nu() } }); res.vervallen++ }
   for (let i = 0; i < updates.length; i += 10) {
     const r = await Promise.all(updates.slice(i, i + 10).map((u) => admin.from('fiscale_taken').update(u.patch).eq('id', u.id)))
     for (const x of r) if (x.error) res.fouten.push(x.error.message)

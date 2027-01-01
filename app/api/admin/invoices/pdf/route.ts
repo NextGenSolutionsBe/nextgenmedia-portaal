@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
     if (!isVoorbereid(v)) return NextResponse.json(v.body, { status: v.status })
 
     if (q.get('controle') === '1') {
-      return NextResponse.json({ fouten: v.fouten, waarschuwingen: v.waarschuwingen, merk: v.standaard, nummer: v.nummer, datum: v.datum, gefactureerd: v.gefactureerd, verleggen: v.verleggen })
+      return NextResponse.json({ fouten: v.fouten, waarschuwingen: v.waarschuwingen, merk: v.standaard, nummer: v.nummer, datum: v.datum, gefactureerd: v.gefactureerd, verleggen: v.verleggen, btw_controle: v.btw_controle })
     }
     if (!v.merk) return NextResponse.json({ error: 'Kies of de factuur in de huisstijl van NextGenMedia of NextGenSolutions komt.', code: 'merk' }, { status: 400 })
     if (v.fouten.length > 0 || !v.doc) return NextResponse.json({ error: v.fouten[0] ?? 'De factuur kan niet gemaakt worden.', fouten: v.fouten }, { status: 422 })

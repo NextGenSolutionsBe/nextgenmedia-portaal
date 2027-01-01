@@ -212,7 +212,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
   // Een bestaande factuur die nog niet gelezen is: dan tonen we haar niet leeg, want opslaan zou de echte wissen. Een nieuwe heeft de klanten en contracten nodig.
   const nietGelezen = nieuw ? !!laadFout : !factuur
   const btw = getal(kop.vat_pct, DEFAULT_VAT)
-  // Nederlands bedrijf: de btw is verlegd (0%). Een factuur die de klant al kreeg, blijft zoals ze was.
+  // Onderneming in het buitenland: geen Belgische btw (0%). Een factuur die de klant al kreeg, blijft zoals ze was.
   const verlegd = !nietGelezen && !vertrokken && (nieuw || normaliseerVerzendstatus(factuur?.status) === 'te_versturen') && isBtwVerlegd(klanten.find((k) => k.id === kop.client_id))
   /** De klant waarvoor alles op 0% staat: enkel wie daarna een andere klant kiest, krijgt het gewone tarief terug (nooit door te markeren of te versturen). */
   const verlegdVoor = useRef('')
@@ -338,7 +338,8 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
                   <div>Deze factuur is {VERZENDSTATUS[status].label.toLowerCase()}.</div>
                 </div>
               )}
-              {!nieuw && (status === 'verstuurd' || vertrokken) && <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900">Deze factuur is al verstuurd{vertrokken && ` als ${vertrokken}`}. Je kunt alles nog aanpassen; vergeet niet dezelfde wijziging in de boekhouding door te voeren. Elke wijziging komt in de historiek.</div>}
+              {!nieuw && vertrokken && <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900">Deze factuur is al verstuurd als {vertrokken}. Klant, artikelen, bedrag en btw liggen vast; enkel de rest kan je nog aanpassen. Klopt er iets niet, dan heb je een creditnota en een nieuwe factuur nodig.</div>}
+              {!nieuw && status === 'verstuurd' && !vertrokken && <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900">Deze factuur is al verstuurd. Je kunt alles nog aanpassen; vergeet niet dezelfde wijziging in de boekhouding door te voeren. Elke wijziging komt in de historiek.</div>}
               {ontbreekt.length > 0 && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">Nog in te vullen: {ontbreekt.join(', ')}.</div>}
 
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -507,6 +508,7 @@ export function FactuurEditor({ invoiceId, standaard, onClose, onSaved }: Editor
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-5 space-y-3">
             <h4 className="font-semibold">{vraag.naar === 'gecrediteerd' ? 'Factuur crediteren' : 'Factuur annuleren'}</h4>
             <p className="text-sm text-gray-600">{vraag.naar === 'gecrediteerd' ? 'De factuur wordt als geheel gecrediteerd gemarkeerd en telt nergens meer mee als te ontvangen omzet.' : 'De factuur hoeft niet meer verstuurd te worden en telt niet meer mee als te versturen omzet.'} Geef een reden op; die komt in de historiek.</p>
+            {vertrokken && <p className="text-sm text-amber-800">De klant heeft deze factuur al ({vertrokken}). Annuleren in de app volstaat niet: er moet ook een creditnota naar de klant en naar de boekhouding. Die maakt de app niet.</p>}
             <textarea rows={3} className={INP} value={reden} onChange={(e) => setReden(e.target.value)} placeholder="Reden…" autoFocus />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => { setVraag(null); setReden('') }} className="btn-secondary text-sm">Terug</button>

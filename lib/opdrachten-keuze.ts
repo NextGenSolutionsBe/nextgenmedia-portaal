@@ -5,7 +5,7 @@
 // of het aan een bestaande kaart hangen. Een kaart die zo ontstaat, heeft altijd
 // een klant met bedrijfsnaam, btw-nummer en adres.
 
-import { validateBtw } from './btw'
+import { validateKlantBtw } from './facturen/btw-klant'
 
 export type PipelineKeuze = { soort: 'nieuw' } | { soort: 'bestaand'; opdrachtId: string }
 
@@ -22,7 +22,7 @@ export function leesPipelineKeuze(soort: unknown, opdrachtId: unknown): Pipeline
   return null
 }
 
-export type KlantVoorKaart = { naam: string | null; btw: string | null; straat: string | null; postcode: string | null; gemeente: string | null }
+export type KlantVoorKaart = { naam: string | null; btw: string | null; straat: string | null; postcode: string | null; gemeente: string | null; land?: string | null }
 
 /** Wat er bij de klant nog ontbreekt voor een kaart: leeg = in orde. */
 export function klantOntbreekt(k: KlantVoorKaart | null): string[] {
@@ -31,7 +31,7 @@ export function klantOntbreekt(k: KlantVoorKaart | null): string[] {
   if (!String(k.naam ?? '').trim()) uit.push('bedrijfsnaam')
   const btw = String(k.btw ?? '').trim()
   if (!btw) uit.push('btw-nummer')
-  else if (!validateBtw(btw).ok) uit.push('geldig btw-nummer')
+  else if (!validateKlantBtw(btw, k.land).ok) uit.push('geldig btw-nummer')
   if (!String(k.straat ?? '').trim() || !String(k.postcode ?? '').trim() || !String(k.gemeente ?? '').trim()) uit.push('adres')
   return uit
 }

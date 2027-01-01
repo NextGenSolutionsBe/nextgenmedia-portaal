@@ -43,9 +43,9 @@ export async function POST(req: NextRequest) {
       }, { status: 409 })
     }
 
-    const { data: rij, error } = await insertResilient(admin, 'clients', { ...k, created_by: persoon.userId }, { select: 'id, company_name, contact_name, email', required: ['company_name'] })
+    const { data: rij, error } = await insertResilient(admin, 'clients', { ...k, created_by: persoon.userId }, { select: 'id, company_name, contact_name, email, btw_nummer, adres_land', required: ['company_name'] })
     if (error || !rij) throw new Error(error?.message ?? 'Klant aanmaken mislukt')
-    const klant = rij as { id: string; company_name: string; contact_name: string | null; email: string | null }
+    const klant = rij as { id: string; company_name: string; contact_name: string | null; email: string | null; btw_nummer?: string | null; adres_land?: string | null }
 
     // Zelfde startpunt als een volledig aangemaakte klant: een uploadmap "Algemeen".
     try { await admin.from('client_upload_folders').insert({ client_id: klant.id, naam: 'Algemeen', door_naam: 'NextGenMedia' }) } catch { /* bijzaak */ }

@@ -1,4 +1,4 @@
-import { validateBtw } from '@/lib/btw'
+import { validateKlantBtw } from '@/lib/facturen/btw-klant'
 
 /**
  * Snel een klant aanmaken, bv. tijdens het opmaken van een contract. Enkel de
@@ -16,6 +16,8 @@ export type SnelleKlant = {
   adres_straat: string | null
   adres_postcode: string | null
   adres_gemeente: string | null
+  /** Uit het btw-register of ingevuld: daar hangt de btw op de factuur van af. */
+  adres_land?: string | null
 }
 
 export type BestaandeKlant = { id: string; company_name: string; email?: string | null; btw_nummer?: string | null; archived_at?: string | null }
@@ -32,7 +34,7 @@ export function valideerSnelleKlant(b: Record<string, unknown>): { ok: true; waa
   if (!company_name || company_name.length < 2) return { ok: false, fout: 'Vul de bedrijfsnaam in.' }
   const email = tekst(b.email, 200)?.toLowerCase() ?? null
   if (email && !EMAIL.test(email)) return { ok: false, fout: 'Dit e-mailadres klopt niet.' }
-  const btw = validateBtw(tekst(b.btw_nummer, 60))
+  const btw = validateKlantBtw(tekst(b.btw_nummer, 60), b.adres_land)
   if (!btw.ok) return { ok: false, fout: btw.error ?? 'Ongeldig btw-nummer.' }
   const telefoon = tekst(b.telefoon, 40)
   if (telefoon && !/^[+0-9 ()./-]{6,}$/.test(telefoon)) return { ok: false, fout: 'Dit telefoonnummer klopt niet.' }
@@ -40,7 +42,7 @@ export function valideerSnelleKlant(b: Record<string, unknown>): { ok: true; waa
     ok: true,
     waarde: {
       company_name, contact_name: tekst(b.contact_name, 120), email, telefoon, btw_nummer: btw.value || null,
-      adres_straat: tekst(b.adres_straat, 200), adres_postcode: tekst(b.adres_postcode, 12), adres_gemeente: tekst(b.adres_gemeente, 120),
+      adres_straat: tekst(b.adres_straat, 200), adres_postcode: tekst(b.adres_postcode, 12), adres_gemeente: tekst(b.adres_gemeente, 120), ...(tekst(b.adres_land, 80) ? { adres_land: tekst(b.adres_land, 80) } : {}),
     },
   }
 }

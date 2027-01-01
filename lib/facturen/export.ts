@@ -5,6 +5,7 @@ import { DEFAULT_VAT, billingDateFor } from '@/lib/invoices'
 import { dagBrussel, plusDagen } from '@/lib/facturatie/planner-model'
 import { maandenTussen, verschuifMaanden } from '@/lib/facturatie/maanden'
 import { maandInhoud } from '@/lib/facturatie/reeks'
+import { btwStand, landNaam } from '@/lib/facturen/factuur-document'
 
 /**
  * De datum die op de factuur zelf staat (pdf en Peppol): de dag waarop ze vertrok. Vóór 16 december 2026 maakte de
@@ -47,4 +48,29 @@ export function exportMaanden(maanden: ExportMaand[], reeksen: ExportReeks[], va
     })
   }
   return uit.sort((a, b) => a.datum.localeCompare(b.datum))
+}
+
+/**
+ * Voor de boekhouding: het land van de klant, welke btw-regel geldt en het vak van de btw-aangifte
+ * (01/02/03 = 6, 12 en 21%; 44 = verlegde diensten in de EU; 47 = buiten de EU). Is het niet zeker, dan "nakijken".
+ */
+export function btwVakVan(klant: { naam?: string | null; btw?: string | null; land?: string | null } | null, pct: number): { land: string; btw_regel: string; vak: string } {
+  const s = btwStand(klant), land = s.landCode ? landNaam(s.landCode) : ''
+  if (pct > 0) return { land, btw_regel: 'Belgische btw', vak: ({ 21: '03', 12: '02', 6: '01' } as Record<number, string>)[pct] ?? 'nakijken' }
+  if (s.regime === 'eu_verlegd' && s.nul) return { land, btw_regel: 'Btw verlegd (EU)', vak: '44' }
+  if (s.regime === 'buiten_eu') return { land, btw_regel: 'Niet onderworpen (buiten de EU)', vak: '47' }
+  return { land, btw_regel: 'nakijken', vak: 'nakijken' }
+}
+
+/** De btw van één factuur telt op tot wat op de factuur staat: per tarief op het totaal gerekend, het verschil op de laatste regel van dat tarief. */
+export function sluitBtwAan(regels: { btw_pct: number; excl: number; btw: number; incl: number }[], van = 0): void {
+  const per = new Map<number, typeof regels>()
+  for (const r of regels.slice(van)) per.set(r.btw_pct, [...(per.get(r.btw_pct) ?? []), r])
+  for (const [pct, l] of per) {
+    const c = (n: number) => Math.round(n * 100)
+    const verschil = Math.round(l.reduce((t, r) => t + c(r.excl), 0) * pct / 100) - l.reduce((t, r) => t + c(r.btw), 0)
+    const laatste = l[l.length - 1]
+    laatste.btw = (c(laatste.btw) + verschil) / 100
+    laatste.incl = (c(laatste.incl) + verschil) / 100
+  }
 }

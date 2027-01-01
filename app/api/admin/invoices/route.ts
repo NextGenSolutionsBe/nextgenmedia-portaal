@@ -305,7 +305,7 @@ async function postHandler(req: NextRequest) {
       const [fout, reeksOk] = await Promise.all([koppelFout(actor.id, b), b.recurring_maand?.recurring_id ? magRijZien(actor.id, 'recurring_invoices', String(b.recurring_maand.recurring_id)) : true])
       if (fout) return fout
       if (!reeksOk) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
-      // Nederlands bedrijf: de btw is verlegd, wat het scherm ook meestuurde.
+      // Onderneming in het buitenland: geen Belgische btw, wat het scherm ook meestuurde.
       if (await klantBtwVerlegd(admin, b.client_id)) zetInvoerVerlegd(b)
     }
     const vat = b.vat_pct != null ? Number(b.vat_pct) : DEFAULT_VAT

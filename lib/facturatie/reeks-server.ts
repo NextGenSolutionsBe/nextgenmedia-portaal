@@ -1,6 +1,6 @@
 import 'server-only'
 import { berekenRegel, normaliseerRegels } from '@/lib/facturen/regels'
-import { btwOfStandaard, normalizeInvoiceStatus } from '@/lib/invoices'
+import { btwOfStandaard, inclFromExcl, normalizeInvoiceStatus } from '@/lib/invoices'
 import { stopBijLeesfout } from '@/lib/leesfout'
 import { reeksLijnenMee } from './reeks'
 
@@ -53,5 +53,16 @@ export async function zetReeksOpNul(admin: Admin, wat: MetBtw): Promise<void> {
   for (const m of wat.maanden) {
     const { error } = await admin.from('recurring_invoice_months').update({ vat_pct: 0, amount_incl: m.excl }).eq('id', m.id).eq('status', m.status).is('invoice_id', null)
     if (error) throw new Error(error.message)
+  }
+}
+
+/** De reeks gaat van een klant in het buitenland naar een gewone klant: haar open maanden met een eigen bedrag krijgen weer btw. */
+export async function zetReeksMaandenOpBtw(admin: Admin, recurringId: string, btw: number): Promise<void> {
+  const { data, error } = await admin.from('recurring_invoice_months').select('*').eq('recurring_id', recurringId).is('invoice_id', null).eq('vat_pct', 0)
+  stopBijLeesfout({ error })
+  for (const m of (data ?? []) as { id: string; status: string; amount_excl: unknown; verwijderd_op?: string | null }[]) {
+    if (m.verwijderd_op || normalizeInvoiceStatus(m.status) !== 'te_versturen') continue
+    const { error: e } = await admin.from('recurring_invoice_months').update({ vat_pct: btw, amount_incl: m.amount_excl == null ? null : inclFromExcl(Number(m.amount_excl), btw) }).eq('id', m.id).eq('status', m.status).is('invoice_id', null)
+    if (e) throw new Error(e.message)
   }
 }

@@ -25,7 +25,7 @@ export type OffertePdfInvoer = {
   /** Profielfoto van de contactpersoon (jpg of png uit Personeel). */
   foto?: Uint8Array | null
   betalingstermijn: number
-  klant: { naam: string; contact?: string | null; email?: string | null; telefoon?: string | null; adres?: string | null; btw?: string | null }
+  klant: { naam: string; contact?: string | null; email?: string | null; telefoon?: string | null; adres?: string | null; btw?: string | null; geenBtw?: 'verlegd' | 'buiten_eu' | null }
   inhoud: OfferteInhoud
   nummer: string
   /** Getekend door de klant (handtekening als png). */
@@ -259,6 +259,8 @@ export async function maakOffertePdf(inv: OffertePdfInvoer): Promise<Uint8Array>
   }
 
   // ── In het kort (totaal) ────────────────────────────────────────────────────
+  // Klant in het buitenland: er komt geen Belgische btw op de factuur.
+  const zonderBtw = prijs.btwPct === 0 && inv.klant.geenBtw ? (inv.klant.geenBtw === 'verlegd' ? 'Btw verlegd' : 'Geen Belgische btw') : null
   if (prijs.excl > 0) {
     ruimte(72); y -= 8
     page.drawRectangle({ x: M, y: y - 58, width: breedte, height: 58, color: ACCENT })
@@ -269,7 +271,7 @@ export async function maakOffertePdf(inv: OffertePdfInvoer): Promise<Uint8Array>
     if (prijs.maandelijks) rechts.push(`${euro(prijs.maandelijks)} per maand${prijs.maanden > 1 ? ` · ${prijs.maanden} maanden` : ''}`)
     const setup = prijs.lijnen.find((l) => l.omschrijving.startsWith('Eenmalige'))
     if (setup) rechts.push(`Eenmalige opstart ${euro(setup.bedrag)}`)
-    rechts.push(`${euro(prijs.incl)} incl. ${String(prijs.btwPct).replace('.', ',')}% btw`)
+    rechts.push(zonderBtw ?? `${euro(prijs.incl)} incl. ${String(prijs.btwPct).replace('.', ',')}% btw`)
     rechts.slice(0, 3).forEach((r, idx) => tekst(r, A4.w - M - 18, y - 20 - idx * 13, { size: 9, f: idx === 0 ? vet : font, kleur: OP_ACCENT, rechts: true }))
     y -= 72
   }
@@ -342,7 +344,7 @@ export async function maakOffertePdf(inv: OffertePdfInvoer): Promise<Uint8Array>
     tekst('Totaal excl. btw', bedragX - 120, y - 10, { size: 10, rechts: true, kleur: DONKER })
     tekst(euro(prijs.excl), bedragX, y - 10, { size: 10, f: vet, rechts: true })
     y -= 16
-    tekst(`Btw ${String(prijs.btwPct).replace('.', ',')}%`, bedragX - 120, y - 10, { size: 10, rechts: true, kleur: DONKER })
+    tekst(zonderBtw ?? `Btw ${String(prijs.btwPct).replace('.', ',')}%`, bedragX - 120, y - 10, { size: 10, rechts: true, kleur: DONKER })
     tekst(euro(prijs.btw), bedragX, y - 10, { size: 10, rechts: true })
     y -= 20
     page.drawRectangle({ x: bedragX - 230, y: y - 24, width: 230, height: 26, color: ACCENT })

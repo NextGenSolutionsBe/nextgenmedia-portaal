@@ -11,7 +11,7 @@
 // De server (contract-plan-server.ts) vult de posten uit het contract en de pdf.
 
 import { FREQUENTIES, maandPlus, type Frequentie } from './factuurvoorstellen'
-import { isBtwVerlegd } from '@/lib/facturen/btw-klant'
+import { btwStand } from '@/lib/facturen/factuur-document'
 
 export type PlanPost = {
   /** Korte naam zoals hij op de factuur hoort: "Sociale media management". */
@@ -313,9 +313,10 @@ export function postenVoorContract(c: ContractVelden, ai: AiPosten | null, klant
     if (som > 0 && Math.abs(som - waarde) > Math.max(1, waarde * 0.01)) opmerkingen.push(`Samen € ${Math.round(som * 100) / 100} excl. btw, de contractwaarde is € ${waarde}. Kijk na welke klopt.`)
   }
 
-  const buitenland = !!klantBtw && /^[A-Z]{2}/i.test(klantBtw.trim()) && !/^BE/i.test(klantBtw.trim())
-  // Een Nederlands bedrijf: altijd verlegd, ook als het contract 21% noemt.
-  const btwPct = isBtwVerlegd({ btw: klantBtw, land: klantLand }) ? 0 : ai?.btwPct ?? (buitenland ? 0 : 21)
-  if (buitenland && btwPct === 0) opmerkingen.push('Klant buiten België: 0% btw (verlegd). Kijk dat na.')
+  // De klant bepaalt de btw, niet het contract: een onderneming in het buitenland krijgt 0%, een ander nooit.
+  const stand = btwStand({ btw: klantBtw, land: klantLand })
+  const btwPct = stand.nul ? 0 : ai?.btwPct || 21
+  if (stand.nul) opmerkingen.push(stand.regime === 'buiten_eu' ? 'Klant buiten de EU: 0% btw.' : 'Klant in een ander EU-land: 0% btw (verlegd).')
+  else if (stand.fout) opmerkingen.push(stand.fout)
   return { posten, btwPct, moment: ai?.moment ?? 'eerste', opmerkingen }
 }

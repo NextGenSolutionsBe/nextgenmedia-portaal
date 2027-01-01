@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -27,6 +27,8 @@ import { InsprekenBlok } from './inspreken-blok'
 import { kopInvullen, metKlantContact, vulOfferteIn } from '@/lib/offerte-invullen'
 import type { OfferteVoorstel } from '@/lib/offerte-inspreken'
 import { haalKlanten } from '@/lib/klanten-lijst'
+import { isBtwVerlegd } from '@/lib/facturen/btw-klant'
+import { waaromNul } from '@/lib/facturen/factuur-document'
 import { PaginaLink } from '@/components/admin/mijn-modules'
 
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
@@ -184,6 +186,16 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
     // Contactgegevens van de klant invullen; wat van de vorige klant kwam schuift mee, wat iemand typte blijft.
     setInhoud((i) => metKlantContact(i, k, metContact(klant)))
   }
+
+  // Een onderneming in het buitenland krijgt op haar factuur geen Belgische btw: dan de offerte ook niet. Kies je een andere klant, dan komt 21% terug.
+  const volledigeKlant = metContact(klant)
+  const btwKlant = volledigeKlant ? { naam: volledigeKlant.company_name, btw: volledigeKlant.btw_nummer, land: volledigeKlant.adres_land } : null
+  const zonderBtw = isBtwVerlegd(btwKlant)
+  const zonderBtwVoor = useRef<string | null>(null)
+  useEffect(() => {
+    if (zonderBtw && klant) { zonderBtwVoor.current = klant.id; if (String(inhoud.prijs.btw ?? '') !== '0') setInhoud((i) => ({ ...i, prijs: { ...i.prijs, btw: '0' } })) }
+    else if (zonderBtwVoor.current && klant?.id !== zonderBtwVoor.current) { zonderBtwVoor.current = null; setInhoud((i) => ({ ...i, prijs: { ...i.prijs, btw: '21' } })) }
+  }, [zonderBtw, klant, inhoud.prijs.btw])
 
   // Offerte inspreken: het voorstel invullen, met de stand van ervoor om ongedaan te maken.
   type Stand = { inhoud: OfferteInhoud; klant: KlantOptie | null; merk: MailMerk; wie: Verantwoordelijke | null }
@@ -441,6 +453,7 @@ export function OfferteOpmaken({ beginKlant, opdrachtId, offerteId, migratieVana
           <div className="rounded-xl p-3" style={{ background: MERK_STIJL[merk].kleur, color: MERK_STIJL[merk].opKleur }}>
             <p className="text-[11px] font-semibold uppercase tracking-wide opacity-80">Totaal excl. btw</p>
             <p className="text-2xl font-semibold tabular-nums">{euro(prijs.excl)}</p>
+            {zonderBtw && btwKlant && <p className="text-xs opacity-80">{waaromNul(btwKlant)}</p>}
             <p className="text-xs opacity-80">{euro(prijs.incl)} incl. {String(prijs.btwPct).replace('.', ',')}% btw{prijs.maandelijks ? ` · ${euro(prijs.maandelijks)} per maand` : ''}</p>
           </div>
           {prijs.lijnen.length > 0 && (

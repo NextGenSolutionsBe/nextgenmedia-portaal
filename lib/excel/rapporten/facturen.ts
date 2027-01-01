@@ -81,7 +81,8 @@ export function facturenWerkmap(inv: FactuurExportInvoer): Werkmap {
       r.description ?? '', r.contract_title ?? '',
       datum(r.billing_date), statusLabel(r.status),
       euro(r.amount_excl), Number(r.vat_pct ?? 0),
-      formule('IFERROR(J{R}*K{R}/100,0)', r.amount_excl * Number(r.vat_pct ?? 0) / 100),
+      // Staan er twee tarieven op, dan klopt één percentage niet: dan telt de btw van de factuur zelf.
+      Math.abs(r.amount_incl - r.amount_excl - r.amount_excl * Number(r.vat_pct ?? 0) / 100) > 0.05 ? euro(r.amount_incl - r.amount_excl) : formule('IFERROR(J{R}*K{R}/100,0)', r.amount_excl * Number(r.vat_pct ?? 0) / 100),
       formule('J{R}+L{R}', r.amount_incl),
       // Kosten en winst (intern): winst en marge als formule op omzet en directe kosten.
       euro(k ? k.directeKosten : 0),

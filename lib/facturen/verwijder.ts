@@ -41,8 +41,8 @@ export async function verwijderFactuur(admin: Admin, id: string, actor: Actor, m
   if (sf) throw new Error('Nakijken of er andere facturen in deze factuur zitten, lukte niet. Er is niets verwijderd, probeer opnieuw.')
   if (samengevoegd) throw new Error('In deze factuur zitten andere facturen. Zet ze eerst terug apart (bij Te factureren).')
   // Een factuur die de klant al kreeg, verdwijnt niet omdat niemand ze markeerde.
-  const vertrokken = gefactureerd ? null : (await alVertrokken(admin, [id]).catch(() => { throw new Error('Nakijken of deze factuur al vertrok, lukte niet. Er is niets verwijderd, probeer opnieuw.') })).get(id)
-  if (vertrokken) throw new Error(`Deze factuur vertrok al als ${vertrokken}. Markeer ze eerst als gefactureerd.`)
+  const vertrokken = (await alVertrokken(admin, [id]).catch(() => { throw new Error('Nakijken of deze factuur al vertrok, lukte niet. Er is niets verwijderd, probeer opnieuw.') })).get(id)
+  if (vertrokken) throw new Error(`Deze factuur vertrok al als ${vertrokken}. Een factuur die de klant heeft, moet bewaard blijven en kan je niet verwijderen.`)
   let klant: string | null = null
   if (inv.client_id) {
     const { data: c } = await admin.from('clients').select('company_name').eq('id', inv.client_id).maybeSingle()

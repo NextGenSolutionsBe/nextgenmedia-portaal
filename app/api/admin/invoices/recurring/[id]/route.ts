@@ -8,7 +8,7 @@ import { leesGetal } from '@/lib/getal'
 import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { INVOICE_DAYS, DEFAULT_VAT, inclFromExcl, normalizeInvoiceStatus } from '@/lib/invoices'
 import { stopRecurring } from '@/lib/facturatie/recurring'
-import { reeksMetBtw, zetReeksLijnen, zetReeksOpNul } from '@/lib/facturatie/reeks-server'
+import { reeksMetBtw, zetReeksLijnen, zetReeksOpNul, zetReeksMaandenOpBtw } from '@/lib/facturatie/reeks-server'
 import { legMaandenVast } from '@/lib/facturatie/maand-vastleggen'
 import { heeftMaand } from '@/lib/facturatie/maanden'
 import { reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
@@ -108,12 +108,13 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
     const start = String(patch.start_month ?? oud.start_month ?? '').slice(0, 7)
     const eind = (heeft('end_month') ? patch.end_month : oud.end_month) as string | null
     if (eind && start && eind.slice(0, 7) < start) return NextResponse.json({ error: 'De eindmaand ligt vóór de startmaand.' }, { status: 400 })
-    // Nederlands bedrijf: de btw is verlegd, ook als de reeks nu pas naar die klant gaat.
+    // Onderneming in het buitenland: geen Belgische btw, ook als de reeks nu pas naar die klant gaat. Gaat ze terug naar een gewone klant, dan komt de btw er weer op.
     const verlegd = (heeft('amount_excl') || heeft('vat_pct') || (heeft('client_id') && patch.client_id !== oud.client_id)) && await klantBtwVerlegd(admin, heeft('client_id') ? patch.client_id : oud.client_id)
+    const terugNaarBtw = !verlegd && !heeft('vat_pct') && heeft('client_id') && patch.client_id !== oud.client_id && Number(oud.vat_pct) === 0 && await klantBtwVerlegd(admin, oud.client_id)
     const metBtw = verlegd ? await reeksMetBtw(admin, id) : null
-    if (heeft('amount_excl') || heeft('vat_pct') || verlegd) {
+    if (heeft('amount_excl') || heeft('vat_pct') || verlegd || terugNaarBtw) {
       const excl = heeft('amount_excl') ? leesGetal(b.amount_excl) : Number(oud.amount_excl)
-      const vat = verlegd ? 0 : heeft('vat_pct') ? leesGetal(b.vat_pct) : Number(oud.vat_pct ?? DEFAULT_VAT)
+      const vat = verlegd ? 0 : terugNaarBtw ? DEFAULT_VAT : heeft('vat_pct') ? leesGetal(b.vat_pct) : Number(oud.vat_pct ?? DEFAULT_VAT)
       if (excl === null || !Number.isFinite(excl) || excl < 0) return NextResponse.json({ error: 'Geef een geldig bedrag (bv. 1250,50).' }, { status: 400 })
       if (vat === null || vat < 0 || vat > 100) return NextResponse.json({ error: 'Btw moet tussen 0 en 100 % liggen.' }, { status: 400 })
       patch.amount_excl = excl; patch.vat_pct = vat; patch.amount_incl = inclFromExcl(excl, vat)
@@ -151,6 +152,7 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
       const uitleg = await zetReeksLijnen(admin, id, verlegd ? { ...oud, vat_pct: 0 } : oud, { excl: patch.amount_excl, btw: Number(patch.vat_pct) })
       if (uitleg) return NextResponse.json({ error: uitleg }, { status: 409 })
       if (metBtw) await zetReeksOpNul(admin, metBtw)
+      if (terugNaarBtw) await zetReeksMaandenOpBtw(admin, id, DEFAULT_VAT)
     }
     patch.updated_at = new Date().toISOString()
     const { error } = await admin.from('recurring_invoices').update(patch).eq('id', id)

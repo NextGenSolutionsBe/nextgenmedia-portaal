@@ -7,13 +7,13 @@ import { logAudit, requestMeta } from '@/lib/audit'
 import { alleRijen } from '@/lib/alle-rijen'
 import { haalTerugVoorVerwijderen } from '@/lib/content/metricool-plannen-server'
 import { revalidatePath } from 'next/cache'
-import { validateBtw } from '@/lib/btw'
+import { validateKlantBtw } from '@/lib/facturen/btw-klant'
 import { clickupConfigured, deleteList } from '@/lib/clickup'
 import { dienstContract, plusMaanden, schrijfVeerkrachtig } from '@/lib/klanten/dienst-contracten'
 import { ruimLoginsOp } from '@/lib/klanten/logins-opruimen'
 import { dagBrussel } from '@/lib/personeel/tijd'
 import { opBewaard } from '@/lib/op-bewaard'
-import { nietTeLezen } from '@/lib/leesfout'
+import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -78,7 +78,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
     if (body.company_name !== undefined && !String(body.company_name ?? '').trim()) return NextResponse.json({ error: 'De bedrijfsnaam mag niet leeg zijn.' }, { status: 400 })
     if (body.btw_nummer !== undefined) {
-      const v = validateBtw(body.btw_nummer)
+      const land = body.adres_land !== undefined ? body.adres_land : rijOfFout(await admin.from('clients').select('adres_land').eq('id', id).maybeSingle())?.adres_land
+      const v = validateKlantBtw(body.btw_nummer, land)
       if (!v.ok) return NextResponse.json({ error: v.error }, { status: 400 })
       patch.btw_nummer = v.value || null
     }

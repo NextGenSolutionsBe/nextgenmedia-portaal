@@ -17,7 +17,7 @@ import { LaadFout } from '@/components/ui/laad-fout'
  * hier past een factuur aan: na Peppol volgt de gewone stap Markeren als gefactureerd.
  */
 
-type Controle = { fouten: string[]; waarschuwingen: string[]; merk: FactuurMerk | null; nummer: string; datum: string; gefactureerd: boolean; verleggen?: boolean }
+type Controle = { fouten: string[]; waarschuwingen: string[]; merk: FactuurMerk | null; nummer: string; datum: string; gefactureerd: boolean; verleggen?: boolean; btw_controle?: string | null }
 type Verzending = { status: 'bezig' | 'verstuurd' | 'mislukt'; levering: string | null; fout: string | null; ontvanger: string; nummer: string; verstuurd_door: string | null; verstuurd_op: string | null; created_at: string; updated_at?: string | null }
 type Kopie = { status: 'bezig' | 'verstuurd' | 'mislukt'; kanaal: 'peppol' | 'pdf'; adres: string; nummer: string; fout: string | null; pogingen: number; verstuurd_door: string | null; verstuurd_op: string | null; created_at: string }
 type PeppolStand = {
@@ -133,7 +133,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Versturen mislukt'); await laadPeppol() } finally { setBezig(false) }
   }
 
-  /** Nederlands bedrijf: alle artikelen op 0%. Bij een maand van een reeks gaat de hele reeks mee; gefactureerde maanden blijven zoals ze waren. */
+  /** Onderneming in het buitenland: alle artikelen op 0%. Bij een maand van een reeks gaat de hele reeks mee; gefactureerde maanden blijven zoals ze waren. */
   const verleg = async () => {
     setVerlegBezig(true)
     try {
@@ -149,7 +149,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
         const { regels } = await vraag(`/api/admin/invoices/${id}`)
         await vraag(`/api/admin/invoices/${id}`, { vat_pct: 0, regels: regelsVerlegd(regels), geladen_regels: regels })
       }
-      toast.success('Btw verlegd: de factuur staat op 0%.')
+      toast.success('De factuur staat op 0% btw.')
       setRonde((n) => n + 1); onKlantGewijzigd?.()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Btw verleggen mislukt') } finally { setVerlegBezig(false) }
   }
@@ -202,9 +202,9 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
           <div className="font-medium text-xs">Zo kan de factuur nog niet gemaakt worden:</div>
           <ul className="list-disc pl-4 text-xs space-y-0.5">{fouten.map((f) => <li key={f}>{f}</li>)}</ul>
           {controle?.verleggen && (
-            <button type="button" onClick={verleg} disabled={verlegBezig} className="btn-primary text-xs mt-1">{verlegBezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Btw verleggen (0%)</button>
+            <button type="button" onClick={verleg} disabled={verlegBezig} className="btn-primary text-xs mt-1">{verlegBezig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Btw op 0% zetten</button>
           )}
-          {klantId && fouten.some((f) => /klant|adres|btw-nummer/i.test(f)) && (
+          {klantId && fouten.some((f) => /klant|adres|btw-nummer|land van/i.test(f)) && (
             <button type="button" onClick={() => setKlantOpen(true)} className="btn-secondary text-xs mt-1">Klantgegevens aanvullen</button>
           )}
         </div>
@@ -214,6 +214,8 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
           <ul className="space-y-0.5 text-xs">{controle!.waarschuwingen.map((w) => <li key={w} className="flex gap-1.5"><AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />{w}</li>)}</ul>
         </div>
       )}
+
+      {controle?.btw_controle && <p className="text-xs text-green-800 inline-flex items-start gap-1"><CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" />{controle.btw_controle}</p>}
 
       {klantOpen && klantId && (
         <KlantAanvullenVenster klantId={klantId} onSluit={() => setKlantOpen(false)}
@@ -273,6 +275,7 @@ export function FactuurMaken({ itemId, klantId, nummer, kmOk = true, onVerstuurd
           <p key={m.created_at} className="text-xs text-green-800 inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" />Factuur {m.nummer} gemaild naar {m.aan} op {tijd(m.created_at)}{m.verstuurd_door ? ` door ${m.verstuurd_door.split('@')[0]}` : ''}</p>
         ))}
         {!kmOk && !gefactureerd && <p className="text-[11px] text-amber-800">Vink eerst de kilometervergoeding aan en vul de interne kost in.</p>}
+        {!!peppol && !peppol.reden && !alVerstuurd && !gefactureerd && peppol.bereikbaar !== false && <p className="text-[11px] text-amber-800">Dit is een Belgische onderneming: een factuur via Peppol is verplicht. Enkel een mail volstaat niet.</p>}
         <button type="button" onClick={() => setMailOpen(true)} disabled={!kanPdf || !controle?.nummer || (!kmOk && !gefactureerd)} className="btn-secondary text-sm">
           <Mail className="h-4 w-4" />{(peppol?.mails?.length ?? 0) > 0 ? 'Nog eens per mail sturen' : 'Per mail sturen'}
         </button>

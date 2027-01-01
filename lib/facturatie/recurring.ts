@@ -2,6 +2,7 @@ import 'server-only'
 import { billingDateFor, recurringActiveInMonth, inclFromExcl, normalizeInvoiceStatus, shiftYM, type RecurringInvoice } from '@/lib/invoices'
 import { logAudit } from '@/lib/audit'
 import { reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
+import { uitgegevenNummer } from '@/lib/facturatie/factuurnummer-server'
 import { moetGezien, VerwijderFout } from '@/lib/facturen/verwijder'
 import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { vandaagBrussel, ymVan } from './planner-model'
@@ -178,6 +179,9 @@ export async function verwijderMaand(admin: Admin, recurringId: string, maand: s
   moetGezien(gezien, rij?.status)
   const vertrokken = await reeksMaandVertrokken(admin, recurringId, (m) => m === maand)
   if (vertrokken) throw new Error(vertrokken)
+  // Ook gemarkeerd als gefactureerd: wat de klant heeft, moet bewaard blijven.
+  const weg = await uitgegevenNummer(admin, [`rec:${recurringId}:${maand}`])
+  if (weg) throw new Error(`Deze factuur vertrok al als ${weg}. Een factuur die de klant heeft, moet bewaard blijven en kan je niet verwijderen.`)
   // Wat nog open stond, gaat enkel weg zolang het open staat.
   await upsertMaand(admin, {
     recurring_id: recurringId, month: maand, status: 'geannuleerd', verwijderd_op: new Date().toISOString(), verwijderd_door: actor.email ?? null,

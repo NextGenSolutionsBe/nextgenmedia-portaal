@@ -204,7 +204,7 @@ export async function maakFactuurPdf(doc: FactuurDocument): Promise<Uint8Array> 
     naam.forEach((t, i) => tekst(p, t, L + 10, y - i * 11.5, { size: 9 }))
     tekst(p, aantal, kol.aantal, y, { size: 9, rechts: true })
     tekst(p, eenheidsprijsBe(r.prijs_excl), kol.prijs, y, { size: 9, rechts: true })
-    tekst(p, `${getalBe(r.btw_pct)}%`, kol.btw, y, { size: 9, rechts: true })
+    tekst(p, r.btw_pct === 0 && doc.regime === 'eu_verlegd' ? 'verlegd' : `${getalBe(r.btw_pct)}%`, kol.btw, y, { size: 9, rechts: true })
     tekst(p, euroBe(regelBedrag(r)), kol.totaal, y, { size: 9, rechts: true })
     y -= naam.length * 11.5
     for (const t of uitleg) { tekst(p, t, L + 10, y + 1, { size: 8, kleur: S.zacht }); y -= 10 }
@@ -222,7 +222,7 @@ export async function maakFactuurPdf(doc: FactuurDocument): Promise<Uint8Array> 
   const tl = L + BREED * 0.55
   tekst(p, 'Subtotaal (excl. btw)', tl, y, { size: 9 }); tekst(p, euroBe(t.excl), R, y, { size: 9, rechts: true }); y -= 12
   for (const b of t.perBtw) {
-    tekst(p, `Btw ${getalBe(b.pct)}% op ${euroBe(b.excl)}`, tl, y, { size: 8, kleur: S.zacht })
+    tekst(p, b.pct === 0 && doc.regime === 'eu_verlegd' ? `Btw verlegd op ${euroBe(b.excl)}` : `Btw ${getalBe(b.pct)}% op ${euroBe(b.excl)}`, tl, y, { size: 8, kleur: S.zacht })
     tekst(p, euroBe(b.btw), R, y, { size: 8, kleur: S.zacht, rechts: true }); y -= 12
   }
   tekst(p, 'Totaal (te betalen)', tl, y, { size: 10, font: f.vet }); tekst(p, euroBe(t.incl), R, y, { size: 10, font: f.vet, rechts: true })

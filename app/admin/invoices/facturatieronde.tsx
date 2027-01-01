@@ -173,6 +173,7 @@ export function Facturatieronde({ items, onSluit, onGewijzigd, dubbels }: { item
                     <KopieerKnop tekst={factuurTekst(data)} label="Kopieer factuurgegevens" melding="Factuurgegevens gekopieerd (zonder interne notities)." />
                     <FactuurMaken key={huidig.id} itemId={data.id} klantId={data.client_id} nummer={isKlaar ? (data.detail.extern_factuurnummer ?? extern[huidig.id] ?? '') : (huidig.id in extern ? extern[huidig.id] : voorstelNr ?? '')}
                       kmOk={kmOk.has(huidig.id) && kostOk.has(huidig.id)} onGemaild={isKlaar ? undefined : (nr) => zetVertrokken(huidig.id, nr)}
+                      onKlantGewijzigd={() => { onGewijzigd(); setCache((c) => { const n = { ...c }; delete n[huidig.id]; return n }) }}
                       onVerstuurd={isKlaar ? undefined : (nr) => { zetVertrokken(huidig.id, nr); void markeer(nr) }} />
                   </div>
                   <ItemInhoud data={data} />

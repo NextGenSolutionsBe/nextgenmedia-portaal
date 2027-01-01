@@ -22,7 +22,7 @@ import { bestaandeKlant, hoortBijVoorstel, klantRegel, watErInStaat, type KlantU
  * wordt niets bewaard tot je op Klant aanmaken klikt.
  */
 
-export type KlantOptie = { id: string; company_name: string; contact_name?: string | null; email?: string | null; btw_nummer?: string | null; archived_at?: string | null }
+export type KlantOptie = { id: string; company_name: string; contact_name?: string | null; email?: string | null; btw_nummer?: string | null; adres_land?: string | null; archived_at?: string | null }
 export type { KlantUitDocument } from '@/lib/clients/uit-document'
 export { vulOndertekenaar } from '@/lib/clients/snel'
 
@@ -32,11 +32,11 @@ const INP = 'w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white
 const LBL = 'block text-xs font-medium text-gray-600 mb-1'
 const MAX = 50
 
-type Nieuw = { company_name: string; contact_name: string; email: string; telefoon: string; btw_nummer: string; adres_straat: string; adres_postcode: string; adres_gemeente: string }
-const LEEG: Omit<Nieuw, 'company_name'> = { contact_name: '', email: '', telefoon: '', btw_nummer: '', adres_straat: '', adres_postcode: '', adres_gemeente: '' }
+type Nieuw = { company_name: string; contact_name: string; email: string; telefoon: string; btw_nummer: string; adres_straat: string; adres_postcode: string; adres_gemeente: string; adres_land: string }
+const LEEG: Omit<Nieuw, 'company_name'> = { contact_name: '', email: '', telefoon: '', btw_nummer: '', adres_straat: '', adres_postcode: '', adres_gemeente: '', adres_land: '' }
 const uit = (v: Partial<KlantUitDocument>, naam: string): Nieuw => ({
   company_name: naam, contact_name: v.contact_name ?? '', email: v.email ?? '', telefoon: v.telefoon ?? '', btw_nummer: v.btw_nummer ?? '',
-  adres_straat: v.adres_straat ?? '', adres_postcode: v.adres_postcode ?? '', adres_gemeente: v.adres_gemeente ?? '',
+  adres_straat: v.adres_straat ?? '', adres_postcode: v.adres_postcode ?? '', adres_gemeente: v.adres_gemeente ?? '', adres_land: '',
 })
 
 /**
@@ -198,7 +198,7 @@ export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron 
             {veld('btw_nummer', 'Btw-nummer', { placeholder: 'BE0123456789' })}
             {/* Naam en adres uit het btw-register: vult enkel wat nog leeg is. */}
             <BtwOpzoeken btw={nieuw.btw_nummer} onNetjes={(x) => setNieuw((n) => (n ? { ...n, btw_nummer: x } : n))} onGevonden={(g) => {
-              setNieuw((n) => (n ? { ...n, company_name: n.company_name.trim() || g.naam || '', adres_straat: n.adres_straat || g.straat || '', adres_postcode: n.adres_postcode || g.postcode || '', adres_gemeente: n.adres_gemeente || g.gemeente || '' } : n))
+              setNieuw((n) => (n ? { ...n, company_name: n.company_name.trim() || g.naam || '', adres_straat: n.adres_straat || g.straat || '', adres_postcode: n.adres_postcode || g.postcode || '', adres_gemeente: n.adres_gemeente || g.gemeente || '', adres_land: n.adres_land || g.land || '' } : n))
               if (g.straat || g.gemeente) setMeer(true)
             }} />
           </div>
@@ -215,6 +215,7 @@ export function KlantKiezer({ klanten, waarde, onKies, onNieuw, leegLabel, bron 
               {veld('adres_postcode', 'Postcode', { autoComplete: 'postal-code' })}
               {veld('adres_gemeente', 'Gemeente', { autoComplete: 'address-level2' })}
             </div>
+            {veld('adres_land', 'Land', { autoComplete: 'country-name', placeholder: 'België' })}
           </div>
         ) : (
           <button type="button" onClick={() => setMeer(true)} className="text-xs text-gray-600 underline underline-offset-2">Telefoon en adres toevoegen</button>

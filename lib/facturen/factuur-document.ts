@@ -10,7 +10,7 @@
 
 import { berekenRegel, type FactuurRegel } from '@/lib/facturen/regels'
 import { adresRegels, prestatieTekst, type ItemDetail } from '@/lib/facturatie/item-model'
-import { normalizeBtw, isValidBelgianBtw } from '@/lib/btw'
+import { heeftEuVorm, normalizeBtw, isValidBelgianBtw } from '@/lib/btw'
 
 /** De vaste gegevens van de BV (KBO: BE 1044.961.303, opgericht 6 nov 2026). */
 export const FACTUUR_AFZENDER = {
@@ -64,25 +64,58 @@ const NAAM_NAAR_CODE: Record<string, string> = {
   oostenrijk: 'AT', austria: 'AT', italie: 'IT', italy: 'IT', spanje: 'ES', spain: 'ES', portugal: 'PT', ierland: 'IE', ireland: 'IE',
   denemarken: 'DK', denmark: 'DK', zweden: 'SE', sweden: 'SE', finland: 'FI', polen: 'PL', poland: 'PL', tsjechie: 'CZ', griekenland: 'GR', greece: 'GR',
   'verenigd koninkrijk': 'GB', 'united kingdom': 'GB', engeland: 'GB', england: 'GB', uk: 'GB', zwitserland: 'CH', switzerland: 'CH', schweiz: 'CH', suisse: 'CH',
+  'groot-brittannie': 'GB', 'great britain': 'GB', schotland: 'GB', scotland: 'GB', wales: 'GB', 'noord-ierland': 'GB', 'northern ireland': 'GB', vlaanderen: 'BE', wallonie: 'BE', 'czech republic': 'CZ', slovakije: 'SK',
+  hongkong: 'HK', 'hong kong': 'HK', macau: 'MO', dubai: 'AE', 'abu dhabi': 'AE', vae: 'AE', uae: 'AE', 'the united kingdom': 'GB', amerika: 'US',
   noorwegen: 'NO', norway: 'NO', 'verenigde staten': 'US', 'united states': 'US', usa: 'US', vs: 'US', canada: 'CA', turkije: 'TR', australie: 'AU',
 }
 const zonderAccent = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
 
+/** Elk land van de wereld in het Nederlands, Engels, Frans en Duits (eerste gebruik). */
+let wereld: Map<string, string> | null = null
+function alleLanden(): Map<string, string> {
+  if (wereld) return wereld
+  wereld = new Map()
+  const talen = ['nl', 'en', 'fr', 'de'].map((t) => new Intl.DisplayNames([t], { type: 'region' }))
+  for (let a = 65; a <= 90; a++) for (let b = 65; b <= 90; b++) {
+    const code = String.fromCharCode(a, b)
+    if (!isLandcode(code)) continue
+    for (const t of talen) { const s = zonderAccent(t.of(code) ?? ''); if (!wereld.has(s)) wereld.set(s, code) }
+  }
+  return wereld
+}
+let landNamen: Intl.DisplayNames | null = null
+/** Een bestaande landcode (geen verouderde zoals DD, geen groep zoals EU). */
+const isLandcode = (c: string): boolean => {
+  if (['EU', 'EZ', 'UN', 'QO', 'XA', 'XB', 'ZZ'].includes(c)) return false
+  try { return Intl.getCanonicalLocales(`und-${c}`)[0] === `und-${c}` && (landNamen ??= new Intl.DisplayNames(['en'], { type: 'region' })).of(c) !== c } catch { return false }
+}
+
+/** Het ingevulde land als code, null als we het niet kennen. Monaco hoort voor de btw bij Frankrijk, het eiland Man bij het Verenigd Koninkrijk. */
+function codeUitLand(land: string): string | null {
+  const t = zonderAccent(land).replace(/\s+/g, ' ')
+  const s = t.toUpperCase()
+  const c = s === 'EL' ? 'GR' : s === 'UK' ? 'GB' : /^[A-Z]{2}$/.test(s) && isLandcode(s) ? s : NAAM_NAAR_CODE[t] ?? alleLanden().get(t) ?? null
+  return c === 'MC' ? 'FR' : c === 'IM' ? 'GB' : c
+}
+
+/**
+ * Het land van een btw-nummer. Enkel bij een vorm die we kennen: tekst zoals "nvt", of een tikfout in een Belgisch
+ * nummer (BR in plaats van BE), is nooit zomaar een ander land.
+ */
+function landUitBtw(btw: string | null | undefined): string | null {
+  const n = normalizeBtw(btw), p = n.slice(0, 2) === 'EL' ? 'GR' : n.slice(0, 2)
+  if (/^(GB|XI)(\d{9}|\d{12}|GD\d{3}|HA\d{3})$/.test(n)) return 'GB'
+  if (/^CHE\d{9}(MWST|TVA|IVA)?$/.test(n)) return 'CH'
+  if (/^NO\d{9}MVA$/.test(n)) return 'NO'
+  return isEuLand(p) && (heeftEuVorm(n) || n.replace(/\D/g, '').length >= 4) ? p : null
+}
+
 /** Landcode van de klant: het ingevulde land, anders de landcode van het btw-nummer. Onbekend = null. */
 export function landCodeVan(k: { land?: string | null; btw?: string | null } | null): string | null {
   if (!k) return null
-  const land = (k.land ?? '').trim()
-  if (land) {
-    if (/^[A-Za-z]{2}$/.test(land)) return land.toUpperCase() === 'EL' ? 'GR' : land.toUpperCase()
-    const c = NAAM_NAAR_CODE[zonderAccent(land).replace(/\s+/g, ' ')]
-    if (c) return c
-  }
-  const btw = normalizeBtw(k.btw)
-  const prefix = btw.slice(0, 2)
-  if (/^[A-Z]{2}$/.test(prefix)) return prefix === 'EL' ? 'GR' : prefix === 'XI' ? 'GB' : prefix
-  return null
+  return (k.land?.trim() ? codeUitLand(k.land) : null) ?? landUitBtw(k.btw)
 }
-export const landNaam = (code: string | null, ingevuld?: string | null): string => (ingevuld?.trim() || (code ? LANDEN[code] ?? code : ''))
+export const landNaam = (code: string | null, ingevuld?: string | null): string => (ingevuld?.trim() || (code ? LANDEN[code] ?? new Intl.DisplayNames(['nl'], { type: 'region' }).of(code) ?? code : ''))
 
 /** Een btw-nummer zoals het op de factuur hoort: BE 0123.456.789, anders het genormaliseerde nummer. */
 export function btwOpFactuur(v: string | null | undefined): string {
@@ -92,10 +125,48 @@ export function btwOpFactuur(v: string | null | undefined): string {
 }
 
 /** Het btw-regime van de factuur, afgeleid uit de klant (nooit gegokt). */
-export type BtwRegime = 'binnenland' | 'eu_verlegd' | 'buiten_eu' | 'onbekend'
+export type BtwRegime = 'binnenland' | 'eu_verlegd' | 'eu_particulier' | 'buiten_eu' | 'onbekend'
+
+export type BtwStand = {
+  regime: BtwRegime
+  landCode: string | null
+  /** Er mag geen Belgische btw op: een onderneming in een ander EU-land (verlegd) of buiten de EU. */
+  nul: boolean
+  /** Wat eerst rechtgezet moet worden bij de klant, want zo kennen we de juiste btw niet. */
+  fout: string | null
+}
+
+/**
+ * Welke btw hoort bij deze klant? Diensten aan een onderneming zijn belastbaar waar die onderneming zit
+ * (Btw-Wetboek art. 21, § 2): in een ander EU-land verlegd, buiten de EU niet onderworpen. Een particulier
+ * in de EU betaalt Belgische btw (art. 21bis, § 1). Het land van de klant telt, zijn btw-nummer bewijst dat
+ * hij een onderneming is. Spreken die twee elkaar tegen, dan kiest de app niets.
+ */
+export function btwStand(k: { naam?: string | null; land?: string | null; btw?: string | null } | null | undefined): BtwStand {
+  const landTekst = k?.land?.trim() ?? '', nummer = normalizeBtw(k?.btw), wie = k?.naam?.trim() || 'de klant'
+  const landCode = landCodeVan(k ?? null), vanNummer = landUitBtw(k?.btw)
+  const uit = (regime: BtwRegime, nul = false, fout: string | null = null): BtwStand => ({ regime, landCode, nul, fout })
+  // Kennen we de schrijfwijze van het land niet, dan zegt een volledig btw-nummer het ook.
+  if (landTekst && !codeUitLand(landTekst) && !(vanNummer && (!isEuLand(vanNummer) || heeftEuVorm(nummer)))) return uit('onbekend', false, `Het land van ${wie} (“${landTekst}”) kennen we niet, en daar hangt de btw van af. Schrijf het voluit bij de klant, bv. Nederland of Verenigd Koninkrijk.`)
+  if (!landCode) return uit('onbekend')
+  if (!isEuLand(landCode)) return uit('buiten_eu', nummer.replace(/\D/g, '').length >= 4)
+  if (vanNummer && vanNummer !== landCode) {
+    return uit(landCode === 'BE' ? 'binnenland' : 'eu_verlegd', false, `Het btw-nummer van ${wie} is van ${landNaam(vanNummer)}, maar het adres is in ${landNaam(landCode)}. Daar hangt de btw van af. Zet bij de klant het land van de zetel en het btw-nummer van dat land.`)
+  }
+  if (landCode === 'BE') return uit('binnenland')
+  if (heeftEuVorm(nummer)) return uit('eu_verlegd', true)
+  if (/\d/.test(nummer)) return uit('eu_verlegd', false, `Het btw-nummer van ${wie} (${k?.btw}) klopt niet voor ${landNaam(landCode)}. Zonder juist btw-nummer kan de btw niet verlegd worden. Kijk het na bij de klant.`)
+  return uit('eu_particulier')
+}
+
+/** Waarom deze klant geen Belgische btw krijgt (bij `nul`), voor op het scherm. */
+export const waaromNul = (k: { naam?: string | null; land?: string | null; btw?: string | null }): string => {
+  const s = btwStand(k), wie = k.naam?.trim() || 'De klant'
+  return s.regime === 'buiten_eu' ? `${wie} is een onderneming buiten de EU: er komt geen Belgische btw op (0%).` : `${wie} is een onderneming in ${landNaam(s.landCode)}: de btw is verlegd (0%).`
+}
 
 export const VERMELDING = {
-  eu_verlegd: 'Btw verlegd: intracommunautaire levering van diensten, art. 21, § 2 van het Btw-Wetboek. De btw is verschuldigd door de afnemer.',
+  eu_verlegd: 'Btw verlegd (reverse charge): intracommunautaire dienst, art. 21, § 2 van het Btw-Wetboek en art. 196 van Richtlijn 2006/112/EG. De btw is verschuldigd door de afnemer.',
   buiten_eu: 'Niet onderworpen aan Belgische btw: dienst aan een onderneming buiten de EU, art. 21, § 2 van het Btw-Wetboek.',
 } as const
 
@@ -235,9 +306,10 @@ export function periodeDatums(d: Pick<ItemDetail, 'prestatie_van' | 'prestatie_t
 /**
  * Alle controles en, als er geen fout is, het document. `nummer` en `datum`
  * komen van wie de pdf maakt (het nummer uit het veld, de datum van vandaag of
- * van het moment van factureren).
+ * van het moment van factureren). `uitgereikt` = de klant heeft ze al: dan
+ * tonen we ze zoals ze vertrok, zonder nieuwe eisen aan de klantgegevens van nu.
  */
-export function bouwFactuur(d: ItemDetail, o: { merk: FactuurMerk; nummer: string; datum: string }): FactuurUitkomst {
+export function bouwFactuur(d: ItemDetail, o: { merk: FactuurMerk; nummer: string; datum: string; uitgereikt?: boolean }): FactuurUitkomst {
   const fouten: string[] = []
   const waarschuwingen: string[] = []
   const nummer = String(o.nummer ?? '').trim()
@@ -262,27 +334,37 @@ export function bouwFactuur(d: ItemDetail, o: { merk: FactuurMerk; nummer: strin
   if (d.regels.length > 0 && !(totalen.excl > 0)) fouten.push('Het totaal is € 0,00. Een factuur heeft een bedrag.')
 
   // Btw-regime uit de klant.
-  const landCode = landCodeVan(k)
   const btwNorm = normalizeBtw(k?.btw)
-  const btwLand = /^[A-Z]{2}/.test(btwNorm) ? (btwNorm.slice(0, 2) === 'EL' ? 'GR' : btwNorm.slice(0, 2)) : null
-  const regime: BtwRegime = !landCode ? 'onbekend' : landCode === 'BE' ? 'binnenland' : isEuLand(landCode) ? 'eu_verlegd' : 'buiten_eu'
+  const { regime, landCode, nul: geenBtw, fout: klantFout } = btwStand(k)
+  if (k && klantFout && !o.uitgereikt) fouten.push(klantFout)
   const nul = d.regels.filter((r) => r.btw_pct === 0)
   const metBtw = d.regels.filter((r) => r.btw_pct > 0)
 
   if (btwNorm.startsWith('BE') && !isValidBelgianBtw(btwNorm)) fouten.push(`Het btw-nummer van ${k?.naam ?? 'de klant'} (${k?.btw}) klopt niet. Kijk het na bij de klant.`)
   if (k && regime === 'binnenland' && !btwNorm) waarschuwingen.push(`${k.naam} heeft geen btw-nummer. Dat is enkel juist als de klant een particulier is.`)
 
-  if (nul.length > 0) {
+  if (nul.length > 0 && !klantFout && !o.uitgereikt) {
     if (regime === 'onbekend') fouten.push(`Er staat een regel op 0% btw, maar we weten niet in welk land ${k?.naam ?? 'de klant'} zit. Vul het land of het btw-nummer in bij de klant.`)
     else if (regime === 'binnenland') fouten.push(`Er staat een regel op 0% btw voor een Belgische klant. Dat kan enkel met een wettelijke grondslag (vrijstelling of verlegging) en die kent de app niet. Zet de btw op 21% of vraag het na bij de boekhouder.`)
-    else if (regime === 'eu_verlegd') {
-      if (!btwNorm || btwLand === 'BE' || !isEuLand(btwLand)) fouten.push(`Btw verleggen naar een klant in ${landNaam(landCode)} kan enkel als die een btw-nummer uit de EU heeft. Vul het btw-nummer in bij de klant, of reken 21% aan als het een particulier is.`)
-      else if (btwLand !== landCode) waarschuwingen.push(`Het btw-nummer van ${k?.naam} is van ${landNaam(btwLand)}, het adres van ${landNaam(landCode)}. Kijk na wat klopt.`)
-    } else if (regime === 'buiten_eu') waarschuwingen.push(`Klant buiten de EU: geen Belgische btw kan enkel als ${k?.naam} een onderneming is. Bewaar daar een bewijs van.`)
+    else if (regime === 'eu_particulier') fouten.push(`Btw verleggen naar een klant in ${landNaam(landCode)} kan enkel als die een btw-nummer uit de EU heeft. Vul het btw-nummer in bij de klant, of reken 21% aan als het een particulier is.`)
+    else if (regime === 'buiten_eu' && !geenBtw) waarschuwingen.push(`Klant buiten de EU: geen Belgische btw kan enkel als ${k?.naam} een onderneming is. Bewaar daar een bewijs van.`)
   }
-  if (metBtw.length > 0 && regime === 'eu_verlegd' && btwNorm && btwLand !== 'BE') waarschuwingen.push(`${k?.naam} is een onderneming in ${landNaam(landCode)}: diensten aan een onderneming in de EU zijn meestal btw verlegd (0%). Kijk de btw na.`)
+  if (metBtw.length > 0 && regime === 'eu_verlegd' && geenBtw) waarschuwingen.push(`${k?.naam} is een onderneming in ${landNaam(landCode)}: diensten aan een onderneming in de EU zijn btw verlegd (0%). Kijk de btw na.`)
+  if (metBtw.length > 0 && regime === 'eu_particulier') waarschuwingen.push(`${k?.naam} zit in ${landNaam(landCode)} en heeft geen btw-nummer. Belgische btw is enkel juist voor een particulier. Is het een onderneming, vul dan eerst het btw-nummer in bij de klant.`)
+  if (k && metBtw.length > 0 && regime === 'onbekend' && !klantFout) waarschuwingen.push(`Het land van ${k.naam} is niet ingevuld. Belgische btw klopt enkel voor een klant in België of een particulier in de EU.`)
   if (metBtw.length > 0 && regime === 'buiten_eu') waarschuwingen.push(`${k?.naam} zit buiten de EU: diensten aan een onderneming daar zijn meestal niet onderworpen aan Belgische btw. Kijk de btw na.`)
   if (d.betaaltermijn > 60) waarschuwingen.push(`De betaaltermijn is ${d.betaaltermijn} dagen. Tussen ondernemingen is 60 dagen in principe het maximum.`)
+
+  // Andere regels dan de gewone: toegang tot een opleiding of event (waar het plaatsvindt) en goederen (levering, geen dienst).
+  if (geenBtw && !o.uitgereikt && d.regels.some((r) => /opleiding|training|workshop|seminarie|webinar|\bevents?\b|drukwerk|flyer|brochure|visitekaart|roll-?up|merchandis|textiel/i.test(`${r.artikel} ${r.omschrijving}`))) {
+    waarschuwingen.push('Toegang tot een opleiding of event in België, en goederen zoals drukwerk, volgen andere btw-regels dan een gewone dienst. Gaat het daarover, vraag dan eerst de boekhouder of 0% klopt.')
+  }
+  if (!o.uitgereikt && d.regels.length > 0) {
+    const tot = periodeDatums(d).periodeTot
+    if (!periodeOpFactuur(d)) waarschuwingen.push('Er staat geen periode of datum van de prestatie op. Die is verplicht als je het werk op een andere dag deed dan de factuurdatum.')
+    // KB nr. 1 art. 4: uiterlijk de 15de van de maand na de prestatie.
+    else if (tot && o.datum > `${plusDagen(`${tot.slice(0, 7)}-28`, 4).slice(0, 7)}-15`) waarschuwingen.push(`Deze factuur is te laat: voor werk tot ${datumBe(tot)} moest ze er zijn op ${datumBe(`${plusDagen(`${tot.slice(0, 7)}-28`, 4).slice(0, 7)}-15`)}. Meld het aan de boekhouder, want de btw kan in een vroeger kwartaal horen.`)
+  }
 
   const vermeldingen: string[] = []
   if (nul.length > 0 && regime === 'eu_verlegd') vermeldingen.push(VERMELDING.eu_verlegd)
@@ -299,7 +381,9 @@ export function bouwFactuur(d: ItemDetail, o: { merk: FactuurMerk; nummer: strin
     betaaltermijn: Math.max(0, d.betaaltermijn),
     klant: {
       naam: k.naam.trim(), contact: k.contact?.trim() || null, straat: k.straat?.trim() || null, postcode: k.postcode?.trim() || null,
-      gemeente: k.gemeente?.trim() || null, land: landNaam(landCode, k.land), landCode, btw: btwNorm ? btwOpFactuur(btwNorm) : null,
+      gemeente: k.gemeente?.trim() || null, land: landNaam(landCode, k.land), landCode,
+      // Buiten de EU staat het nummer er zoals de klant het gaf.
+      btw: !btwNorm ? null : landCode && !isEuLand(landCode) ? k.btw!.trim() : btwOpFactuur(btwNorm),
       email: (k.facturatie_email || k.email)?.trim() || null, btwRuw: btwNorm || null,
     },
     ...referenties(d.klant_referentie, d.bestelbon),

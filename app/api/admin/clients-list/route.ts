@@ -8,7 +8,7 @@ import { stopBijLeesfout } from '@/lib/leesfout'
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
 
-type Klant = { id: string; company_name: string | null; contact_name: string | null; email: string | null; btw_nummer: string | null; archived_at: string | null }
+type Klant = { id: string; company_name: string | null; contact_name: string | null; email: string | null; btw_nummer: string | null; adres_land: string | null; archived_at: string | null }
 
 // Returns the full clients list for admin dropdowns / pickers.
 // SECURITY: admin-only. Returns empty list (not 403) when called by non-admin
@@ -30,7 +30,7 @@ export async function GET() {
     if (!isAdmin && (!staff.data || (staff.data as { active?: boolean }).active === false)) return NextResponse.json({ clients: [] })
 
     const [klanten, vast] = await Promise.all([
-      alleRijen<Klant>((a, b) => admin.from('clients').select('id, company_name, contact_name, email, btw_nummer, archived_at').order('company_name').order('id').range(a, b)),
+      alleRijen<Klant>((a, b) => admin.from('clients').select('id, company_name, contact_name, email, btw_nummer, adres_land, archived_at').order('company_name').order('id').range(a, b)),
       isAdmin ? null : vastVoor(user.id),
     ])
     // Wie aan één bedrijf vastzit (3 dec 2026), krijgt enkel de klanten van dat bedrijf.

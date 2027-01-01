@@ -329,7 +329,7 @@ export async function GET() {
 
     const leadIds = [...new Set(rijen.map((r) => r.lead_id).filter(Boolean))] as string[]
     const [klantR, contractR, factuurR, koppelingen, notities, { data: leadRijen }, offerteVan, extra, ident, voorstelR, mijnKlanten] = await Promise.all([
-      admin.from('clients').select('id, company_name, contact_name, email, sales_verantwoordelijke, btw_nummer, adres_straat, adres_postcode, adres_gemeente').is('archived_at', null).order('company_name'),
+      admin.from('clients').select('id, company_name, contact_name, email, sales_verantwoordelijke, btw_nummer, adres_straat, adres_postcode, adres_gemeente, adres_land').is('archived_at', null).order('company_name'),
       // Keuzelijsten voor het koppelen: recente contracten en facturen.
       admin.from('contracts').select('id, title, status, client_id, created_at, created_by, bedrijf, ngs_deal_id').neq('status', 'template').order('created_at', { ascending: false }).limit(400),
       admin.from('invoices').select('id, description, status, invoice_date, client_id, contract_id, amount_incl, bedrijf, created_by').order('invoice_date', { ascending: false }).limit(400),
@@ -357,12 +357,12 @@ export async function GET() {
     const naamVan = new Map(klanten.map((c) => [c.id, c.naam]))
     const btwVan = new Map(klanten.map((c) => [c.id, c.btw]))
     // Kaart = bedrijfsnaam met de klant eronder (21 dec 2026); en wat er bij de klant nog ontbreekt (btw-nummer, adres).
-    type KlantAdres = { id: string; contact_name?: string | null; company_name: string | null; btw_nummer?: string | null; adres_straat?: string | null; adres_postcode?: string | null; adres_gemeente?: string | null }
+    type KlantAdres = { id: string; contact_name?: string | null; company_name: string | null; btw_nummer?: string | null; adres_straat?: string | null; adres_postcode?: string | null; adres_gemeente?: string | null; adres_land?: string | null }
     const klantRij = new Map(((klantRijen ?? []) as KlantAdres[]).map((c) => [c.id, c]))
     const klantBijKaart = (clientId: string | null | undefined): { contact: string | null; ontbreekt: string[] } => {
       const c = clientId ? klantRij.get(String(clientId)) : null
       if (!c) return { contact: null, ontbreekt: ['klant'] }
-      return { contact: c.contact_name ?? null, ontbreekt: klantOntbreekt({ naam: c.company_name, btw: c.btw_nummer ?? null, straat: c.adres_straat ?? null, postcode: c.adres_postcode ?? null, gemeente: c.adres_gemeente ?? null }) }
+      return { contact: c.contact_name ?? null, ontbreekt: klantOntbreekt({ naam: c.company_name, btw: c.btw_nummer ?? null, straat: c.adres_straat ?? null, postcode: c.adres_postcode ?? null, gemeente: c.adres_gemeente ?? null, land: c.adres_land ?? null }) }
     }
 
     // Kaart automatisch vooruit zetten: offerte bevestigd → Offerte geaccepteerd, contract verstuurd → Contract,

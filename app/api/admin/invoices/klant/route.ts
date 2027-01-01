@@ -4,7 +4,8 @@ import { safeMessage } from '@/lib/api-error'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { logAudit, requestMeta } from '@/lib/audit'
-import { normalizeBtw, validateBtw } from '@/lib/btw'
+import { normalizeBtw } from '@/lib/btw'
+import { validateKlantBtw } from '@/lib/facturen/btw-klant'
 import { magKlantZien } from '@/lib/bedrijven/afscherming-server'
 import type { KlantInfo } from '@/lib/facturatie/item-model'
 
@@ -87,7 +88,7 @@ export async function POST(req: NextRequest) {
     const naam = tekst(b.naam, 200)
     if (!naam) return NextResponse.json({ error: 'De naam of bedrijfsnaam is verplicht.' }, { status: 400 })
     if (!tekst(b.btw, 40)) return NextResponse.json({ error: 'Het btw-nummer is verplicht.' }, { status: 400 })
-    const btw = validateBtw(String(b.btw))
+    const btw = validateKlantBtw(b.btw, b.land)
     if (!btw.ok) return NextResponse.json({ error: btw.error ?? 'Ongeldig btw-nummer.' }, { status: 400 })
     const admin = createAdminSupabaseClient()
     const bestaand = await zoekOpBtw(admin, btw.value)
@@ -126,7 +127,7 @@ export async function PATCH(req: NextRequest) {
       patch.company_name = naam
     }
     if ('btw' in b) {
-      const btw = validateBtw(String(b.btw ?? ''))
+      const btw = validateKlantBtw(b.btw, 'land' in b ? b.land : (oud as Rij).adres_land)
       if (!btw.ok) return NextResponse.json({ error: btw.error ?? 'Ongeldig btw-nummer.' }, { status: 400 })
       if (btw.value) {
         const dubbel = await zoekOpBtw(admin, btw.value, id)

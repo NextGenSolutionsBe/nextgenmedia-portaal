@@ -24,11 +24,13 @@ type Admin = { from: (t: string) => any }
 /**
  * Welke van deze facturen heeft de klant al (per mail of via Peppol), en met welk nummer? Ook zolang niemand ze als
  * gefactureerd markeerde, ook als niet zeker is of ze aankwam, en ook als ze vertrok toen ze nog een maand van een
- * reeks was. Lukt het lezen niet, dan een fout.
+ * reeks was. Lukt het lezen niet, dan een fout. `zeker` = enkel wat de klant echt heeft of kan hebben: een mail die al
+ * minuten op bezig staat, brak af vóór ze vertrok en legt niets vast.
  */
-export async function alVertrokken(admin: Admin, ids: string[]): Promise<Map<string, string>> {
+export async function alVertrokken(admin: Admin, ids: string[], zeker = false): Promise<Map<string, string>> {
   const lees = async (kolom: 'invoice_id' | 'item_id', waarden: string[]) => (await Promise.all(([['factuur_links', ['verstuurd', 'bezig', 'onzeker']], ['factuur_peppol', ['verstuurd', 'bezig']]] as const).map(([tabel, statussen]) =>
-    rijenBijIds<{ invoice_id: string; item_id: string; nummer: string }>(waarden, (blok, a, b) => admin.from(tabel).select('id, invoice_id, item_id, nummer').in(kolom, blok).in('status', statussen).order('id').range(a, b), 100)))).flat()
+    rijenBijIds<{ invoice_id: string; item_id: string; nummer: string; status: string; created_at: string | null }>(waarden, (blok, a, b) => admin.from(tabel).select('id, invoice_id, item_id, nummer, status, created_at').in(kolom, blok).in('status', statussen).order('id').range(a, b), 100)
+      .then((l) => l.filter((r) => !zeker || tabel !== 'factuur_links' || r.status !== 'bezig' || Date.now() - Date.parse(r.created_at ?? '') < 10 * 60_000))))).flat()
   const [zelf, maanden] = await Promise.all([
     lees('invoice_id', ids),
     rijenBijIds<{ recurring_id: string; month: string; invoice_id: string }>(ids, (blok, a, b) => admin.from('recurring_invoice_months').select('id, recurring_id, month, invoice_id').in('invoice_id', blok).order('id').range(a, b)),
@@ -59,6 +61,9 @@ export async function reeksMaandVertrokken(admin: Admin, recurringId: string, ra
 
 /** De klant kreeg dit item al met een ander nummer: nog eens versturen of markeren gaat enkel met dat nummer. */
 export const alMetNummer = (nummer: string) => `Deze factuur vertrok al als ${nummer}. Gebruik dat nummer.`
+
+/** Terug op Te factureren kan niet voor wat de klant al heeft: dan verdwijnt ze uit de omzet en de btw van haar kwartaal. */
+export const NIET_TERUG = (nummer: string) => `De klant heeft deze factuur al (${nummer}). Ze kan niet terug naar Te factureren. Rechtzetten kan enkel met een creditnota.`
 
 /** Vindt ook "2027-31" als we "2027-0031" zoeken; daarna telt enkel zelfdeFactuurnummer. */
 function patroon(nummer: string): string {
