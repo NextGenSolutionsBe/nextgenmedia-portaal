@@ -289,14 +289,14 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
             {/* Zo komt het op de factuur */}
             {regel && totaalKm(v.ritten) > 0 && (
               <div className="rounded-2xl bg-gray-900 text-white p-4 space-y-1.5">
-                <p className="text-[11px] uppercase tracking-wide text-gray-400">Zo komt het op de factuur</p>
+                <p className="text-[11px] uppercase tracking-wide text-white/70">Zo komt het op de factuur</p>
                 <p className="font-semibold">{kmTitel(v)}</p>
-                <p className="text-sm text-gray-300">{kmOmschrijving(v)}</p>
+                <p className="text-sm text-white/75">{kmOmschrijving(v)}</p>
                 <div className="flex items-baseline justify-between gap-3 pt-1 flex-wrap">
-                  <span className="text-sm text-gray-300 tabular-nums">{km(totaalKm(v.ritten))} × {eur(v.tarief).replace('€ ', '€ ')}</span>
-                  <span className="text-lg font-semibold tabular-nums">{eur(berekenRegel(regel).excl)} <span className="text-xs font-normal text-gray-400">excl. btw · {eur(berekenRegel(regel).incl)} incl.</span></span>
+                  <span className="text-sm text-white/75 tabular-nums">{km(totaalKm(v.ritten))} × {eur(v.tarief).replace('€ ', '€ ')}</span>
+                  <span className="text-lg font-semibold tabular-nums">{eur(berekenRegel(regel).excl)} <span className="text-xs font-normal text-white/70">excl. btw · {eur(berekenRegel(regel).incl)} incl.</span></span>
                 </div>
-                <p className="text-[11px] text-gray-400 inline-flex items-center gap-1">Factuur daarna <ArrowRight className="h-3 w-3" /> {eur(totaalNa.excl)} excl. btw</p>
+                <p className="text-[11px] text-white/70 inline-flex items-center gap-1">Factuur daarna <ArrowRight className="h-3 w-3" /> {eur(totaalNa.excl)} excl. btw</p>
               </div>
             )}
 

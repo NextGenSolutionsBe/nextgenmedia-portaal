@@ -40,7 +40,7 @@
        Voorlopig zwart-wit; de branding komt later — enkel deze waarden
        aanpassen. De drie reekskleuren zijn functioneel (welke dag in welke reeks). */
     --cp-ink: #0f0f0f;            /* tekst, actieve tab, primaire knop */
-    --cp-ink-zacht: #50565d;      /* labels, datums */
+    --cp-ink-zacht: #4d5359;      /* labels, datums */
     --cp-op-ink: #ffffff;         /* tekst op een donkere knop */
     --cp-vlak: #ffffff;           /* kaarten */
     --cp-achtergrond: #f0f0f0;    /* zachte vlakken, kolommen */

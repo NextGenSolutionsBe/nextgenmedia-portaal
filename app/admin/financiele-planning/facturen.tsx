@@ -148,7 +148,7 @@ export function Facturen({ c }: { c: Ctx }) {
       <div className="overflow-x-auto -mx-1 px-1"><div className="tab-strook" role="tablist">
         {tabs.map((t) => (
           <button key={t.key} type="button" role="tab" aria-selected={deel === t.key} onClick={() => setDeel(t.key)} className={`tab-pil ${deel === t.key ? 'actief' : ''}`}>
-            {t.label} <span className="tabular-nums opacity-70">{e0(t.bedrag)}</span>
+            {t.label} <span className="tabular-nums opacity-80">{e0(t.bedrag)}</span>
           </button>
         ))}
       </div></div>

@@ -563,7 +563,7 @@ function Week({ data, maandag, slot, duur, toonVrij, magVerplaatsen, onOpen, onM
             <div />
             {dagen.map((d) => (
               <div key={d} className={`px-1 py-2 text-center border-l border-gray-100 ${d === vandaagD ? 'bg-gray-900 text-white' : ''}`}>
-                <div className={`text-[11px] uppercase ${d === vandaagD ? 'text-gray-300' : 'text-gray-500'}`}>{kort(d, { weekday: 'short' })}</div>
+                <div className={`text-[11px] uppercase ${d === vandaagD ? 'text-white/75' : 'text-gray-500'}`}>{kort(d, { weekday: 'short' })}</div>
                 <div className="text-sm font-semibold tabular-nums">{kort(d, { day: 'numeric', month: 'short' })}</div>
               </div>
             ))}

@@ -81,7 +81,7 @@ export function DubbelMelding({ regels, onBekijk, onGeenDubbel, metLink }: {
           <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-amber-700" />
           <div className="min-w-0 flex-1">
             <div><b>Lijkt een dubbel van</b> {ander.klant} · {datumNl(ander.datum)} · <span className="tabular-nums">{euro2(ander.bedrag_excl)}</span></div>
-            <div className="text-xs text-amber-900/80 truncate">{match.uitleg}{ander.omschrijving || ander.titel ? ` · ${ander.omschrijving || ander.titel}` : ''}</div>
+            <div className="text-xs text-amber-900 truncate">{match.uitleg}{ander.omschrijving || ander.titel ? ` · ${ander.omschrijving || ander.titel}` : ''}</div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {metLink
@@ -91,7 +91,7 @@ export function DubbelMelding({ regels, onBekijk, onGeenDubbel, metLink }: {
           </div>
         </div>
       ))}
-      <p className="text-[11px] text-amber-900/70">Enkel een waarschuwing: er wordt niets verwijderd of samengevoegd.</p>
+      <p className="text-[11px] text-amber-900">Enkel een waarschuwing: er wordt niets verwijderd of samengevoegd.</p>
     </div>
   )
 }

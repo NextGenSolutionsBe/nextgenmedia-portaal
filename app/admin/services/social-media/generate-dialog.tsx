@@ -408,7 +408,7 @@ function Aandachtspunten({ punten, maanden }: { punten: NonNullable<ClientConfig
           </li>
         ))}
       </ul>
-      <p className="text-[11px] text-violet-800/80">Deze punten krijgt Claude ook mee bij het invullen van de content.</p>
+      <p className="text-[11px] text-violet-800">Deze punten krijgt Claude ook mee bij het invullen van de content.</p>
     </div>
   )
 }

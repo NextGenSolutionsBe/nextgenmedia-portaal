@@ -121,7 +121,7 @@ export function PurchaseForm({ purchase, onClose, regels }: { purchase?: Bewerkb
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90dvh] overflow-y-auto">
         <div className="flex items-center justify-between p-5 border-b border-gray-100 sticky top-0 bg-white rounded-t-2xl">
-          <h3 className="font-semibold flex items-center gap-2">{bewerken ? <><Pencil className="h-4 w-4 text-gray-400" />Aanvraag aanpassen{purchase?.reference ? <span className="text-xs font-normal text-gray-400">{purchase.reference} · versie {purchase.version}</span> : null}</> : 'Aankoopaanvraag'}</h3>
+          <h3 className="font-semibold flex items-center gap-2">{bewerken ? <><Pencil className="h-4 w-4 text-gray-500" />Aanvraag aanpassen{purchase?.reference ? <span className="text-xs font-normal text-gray-500">{purchase.reference} · versie {purchase.version}</span> : null}</> : 'Aankoopaanvraag'}</h3>
           <button onClick={sluit} className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-gray-100"><X className="h-4 w-4" /></button>
         </div>
 
@@ -175,7 +175,7 @@ export function PurchaseForm({ purchase, onClose, regels }: { purchase?: Bewerkb
               {!bewerken && <div><label className={lbl}>Bijlage (optioneel)</label><input type="file" className="text-xs w-full" onChange={e => setFile(e.target.files?.[0] ?? null)} /></div>}
             </div>
             <div>
-              <label className={lbl}>Link naar de bestelpagina <span className="font-normal text-gray-400">(optioneel)</span></label>
+              <label className={lbl}>Link naar de bestelpagina <span className="font-normal text-gray-500">(optioneel)</span></label>
               <input type="url" inputMode="url" className={inp} value={form.bestel_link} onChange={e => setForm(p => ({ ...p, bestel_link: e.target.value }))} placeholder="https://…" />
             </div>
 

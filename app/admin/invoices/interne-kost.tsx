@@ -120,7 +120,7 @@ export function InterneKostCheck({ momentId, onStatus, klein }: {
             {stand.status === 'geen_directe_kosten'
               ? <><b>Geen interne kost.</b> Alles van deze factuur is winst.</>
               : <><b>Interne kost {formatEuro(stand.directeKosten)}</b> · winst {formatEuro(stand.winst)}{stand.margePct !== null ? ` (${Math.round(stand.margePct * 100)}%)` : ''}
-                <span className="block text-[11px] text-green-800/80">{stand.kosten.map((k) => `${k.omschrijving}${k.leverancier ? ` (${k.leverancier})` : ''}: ${k.kostprijs_excl === null ? 'bedrag ontbreekt' : formatEuro(k.kostprijs_excl)}`).join(' · ')}</span></>}
+                <span className="block text-[11px] text-green-800">{stand.kosten.map((k) => `${k.omschrijving}${k.leverancier ? ` (${k.leverancier})` : ''}: ${k.kostprijs_excl === null ? 'bedrag ontbreekt' : formatEuro(k.kostprijs_excl)}`).join(' · ')}</span></>}
           </div>
           <button type="button" onClick={() => setOpen((x) => !x)} className="shrink-0 rounded-full bg-white border border-green-200 px-2.5 py-1 text-xs font-medium hover:border-green-400">{stand.status === 'geen_directe_kosten' ? 'Toch een kost' : 'Nog een kost'}</button>
           {stand.status === 'geen_directe_kosten' && <button type="button" disabled={bezig} onClick={() => void post({ action: 'geen_directe_kosten', bevestigd: false }, 'Teruggezet: vul de interne kost in.')} className="shrink-0 text-xs underline">Ongedaan maken</button>}
@@ -142,7 +142,7 @@ export function InterneKostCheck({ momentId, onStatus, klein }: {
       {formulier}
       {stand.status !== 'voorlopig' && (
         <div className="mt-2 flex items-center gap-2 flex-wrap">
-          <span className="text-[11px] text-amber-900/80">of</span>
+          <span className="text-[11px] text-amber-900">of</span>
           <button type="button" disabled={bezig} onClick={() => void post({ action: 'geen_directe_kosten', bevestigd: true }, 'Bevestigd: geen interne kost.')} className="rounded-full bg-white border border-amber-300 px-3 py-1 text-xs font-semibold hover:border-amber-500">Geen interne kost</button>
         </div>
       )}

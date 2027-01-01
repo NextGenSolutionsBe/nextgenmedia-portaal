@@ -92,7 +92,7 @@ export function EventsAdmin({ magToevoegen, magAanpassen, magVerwijderen }: { ma
                   <button type="button" onClick={() => setOpen({ id: r.id })} className="card-base !p-3 w-full text-left flex items-start gap-3 hover:border-gray-300">
                     <div className="w-12 shrink-0 rounded-xl bg-gray-900 text-white text-center py-1.5">
                       <div className="text-lg font-bold leading-none">{dagNr(r.start_op)}</div>
-                      <div className="text-[10px] uppercase tracking-wide text-gray-300 mt-0.5">{maandKort(r.start_op)}</div>
+                      <div className="text-[10px] uppercase tracking-wide text-white/75 mt-0.5">{maandKort(r.start_op)}</div>
                     </div>
                     <div className="flex-1 min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">

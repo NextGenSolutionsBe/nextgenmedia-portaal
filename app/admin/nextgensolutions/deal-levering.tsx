@@ -76,7 +76,7 @@ export function DealLevering({ deal, onVernieuw }: { deal: Deal; onVernieuw: () 
               : <span className="text-xs text-green-900 self-center">Koppel eerst een klant voor het contract.</span>}
             {/* De audit gebeurt vóór Closed Won (nieuwe werking, 28 nov 2026): hier de workflows en het contract. */}
           </div>
-          <p className="text-[11px] text-green-900/80">Na het tekenen zet de app de facturen van het contract klaar, zoals bij elk contract.</p>
+          <p className="text-[11px] text-green-900">Na het tekenen zet de app de facturen van het contract klaar, zoals bij elk contract.</p>
         </div>
       )}
     </section>

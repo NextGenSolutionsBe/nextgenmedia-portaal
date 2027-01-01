@@ -110,7 +110,7 @@ export function VestingOverzicht({ data, tekenen, regels, regelsOpen = false }: 
         <div className="rounded-lg bg-gray-900 text-white p-4 flex items-center justify-between gap-3 flex-wrap">
           <div>
             <div className="font-semibold">{aantalOpen === 1 ? 'Eén kaart wacht' : `${aantalOpen} kaarten wachten`} op jouw handtekening</div>
-            <div className="text-sm text-gray-300">Kijk de cijfers na en teken. Verandert er later iets, dan teken je opnieuw.</div>
+            <div className="text-sm text-white/75">Kijk de cijfers na en teken. Verandert er later iets, dan teken je opnieuw.</div>
           </div>
           <button type="button" onClick={startTekenen} className="inline-flex items-center gap-2 rounded-md bg-white text-gray-900 px-3.5 py-2 text-sm font-medium hover:bg-gray-100">
             <PenLine className="h-4 w-4" />Nu tekenen

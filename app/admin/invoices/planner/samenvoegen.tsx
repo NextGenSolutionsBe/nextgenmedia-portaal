@@ -39,7 +39,7 @@ export function SamenvoegBalk({ gekozen, vanKlant, onAlleVanKlant, onWis, onSame
             <Layers className="h-4 w-4 shrink-0 mt-0.5" />
             <div className="min-w-0">
               <div className="text-sm font-semibold"><RolCijfer tekst={String(gekozen.length)} /> {gekozen.length === 1 ? 'factuur' : 'facturen'} aangeduid · <span className="whitespace-nowrap"><RolCijfer tekst={euro2(totaal)} /> excl. btw</span></div>
-              <div className="text-[11px] text-gray-300">
+              <div className="text-[11px] text-white/75">
                 {reden ?? (gekozen.length < 2 ? `Duid nog een factuur van ${klant} aan om samen te voegen.` : `Wordt één factuur voor ${klant}.`)}
               </div>
             </div>

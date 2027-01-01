@@ -384,7 +384,7 @@ export function ContentCalendar({
         )}
         <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${stip.className}`} style={stip.style} />
         <Icon className={`${lijst ? 'h-3.5 w-3.5' : 'h-2.5 w-2.5'} shrink-0 opacity-70`} />
-        <span className="truncate">{it.planned_time ? <span className="tabular-nums opacity-70">{it.planned_time.slice(0, 5)} </span> : null}<span>{it.title}</span></span>
+        <span className="truncate">{it.planned_time ? <span className="tabular-nums opacity-90">{it.planned_time.slice(0, 5)} </span> : null}<span>{it.title}</span></span>
         </span>
         {lbls.length > 0 && (
           <span className="flex flex-wrap gap-0.5 min-w-0">

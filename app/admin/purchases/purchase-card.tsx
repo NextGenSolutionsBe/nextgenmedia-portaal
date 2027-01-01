@@ -112,14 +112,14 @@ export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentU
             {(p.version ?? 1) > 1 && <span className="status-badge text-xs bg-purple-100 text-purple-700" title="Deze aanvraag werd na bevestiging aangepast">Versie {p.version}</span>}
             {archief && <span className="status-badge text-xs bg-gray-200 text-gray-700">Verwijderd</span>}
           </div>
-          <div className="text-xs text-gray-400 mt-0.5">
+          <div className="text-xs text-gray-500 mt-0.5">
             <span className="font-mono">{nummer}</span> · {formatDate(p.entry_date)} · {founderName(p.requester_email)}{p.supplier ? ` · ${p.supplier}` : ''}{p.category ? ` · ${p.category}` : ''}
           </div>
           {archief && p.deleted_at && <div className="text-xs text-gray-500 mt-0.5">Verwijderd op {formatDate(p.deleted_at)} door {founderName(p.deleted_by_email)}</div>}
         </div>
         <div className="text-right shrink-0">
           <div className="font-bold">{formatEuro(incl)}</div>
-          <div className="text-[11px] text-gray-400">{formatEuro(Number(p.amount_excl))} excl. · {Number(p.vat_pct)}% btw</div>
+          <div className="text-[11px] text-gray-500">{formatEuro(Number(p.amount_excl))} excl. · {Number(p.vat_pct)}% btw</div>
         </div>
       </div>
 
@@ -133,11 +133,11 @@ export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentU
         {/* Bewijsdocument: één per bevestigde versie; downloaden geeft altijd hetzelfde bestand. */}
         {bevestigd && r.bewijs && (
           <a href={`/api/admin/purchases/${p.id}/bewijs`} className="inline-flex items-center gap-1 text-xs text-blue-700 hover:underline" title={actueel ? `${actueel.certificate_no} · ${actueel.file_name}` : 'Bewijsdocument (wordt bij de eerste download aangemaakt)'}>
-            <FileDown className="h-3 w-3" />Bewijsdocument downloaden{actueel ? <span className="text-gray-400">· {actueel.certificate_no}</span> : null}
+            <FileDown className="h-3 w-3" />Bewijsdocument downloaden{actueel ? <span className="text-gray-500">· {actueel.certificate_no}</span> : null}
           </a>
         )}
         {certificaten.filter((c) => c.status === 'vervangen').map((c) => (
-          <a key={c.certificate_no} href={`/api/admin/purchases/${p.id}/bewijs?version=${c.version}`} className="inline-flex items-center gap-1 text-[11px] text-gray-400 hover:underline" title="Eerdere versie, vervangen"><FileDown className="h-3 w-3" />v{c.version} (vervangen)</a>
+          <a key={c.certificate_no} href={`/api/admin/purchases/${p.id}/bewijs?version=${c.version}`} className="inline-flex items-center gap-1 text-[11px] text-gray-500 hover:underline" title="Eerdere versie, vervangen"><FileDown className="h-3 w-3" />v{c.version} (vervangen)</a>
         ))}
         {wijzigingen.length > 0 && (
           <button type="button" onClick={() => setToonGeschiedenis((v) => !v)} className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-800"><History className="h-3 w-3" />Geschiedenis ({wijzigingen.length})</button>
@@ -147,12 +147,12 @@ export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentU
         <ul className="mb-2 rounded-lg bg-gray-50 border border-gray-100 p-2 space-y-1 text-[11px] text-gray-600">
           {wijzigingen.map((w) => (
             <li key={w.id}>
-              <span className="text-gray-400">{new Date(w.created_at).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}</span>{' '}
+              <span className="text-gray-500">{new Date(w.created_at).toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' })}</span>{' '}
               <span className="font-medium">{ACTIE[w.actie] ?? w.actie}</span>{w.version ? ` (v${w.version})` : ''} · {founderName(w.actor_email)}
               {w.nieuw && w.actie !== 'verwijderd' && w.actie !== 'hersteld' && Object.keys(w.nieuw).length > 0 && (
                 <span>: {Object.keys(w.nieuw).map((k) => `${VELD[k] ?? k} ${toonWaarde(k, w.oud?.[k])} → ${toonWaarde(k, w.nieuw?.[k])}`).join(' · ')}</span>
               )}
-              {w.opmerking && <span className="text-gray-400"> — {w.opmerking}</span>}
+              {w.opmerking && <span className="text-gray-500"> — {w.opmerking}</span>}
             </li>
           ))}
         </ul>
@@ -170,7 +170,7 @@ export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentU
                   : <X className="h-3.5 w-3.5 text-red-600" />)
                   : <Clock className="h-3.5 w-3.5 text-amber-500" />}
                 <span className="font-medium">{founderName(email)}</span>
-                <span className="text-gray-400">
+                <span className="text-gray-500">
                   {a ? (a.decision === 'approved' ? 'goedgekeurd' : 'afgekeurd') + ` · ${formatDate(a.decided_at)}` : 'moet nog goedkeuren'}
                   {a?.comment ? ` — ${a.comment}` : ''}
                 </span>
@@ -202,7 +202,7 @@ export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentU
             {!archief && r.bewerken && (
               <button onClick={() => setBewerk(true)} disabled={busy !== null} className="btn-secondary text-sm" title={bevestigd ? 'Al bevestigd: een wijziging maakt een nieuwe versie en een nieuw bewijsdocument aan' : 'Aanvraag aanpassen'}><Pencil className="h-4 w-4" />Aanpassen</button>
             )}
-            {!archief && !r.bewerken && r.blokkade && <span className="text-[11px] text-gray-400 inline-flex items-center gap-1"><AlertTriangle className="h-3 w-3" />{r.blokkade}</span>}
+            {!archief && !r.bewerken && r.blokkade && <span className="text-[11px] text-gray-500 inline-flex items-center gap-1"><AlertTriangle className="h-3 w-3" />{r.blokkade}</span>}
             {archief && r.herstellen && (
               <button onClick={herstel} disabled={busy !== null} className="btn-secondary text-sm">{busy === 'herstel' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Undo2 className="h-4 w-4" />}Herstellen</button>
             )}
@@ -213,7 +213,7 @@ export function PurchaseCard({ purchase: p, approvals, currentEmail, attachmentU
           </div>
         </div>
       )}
-      {busy && busy !== 'del' && <div className="mt-2"><Loader2 className="h-4 w-4 animate-spin text-gray-400" /></div>}
+      {busy && busy !== 'del' && <div className="mt-2"><Loader2 className="h-4 w-4 animate-spin text-gray-500" /></div>}
 
       {bewerk && (
         <PurchaseForm

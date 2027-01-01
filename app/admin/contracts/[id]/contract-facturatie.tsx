@@ -69,9 +69,9 @@ const vandaagISO = () => dagBrussel(new Date())
 function Tegel({ titel, waarde, sub, toon, actie }: { titel: string; waarde: string; sub?: React.ReactNode; toon?: 'rood' | 'groen' | 'grijs' | 'sterk'; actie?: React.ReactNode }) {
   return (
     <div className={`rounded-xl border p-3 min-w-0 ${toon === 'sterk' ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 bg-white'}`}>
-      <div className={`text-[11px] font-medium flex items-center justify-between gap-1 ${toon === 'sterk' ? 'text-gray-300' : 'text-gray-500'}`}><span className="truncate">{titel}</span>{actie}</div>
+      <div className={`text-[11px] font-medium flex items-center justify-between gap-1 ${toon === 'sterk' ? 'text-white/75' : 'text-gray-500'}`}><span className="truncate">{titel}</span>{actie}</div>
       <div className={`text-xl sm:text-2xl font-medium tracking-[-0.03em] tabular-nums mt-0.5 truncate ${toon === 'rood' ? 'text-red-700' : toon === 'groen' ? 'text-green-800' : toon === 'grijs' ? 'text-gray-400' : ''}`}>{waarde}</div>
-      {sub && <div className={`text-[11px] mt-0.5 ${toon === 'sterk' ? 'text-gray-300' : 'text-gray-500'}`}>{sub}</div>}
+      {sub && <div className={`text-[11px] mt-0.5 ${toon === 'sterk' ? 'text-white/75' : 'text-gray-500'}`}>{sub}</div>}
     </div>
   )
 }
@@ -212,7 +212,7 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
           <Sparkles className="h-5 w-5 shrink-0" />
           <span className="flex-1 min-w-0">
             <span className="block text-sm sm:text-base font-semibold">Facturen genereren uit het contract</span>
-            <span className="block text-xs text-gray-300">De app leest de pdf en zet elke factuur klaar bij Te factureren. Jij kijkt na en bevestigt.</span>
+            <span className="block text-xs text-white/75">De app leest de pdf en zet elke factuur klaar bij Te factureren. Jij kijkt na en bevestigt.</span>
           </span>
           <ArrowRight className="h-5 w-5 shrink-0" />
         </button>
@@ -239,7 +239,7 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
               : voorstel ? (
                 <>
                   <div className="text-violet-950">Voorstel contractwaarde: <b className="tabular-nums">{formatEuro(voorstel.waarde)}</b> excl. btw</div>
-                  <div className="text-xs text-violet-900/80 mt-0.5">{voorstel.uitleg}</div>
+                  <div className="text-xs text-violet-900 mt-0.5">{voorstel.uitleg}</div>
                   <div className="text-[11px] text-gray-500 mt-1">Kijk het na en bevestig. Zonder bevestiging telt het nergens mee.</div>
                 </>
               ) : <span className="text-gray-700">Geen voorstel: {voorstelReden}</span>}

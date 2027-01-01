@@ -193,7 +193,7 @@ export function PdfVakken({ pdfUrl, vakken, velden = [], actief, onZone, onVeld,
                   className={`absolute rounded-sm border select-none ${VELD_STIJL[v.kleur]} ${v.bewerkbaar ? 'cursor-move touch-none' : ''}`}
                   style={{ left: `${(v.x / 100) * maten.wPx}px`, top: `${(v.y / 100) * maten.hPx}px`, width: `${Math.max(8, v.w * schaal)}px`, height: `${Math.max(10, v.h * schaal)}px` }}>
                   {v.kleur !== 'grijs' && (
-                    <span className={`absolute left-0 top-0 whitespace-nowrap leading-none pointer-events-none ${v.waarde ? 'text-gray-900' : v.kleur === 'blauw' ? 'text-blue-800/70' : 'text-amber-800/70'}`} style={{ fontSize: `${FIELD_FONT_PT * schaal}px`, lineHeight: 1 }}>
+                    <span className={`absolute left-0 top-0 whitespace-nowrap leading-none pointer-events-none ${v.waarde ? 'text-gray-900' : v.kleur === 'blauw' ? 'text-blue-800' : 'text-amber-800'}`} style={{ fontSize: `${FIELD_FONT_PT * schaal}px`, lineHeight: 1 }}>
                       {v.waarde || v.label}
                     </span>
                   )}

@@ -134,7 +134,7 @@ export function RapportTekenBlok({ deal, onVernieuw, altijd = false }: { deal: D
         <p className="text-sm font-semibold text-green-900 inline-flex items-center gap-1.5"><CheckCircle2 className="h-4 w-4" />Rapport getekend{g.door ? ` door ${g.door}` : ''} · {dagKort(g.op)}{g.via && g.via !== 'app' ? ` (${viaLabel(g.via)?.toLowerCase()}${g.bestelbon ? ` ${g.bestelbon}` : ''})` : ''}</p>
         {g.workflows.length > 0 && <ul className="text-sm text-green-900 space-y-0.5">{g.workflows.map((w) => <li key={w.id} className="flex justify-between gap-2"><span>{w.naam}</span>{w.prijs ? <span className="tabular-nums">{eur(w.prijs)}</span> : null}</li>)}</ul>}
         {g.workflows.length > 0 && <p className="text-xs text-green-900">Samen {eur(g.totaal)} excl. btw.{deal.fase !== 'won' ? ' De deal kan naar Closed Won.' : ''}</p>}
-        {g.notitie && <p className="text-xs text-green-900/80">{g.notitie}</p>}
+        {g.notitie && <p className="text-xs text-green-900">{g.notitie}</p>}
         {g.via && g.via !== 'app' && deal.fase !== 'won' && <button type="button" onClick={terug} className="text-xs text-gray-500 underline">Terugzetten</button>}
       </section>
     )

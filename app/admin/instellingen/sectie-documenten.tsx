@@ -124,7 +124,7 @@ export function SectieDocumenten({ ctx }: { ctx: Ctx }) {
             </div>
             <div className="h-px mt-4" style={{ background: geldigeKleur(v.primaire_kleur) ? v.primaire_kleur : '#fff848' }} />
             <div className="mt-1.5 text-gray-400">{v.voettekst}{v.contactregel ? ` ${v.contactregel}` : ''}</div>
-            <div className="mt-2 text-gray-300 font-mono">{voorbeeldBestandsnaam(v.bestandsnaam_patroon || '{nummer}')}</div>
+            <div className="mt-2 text-gray-500 font-mono">{voorbeeldBestandsnaam(v.bestandsnaam_patroon || '{nummer}')}</div>
           </div>
         </div>
       </div>

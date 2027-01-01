@@ -184,7 +184,7 @@ export function NieuwVenster({ onDicht, begin }: { onDicht: () => void; begin?: 
                 return (
                   <button key={m.id} type="button" onClick={() => zet('mensen', aan ? f.mensen.filter((y) => y !== m.id) : [...f.mensen, m.id])}
                     className={`inline-flex items-center gap-2 rounded-full border pl-1 pr-3 py-1 text-sm ${aan ? 'border-black bg-black text-white' : 'border-gray-200 text-gray-700 hover:border-gray-400'}`}>
-                    <Gezicht mens={m} maat={24} />{m.voornaam}{m.functie ? <span className={`text-[11px] ${aan ? 'text-gray-300' : 'text-gray-400'}`}>{m.functie}</span> : null}
+                    <Gezicht mens={m} maat={24} />{m.voornaam}{m.functie ? <span className={`text-[11px] ${aan ? 'text-white/75' : 'text-gray-400'}`}>{m.functie}</span> : null}
                   </button>
                 )
               })}

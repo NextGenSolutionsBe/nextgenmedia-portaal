@@ -291,7 +291,7 @@ function PdfMetVak({ pdfUrl, zone, setZone, png, datum, velden, waarden, zetVeld
                 <div key={`${v.label}-${i}`} onPointerDown={(e) => neerVeld(e, i)} data-vak="veld" title={`${v.label} · sleep om te verplaatsen`}
                   className="absolute rounded-sm border border-dashed border-amber-600 bg-amber-50/70 cursor-move touch-none select-none"
                   style={{ left: `${(v.x / 100) * maten.wPx}px`, top: `${(v.y / 100) * maten.hPx}px`, width: `${Math.max(8, v.width * schaal)}px`, height: `${Math.max(10, v.height * schaal)}px` }}>
-                  <span className={`absolute left-0 top-0 whitespace-nowrap leading-none pointer-events-none ${waarden[v.label] ? 'text-gray-900' : 'text-amber-800/70'}`} style={{ fontSize: `${FIELD_FONT_PT * schaal}px`, lineHeight: 1 }}>
+                  <span className={`absolute left-0 top-0 whitespace-nowrap leading-none pointer-events-none ${waarden[v.label] ? 'text-gray-900' : 'text-amber-800'}`} style={{ fontSize: `${FIELD_FONT_PT * schaal}px`, lineHeight: 1 }}>
                     {waarden[v.label] || v.label}
                   </span>
                 </div>

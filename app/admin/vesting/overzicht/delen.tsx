@@ -281,7 +281,7 @@ export function RolKnop({ aan, label, onClick, bezig }: { aan: boolean; label: s
         <span className="text-sm font-medium">{label}</span>
         <span className={`h-4 w-4 rounded border flex items-center justify-center ${aan ? 'border-white bg-white text-gray-900' : 'border-gray-300'}`}>{aan && <Check className="h-3 w-3" />}</span>
       </div>
-      <div className={`text-xs mt-0.5 ${aan ? 'text-gray-300' : 'text-gray-500'}`}>{aan ? 'Ja, 50%' : 'Nee'}</div>
+      <div className={`text-xs mt-0.5 ${aan ? 'text-white/75' : 'text-gray-500'}`}>{aan ? 'Ja, 50%' : 'Nee'}</div>
     </button>
   )
 }
@@ -333,7 +333,7 @@ export function LeadKiezer({ waarde, onChange, bezig, contractId }: { waarde: He
   const voorstelLabel = (k: Herkomst) => (k === 'outbound' ? 'Outbound' : LEAD_SOORTEN.find((l) => l.key === k)?.label ?? k)
   const inbound = waarde !== null && waarde !== 'outbound'
   const knop = (aan: boolean) => `rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-60 ${aan ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-400'}`
-  const sub = (aan: boolean) => `text-xs mt-0.5 ${aan ? 'text-gray-300' : 'text-gray-500'}`
+  const sub = (aan: boolean) => `text-xs mt-0.5 ${aan ? 'text-white/75' : 'text-gray-500'}`
   return (
     <div className="space-y-2">
       {waarde === null && voorstel?.voorstel && (

@@ -300,7 +300,7 @@ export function AankoopfacturenClient({ begin, gmailMelding }: { begin: Data; gm
         <div className="tab-strook w-full sm:w-auto" role="tablist" aria-label="Status">
           {STATUSSEN.map((s) => (
             <button key={s.key} type="button" role="tab" aria-selected={status === s.key} onClick={() => setStatus(s.key)} className="tab-pil flex-1 sm:flex-none justify-center px-2.5 sm:px-3.5">
-              {s.label}{data.tellers[s.key] > 0 && <span className="tabular-nums opacity-70">{data.tellers[s.key]}</span>}
+              {s.label}{data.tellers[s.key] > 0 && <span className="tabular-nums opacity-80">{data.tellers[s.key]}</span>}
             </button>
           ))}
         </div>

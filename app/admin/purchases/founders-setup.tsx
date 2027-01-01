@@ -40,7 +40,7 @@ export function FoundersSetup() {
       </div>
       {msg && <div className="text-sm text-green-600 mt-2 flex items-center gap-1"><Check className="h-4 w-4" />{msg}</div>}
       {error && <div className="text-sm text-red-600 mt-2">{error}</div>}
-      {existing.length > 0 && <div className="text-[11px] text-gray-400 mt-2">Reeds aangemaakt: {existing.join(', ')}</div>}
+      {existing.length > 0 && <div className="text-[11px] text-gray-500 mt-2">Reeds aangemaakt: {existing.join(', ')}</div>}
     </div>
   )
 }

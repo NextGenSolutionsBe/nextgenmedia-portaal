@@ -100,7 +100,7 @@ export function DagGrafiek({ titel, punten, soort, eenheid }: { titel: string; p
           {hover !== null && (
             <div className="pointer-events-none absolute top-0 rounded-md bg-gray-900 text-white text-xs px-2 py-1 shadow"
               style={{ left: Math.min(Math.max(0, x(hover) - 50), breedte - 110) }}>
-              <div className="text-gray-300">{datumKort(punten[hover].datum)}</div>
+              <div className="text-white/75">{datumKort(punten[hover].datum)}</div>
               <div className="font-semibold tabular-nums">{Math.round(punten[hover].waarde).toLocaleString('nl-BE')} {eenheid.toLowerCase()}</div>
             </div>
           )}

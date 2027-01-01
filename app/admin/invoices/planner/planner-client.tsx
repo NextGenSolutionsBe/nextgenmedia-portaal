@@ -380,7 +380,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
             {TABS.map((t) => (
               <button key={t.key} role="tab" aria-selected={tab === t.key} type="button" onClick={() => { setTab(t.key); setSortering(null); if (weergave !== 'lijst') setWeergave('lijst') }}
                 className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${tab === t.key && weergave === 'lijst' ? 'm-pil' : 'text-gray-700 hover:bg-white'}`}>
-                {t.label} <span className={`ml-1 tabular-nums text-xs ${tab === t.key && weergave === 'lijst' ? 'text-gray-400' : 'text-gray-500'}`}>{tellingen[t.key]}</span>
+                {t.label} <span className={`ml-1 tabular-nums text-xs text-gray-500`}>{tellingen[t.key]}</span>
               </button>
             ))}
           </div>

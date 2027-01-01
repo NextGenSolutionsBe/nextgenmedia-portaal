@@ -26,7 +26,7 @@ export const TINTEN = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as 
 /** Het merkpalet. Sinds 2 jan 2027 hebben de lichtste tinten een zweem blauw, zodat ze in het lichtveld vallen; tekst blijft neutraal zwart. */
 export const GRIJS_DAG: Record<number, string> = {
   50: '#f5f7f9', 100: '#edf0f3', 200: '#dde2e7', 300: '#c8cfd6', 400: '#636a71',
-  500: '#50565d', 600: '#4b4b4b', 700: '#383838', 800: '#272727', 900: '#0f0f0f', 950: '#050505',
+  500: '#4d5359', 600: '#4b4b4b', 700: '#383838', 800: '#272727', 900: '#0f0f0f', 950: '#050505',
 }
 /** 's Nachts, naar nextgenagency.be: tekst #ECECEC, randen zoals wit op 13%. */
 export const GRIJS_NACHT: Record<number, string> = {

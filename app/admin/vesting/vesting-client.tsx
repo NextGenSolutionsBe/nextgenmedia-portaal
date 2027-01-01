@@ -1770,8 +1770,8 @@ function StopBerekening({ totaal, betaald, factor, vast }: { totaal: number | nu
       <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2"><div className="text-[11px] text-gray-500">Volledige contractwaarde</div><div className="font-semibold tabular">{totaal === null ? '—' : formatEuro(totaal)}</div></div>
       <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2"><div className="text-[11px] text-gray-500">Werkelijk betaald</div><div className="font-semibold tabular">{betaald !== null ? formatEuro(betaald) : vast !== null ? '—' : <span className="text-amber-700 font-normal text-xs">nog in te vullen</span>}</div></div>
       <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2"><div className="text-[11px] text-gray-500">Vestingpercentage Marco</div><div className="font-semibold tabular">{pctTekst}</div></div>
-      <div className="rounded-lg bg-gray-900 text-white border border-gray-900 px-2.5 py-2"><div className="text-[11px] text-gray-300">In Marco's vesting</div><div className="font-semibold tabular">{formatEuro(vast ?? (betaald === null ? 0 : Math.max(0, betaald) * factor))}</div>
-        <div className="text-[10px] text-gray-400">{vast !== null ? 'vastgelegd bedrag' : betaald === null ? 'telt voor €0 tot ingevuld' : `${formatEuro(betaald)} × ${pctTekst}`}</div></div>
+      <div className="rounded-lg bg-gray-900 text-white border border-gray-900 px-2.5 py-2"><div className="text-[11px] text-white/75">In Marco's vesting</div><div className="font-semibold tabular">{formatEuro(vast ?? (betaald === null ? 0 : Math.max(0, betaald) * factor))}</div>
+        <div className="text-[10px] text-white/70">{vast !== null ? 'vastgelegd bedrag' : betaald === null ? 'telt voor €0 tot ingevuld' : `${formatEuro(betaald)} × ${pctTekst}`}</div></div>
     </div>
   )
 }

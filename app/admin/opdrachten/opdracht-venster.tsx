@@ -602,11 +602,11 @@ function OfferteBevestigd({ o, onVernieuw }: { o: NonNullable<Parameters<typeof 
   return (
     <section className="px-5 py-4 border-b border-emerald-200 bg-emerald-50">
       <p className="text-sm font-semibold text-emerald-900 flex items-center gap-2"><Check className="h-4 w-4" />{o.offerte?.status === 'geaccepteerd' ? `Offerte bevestigd${op ? ` op ${op}` : ''}` : 'De klant wil verder'}</p>
-      <p className="mt-0.5 text-xs text-emerald-900/80">{o.offerte?.status === 'geaccepteerd' && o.offerte.titel ? `"${o.offerte.titel}". ` : ''}Volstaat de offerte, zet het project in gang.{magContracten ? ' Is er een contract nodig, maak het aan; het hangt dan aan deze kaart.' : ''}</p>
+      <p className="mt-0.5 text-xs text-emerald-900">{o.offerte?.status === 'geaccepteerd' && o.offerte.titel ? `"${o.offerte.titel}". ` : ''}Volstaat de offerte, zet het project in gang.{magContracten ? ' Is er een contract nodig, maak het aan; het hangt dan aan deze kaart.' : ''}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" onClick={inGang} disabled={bezig} className="btn-primary text-sm">{bezig && <Loader2 className="h-4 w-4 animate-spin" />}In gang zetten</button>
         {magContracten && <Link href={`/admin/contracts/templates?${query}`} className="btn-secondary text-sm"><FileSignature className="h-4 w-4" />Contract aanmaken</Link>}
-        {magContracten && <Link href={`/admin/contracts/new?${query}`} className="text-xs text-emerald-900/80 underline self-center">of een pdf opladen</Link>}
+        {magContracten && <Link href={`/admin/contracts/new?${query}`} className="text-xs text-emerald-900 underline self-center">of een pdf opladen</Link>}
       </div>
     </section>
   )

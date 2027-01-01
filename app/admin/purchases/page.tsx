@@ -95,9 +95,9 @@ export default async function PurchasesPage() {
       )}
 
       <div>
-        <h2 className="font-semibold mb-3 flex items-center gap-2"><ShoppingCart className="h-4 w-4 text-gray-400" />Alle aanvragen</h2>
+        <h2 className="font-semibold mb-3 flex items-center gap-2"><ShoppingCart className="h-4 w-4 text-gray-500" />Alle aanvragen</h2>
         {purchases.length === 0 ? (
-          <div className="card-base text-center py-10 text-gray-400"><ShoppingCart className="h-8 w-8 mx-auto mb-3 opacity-30" /><p className="text-sm">Nog geen aankoopaanvragen</p></div>
+          <div className="card-base text-center py-10 text-gray-500"><ShoppingCart className="h-8 w-8 mx-auto mb-3 opacity-30" /><p className="text-sm">Nog geen aankoopaanvragen</p></div>
         ) : (
           <div className="space-y-3">{render(purchases)}</div>
         )}
@@ -107,8 +107,8 @@ export default async function PurchasesPage() {
       {magArchief && verwijderd.length > 0 && (
         <details className="group">
           <summary className="cursor-pointer font-semibold flex items-center gap-2 text-gray-600 list-none">
-            <Archive className="h-4 w-4 text-gray-400" />Verwijderde aanvragen <span className="status-badge bg-gray-100 text-gray-600 text-xs">{verwijderd.length}</span>
-            <span className="text-xs font-normal text-gray-400 group-open:hidden">· tonen</span>
+            <Archive className="h-4 w-4 text-gray-500" />Verwijderde aanvragen <span className="status-badge bg-gray-100 text-gray-600 text-xs">{verwijderd.length}</span>
+            <span className="text-xs font-normal text-gray-500 group-open:hidden">· tonen</span>
           </summary>
           <p className="text-xs text-gray-500 mt-1 mb-3">Uit het actieve overzicht en de tellers; geschiedenis, goedkeuringen en bewijsdocumenten blijven bewaard. Definitief verwijderen bestaat niet.</p>
           <div className="space-y-3">{render(verwijderd, true)}</div>

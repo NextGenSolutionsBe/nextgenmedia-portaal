@@ -42,7 +42,7 @@ export function EventsOverzicht({ events }: { events: PortaalEvent[] }) {
                 </div>
                 <div className="min-w-0 space-y-1">
                   <div className="text-sm font-semibold line-clamp-2">{e.titel}</div>
-                  <div className="text-xs text-gray-300">{uurKort(e.start_op)} · {plaatsKort(e)}</div>
+                  <div className="text-xs text-white/75">{uurKort(e.start_op)} · {plaatsKort(e)}</div>
                   <div className="flex items-center gap-2 text-xs">
                     <AftelLabel start={e.start_op} einde={e.einde_op} className="rounded-full bg-white/15 px-2 py-0.5 font-medium" />
                     {e.meet_url && <span className="inline-flex items-center gap-1 text-green-300"><Video className="h-3 w-3" />Meet</span>}
@@ -60,7 +60,7 @@ export function EventsOverzicht({ events }: { events: PortaalEvent[] }) {
             <button key={s} type="button" role="tab" aria-selected={soort === s} onClick={() => setSoort(s)}
               className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium border transition-colors ${soort === s ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400'}`}>
               {s === 'alle' ? 'Alles' : SOORT_LABEL[s].meer}
-              <span className={`ml-1.5 text-xs tabular-nums ${soort === s ? 'text-gray-300' : 'text-gray-400'}`}>{s === 'alle' ? komend.length : komend.filter((e) => e.soort === s).length}</span>
+              <span className={`ml-1.5 text-xs tabular-nums ${soort === s ? 'text-white/75' : 'text-gray-400'}`}>{s === 'alle' ? komend.length : komend.filter((e) => e.soort === s).length}</span>
             </button>
           ))}
         </div>

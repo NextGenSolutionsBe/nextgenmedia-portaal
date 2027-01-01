@@ -186,7 +186,7 @@ export default function NewContractPage() {
                 <button key={String(o.aan)} type="button" role="radio" aria-checked={actief} onClick={() => setEnkelOns(o.aan)}
                   className={`text-left rounded-xl border px-3 py-2.5 transition-colors ${actief ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 hover:border-gray-400'}`}>
                   <span className="flex items-center gap-2 text-sm font-medium"><Icoon className="h-4 w-4 shrink-0" />{o.titel}</span>
-                  <span className={`block text-xs mt-0.5 ${actief ? 'text-gray-300' : 'text-gray-500'}`}>{o.uitleg}</span>
+                  <span className={`block text-xs mt-0.5 ${actief ? 'text-white/75' : 'text-gray-500'}`}>{o.uitleg}</span>
                 </button>
               )
             })}

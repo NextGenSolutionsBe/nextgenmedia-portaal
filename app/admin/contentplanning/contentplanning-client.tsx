@@ -171,10 +171,10 @@ export function ContentplanningClient() {
       </div>
 
       {/* Weergaven */}
-      <div role="tablist" aria-label="Weergave" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 chip-vlak rounded-3xl lg:rounded-full p-1 gap-1 lg:inline-grid lg:w-auto">
+      <div role="tablist" aria-label="Weergave" className="grid grid-cols-2 sm:grid-cols-3 chip-vlak rounded-3xl xl:rounded-full p-1 gap-1 xl:flex">
         {WEERGAVEN.map((w) => (
           <button key={w.key} role="tab" aria-selected={weergave === w.key} type="button" onClick={() => setWeergave(w.key)}
-            className={`inline-flex items-center justify-center gap-2 h-10 px-2 sm:px-4 rounded-full text-sm font-medium transition-colors ${weergave === w.key ? 'm-pil' : 'hover:bg-cp-vlak'} ${focusRing}`}>
+            className={`inline-flex items-center justify-center gap-2 h-10 px-2 sm:px-4 rounded-full xl:flex-auto text-sm font-medium transition-colors ${weergave === w.key ? 'm-pil' : 'hover:bg-cp-vlak'} ${focusRing}`}>
             <w.icon className="h-4 w-4 shrink-0 hidden sm:block" /><span className="truncate">{w.label}</span>
           </button>
         ))}

@@ -136,7 +136,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
       {/* Solutions: de wachtrij. Elk project dat In uitvoering gaat, staat hier eerst; van hier naar audit of meteen naar implementatie. */}
       {!archief && dataVan === bord && kiezen.length > 0 && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 space-y-2">
-          <p className="text-sm font-semibold text-blue-950">Wachtrij <span className="font-normal text-blue-900/70">· {kiezen.length} {kiezen.length === 1 ? 'project' : 'projecten'}, kies audit of meteen implementatie</span></p>
+          <p className="text-sm font-semibold text-blue-950">Wachtrij <span className="font-normal text-blue-900">· {kiezen.length} {kiezen.length === 1 ? 'project' : 'projecten'}, kies audit of meteen implementatie</span></p>
           {kiezen.map((k) => <KiesRij key={k.id} kaart={k} onOpen={() => setOpen(k.id)} onKies={(s) => naarSoort(k, s)} />)}
         </div>
       )}

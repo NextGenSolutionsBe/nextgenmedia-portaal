@@ -93,7 +93,7 @@ export function OverzichtTab() {
               </button>
             ))}
           </div>
-          <div className="text-[11px] text-blue-900/70">Eén klik maakt het dossier aan op hun bestaande login — geen tweede account.</div>
+          <div className="text-[11px] text-blue-900">Eén klik maakt het dossier aan op hun bestaande login — geen tweede account.</div>
         </div>
       )}
 

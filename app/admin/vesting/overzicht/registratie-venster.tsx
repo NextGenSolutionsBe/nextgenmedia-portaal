@@ -192,7 +192,7 @@ export function KostRegistreren({ contracten, onKlaar, onClose }: { contracten: 
         {([['contract', 'Bij een contract', 'gaat van de waarde van dat contract af'], ['algemeen', 'Algemeen', "gaat van Marco's totaal af (bv. afsluiting WAM)"]] as const).map(([k, l, s]) => (
           <button key={k} type="button" onClick={() => setWaar(k)} aria-pressed={waar === k}
             className={`flex-1 min-w-[150px] rounded-lg border px-3 py-2.5 text-left ${waar === k ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-700 hover:border-gray-400'}`}>
-            <div className="text-sm font-medium">{l}</div><div className={`text-xs ${waar === k ? 'text-gray-300' : 'text-gray-500'}`}>{s}</div>
+            <div className="text-sm font-medium">{l}</div><div className={`text-xs ${waar === k ? 'text-white/75' : 'text-gray-500'}`}>{s}</div>
           </button>
         ))}
       </div>

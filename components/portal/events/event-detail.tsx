@@ -73,9 +73,9 @@ export function EventDetail({ e, ik, magInschrijven, appLink }: { e: PortaalEven
               <ul className="space-y-1.5">
                 {e.mijn.map((m) => (
                   <li key={m.id} className="flex items-center justify-between gap-2 text-sm">
-                    <span className="min-w-0 truncate"><b className="font-medium">{m.naam}</b> <span className="text-green-800/70">· {m.email}</span></span>
+                    <span className="min-w-0 truncate"><b className="font-medium">{m.naam}</b> <span className="text-green-800">· {m.email}</span></span>
                     {magInschrijven && !begonnen && (
-                      <button type="button" onClick={() => schrijfUit(m.id, m.naam)} disabled={uit === m.id} className="shrink-0 inline-flex items-center gap-1 text-xs text-green-900/70 hover:text-red-700">
+                      <button type="button" onClick={() => schrijfUit(m.id, m.naam)} disabled={uit === m.id} className="shrink-0 inline-flex items-center gap-1 text-xs text-green-900 hover:text-red-700">
                         {uit === m.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}<span>Uitschrijven</span>
                       </button>
                     )}
@@ -91,7 +91,7 @@ export function EventDetail({ e, ik, magInschrijven, appLink }: { e: PortaalEven
                 <a href={`/api/portal/events/${e.id}/ics`} className="inline-flex items-center gap-2 rounded-xl bg-white border border-green-200 px-4 py-2.5 text-sm font-medium hover:bg-green-100"><CalendarPlus className="h-4 w-4" />Zet in je agenda</a>
                 <a href={googleAgendaLink(e, appLink)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-xl bg-white border border-green-200 px-4 py-2.5 text-sm font-medium hover:bg-green-100">Google Agenda</a>
               </div>
-              <p className="text-xs text-green-900/70">De bevestiging staat in je mailbox. De dag voordien krijg je een herinnering{heeftMeet(e) ? ' met de Meet-link' : ''}.</p>
+              <p className="text-xs text-green-900">De bevestiging staat in je mailbox. De dag voordien krijg je een herinnering{heeftMeet(e) ? ' met de Meet-link' : ''}.</p>
             </section>
           )}
 
