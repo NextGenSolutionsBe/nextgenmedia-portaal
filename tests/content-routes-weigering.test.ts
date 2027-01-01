@@ -27,7 +27,7 @@ const NEP: Record<string, any> = {
   '@/lib/instellingen/laden': { magIk: async () => ({ userId: ik.id, naam: 'Team', email: ik.email, isAdmin: true }), leesInstellingen: async () => ({ werking: { planning: { uitvoering: 'Team', shoot: 'Team' } } }) },
   '@/lib/actor-namen': { leesActorNamen: async () => ({}) },
   '@/lib/audit': { logAudit: async () => undefined, requestMeta: () => ({}) },
-  '@/lib/bedrijven/afscherming-server': { vastVoor: async () => vast?.bedrijf ?? null, klantenVoor: async () => vast?.klanten ?? null, magKlantZien: async (_: string, k: string) => !vast || vast.klanten.has(k) },
+  '@/lib/bedrijven/afscherming-server': { vastVoor: async () => vast?.bedrijf ?? null, klantenVoor: async () => vast?.klanten ?? null, magKlantZien: async (_: string, k: string) => !vast || vast.klanten.has(k), magKlantKoppelen: async (_: string, k: string) => !vast || vast.klanten.has(k), mijnKlanten: async () => vast?.klanten ?? null },
   '@/lib/team/nakijken-server': { contentControle: async () => null, contentMaandenControle: async () => null },
   '@/lib/content/agenda-sync-server': { naContentWijziging: () => undefined },
   '@/lib/content/metricool-plannen-server': { planRonde: async () => undefined, haalTerugVoorVerwijderen: async () => [] },
