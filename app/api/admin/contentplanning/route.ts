@@ -10,6 +10,7 @@ import { leesOmTeWijzigen } from '@/lib/app-instelling'
 import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
 import { samenIds, samenLijst, samenObject } from '@/lib/samen-wijzigen'
+import { magKlantKoppelen, mijnKlanten } from '@/lib/bedrijven/afscherming-server'
 import {
   leesCp, beurtenMetBord, bordVanKlant, teMakenTaken, isReeks, plusDagen, maandVan, plusMaanden, maandEind, werkdagenVanMaand, fasesVanMaand, FASE_KEYS, STANDAARD_CP,
   batchNr, startmaandVoorBatch, leesKlantTaken, BORD_BATCHES, BORD_MAANDELIJKS, ritmeNaVerplaatsen, type BordKolom,
@@ -140,15 +141,21 @@ export async function GET(req: NextRequest) {
     } catch { /* lijst is een gemak, geen vereiste */ }
     // Versie 3 (fase 6b): shoots en de shootbriefing doet de uitvoerder van Media.
     const eigenaars = planningEigenaars((await leesInstellingen()).werking.planning)
+    // Wie aan één bedrijf vastzit, krijgt enkel de klanten van dat bedrijf met wat aan hen hangt. Wat bij geen klant hoort, blijft staan.
+    const mijn = await mijnKlanten(r.persoon?.userId)
+    const vanMij = <T,>(rijen: T[] | null | undefined, id: (x: T) => string | null | undefined = (x) => (x as { client_id?: string | null }).client_id): T[] =>
+      (rijen ?? []).filter((x) => { const c = id(x); return !mijn || !c || mijn.has(c) })
     // Het kader Kwartaalcyclus staat sinds 11 dec 2026 niet meer in de Media Planning: de shoots
     // staan bij Contentshoots vastleggen, met dezelfde klanten als Meetings inplannen.
     return NextResponse.json({
       eigenaars,
-      instellingen: inst, batches: batches ?? [], klanten: klanten ?? [], cpKlanten: cpKlanten ?? [], cycli: cycli ?? [], taken: taken ?? [],
-      notities: notities ?? [], checks: checks ?? [],
+      instellingen: inst, batches: batches ?? [], klanten: vanMij(klanten as { id: string }[] | null, (k) => k.id), cpKlanten: vanMij(cpKlanten), cycli: vanMij(cycli), taken: vanMij(taken),
+      notities: vanMij(notities), checks: checks ?? [],
       faseAanpassingen: Object.fromEntries(((fases ?? []) as { plan_date: string; categories: string[] }[]).map((f) => [String(f.plan_date).slice(0, 10), f.categories])),
       mensen, kan: { aanpassen: r.aanpassen, beheren: r.beheren }, ik: wie(r.persoon),
-      bord: bord ?? [], meetings: meetingFout ? null : meetings ?? [], meetingsExtra: meetingsExtra ?? [], contentMaanden, socialKlanten: [...new Set(((social ?? []) as { client_id: string; active: boolean | null }[]).filter((x) => x.active !== false).map((x) => x.client_id))],
+      bord: vanMij(bord), meetings: meetingFout ? null : vanMij(meetings), meetingsExtra: meetingsExtra ?? [],
+      contentMaanden: contentMaanden && Object.fromEntries(vanMij(Object.entries(contentMaanden), ([id]) => id)),
+      socialKlanten: [...new Set(vanMij((social ?? []) as { client_id: string; active: boolean | null }[]).filter((x) => x.active !== false).map((x) => x.client_id))],
     })
   } catch (err) {
     return NextResponse.json({ error: safeMessage(err) }, { status: 400 })
@@ -178,6 +185,10 @@ export async function POST(req: NextRequest) {
     const admin = createAdminSupabaseClient()
     const nu = new Date().toISOString()
     const ik = wie(r.persoon)
+    // Een klant die enkel bij het andere bedrijf hoort: daar zet wie aan één bedrijf vastzit niets.
+    const ANDER_BEDRIJF = () => NextResponse.json({ error: 'Deze klant hoort bij het andere bedrijf.' }, { status: 403 })
+    const klantIds = [b.client_id, b.rij, ...(Array.isArray(b.client_ids) ? b.client_ids : [])].map(uuid).filter((x): x is string => !!x)
+    for (const id of klantIds) if (!(await magKlantKoppelen(r.persoon?.userId, id))) return ANDER_BEDRIJF()
     const beheer = () => (r.beheren ? null : NextResponse.json({ error: 'Enkel wie de planning beheert (of een hoofdbeheerder) kan dit aanpassen.' }, { status: 403 }))
 
     // ── Taken ──
@@ -368,6 +379,7 @@ export async function POST(req: NextRequest) {
       const { data: zelfde, error: leesFout } = await admin.from('clients').select('id, company_name').ilike('company_name', naam.replace(/[%_\\]/g, (c) => `\\${c}`))
       if (leesFout) throw new Error(leesFout.message)
       const gevonden = ((zelfde ?? []) as { id: string; company_name: string }[]).find((k) => k.company_name.trim().toLowerCase() === naam.toLowerCase())
+      if (gevonden && !(await magKlantKoppelen(r.persoon?.userId, gevonden.id))) return ANDER_BEDRIJF()
       let id = gevonden?.id ?? null
       if (!id) {
         const { data: nieuw, error } = await admin.from('clients').insert({ company_name: naam, created_by: r.persoon?.userId ?? null }).select('id').single()

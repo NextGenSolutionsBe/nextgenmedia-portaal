@@ -9,6 +9,7 @@ import { bewaarMetRegels } from '@/lib/facturatie/factuur-bewaren'
 import { eigenFacturatie, uitContract, type ContractFactuur } from '@/lib/facturatie/contract-facturen-server'
 import { brandingSom } from '@/lib/branding/model'
 import { AlViaContract, contractStaatVoor, verrekening, vervaldag, auditOpFactuur, auditRegels, workflowRegels, opFactuur, totaalVan, type ContractBijDeal, type FactuurRegel } from './facturatie'
+import { klantBtwVerlegd } from '@/lib/facturen/btw-klant-server'
 
 /**
  * Facturen van NextGenSolutions (nieuwe werking fase 5). Ze komen bij Te
@@ -37,7 +38,7 @@ async function invoeg(admin: Admin, rij: Record<string, unknown>): Promise<strin
 /** Eén factuur bij Te factureren met haar regels. Bestaat de sleutel al, dan die factuur. */
 async function zetFactuur(admin: Admin, o: { clientId: string; sleutel: string; titel: string; regels: FactuurRegel[]; note: string; door: string | null }): Promise<string> {
   const inst = await leesInstellingen(true)
-  const btw = inst.facturatie.standaard_btw_pct
+  const btw = await klantBtwVerlegd(admin, o.clientId) ? 0 : inst.facturatie.standaard_btw_pct
   const termijn = await betaaltermijnVan(admin, SOLUTIONS)
   const dag = vandaag()
   const bedrag = totaalVan(o.regels)

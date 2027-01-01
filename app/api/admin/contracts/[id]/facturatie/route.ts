@@ -18,6 +18,8 @@ import { isWijzigingSoort, WIJZIGING_LABEL } from '@/lib/contracten/aflettering'
 import { logContractEvent } from '@/lib/contract-audit'
 import { maakWaardeVoorstel, voorstelVan } from '@/lib/contracten/waarde-voorstel-server'
 import { dagBrussel } from '@/lib/personeel/tijd'
+import { klantBtwVerlegd, zetInvoerVerlegd } from '@/lib/facturen/btw-klant-server'
+import { isBtwVerlegd } from '@/lib/facturen/btw-klant'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -55,8 +57,8 @@ async function laad(admin: Admin, contractId: string, userId: string) {
   const [facturen, recurring, klant] = await Promise.all([
     admin.from('invoices').select('*').eq('contract_id', contractId).order('invoice_date').then(lijst),
     admin.from('recurring_invoices').select('*').eq('contract_id', contractId).order('start_month').then(lijst),
-    c.client_id ? admin.from('clients').select('id, company_name').eq('id', c.client_id).maybeSingle().then(rijOfFout<{ company_name: string | null } | null>) : null,
-  ]) as [Record<string, unknown>[], Record<string, unknown>[], { company_name: string | null } | null]
+    c.client_id ? admin.from('clients').select('id, company_name, btw_nummer, adres_land').eq('id', c.client_id).maybeSingle().then(rijOfFout<{ company_name: string | null; btw_nummer: string | null; adres_land: string | null } | null>) : null,
+  ]) as [Record<string, unknown>[], Record<string, unknown>[], { company_name: string | null; btw_nummer: string | null; adres_land: string | null } | null]
   const lijnen = facturen.length ? lijst(await admin.from('invoice_lines').select('invoice_id').in('invoice_id', facturen.map((x) => x.id))) : []
   const regelsPer = new Map<string, number>()
   for (const l of lijnen as { invoice_id: string }[]) regelsPer.set(l.invoice_id, (regelsPer.get(l.invoice_id) ?? 0) + 1)
@@ -120,7 +122,7 @@ async function laad(admin: Admin, contractId: string, userId: string) {
     }
   }
   return {
-    contract: { id: c.id, title: c.title, client_id: c.client_id, status: c.status, klant_naam: klant?.company_name ?? null },
+    contract: { id: c.id, title: c.title, client_id: c.client_id, status: c.status, klant_naam: klant?.company_name ?? null, btw_verlegd: isBtwVerlegd(klant ? { btw: klant.btw_nummer, land: klant.adres_land } : null) },
     facturen: rijen, totalen, kandidaten, gekoppeldElders, andereContracten, afl, regels,
     // Voorstel voor de contractwaarde (enkel zolang ze ontbreekt); bevestigen = actie 'waarde'.
     waardeVoorstel: c.contract_waarde_excl === null || c.contract_waarde_excl === undefined ? voorstelVan(c) : null,
@@ -168,6 +170,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       case 'reeks': {
         // Handmatig ingevulde reeks: één, meerdere, of maandelijks (met of zonder einde).
         if (!c.client_id) return NextResponse.json({ error: 'Koppel eerst een klant aan het contract.' }, { status: 400 })
+        if (await klantBtwVerlegd(admin, c.client_id)) { zetInvoerVerlegd(b); b.btw_pct = 0 }
         const inv: ReeksInvoer = {
           type: (['eenmalig', 'meerdere', 'maandelijks'].includes(String(b.type)) ? b.type : 'eenmalig') as ReeksInvoer['type'],
           aantal: b.aantal === null || b.aantal === '' || b.aantal === undefined ? (b.type === 'eenmalig' ? 1 : null) : Number(b.aantal),

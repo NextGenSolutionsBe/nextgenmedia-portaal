@@ -15,6 +15,7 @@ import { kostenPerFactuur, rijSleutel } from '@/lib/facturen/kosten-data'
 import { leesGetal } from '@/lib/getal'
 import { leesActorNamen } from '@/lib/actor-namen'
 import { nummerAlGebruikt, nummerVanVertrek, uitgegevenNummer, vertrekSleutels } from '@/lib/facturatie/factuurnummer-server'
+import { klantBtwVerlegd } from '@/lib/facturen/btw-klant-server'
 import { alMetNummer, alVertrokken, reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { auditElders } from '@/lib/ngs/facturatie-server'
 import { rijOfFout } from '@/lib/leesfout'
@@ -310,7 +311,9 @@ async function postHandler(req: NextRequest) {
         if (vertrokken) return NextResponse.json({ error: alWeg(vertrokken) }, { status: 409 })
         const terug = b.bedrag_excl === null || b.bedrag_excl === ''
         const excl = terug ? null : leesGetal(b.bedrag_excl)
-        const vat = terug ? null : (b.btw_pct === undefined || b.btw_pct === '' ? Number(rec.vat_pct ?? 21) : leesGetal(b.btw_pct))
+        let vat = terug ? null : (b.btw_pct === undefined || b.btw_pct === '' ? Number(rec.vat_pct ?? 21) : leesGetal(b.btw_pct))
+        // Nederlands bedrijf: de btw is verlegd, ook voor een eigen bedrag.
+        if (!terug && await klantBtwVerlegd(admin, rec.client_id)) vat = 0
         if (!terug && (excl === null || excl < 0)) return NextResponse.json({ error: 'Geef een geldig bedrag (bv. 1250,50).' }, { status: 400 })
         if (!terug && (vat === null || vat < 0 || vat > 100)) return NextResponse.json({ error: 'Btw moet tussen 0 en 100 % liggen.' }, { status: 400 })
         const r: Record<string, unknown> = {

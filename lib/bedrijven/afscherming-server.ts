@@ -56,17 +56,24 @@ export const klantenVanBedrijf = cache(async (bedrijf: Vast): Promise<Set<string
 })
 
 /**
- * De klanten die DEZE gebruiker mag zien: die van zijn vaste bedrijf, en wie hij zelf aanmaakte
+ * De klanten die DEZE gebruiker mag zien: die van zijn vaste bedrijf, en wie hij zelf aanmaakte of (bij Media) wie op Planning Media staat
  * zolang die klant niet bij het andere bedrijf hoort (een nieuwe klant heeft nog geen kaart).
  */
 export const klantenVoor = cache(async (userId: string, vast: Vast): Promise<Set<string>> => {
-  const [mijn, andere, zelf] = await Promise.all([
+  const [mijn, andere, zelf, planning] = await Promise.all([
     klantenVanBedrijf(vast),
     klantenVanBedrijf(vast === MEDIA ? SOLUTIONS : MEDIA),
     alleRijen<{ id: string }>((a, b) => createAdminSupabaseClient().from('clients').select('id').eq('created_by', userId).order('id').range(a, b)),
+    vast === MEDIA ? alleRijen<{ client_id: string }>((a, b) => createAdminSupabaseClient().from('cp_klanten').select('client_id').eq('actief', true).order('client_id').range(a, b)) : [],
   ])
-  return new Set([...mijn, ...zelf.map((r) => r.id).filter((id) => !andere.has(id))])
+  return new Set([...mijn, ...[...zelf.map((r) => r.id), ...planning.map((r) => r.client_id)].filter((id) => !andere.has(id))])
 })
+
+/** Voor een lijst met klanten: wie aan één bedrijf vastzit krijgt enkel deze, null = geen beperking. */
+export async function mijnKlanten(userId: string | null | undefined): Promise<Set<string> | null> {
+  const vast = await vastVoor(userId)
+  return vast ? (userId ? klantenVoor(userId, vast) : new Set()) : null
+}
 
 /** Mag deze gebruiker deze klant zien? Zonder vast bedrijf altijd. */
 export async function magKlantZien(userId: string | null | undefined, clientId: string | null | undefined): Promise<boolean> {

@@ -13,6 +13,7 @@ import { rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
 import { rijenBijIds } from '@/lib/alle-rijen'
 import { bewaarMetRegels } from '@/lib/facturatie/factuur-bewaren'
 import { eigenFacturatie, uitContract } from '@/lib/facturatie/contract-facturen-server'
+import { klantBtwVerlegd } from '@/lib/facturen/btw-klant-server'
 import {
   brandingFacturen, brandingSleutel, feedbackVertraging, isIntakeHuisstijl, momentVanSleutel, opleveringKlaar, starttoestand, verwachteOplevering, wachtOpVan,
   type StartStap, type Vertraging, type WachtOp,
@@ -95,7 +96,7 @@ export async function brandingNaAkkoord(admin: Admin, offerteId: string, door: s
   // De instellingen even niet te lezen: staat het schema op de offerte zelf (dat aanvaardde de klant), dan komen de facturen er gewoon.
   if (b instanceof Error && !brandingUitInhoud(inhoud)?.schema) throw b
   const btwRuw = Number(String(inhoud.prijs.btw ?? '21').replace(',', '.'))
-  const btw = Number.isFinite(btwRuw) && btwRuw >= 0 && btwRuw <= 100 ? btwRuw : 21
+  const btw = await klantBtwVerlegd(admin, o.client_id) ? 0 : Number.isFinite(btwRuw) && btwRuw >= 0 && btwRuw <= 100 ? btwRuw : 21
   // Eén keer per offerte: een factuur die het team intussen annuleerde of samenvoegde, komt niet opnieuw bij Te factureren.
   const [termijn, { data: al, error: alFout }, { data: bestaand, error: bestaandFout }, kaart] = await Promise.all([
     // Even niet te lezen: dan de gewone 30 dagen. Dat deze facturen er niet staan, zou niemand merken.

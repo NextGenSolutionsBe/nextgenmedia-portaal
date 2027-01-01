@@ -11,6 +11,7 @@ import { haalTerugVoorVerwijderen } from '@/lib/content/metricool-plannen-server
 import { alleRijen } from '@/lib/alle-rijen'
 import { metInterneNotities } from '@/lib/content/interne-notities'
 import { intussenGewijzigd, INTUSSEN_GEWIJZIGD } from '@/lib/content/item-verschil'
+import { magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    await assertAdmin()
+    const user = await assertAdmin()
     const admin = createAdminSupabaseClient()
     const body = await req.json()
     const { clientId, title, platforms, platform, content_type, planned_date, caption, script, media_notes, status } = body
@@ -64,6 +65,7 @@ export async function POST(req: NextRequest) {
     if (!clientId || typeof clientId !== 'string') {
       return NextResponse.json({ error: 'Geen klant geselecteerd — kies eerst een klant.' }, { status: 400 })
     }
+    if (!(await magKlantKoppelen(user.id, clientId))) return NextResponse.json({ error: 'Deze klant hoort bij het andere bedrijf.' }, { status: 403 })
 
     // Support both `platforms` (array) and legacy `platform` (string).
     // Normaliseren gebeurt hier, op de server: wat er ook binnenkomt — een oud
@@ -76,7 +78,6 @@ export async function POST(req: NextRequest) {
 
     // Meteen naar de klant, goedgekeurd of ingepland: de eerste keren nakijken geldt ook hier (versie 3, fase 4).
     if (['ready_for_review', 'approved', 'scheduled'].includes(status) && typeof planned_date === 'string') {
-      const user = await assertAdmin()
       const controle = await contentMaandenControle(admin, user.id, clientId, [planned_date.slice(0, 7)])
       if (controle) return NextResponse.json(controle.body, { status: controle.status })
     }

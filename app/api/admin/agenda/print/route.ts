@@ -44,9 +44,9 @@ async function takenlijst(req: NextRequest) {
   const [z, ruw, laat, dl, pers, lab] = await Promise.all([
     laadZicht(admin, k),
     itemsInBereik(admin, van, tot),
-    // Wat nog open staat van de voorbije 60 dagen (einde of, zonder einde, de deadline).
+    // Wat nog open staat van de voorbije 60 dagen (einde of, zonder einde, het begin of de deadline).
     alleRijen<RuwItem>((a, b) => admin.from('ag_items').select(ITEM_VELDEN).is('verwijderd_op', null).eq('status', 'open').eq('soort', 'taak')
-      .or(`and(eind_op.gte.${V},eind_op.lte.${D}),and(eind_op.is.null,deadline_op.gte.${V},deadline_op.lt.${D})`).order('id').range(a, b), 3000),
+      .or(`and(eind_op.gte.${V},eind_op.lte.${D}),and(eind_op.is.null,deadline_op.gte.${V},deadline_op.lt.${D}),and(eind_op.is.null,start_op.gte.${V},start_op.lt.${D})`).order('id').range(a, b), 3000),
     // Deadlines van die dag, ook van taken die op een andere dag gepland staan.
     alleRijen<RuwItem>((a, b) => admin.from('ag_items').select(ITEM_VELDEN).is('verwijderd_op', null).eq('status', 'open')
       .gte('deadline_op', van).lt('deadline_op', tot).order('id').range(a, b), 1000),
@@ -69,7 +69,7 @@ async function takenlijst(req: NextRequest) {
   const metDeadline = [...ruw, ...dl.filter((r) => !ruw.some((x) => x.id === r.id))]
   const vandaagItems = [...await metToegewezen(admin, metDeadline.filter((r) => !r.clickup_id || !mt.clickupIds.has(r.clickup_id)), z), ...meetingsVoorKijker(k, mt.items), ...shoots, ...reeksen]
   // Te laat = de laatste dag van de taak ligt voor deze dag. Zoals in de kalender: 22:00 tot middernacht is van gisteren, een taak van maandag tot en met deze dag nog niet.
-  const teLaatItems = await metToegewezen(admin, laat.filter((r) => !r.eind_op || (laatsteDag(r) ?? '') < d), z)
+  const teLaatItems = await metToegewezen(admin, laat.filter((r) => (laatsteDag(r) ?? '') < d), z)
   const voorWie = (i: Item) => !wie.length || i.toegewezen.some((p) => wie.includes(p))
 
   const [{ data: lijsten }, { data: mappen }] = await Promise.all([
@@ -98,12 +98,14 @@ async function takenlijst(req: NextRequest) {
   const afspraken = dezeDag.filter((i) => !isDeadline.has(i.id) && plaatsVan(i)?.soort === 'rooster' && (i.status === 'open' || i.soort === 'meeting')).sort((a, b) => (a.start_op ?? a.eind_op ?? '').localeCompare(b.start_op ?? b.eind_op ?? ''))
   const taken = dezeDag.filter((i) => !isDeadline.has(i.id) && plaatsVan(i)?.soort === 'dag' && i.status === 'open').sort(sorteer)
   const klaar = metKlaar ? dezeDag.filter((i) => i.status === 'klaar' && i.soort !== 'meeting').sort(sorteer) : []
-  const teLaat = teLaatItems.filter(voorWie).sort((a, b) => (a.eind_op ?? a.deadline_op ?? '').localeCompare(b.eind_op ?? b.deadline_op ?? '')).slice(0, 60)
+  // Oudste eerst. Is het er te veel voor een blad, dan blijft het recentste staan en zegt de kop hoeveel er in totaal open staat.
+  const alleTeLaat = teLaatItems.filter((i) => voorWie(i) && !isDeadline.has(i.id)).sort((a, b) => (laatsteDag(a) ?? '').localeCompare(laatsteDag(b) ?? '') || a.titel.localeCompare(b.titel))
+  const teLaat = alleTeLaat.slice(-60)
 
   const namen = wie.map((p) => personen.get(p)?.naam).filter(Boolean)
   const bytes = await maakTakenlijstPdf({
     dag: d, voor: namen.length ? `Voor ${namen.join(', ')}` : 'Voor iedereen',
-    deadlines: deadlines.map(regel), afspraken: afspraken.map(regel), taken: taken.map(regel), teLaat: teLaat.map(regel), klaar: klaar.map(regel),
+    deadlines: deadlines.map(regel), afspraken: afspraken.map(regel), taken: taken.map(regel), teLaat: teLaat.map(regel), teLaatTotaal: alleTeLaat.length, klaar: klaar.map(regel),
   })
   return new NextResponse(Buffer.from(bytes), {
     headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="takenlijst-${d}.pdf"`, 'Cache-Control': 'no-store' },

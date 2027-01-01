@@ -16,6 +16,7 @@ import {
   type AanvraagSoort, type AanvraagStatus, type Scope, type OfferteStatus,
 } from '@/lib/aanvragen/model'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /**
  * Admin — Aanvragen uit het klantportaal. Diensten en consultancy apart.
@@ -215,7 +216,7 @@ function DetailPaneel({ id, magAanpassen, magVerwijderen, onSluit, onVeranderd, 
               <section className="text-xs text-gray-600 space-y-1">
                 <h3 className="text-[11px] font-bold text-gray-400">Taak in de agenda</h3>
                 {/* Een link die met / begint is de taak in de agenda van de app; een oude ClickUp-link tonen we niet meer. */}
-                {d.aanvraag.clickup_url?.startsWith('/') ? <a href={d.aanvraag.clickup_url} className="underline inline-flex items-center gap-1">Openen in de agenda (lijst “Aanvragen”)</a>
+                {d.aanvraag.clickup_url?.startsWith('/') ? <PaginaLink knop href={d.aanvraag.clickup_url} className="underline inline-flex items-center gap-1">Openen in de agenda (lijst “Aanvragen”)</PaginaLink>
                   : <p className={d.aanvraag.clickup_status === 'fout' ? 'text-red-700' : ''}>{d.aanvraag.clickup_status === 'fout' ? `Niet in de agenda: ${d.aanvraag.clickup_fout ?? 'onbekende fout'}` : 'Nog niet in de agenda.'}</p>}
                 {d.aanvraag.clickup_status === 'fout' && magAanpassen && <button type="button" disabled={!!bezig} onClick={() => actie('cu', { actie: 'clickup_opnieuw' }, 'Opnieuw in de agenda gezet.')} className="btn-secondary !py-1 text-xs"><RotateCcw className="h-3.5 w-3.5" />Opnieuw in de agenda</button>}
                 {d.aanvraag.team_mail_status === 'ok' && <p>Melding verstuurd naar info@nextgenmedia.be.</p>}

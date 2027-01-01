@@ -10,6 +10,7 @@ import {
 import { berekenRegel, berekenTotalen, hernummer, samengevoegdeRegels, type FactuurRegel } from '@/lib/facturen/regels'
 import { GetalInvoer } from '@/components/ui/getal-invoer'
 import { zoekVeld } from '@/lib/zoekveld'
+import { btwVoorKlant } from '@/lib/facturen/btw-klant'
 
 /**
  * Kilometervergoeding op een factuur in Te factureren. Ritten met adressen
@@ -83,7 +84,7 @@ export function KilometerVenster({ momentId, titel, onSluit, onKlaar }: { moment
         setItem(d); geladen.current = d.detail.regels
         const bewaard = leesVerplaatsing(d.km_ritten)
         if (bewaard && bewaard.ritten.length) { setV(bewaard); setHad(true) }
-        else setV({ ritten: [nieuweRit({ van: KANTOOR_PLEK, naar: klantPlek(d.detail.klant) ?? { adres: '' } })], tarief: inst.tarief, btw: inst.btw, waarvoor: null })
+        else setV({ ritten: [nieuweRit({ van: KANTOOR_PLEK, naar: klantPlek(d.detail.klant) ?? { adres: '' } })], tarief: inst.tarief, btw: btwVoorKlant(d.detail.klant, inst.btw), waarvoor: null })
       } catch (e) { if (!weg) setFout(e instanceof Error ? e.message : 'Laden mislukt') }
     })()
     return () => { weg = true }

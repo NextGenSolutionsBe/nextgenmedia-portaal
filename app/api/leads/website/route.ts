@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { timingSafeEqual } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { safeMessage } from '@/lib/api-error'
 import { voegNotitieToe } from '@/lib/opdrachten-notities'
@@ -68,6 +68,12 @@ function tokenKlopt(req: NextRequest): boolean | null {
 const NIET_BEWAARD = 'De aanvraag kon niet bewaard worden. Probeer het opnieuw.'
 
 const tekst = (v: unknown, max = 300): string => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+
+/** Een vast id uit de inhoud van de aanvraag. */
+const kaartId = (delen: (string | null | undefined)[]): string => {
+  const h = createHash('sha256').update(JSON.stringify(delen)).digest('hex')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
+}
 
 export async function POST(req: NextRequest) {
   const klopt = tokenKlopt(req)
@@ -138,7 +144,9 @@ export async function POST(req: NextRequest) {
     const merk = site === 'nextgensolutions' || site === 'nextgenmedia' ? site : bedrijfVan(null, diensten)
     const domein = domeinVoorSite(site)
     const verantwoordelijke = domein ? projectVerantwoordelijke(await leesInstellingen().then((i) => eigenaarVanDomein(i.werking, domein)).catch(() => null)) : null
+    // Dezelfde aanvraag twee keer tegelijk (dubbelklik, een website die opnieuw stuurt) = één kaart: zelfde inhoud binnen tien minuten, zelfde id.
     const rij: Record<string, unknown> = {
+      id: kaartId([bedrijf, naam, email, telefoon, dienst, bericht, site ?? '', String(Math.floor(Date.now() / 600_000))]),
       client_id: clientId, klant_vrij: clientId ? null : (bedrijf || naam),
       titel: (dienst || 'Websiteaanvraag').slice(0, 200), omschrijving: contactRegels.join('\n') || null,
       status: 'open', status_bron: 'handmatig', status_gewijzigd_op: new Date().toISOString(),
@@ -151,6 +159,8 @@ export async function POST(req: NextRequest) {
       delete rij.merk; delete rij.datum; delete rij.bedrijf
       ;({ data: nieuw, error } = await admin.from('opdrachten').insert(rij).select('id').single())
     }
+    // De andere zet het bericht er zelf bij.
+    if (error?.code === '23505') return NextResponse.json({ ok: true, leadId: rij.id, opdrachtId: rij.id, bestaand: true })
     if (error) throw new Error(error.message)
     const id = String((nieuw as { id: string }).id)
     // De kaart staat er; het bericht zelf zit in de notitie. Opnieuw versturen komt dan op dezelfde kaart.

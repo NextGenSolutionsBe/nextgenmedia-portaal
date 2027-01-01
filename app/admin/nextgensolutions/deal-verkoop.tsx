@@ -18,6 +18,7 @@ import { Chip, dagKort, eur, inp, lbl, post, tijdstip } from './ui'
 import { RapportVenster } from './rapport'
 import { naarInvoer, vanInvoer, LAATSTE_MOMENT } from '@/lib/personeel/tijd'
 import { Laden } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 type Verkoop = WerkingInstellingen['verkoop']
 const plusDagen = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
@@ -43,7 +44,7 @@ export function VervolgBlok({ deal, vervolg, onVernieuw }: { deal: Deal; vervolg
     <section className={`rounded-xl border p-3.5 space-y-2.5 ${wanneer && !voorbij ? 'border-gray-100' : 'border-amber-300 bg-amber-50'}`}>
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-sm font-semibold flex-1">Vervolgafspraak</span>
-        <a href={inplanLink(deal)} target="_blank" rel="noopener" className="btn-secondary !py-1 text-xs"><CalendarPlus className="h-3.5 w-3.5" />Inplannen</a>
+        <PaginaLink knop href={inplanLink(deal)} target="_blank" rel="noopener" className="btn-secondary !py-1 text-xs"><CalendarPlus className="h-3.5 w-3.5" />Inplannen</PaginaLink>
       </div>
       {wanneer && !voorbij
         ? <p className="text-sm text-gray-800">{tijdstip(wanneer)}{vervolg?.titel ? ` · ${vervolg.titel}` : ''}</p>
@@ -160,7 +161,7 @@ export function NaarVoorstel({ deal, onKlaar }: { deal: Deal; onKlaar: (m: strin
   return (
     <div className="space-y-3">
       <p className="text-sm text-gray-700">Plan in het gesprek meteen de vervolgafspraak. Het voorstel stuur je vooraf.</p>
-      <a href={inplanLink(deal)} target="_blank" rel="noopener" className="btn-secondary w-full justify-center"><CalendarPlus className="h-4 w-4" />Inplannen in de Meeting Inplanner</a>
+      <PaginaLink knop href={inplanLink(deal)} target="_blank" rel="noopener" className="btn-secondary w-full justify-center"><CalendarPlus className="h-4 w-4" />Inplannen in de Meeting Inplanner</PaginaLink>
       <label className="block"><span className={lbl}>Of de datum die al vastligt</span><input type="datetime-local" max={LAATSTE_MOMENT} className={inp} value={hand} onChange={(e) => setHand(e.target.value)} /></label>
       <button type="button" onClick={() => verplaats(true)} disabled={bezig || !hand} className="btn-primary w-full">{bezig ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Naar Voorstel</button>
       <button type="button" onClick={() => verplaats(false)} disabled={bezig} className="w-full text-xs text-gray-500 underline">Verplaatsen zonder vervolgafspraak (gele waarschuwing op de kaart)</button>

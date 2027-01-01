@@ -48,6 +48,8 @@ export function PipelineKeuze({ clientId, voor, waarde, onWaarde, onKlantOk }: {
   const [q, setQ] = useState('')
   const [aanvullen, setAanvullen] = useState(false)
   const [ronde, setRonde] = useState(0)
+  // Met enkel Klanten geeft de server de kaarten van deze klant, zonder zoeken in heel de Pipeline.
+  const [magZoeken, setMagZoeken] = useState(true)
   const doc = voor === 'contract' ? 'contract' : 'voorstel'
 
   useEffect(() => {
@@ -61,7 +63,7 @@ export function PipelineKeuze({ clientId, voor, waarde, onWaarde, onKlantOk }: {
         if (weg) return
         if (!r.ok) throw new Error(j.error || 'Laden mislukt')
         setKlant(j.klant ?? null)
-        setKaarten(j.kaarten ?? []); setMislukt(false)
+        setKaarten(j.kaarten ?? []); setMagZoeken(j.zoeken !== false); setMislukt(false)
       } catch { if (!weg) { setKlant(null); setKaarten([]); setMislukt(true) } } finally { if (!weg) setLaden(false) }
     }, q ? 300 : 0)
     return () => { weg = true; clearTimeout(t) }
@@ -109,12 +111,14 @@ export function PipelineKeuze({ clientId, voor, waarde, onWaarde, onKlantOk }: {
 
       {waarde.soort === 'bestaand' && (
         <div className="space-y-2">
-          <div className="relative">
-            <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input {...zoekVeld()} className="input-base pl-8 text-sm" placeholder="Andere kaart zoeken op naam…" value={q} onChange={(e) => setQ(e.target.value)} />
-          </div>
+          {magZoeken && (
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input {...zoekVeld()} className="input-base pl-8 text-sm" placeholder="Andere kaart zoeken op naam…" value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>
+          )}
           {laden && <p className="text-xs text-gray-400 inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Kaarten laden…</p>}
-          {!laden && !mislukt && kaarten.length === 0 && <p className="text-xs text-gray-500">{clientId ? 'Geen lopende kaart van deze klant' : 'Geen lopende kaarten gevonden'}{voor === 'contract' ? ' zonder contract' : ''}. Zoek op naam of maak een nieuwe kaart.</p>}
+          {!laden && !mislukt && kaarten.length === 0 && <p className="text-xs text-gray-500">{clientId ? 'Geen lopende kaart van deze klant' : 'Geen lopende kaarten gevonden'}{voor === 'contract' ? ' zonder contract' : ''}. {magZoeken ? 'Zoek op naam of maak een nieuwe kaart.' : 'Maak een nieuwe kaart.'}</p>}
           <ul className="max-h-56 overflow-y-auto space-y-1">
             {kaarten.map((k) => (
               <li key={k.id}>

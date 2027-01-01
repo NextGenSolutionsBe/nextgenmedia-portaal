@@ -23,6 +23,7 @@ import { magIk } from '@/lib/instellingen/laden'
 import { koppelFout } from '@/lib/facturatie/afscherming-server'
 import { klantenVoor, magRijZien, vastVoor } from '@/lib/bedrijven/afscherming-server'
 import { rijVanVast } from '@/lib/bedrijven/afscherming'
+import { klantBtwVerlegd, zetInvoerVerlegd } from '@/lib/facturen/btw-klant-server'
 
 // Gebruikt cookies/sessie: nooit statisch renderen.
 export const dynamic = 'force-dynamic'
@@ -299,13 +300,15 @@ async function postHandler(req: NextRequest) {
     if (!actor) return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const b = await req.json()
     const admin = createAdminSupabaseClient()
-    const vat = b.vat_pct != null ? Number(b.vat_pct) : DEFAULT_VAT
     const excl = Number(b.amount_excl) || 0
     if (b.action === 'one_time' || b.action === 'aanmaken' || b.action === 'recurring') {
       const [fout, reeksOk] = await Promise.all([koppelFout(actor.id, b), b.recurring_maand?.recurring_id ? magRijZien(actor.id, 'recurring_invoices', String(b.recurring_maand.recurring_id)) : true])
       if (fout) return fout
       if (!reeksOk) return NextResponse.json({ error: 'Terugkerende facturatie niet gevonden' }, { status: 404 })
+      // Nederlands bedrijf: de btw is verlegd, wat het scherm ook meestuurde.
+      if (await klantBtwVerlegd(admin, b.client_id)) zetInvoerVerlegd(b)
     }
+    const vat = b.vat_pct != null ? Number(b.vat_pct) : DEFAULT_VAT
 
     // Eenmalige factuur
     if (b.action === 'one_time') {

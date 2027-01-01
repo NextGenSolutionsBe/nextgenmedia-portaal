@@ -22,6 +22,7 @@ import { KlantAanpassen, KlantFormulier, type KlantVelden } from './klant-gegeve
 import { ArtikelVenster } from './artikel-venster'
 import { useLaatsteVraag } from '@/lib/laatste-vraag'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { isBtwVerlegd, regelsVerlegd } from '@/lib/facturen/btw-klant'
 
 /**
  * Een facturatie-item toevoegen of aanpassen, in vier duidelijke stappen:
@@ -104,7 +105,16 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
   const [mededeling, setMededeling] = useState('')
   const [notitie, setNotitie] = useState('')
   const [bijlagen, setBijlagen] = useState<File[]>([])
-  const btw = inst.standaard_btw_pct
+  // Nederlands bedrijf: de btw is verlegd, dus elk artikel staat op 0%. Kies je daarna een andere klant, dan komt het gewone tarief terug.
+  const [afgesloten, setAfgesloten] = useState(false) // gecrediteerd of geannuleerd: die blijft zoals ze was
+  const verlegd = isBtwVerlegd(klant) && !vertrokken && !afgesloten
+  const btw = verlegd ? 0 : inst.standaard_btw_pct
+  const verlegdVoor = useRef('')
+  useEffect(() => {
+    if (laden) return
+    if (verlegd) { verlegdVoor.current = klant!.id; setRegels(regelsVerlegd) }
+    else if (verlegdVoor.current && klant && klant.id !== verlegdVoor.current) { verlegdVoor.current = ''; setRegels((l) => l.map((r) => (r.btw_pct === 0 ? { ...r, btw_pct: inst.standaard_btw_pct } : r))) }
+  }, [verlegd, regels, laden, klant, inst.standaard_btw_pct])
 
   // ── Laden: keuzes, artikelen en (bij aanpassen) het bestaande item ──
   useEffect(() => {
@@ -124,6 +134,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
           const r = await fetch(`/api/admin/invoices/${invoiceId}`, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error)
           const f = j.factuur
           setVertrokken(j.vertrokken || f.verzendstatus === 'verstuurd' ? { nummer: j.vertrokken ?? f.extern_factuurnummer ?? null } : null)
+          setAfgesloten(f.verzendstatus === 'gecrediteerd' || f.verzendstatus === 'geannuleerd')
           if (f.client_id) {
             const kr = await fetch(`/api/admin/invoices/klant?id=${f.client_id}`, { cache: 'no-store' }); const kj = await kr.json()
             if (kr.ok) setKlant(kj.klant)
@@ -351,6 +362,7 @@ export function FacturatieItemWizard({ invoiceId = null, recurringMaand = null, 
               {stap === 1 && <StapBasis basis={basis} setBasis={setBasis} contracten={contracten.filter((c) => !klant || !c.client_id || c.client_id === klant.id)} nieuw={!bewerken && !recurringMaand} />}
               {stap === 2 && <StapArtikelen regels={regels} setRegels={setRegels} btw={btw} inst={inst} artikelen={artikelen} setArtikelen={setArtikelen} kosten={kosten} setKosten={setKosten} datum={basis.datum}
                 kostVerplicht={!bewerken && !maandKost} maandKost={maandKost} geenKost={geenKost} setGeenKost={setGeenKost} reeks={nieuweReeks ? { maanden: reeksMaanden(basis.datum.slice(0, 7), basis.eind_maand || null).length, open: !basis.eind_maand } : null} />}
+              {stap === 2 && verlegd && <p className="mt-3 text-xs text-gray-500">{klant!.naam} is een Nederlands bedrijf: de btw is verlegd, dus alles staat op 0%.</p>}
               {stap === 3 && (
                 <StapControle klant={klant} basis={basis} regels={regels} totalen={totalen} kosten={kosten} ontbrekend={ontbrekend}
                   mededeling={mededeling} setMededeling={setMededeling} notitie={notitie} setNotitie={setNotitie} bijlagen={bijlagen} setBijlagen={setBijlagen} reeks={nieuweReeks} gaNaar={setStap} />

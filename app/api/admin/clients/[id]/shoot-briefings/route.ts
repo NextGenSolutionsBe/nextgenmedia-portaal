@@ -1,6 +1,6 @@
 import { safeMessage } from '@/lib/api-error'
 import { NextRequest, NextResponse } from 'next/server'
-import { vastVoor, magKlantZien } from '@/lib/bedrijven/afscherming-server'
+import { vastVoor, magKlantZien, magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { createAdminSupabaseClient, requireStaff } from '@/lib/supabase/server'
 import { rijOfFout } from '@/lib/leesfout'
 import { revalidatePath } from 'next/cache'
@@ -39,8 +39,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 // POST — nieuwe shoot
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    { const u = await requireStaff(); if (!u || (await vastVoor(u.id)) === 'nextgensolutions') return NextResponse.json({ error: 'Geen toegang' }, { status: 403 }) }
+    const u = await requireStaff()
+    if (!u || (await vastVoor(u.id)) === 'nextgensolutions') return NextResponse.json({ error: 'Geen toegang' }, { status: 403 })
     const { id } = await params
+    if (!(await magKlantKoppelen(u.id, id))) return NextResponse.json({ error: 'Deze klant hoort bij het andere bedrijf.' }, { status: 403 })
     const admin = createAdminSupabaseClient()
     const body = await req.json()
 

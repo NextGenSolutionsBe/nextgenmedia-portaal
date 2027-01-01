@@ -22,7 +22,7 @@ const nep: Record<string, unknown> = {
 }
 const echt = (Module as any)._load
 ;(Module as any)._load = function (req: string, ...rest: unknown[]) { return req in nep ? nep[req] : echt.call(this, req, ...rest) }
-const { archiveerContract, haalCertificaat, naOndertekening, hermeldOndertekening } = require('../lib/contract-archief') as typeof import('../lib/contract-archief')
+const { archiveerContract, haalCertificaat, naOndertekening, hermeldOndertekening, herstelOndertekeningen } = require('../lib/contract-archief') as typeof import('../lib/contract-archief')
 const { naTegentekenen } = require('../lib/contracten/tegenhandtekening-server') as typeof import('../lib/contracten/tegenhandtekening-server')
 const { meldingOpnieuwNodig, wijzeVanOndertekenen } = require('../lib/contract-archief-model') as typeof import('../lib/contract-archief-model')
 
@@ -202,3 +202,37 @@ for (const tabel of ['contracts', 'contract_archief', 'contract_signatures', 'co
     legalHeeftBeide()
   })
 }
+
+test('vangnet: kwam het archief of de mail er bij het tekenen niet, dan uur na uur opnieuw tot het er is, en nooit twee keer', async () => {
+  const geleden = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
+  Object.assign(t.contracts[0], { signed_at: geleden(5), created_at: geleden(60 * 24 * 30) })
+  const gebeurtenissen = () => t.contract_events.filter((e) => e.event_type === 'melding_mislukt').length
+  // Net getekend: dan kan het tekenen zelf nog bezig zijn.
+  assert.deepEqual(await herstelOndertekeningen(admin), { opnieuw: 0, gelukt: 0 })
+  t.contracts[0].signed_at = geleden(60)
+  mislukt = ['select contract_signatures']
+  assert.deepEqual(await herstelOndertekeningen(admin), { opnieuw: 1, gelukt: 0 })
+  assert.deepEqual([...stand(), gebeurtenissen()], [0, 0, true, 1])
+  assert.deepEqual(await herstelOndertekeningen(admin), { opnieuw: 1, gelukt: 1 })
+  assert.deepEqual(stand(), [1, 1, false])
+  assert.match(mails[0].idempotencyKey, /^legal-/)
+  // In orde: er gebeurt niets meer. (Het archief krijgt zijn tijdstip van de databank.)
+  t.contract_archief[0].gearchiveerd_op = geleden(0)
+  assert.deepEqual(await herstelOndertekeningen(admin), { opnieuw: 0, gelukt: 0 })
+  assert.deepEqual([t.contract_archief.length, mails.length], [1, 1])
+})
+
+test('vangnet: hoogstens vijf keer, enkel de laatste twee dagen, en nooit een contract dat buiten de app getekend werd', async () => {
+  const geleden = (u: number) => new Date(Date.now() - u * 3_600_000).toISOString()
+  Object.assign(t.contracts[0], { signed_at: geleden(3), created_at: geleden(500) })
+  for (let i = 0; i < 5; i++) t.contract_events.push({ contract_id: ID, event_type: 'melding_mislukt', created_at: geleden(1) })
+  assert.equal((await herstelOndertekeningen(admin)).opnieuw, 0)
+  t.contract_events = []
+  for (const anders of [{ signed_at: geleden(60) }, { ondertekening_wijze: 'manueel' }, { status: 'sent' }]) {
+    const voor = { ...t.contracts[0] }
+    Object.assign(t.contracts[0], anders)
+    assert.equal((await herstelOndertekeningen(admin)).opnieuw, 0, JSON.stringify(anders))
+    t.contracts[0] = voor
+  }
+  assert.equal((await herstelOndertekeningen(admin)).gelukt, 1)
+})

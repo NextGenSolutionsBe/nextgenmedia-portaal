@@ -17,6 +17,7 @@ const nep: Record<string, unknown> = {
   '@/lib/supabase/server': { createAdminSupabaseClient: () => nepDatabank(t), requireAdmin: async () => ({ id: 'u' }) },
   '@/lib/audit': { logAudit: async () => {}, requestMeta: () => ({ ip: null, userAgent: null }) },
   '@/lib/leads/meta-leads-server': {},
+  '@/lib/bedrijven/afscherming-server': { magKlantKoppelen: async () => true },
   '@/lib/formulieren/server': { formulierGuard: async () => ({ ok: true, actor: { userId: 'u', email: null } }), migratieAntwoord: () => null, nieuwToken: () => 'token', isUuid: (v: unknown) => /^[0-9a-f-]{36}$/.test(String(v)) },
 }
 const M = Module as unknown as { _load: (req: string, ...rest: unknown[]) => unknown }

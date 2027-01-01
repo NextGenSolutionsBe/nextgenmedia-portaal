@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import Link from 'next/link'
 import { CheckCircle2, Circle, Loader2, Palette, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { voorschotTeOntvangen, WACHT_LABEL, type WachtOp } from '@/lib/branding/model'
@@ -75,7 +74,7 @@ export function BrandingTraject({ offerteId, api = 'opleveringen' }: { offerteId
               <span>
                 {s.label}{s.op ? <span className="text-gray-500"> · {datum(s.op)}</span> : null}
                 {s.key === 'voorschot' && mag && ontvangen && <> <button type="button" aria-expanded={aanpassen} onClick={() => { setDag(ontvangen.betaald_op ?? vandaag()); setAanpassen(!aanpassen) }} className="text-xs text-gray-500 underline">Aanpassen</button></>}
-                {s.uitleg && <span className="block text-xs text-gray-500">{s.key === 'voorschot' && start && !mag ? 'Het voorschot is nog niet ontvangen.' : s.uitleg}{s.key === 'vragenlijst' && t.intake.sjabloon && <> <Link href={t.intake.formulieren} className="underline">Naar Formulieren</Link></>}</span>}
+                {s.uitleg && <span className="block text-xs text-gray-500">{s.key === 'voorschot' && start && !mag ? 'Het voorschot is nog niet ontvangen.' : s.uitleg}{s.key === 'vragenlijst' && t.intake.sjabloon && <> <PaginaLink knop href={t.intake.formulieren} className="underline">Naar Formulieren</PaginaLink></>}</span>}
                 {s.key === 'voorschot' && mag && (voorschot || (ontvangen && aanpassen)) && (
                   <span className="mt-1 flex flex-wrap items-center gap-2">
                     <input type="date" value={dag} max={vandaag()} onChange={(e) => setDag(e.target.value)} aria-label="Voorschot ontvangen op" className="input-base text-xs !w-auto !py-1 !px-2" />

@@ -308,6 +308,15 @@ export function magActie(inst: Pick<AlleInstellingen, 'modules' | 'rechten'>, pe
   return inst.rechten[persoon.rol]?.[moduleKey]?.includes(actie) ?? false
 }
 
+/**
+ * De modules die voor een medewerker echt open staan, zoals de middleware ze controleert: voor de knoppen en links op het scherm.
+ * Een module die verborgen is of dicht voor zijn rol, geeft nergens een knop.
+ */
+export function openModules(inst: Pick<AlleInstellingen, 'modules' | 'rechten'>, persoon: Persoon): string[] {
+  const open = (persoon.modules ?? []).filter((m) => moduleBeschikbaar(inst, persoon, m))
+  return moduleBeschikbaar(inst, persoon, MODULE_INSTELLINGEN_KEY) && magActie(inst, persoon, MODULE_INSTELLINGEN_KEY, 'instellingen') ? [...open, MODULE_INSTELLINGEN_KEY] : open
+}
+
 /** De rol van een werknemersrij (staff_members.rol), veilig. */
 export function rolVanStaff(rol: unknown): Rol {
   return rol === 'beheerder' || rol === 'alleen_lezen' ? rol : 'medewerker'

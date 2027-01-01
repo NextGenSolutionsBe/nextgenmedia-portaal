@@ -22,6 +22,7 @@ import { agendaPersoonVan } from '@/lib/agenda/personeel-koppeling'
 import type { ShootRollen, ShootSamen } from '@/lib/werking/uitvoering'
 import { moetVersturen, verstuurStand, type OpenPersoon } from './verstuurd'
 import { lijstOfFout, nietTeLezen, rijOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import { magKlantKoppelen } from '@/lib/bedrijven/afscherming-server'
 import { BESTAND_HAPERT, haalBestand, isEchtWeg } from '@/lib/opslag-lezen'
 
 /**
@@ -201,6 +202,11 @@ export async function bewaarShoot(admin: Admin, id: string | null, b: Record<str
   const { data: klant, error: klantFout } = await admin.from('clients').select('id').eq('id', clientId).maybeSingle()
   nietTeLezen(klantFout)
   if (!klant) throw new ShootFout('Deze klant bestaat niet (meer).')
+  // Wie aan één bedrijf vastzit, hangt een shoot niet aan een klant van het andere bedrijf (ook niet door de klant te wijzigen).
+  if (!(await magKlantKoppelen(door.userId, clientId))) {
+    const nu = id && isUuid(id) ? rijOfFout(await admin.from('shoot_briefings').select('client_id').eq('id', id).maybeSingle()) as { client_id: string | null } | null : null
+    if (!nu || nu.client_id !== clientId?.toLowerCase()) throw new ShootFout('Deze klant hoort bij het andere bedrijf.', 403)
+  }
   const a = afgeleid(plan)
   const rij: Record<string, unknown> = {
     client_id: clientId, shoot_date: plan.datum, start_time: a.start_time, end_time: a.end_time, location: a.location, briefing: plan.briefing || null,

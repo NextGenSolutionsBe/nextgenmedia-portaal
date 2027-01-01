@@ -7,7 +7,7 @@ import { MijnModules } from '@/components/admin/mijn-modules'
 import { Toaster } from 'sonner'
 import { SnelLaden } from '@/components/snel-laden'
 import { leesInstellingen, leesPersoon, leesVoorkeuren } from '@/lib/instellingen/laden'
-import { moduleBeschikbaar, magActie, MODULE_INSTELLINGEN_KEY } from '@/lib/instellingen/model'
+import { moduleBeschikbaar, magActie, openModules, MODULE_INSTELLINGEN_KEY } from '@/lib/instellingen/model'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { leesBedrijfFilter, vastBedrijfVan } from '@/lib/bedrijven/weergave'
 
@@ -43,8 +43,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const mijnWerk = !!dossier && dossier.actief !== false
   const toonInstellingen = role === 'admin' || (!!persoon && moduleBeschikbaar(instellingen, persoon, MODULE_INSTELLINGEN_KEY) && magActie(instellingen, persoon, MODULE_INSTELLINGEN_KEY, 'instellingen'))
 
-  // Wat echt open staat, zoals in de middleware en de zijbalk: een module die verborgen is of dicht voor je rol, geeft nergens een knop.
-  const mijnModules = role === 'admin' ? null : (allowedModules ?? []).filter((m) => moduleBeschikbaar(instellingen, { rol, modules: allowedModules ?? null }, m))
+  const mijnModules = role === 'admin' ? null : openModules(instellingen, { rol, modules: allowedModules ?? null })
 
   return (
     <div className="flex min-h-screen">

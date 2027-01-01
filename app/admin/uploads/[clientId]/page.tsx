@@ -3,9 +3,10 @@ export const dynamic = 'force-dynamic'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { AlertTriangle, ArrowLeft, Folder } from 'lucide-react'
-import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
 import { UploadsView } from '../uploads-view'
 import { bedrijfBlok } from '@/lib/bedrijven/pagina-blok'
+import { mijnKlanten } from '@/lib/bedrijven/afscherming-server'
 import { NIET_TOEGEWEZEN, isUuid, laadKlanten, laadMappen, laadTelling, laadUploads } from '../laad'
 import { stopBijLeesfout } from '@/lib/leesfout'
 
@@ -26,6 +27,9 @@ export default async function KlantMapPage({ params }: { params: { clientId: str
   const id = String(params.clientId ?? '').trim()
   const isWees = id === NIET_TOEGEWEZEN
   if (!isWees && !isUuid(id)) notFound()
+  // Wie aan NextGenMedia vastzit: enkel de klanten van dat bedrijf, en geen bestanden waarvan de klant niet gekend is.
+  const mijn = await mijnKlanten((await getSessionUser())?.id)
+  if (mijn && (isWees || !mijn.has(id.toLowerCase()))) notFound()
 
   const admin = createAdminSupabaseClient()
   const klanten = await laadKlanten(admin)

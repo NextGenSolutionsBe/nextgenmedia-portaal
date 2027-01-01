@@ -10,6 +10,7 @@ import { klantVan, bedrijfVanItem } from '@/lib/agenda/model'
 import { PROJECT_VERANTWOORDELIJKEN, type ProjectVerantwoordelijke } from '@/lib/opdrachten-kanban'
 import { nieuweKaartBody, nieuweKaartFout, standaardVerantwoordelijke, type PipelineBedrijf, type PipelineKaart, type PipelineKeuze } from '@/lib/agenda/pipeline'
 import { actie, api, kleurContext, focusRing, type BoomData } from './gedeeld'
+import { PaginaLink, useMagPagina } from '@/components/admin/mijn-modules'
 
 /**
  * Agenda → Pipeline (4 dec 2026): vanuit een taak of interne meeting met één knop
@@ -267,6 +268,7 @@ export function PipelineVeld({ boom, itemId, titel, lijstId, clientId, kaart, on
   // Net gekoppeld: meteen tonen, ook voor de taak opnieuw geladen is.
   const [lokaal, setLokaal] = useState<{ item: string; kaart: PipelineKaart } | null>(null)
   const kaartNu = lokaal?.item === itemId ? lokaal.kaart : kaart
+  const magKaart = useMagPagina()('/admin/opdrachten')
   const [open, setOpen] = useState(false)
   const [stand, setStand] = useState<PipelineStand>({ keuze: null, fout: null })
   const [toonFout, setToonFout] = useState(false)
@@ -296,10 +298,10 @@ export function PipelineVeld({ boom, itemId, titel, lijstId, clientId, kaart, on
   if (kaartNu && !open) {
     return (
       <div className="space-y-1">
-        <a href={kaartLink(kaartNu.id)} className={`group flex items-start gap-1.5 rounded-lg px-1.5 py-1 -mx-1.5 hover:bg-white ${focusRing}`}>
+        <PaginaLink href={kaartLink(kaartNu.id)} className="flex items-start gap-1.5 rounded-lg px-1.5 py-1 -mx-1.5" klik={`group hover:bg-white ${focusRing}`}>
           <span className="min-w-0 flex-1"><span className="block truncate text-gray-900 group-hover:underline">{kaartNu.naam}</span><span className="block text-[11px] text-gray-500">{kaartNu.fase}{kaartNu.verantwoordelijke ? ` · ${kaartNu.verantwoordelijke}` : ''}</span></span>
-          <ArrowUpRight className="h-3.5 w-3.5 mt-0.5 shrink-0 text-gray-400" />
-        </a>
+          {magKaart && <ArrowUpRight className="h-3.5 w-3.5 mt-0.5 shrink-0 text-gray-400" />}
+        </PaginaLink>
         {magKoppelen && <button type="button" onClick={() => setOpen(true)} className={`text-xs text-gray-600 underline underline-offset-2 hover:text-black rounded ${focusRing}`}>Andere kaart</button>}
       </div>
     )

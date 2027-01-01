@@ -1,13 +1,13 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, X, Clapperboard, AlertTriangle, RefreshCw } from 'lucide-react'
 import { berekenVideoKost, leesUren, type VideoBerekening, type VideoTarief } from '@/lib/kosten/video-editing'
 import { dagBrussel } from '@/lib/personeel/tijd'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /**
  * Kost "Video editing student": student kiezen, datum en uren invullen; de
@@ -120,7 +120,7 @@ export function VideoEditingDialog({ bestaand, onClose }: { bestaand?: Bestaand 
             )}
             {!pid && !isEdit ? <p className="text-xs text-gray-500">Kies een student om het tarief op te halen.</p>
               : gebruikt === null && tarief !== undefined ? (
-                <p className="text-xs text-amber-900 flex items-start gap-1.5"><AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" /><span>Voor {persoon?.naam ?? 'deze medewerker'} is op deze datum geen uurtarief ingevuld. <Link href={pid ? `/admin/personeel/${pid}?tab=tarief` : '/admin/personeel'} className="underline">Vul het tarief in bij Personeel</Link>; de app gebruikt geen standaardtarief.</span></p>
+                <p className="text-xs text-amber-900 flex items-start gap-1.5"><AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" /><span>Voor {persoon?.naam ?? 'deze medewerker'} is op deze datum geen uurtarief ingevuld. <PaginaLink href={pid ? `/admin/personeel/${pid}?tab=tarief` : '/admin/personeel'} klik="underline">Vul het tarief in bij Personeel</PaginaLink>; de app gebruikt geen standaardtarief.</span></p>
               ) : !gebruikt ? <p className="text-xs text-gray-500 flex items-center gap-1.5"><Loader2 className="h-3 w-3 animate-spin" />Tarief ophalen…</p>
               : (
                 <>

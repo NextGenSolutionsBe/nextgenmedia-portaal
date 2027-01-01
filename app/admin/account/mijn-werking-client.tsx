@@ -1,9 +1,9 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import Link from 'next/link'
 import { toast } from 'sonner'
 import { NAKIJK_SOORTEN } from '@/lib/werking/medewerkers'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 type Data = {
   nakijken: boolean; drempel: number; tellers: Record<string, number> | null
@@ -44,7 +44,7 @@ export function MijnWerking() {
           <div className="label-mono text-gray-500 mb-1">Ter controle</div>
           <ul className="text-sm space-y-1.5">{open.map((a) => (
             <li key={a.id} className="flex items-start gap-2 flex-wrap">
-              <span className="flex-1 min-w-0">{a.href ? <Link href={a.href} prefetch={false} className="underline">{a.titel}</Link> : a.titel} <span className="text-gray-500">· {a.label} · {dag(a.created_at)}</span>{a.opmerking && <span className="block text-gray-700">{a.beoordeeld_door ? `${a.beoordeeld_door.split(' ')[0]}: ` : ''}{a.opmerking}</span>}</span>
+              <span className="flex-1 min-w-0">{a.href ? <PaginaLink href={a.href} prefetch={false} klik="underline">{a.titel}</PaginaLink> : a.titel} <span className="text-gray-500">· {a.label} · {dag(a.created_at)}</span>{a.opmerking && <span className="block text-gray-700">{a.beoordeeld_door ? `${a.beoordeeld_door.split(' ')[0]}: ` : ''}{a.opmerking}</span>}</span>
               <span className={`text-xs rounded-full px-2 py-0.5 border ${a.status === 'goedgekeurd' ? 'bg-green-50 text-green-800 border-green-200' : a.status === 'teruggestuurd' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-gray-100 text-gray-600 border-gray-200'}`}>{STATUS[a.status] ?? a.status}</span>
               {a.status === 'wacht' && <button type="button" onClick={() => trekIn(a.id)} className="text-xs text-gray-500 hover:text-gray-900">Intrekken</button>}
             </li>

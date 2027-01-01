@@ -46,7 +46,7 @@ type ContractAfl = {
 type Regel = { id: string; invoice_id: string; artikel: string | null; omschrijving: string | null; bedrag_excl: number; is_extra: boolean; contract_id: string | null }
 type Kandidaat = { id: string; invoice_date: string | null; description: string | null; amount_excl: number; status: string; factuurnummer?: string | null }
 type Data = {
-  contract: { id: string; title: string | null; client_id: string | null; status: string | null; klant_naam: string | null }
+  contract: { id: string; title: string | null; client_id: string | null; status: string | null; klant_naam: string | null; btw_verlegd?: boolean }
   kandidaten: Kandidaat[]
   gekoppeldElders: (Kandidaat & { contract_id: string; contract_titel: string | null })[]
   andereContracten: { id: string; title: string | null }[]
@@ -457,7 +457,7 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
             if (r.ok) setVermindering(null)
           }} />
       )}
-      {plannen && <ReeksDialoog contractTitle={contractTitle} bezig={bezig === 'reeks'} onSluit={() => setPlannen(false)} onBevestig={async (inv, extra) => { const r = await actie({ action: 'reeks', ...inv, ...extra }, 'reeks', (j) => { const n = Number(j.aangemaakt ?? 0); return j.recurring_id ? 'Maandelijkse facturatie ingesteld.' : `${n} factu${n === 1 ? 'ur' : 'ren'} toegevoegd${j.overgeslagen ? ` (${j.overgeslagen} bestond al)` : ''}.` }); if (r.ok) setPlannen(false) }} />}
+      {plannen && <ReeksDialoog contractTitle={contractTitle} verlegd={!!data?.contract.btw_verlegd} bezig={bezig === 'reeks'} onSluit={() => setPlannen(false)} onBevestig={async (inv, extra) => { const r = await actie({ action: 'reeks', ...inv, ...extra }, 'reeks', (j) => { const n = Number(j.aangemaakt ?? 0); return j.recurring_id ? 'Maandelijkse facturatie ingesteld.' : `${n} factu${n === 1 ? 'ur' : 'ren'} toegevoegd${j.overgeslagen ? ` (${j.overgeslagen} bestond al)` : ''}.` }); if (r.ok) setPlannen(false) }} />}
       {koppelen && data && <KoppelDialoog data={data} bezig={!!bezig} onKoppel={(id, verhangen) => actie({ action: 'koppel', invoice_id: id, ...(verhangen ? { verhangen: true } : {}) }, id, verhangen ? 'Factuur verhangen naar dit contract.' : 'Factuur gekoppeld.')} onVerdelen={(id, titel) => setVerdelen({ id, titel })} onSluit={() => setKoppelen(false)} />}
       {verdelen && <RegelsVerdelen contractId={contractId} factuur={verdelen} andere={data?.andereContracten ?? []} onSluit={() => { setVerdelen(null); laad(); router.refresh() }} />}
     </div>
@@ -615,13 +615,13 @@ function RegelsVerdelen({ contractId, factuur, andere, onSluit }: { contractId: 
 }
 
 /** Meerdere facturen plannen: alles handmatig ingevuld, met een voorbeeld vóór het aanmaken. */
-function ReeksDialoog({ contractTitle, bezig, onSluit, onBevestig }: { contractTitle: string; bezig: boolean; onSluit: () => void; onBevestig: (inv: ReeksInvoer, extra: { verantwoordelijke: string; notitie: string }) => Promise<void> }) {
+function ReeksDialoog({ contractTitle, verlegd, bezig, onSluit, onBevestig }: { contractTitle: string; verlegd: boolean; bezig: boolean; onSluit: () => void; onBevestig: (inv: ReeksInvoer, extra: { verantwoordelijke: string; notitie: string }) => Promise<void> }) {
   const vandaag = dagBrussel(new Date())
   const [type, setType] = useState<ReeksInvoer['type']>('meerdere')
   const [aantal, setAantal] = useState('3')
   const [doorlopend, setDoorlopend] = useState(true)
   const [bedrag, setBedrag] = useState('')
-  const [btw, setBtw] = useState(String(DEFAULT_VAT))
+  const [btw, setBtw] = useState(verlegd ? '0' : String(DEFAULT_VAT))
   const [start, setStart] = useState(vandaag)
   const [interval, setInterval_] = useState('1')
   const [omschrijving, setOmschrijving] = useState(contractTitle)
@@ -660,7 +660,7 @@ function ReeksDialoog({ contractTitle, bezig, onSluit, onBevestig }: { contractT
               </div>
             )}
             <div><label className="block text-xs font-medium text-gray-600 mb-1">Bedrag per factuur (excl.)</label><input className={INP} inputMode="decimal" value={bedrag} onChange={(e) => setBedrag(e.target.value)} placeholder="979" autoFocus /></div>
-            <div><label className="block text-xs font-medium text-gray-600 mb-1">Btw %</label><input className={INP} inputMode="decimal" value={btw} onChange={(e) => setBtw(e.target.value)} /></div>
+            <div><label className="block text-xs font-medium text-gray-600 mb-1">Btw %</label><input className={INP} inputMode="decimal" value={btw} disabled={verlegd} onChange={(e) => setBtw(e.target.value)} />{verlegd && <p className="text-[11px] text-gray-500 mt-1">Nederlands bedrijf: btw verlegd</p>}</div>
             <div><label className="block text-xs font-medium text-gray-600 mb-1">{type === 'eenmalig' ? 'Geplande factuurdatum' : 'Eerste factuurdatum'}</label><input type="date" className={INP} value={start} onChange={(e) => setStart(e.target.value)} /></div>
             {type === 'meerdere' && <div><label className="block text-xs font-medium text-gray-600 mb-1">Interval</label><select className={INP} value={interval} onChange={(e) => setInterval_(e.target.value)}><option value="1">Maandelijks</option><option value="2">Om de 2 maanden</option><option value="3">Per kwartaal</option><option value="6">Per half jaar</option><option value="12">Jaarlijks</option></select></div>}
             <div><label className="block text-xs font-medium text-gray-600 mb-1">Betaaltermijn (dagen)</label><input className={INP} inputMode="numeric" value={termijn} onChange={(e) => setTermijn(e.target.value)} /></div>

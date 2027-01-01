@@ -11,6 +11,7 @@ import {
   leesCareLinks, isPakketKey, reactieLabel, veiligeMonitorUrl, OVERDRACHT_STAPPEN, SUPPORT_KANALEN, type CareInst, type Overdracht, type OpslagStand,
 } from './care'
 import type { CarePakket } from '@/lib/werking/instellingen'
+import { klantBtwVerlegd } from '@/lib/facturen/btw-klant-server'
 
 /**
  * Care bij NextGenSolutions op de server (nieuwe werking fase 6). Niets wordt
@@ -199,7 +200,7 @@ async function careFactuurInstellen(admin: Admin, care: CareRijVol, inst: CareIn
   const vtg = vandaag()
   const start = typeof startIn === 'string' && /^\d{4}-\d{2}$/.test(startIn) ? startIn : vtg.slice(0, 7)
   const settings = await leesInstellingen(true)
-  const btw = settings.facturatie.standaard_btw_pct
+  const btw = await klantBtwVerlegd(admin, care.client_id) ? 0 : settings.facturatie.standaard_btw_pct
   const termijn = await betaaltermijnVan(admin, 'nextgensolutions', settings.facturatie.betalingstermijn_dagen)
   const rij: Record<string, unknown> = {
     id: careReeksId(care.id, care.reeks_id), client_id: care.client_id, start_month: start, description: `Care ${pakket.naam}: ${care.naam}`,

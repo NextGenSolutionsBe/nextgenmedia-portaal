@@ -1,12 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, Check, X, ExternalLink, Undo2 } from 'lucide-react'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { STAP_TEKST, STAP2_VENNOOT, volgendeStap, type Stap } from '@/lib/werking/medewerkers'
 import { LaadFout } from '@/components/ui/laad-fout'
+import { PaginaLink } from '@/components/admin/mijn-modules'
 
 /**
  * Te beslissen (werking versie 3, fase 4), voor de zaakvoerders: verlof,
@@ -168,7 +168,7 @@ function ControleRij({ c, drempel, bezig, doe }: { c: Controle; drempel: number;
           <span className="block text-xs text-gray-500">{c.label} · {voornaam(c.aanvrager_naam)} · {Math.min(c.teller, drempel)} van {drempel} goedgekeurd · sinds {dagIso(c.created_at)}</span>
         </span>
         <span className="flex gap-1.5 flex-wrap">
-          {c.href && <Link href={c.href} prefetch={false} className="btn-secondary !py-1 text-xs"><ExternalLink className="h-3.5 w-3.5" />Bekijken</Link>}
+          {c.href && <PaginaLink knop href={c.href} prefetch={false} className="btn-secondary !py-1 text-xs"><ExternalLink className="h-3.5 w-3.5" />Bekijken</PaginaLink>}
           {c.mag ? <>
             <button type="button" disabled={!!bezig} onClick={() => doe(`c${c.id}`, { actie: 'nakijken.beoordeel', id: c.id, goedkeuren: true }, 'Goedgekeurd. De medewerker verstuurt het nu zelf.')} className="btn-primary !py-1 text-xs"><Check className="h-3.5 w-3.5" />Goedkeuren</button>
             <button type="button" disabled={!!bezig} onClick={() => setTerug(!terug)} className="btn-secondary !py-1 text-xs"><X className="h-3.5 w-3.5" />Terugsturen</button>
