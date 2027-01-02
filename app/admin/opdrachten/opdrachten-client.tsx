@@ -2,6 +2,7 @@
 
 import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { onthoudKaart } from '@/lib/beweging'
 import { toast } from 'sonner'
 import { Loader2, Plus, Search, KanbanSquare, LayoutGrid, List, Sparkles, X, FileSpreadsheet, Settings2, SlidersHorizontal, Users } from 'lucide-react'
 import {
@@ -18,6 +19,7 @@ import { VerplaatsDialoog, vraagBijVerplaatsen, type VerplaatsSoort } from './ve
 import { AanvullenDialoog } from './aanvullen-dialoog'
 import type { KaartOpdracht, Klant, ContractOptie, FactuurOptie, VerplaatsExtra } from './types'
 import { zoekVeld } from '@/lib/zoekveld'
+import { EigenWeergaven, useTerugFilters } from '@/components/admin/eigen-weergaven'
 import { ReminderSettings } from '@/components/admin/projecten/instellingen-per-bedrijf'
 import { useMagModule } from '@/components/admin/mijn-modules'
 import { MetaLeadsVenster } from '@/components/admin/projecten/meta-leads'
@@ -57,6 +59,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   // Wie: standaard enkel je eigen kaarten (Marco, Bram of Chiara); "Iedereen" toont meteen alles.
   // null = nog niet gekozen: het bord zet dan de ingelogde persoon zodra het binnenkomt.
   const [wieKeuze, setWie] = useState<string | null>(null)
+  const [standaardWie, setStandaardWie] = useState<string | null>(null)
   const wie = wieKeuze ?? ''
   const [dienst, setDienst] = useState<DienstKey | 'geen' | ''>('')
   const [periodeSoort, setPeriodeSoort] = useState<Periode['soort']>('alles')
@@ -121,7 +124,9 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
     // Eerste keer: de ingelogde persoon als filter (enkel als die kaarten kan hebben).
     // In de weergave Media of Solutions (3 dec 2026): meteen alle kaarten van dat bedrijf (Iedereen).
     const allesVanBedrijf = !!startBedrijf && !bedrijfVast
-    setWie((w) => (w !== null ? w : !allesVanBedrijf && j.ikNaam && (j.verantwoordelijken ?? []).includes(j.ikNaam) ? j.ikNaam : (j.opdrachten ? '' : null)))
+    const begin = !allesVanBedrijf && j.ikNaam && (j.verantwoordelijken ?? []).includes(j.ikNaam) ? j.ikNaam : (j.opdrachten ? '' : null)
+    setStandaardWie((w) => w ?? begin)
+    setWie((w) => w ?? begin)
   }
   useEffect(() => { void laad() }, [laad])
   // Mail-opvolging per kaart (wat er na een meeting, offerte of contract nog moet gebeuren).
@@ -258,6 +263,21 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
   const extraActief = [dienst, klantFilter, bedrijfVast ? '' : bedrijf, waardeSchijf !== 'alle' ? 'w' : '', periodeSoort !== 'alles' ? 'p' : ''].filter(Boolean).length
   const [meerFilters, setMeerFilters] = useState(false)
   const toonMeer = meerFilters || extraActief > 0
+  // Eigen weergaven: alle filters samen onder een naam. Maand, kwartaal en jaar tellen enkel als je ze koos.
+  const nu = vandaagAlsDatum()
+  const standaardFilters = { q: '', wie: standaardWie, dienst: '', periodeSoort: 'alles', jaar: nu.getFullYear(), maand: nu.getMonth() + 1, kwartaal: Math.floor(nu.getMonth() / 3) + 1, klantFilter: '', bedrijf: startBedrijf as string, mijnVoorstellen: false, waardeSchijf: 'alle' }
+  const filtersNu: typeof standaardFilters = {
+    q, wie: wieKeuze, dienst, periodeSoort, klantFilter, bedrijf: bedrijfVast ? startBedrijf : bedrijf, mijnVoorstellen, waardeSchijf,
+    jaar: periodeSoort === 'alles' ? standaardFilters.jaar : jaar,
+    maand: periodeSoort === 'maand' ? maand : standaardFilters.maand,
+    kwartaal: periodeSoort === 'kwartaal' ? kwartaal : standaardFilters.kwartaal,
+  }
+  const zetFilters = (f: typeof standaardFilters) => {
+    setQ(f.q); setWie(f.wie); setDienst(f.dienst as typeof dienst); setPeriodeSoort(f.periodeSoort as Periode['soort']); setJaar(f.jaar); setMaand(f.maand)
+    setKwartaal(f.kwartaal as typeof kwartaal); setKlantFilter(f.klantFilter); setMijnVoorstellen(f.mijnVoorstellen); setWaardeSchijf(f.waardeSchijf)
+    setBedrijf(bedrijfVast ? startBedrijf : (f.bedrijf as Bedrijf | ''))
+  }
+  useTerugFilters('pipeline', filtersNu, standaardFilters, zetFilters)
   const wisFilters = () => { setQ(''); setDienst(''); setKlantFilter(''); setBedrijf(bedrijfVast ? startBedrijf : ''); setWaardeSchijf('alle'); setPeriodeSoort('alles') }
 
   // Het bord kwam nog nooit binnen: dan staat dat er, geen leeg bord met € 0.
@@ -343,6 +363,7 @@ export function OpdrachtenClient({ startBedrijf = '', bedrijfVast = false }: { s
               Zonder verantwoordelijke ({zonderWie})
             </button>
           )}
+          <EigenWeergaven lijst="pipeline" stand={filtersNu} standaard={standaardFilters} zet={zetFilters} />
         </div>
         {toonMeer && (
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -474,7 +495,7 @@ function Lijst({ kaarten, onOpen, zonderBedragen = false }: { kaarten: KaartOpdr
                 const kleur = kaartKleur(o.diensten)
                 return (
                   <li key={o.id}>
-                    <button type="button" onClick={() => onOpen(o)} className="w-full text-left card-base p-3 flex items-center gap-3 hover:shadow-md transition-shadow">
+                    <button type="button" data-kaart={o.id} onClick={(e) => { onthoudKaart(e.currentTarget); onOpen(o) }} className="w-full text-left card-base p-3 flex items-center gap-3 hover:shadow-md transition-shadow">
                       <span className="h-10 w-2 rounded-full shrink-0 border" style={{ background: kleur.achtergrond, borderColor: kleur.rand }} />
                       <span className="min-w-0 flex-1">
                         <span className="block font-semibold text-sm truncate">{projectNaam(o.klant_naam, o.diensten, o.titel)}</span>

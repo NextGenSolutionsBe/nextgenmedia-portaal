@@ -8,6 +8,8 @@ import { toast } from 'sonner'
 import { Archive, ArchiveRestore, Building2, ChevronRight, FileText, Folder, FolderInput, FolderOpen, FolderPlus, Loader2, Pencil, Plus, Search, Sparkles, Trash2, Undo2, Upload, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { zoekVeld } from '@/lib/zoekveld'
+import { stapelBeeld } from '@/lib/beweging'
+import { EigenWeergaven } from '@/components/admin/eigen-weergaven'
 import {
   PERSONEN, STATUS_INFO, aantalIn, boom, filter, kinderen, klantVoorPartij, klantenInGebruik, labelsInGebruik, looptAf, magIn, nakomelingen, padNaam, padVan, redenNietVerplaatsen, statusLabel, statusVan,
   type AcKlant, type AcStatus, type AlgemeenContract, type Map,
@@ -90,6 +92,8 @@ export function KlantVeld({ klanten, waarde, onKies, onNieuw, tegenpartij, tegen
   )
 }
 
+const STANDAARD_FILTERS = { status: null as string | null, label: null as string | null, zoek: '', archief: false, klant: null as string | null }
+
 /** Wat er gesleept wordt: een contract of een map. */
 type Sleep = { soort: 'contract' | 'map'; id: string }
 /** Een plek om op te laten vallen: een map, of null = bovenaan (contracten: zonder map). */
@@ -99,6 +103,8 @@ export type Dnd = {
   start: (s: Sleep) => (e: React.DragEvent) => void
   eind: () => void
   sleept: Sleep | null
+  /** Aangevinkte contracten: sleep je er één van, dan gaan ze allemaal mee. */
+  gekozen: Set<string>
 }
 
 /**
@@ -125,7 +131,8 @@ export function AcOverzicht({ mappen, contracten, klanten = [], fout, beginMap =
   const [archief, setArchief] = useState(false)
   const [opladen, setOpladen] = useState(beginOpladen)
   const [mapVenster, setMapVenster] = useState<{ modus: 'maak' } | { modus: 'bewerk'; map: Map } | null>(null)
-  const [verplaatsVan, setVerplaatsVan] = useState<AlgemeenContract | null>(null)
+  const [verplaatsVan, setVerplaatsVan] = useState<AlgemeenContract[] | null>(null)
+  const [gekozen, setGekozen] = useState<Set<string>>(new Set())
   // De contracten zoals het scherm ze toont: een verplaatsing staat er meteen, de server volgt.
   const [lijst, setLijst] = useState(contracten)
   useEffect(() => { setLijst(contracten) }, [contracten])
@@ -158,6 +165,19 @@ export function AcOverzicht({ mappen, contracten, klanten = [], fout, beginMap =
   const hier = actief.filter((c) => (c.map_id ?? null) === map)
 
   const wisFilters = () => { setStatus(null); setLabel(null); setZoek(''); setArchief(false); setKlant(null) }
+  const filtersNu = { status: status as string | null, label, zoek, archief, klant }
+  const zetFilters = (f: typeof filtersNu) => { setStatus(f.status as typeof status); setLabel(f.label); setZoek(f.zoek); setArchief(f.archief); setKlant(f.klant) }
+  // Aangevinkt telt enkel zolang het contract in beeld staat: nooit iets verplaatsen dat je niet ziet.
+  const inBeeld = zoekModus ? resultaten : hier
+  const aangeduid = inBeeld.filter((c) => gekozen.has(c.id) && !c.gearchiveerd_op)
+  const kies = (id: string) => setGekozen((g) => { const n = new Set(inBeeld.filter((c) => g.has(c.id)).map((c) => c.id)); if (!n.delete(id)) n.add(id); return n })
+  const erIsKeuze = aangeduid.length > 0
+  useEffect(() => {
+    if (!erIsKeuze) return
+    const toets = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector("[aria-modal='true']")) setGekozen(new Set()) }
+    window.addEventListener('keydown', toets)
+    return () => window.removeEventListener('keydown', toets)
+  }, [erIsKeuze])
   const openMap = (id: string | null) => { wisFilters(); setMap(id) }
   const archiveerRij = async (c: AlgemeenContract) => {
     const aan = !c.gearchiveerd_op
@@ -178,6 +198,28 @@ export function AcOverzicht({ mappen, contracten, klanten = [], fout, beginMap =
     router.refresh()
     if (!stil) toast.success(`“${c.titel}” staat nu in ${naamPad(naar) ?? 'Zonder map'}.`, {
       action: { label: 'Ongedaan maken', onClick: () => { void verplaats({ ...c, map_id: naar }, van, true) } },
+    })
+  }
+  /** Meerdere contracten tegelijk, elk met dezelfde regels als één contract. Ongedaan maken zet elk terug waar het stond. */
+  const verplaatsSamen = async (lijstje: AlgemeenContract[], naar: string | null) => {
+    if (lijstje.length === 1) { await verplaats(lijstje[0], naar); setGekozen(new Set()); return }
+    const mee = lijstje.filter((c) => !redenNietVerplaatsen(c, naar, mappen))
+    if (!mee.length) { toast('Ze zitten al in die map.'); return }
+    const zet = async (groep: { id: string; naar: string | null; van: string | null }[]) => {
+      const doel = new globalThis.Map(groep.map((g) => [g.id, g]))
+      setLijst((l) => l.map((x) => (doel.has(x.id) ? { ...x, map_id: doel.get(x.id)!.naar } : x)))
+      const gelukt: typeof groep = []
+      for (const g of groep) {
+        if (await zetInMap(g.id, g.naar)) gelukt.push(g)
+        else setLijst((l) => l.map((x) => (x.id === g.id ? { ...x, map_id: g.van } : x)))
+      }
+      router.refresh()
+      return gelukt
+    }
+    setGekozen(new Set())
+    const gelukt = await zet(mee.map((c) => ({ id: c.id, naar, van: c.map_id ?? null })))
+    if (gelukt.length) toast.success(`${gelukt.length === 1 ? '1 contract staat' : `${gelukt.length} contracten staan`} nu in ${naamPad(naar) ?? 'Zonder map'}.`, {
+      action: { label: 'Ongedaan maken', onClick: () => { void zet(gelukt.map((g) => ({ id: g.id, naar: g.van, van: g.naar }))) } },
     })
   }
   /** Een map in een andere map (null = bovenaan). */
@@ -203,8 +245,9 @@ export function AcOverzicht({ mappen, contracten, klanten = [], fout, beginMap =
   const [over, setOver] = useState<string | null>(null)
   const eind = () => { sleepRef.current = null; setSleept(null); setOver(null) }
   const dnd: Dnd = {
-    over, sleept, eind,
+    over, sleept, eind, gekozen: new Set(aangeduid.map((c) => c.id)),
     start: (s) => (e) => {
+      if (s.soort === 'contract' && gekozen.has(s.id)) stapelBeeld(e, [lijst.find((c) => c.id === s.id)!, ...aangeduid.filter((c) => c.id !== s.id)].map((c) => c.titel))
       sleepRef.current = s; setSleept(s)
       try { e.dataTransfer.setData('text/plain', s.id); e.dataTransfer.effectAllowed = 'move' } catch { /* oude browser */ }
     },
@@ -221,7 +264,7 @@ export function AcOverzicht({ mappen, contracten, klanten = [], fout, beginMap =
         const s = sleepRef.current
         eind()
         if (!s) return
-        if (s.soort === 'contract') { const c = lijst.find((x) => x.id === s.id); if (c) void verplaats(c, naar) }
+        if (s.soort === 'contract') { const c = lijst.find((x) => x.id === s.id); if (c) void (aangeduid.length > 1 && aangeduid.some((x) => x.id === c.id) ? verplaatsSamen(aangeduid, naar) : verplaats(c, naar)) }
         else void verplaatsMap(s.id, naar)
       },
     }),
@@ -273,6 +316,7 @@ export function AcOverzicht({ mappen, contracten, klanten = [], fout, beginMap =
               ))}
               <button type="button" onClick={() => { setArchief((a) => !a); setStatus(null) }} aria-pressed={archief}
                 className={`text-xs px-3 py-1 rounded-full border inline-flex items-center gap-1 ${archief ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-700 hover:bg-gray-50'}`}><Archive className="h-3 w-3" />Archief ({aantalArchief})</button>
+              <EigenWeergaven lijst="contractbibliotheek" stand={filtersNu} standaard={STANDAARD_FILTERS} zet={zetFilters} />
             </div>
             {labels.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
@@ -305,7 +349,7 @@ export function AcOverzicht({ mappen, contracten, klanten = [], fout, beginMap =
             </div>
           </div>
 
-          {sleept?.soort === 'contract' && <p className="text-xs text-gray-500 -mt-2">Laat het contract los op een map: links in de boom, op een tegel of bovenaan in het pad.</p>}
+          {sleept?.soort === 'contract' && <p className="text-xs text-gray-500 -mt-2">Laat {dnd.gekozen.size > 1 && dnd.gekozen.has(sleept.id) ? `de ${dnd.gekozen.size} contracten` : 'het contract'} los op een map: links in de boom, op een tegel of bovenaan in het pad.</p>}
 
           {!zoekModus && submappen.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
@@ -325,7 +369,7 @@ export function AcOverzicht({ mappen, contracten, klanten = [], fout, beginMap =
           )}
 
           {zoekModus ? (
-            <Lijst lijst={resultaten} naamPad={naamPad} klantNaam={klantNaam} toonPad leeg={archief ? 'Het archief is leeg.' : 'Geen contracten voor deze keuze.'} onArchiveer={archiveerRij} onVerplaats={setVerplaatsVan} dnd={dnd} />
+            <Lijst lijst={resultaten} naamPad={naamPad} klantNaam={klantNaam} toonPad leeg={archief ? 'Het archief is leeg.' : 'Geen contracten voor deze keuze.'} onArchiveer={archiveerRij} onVerplaats={(c) => setVerplaatsVan([c])} onKies={kies} dnd={dnd} />
           ) : !huidig && hier.length === 0 && lijst.length > 0 ? null : (
             <div className="space-y-2">
               <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">{huidig ? `In ${huidig.naam}` : 'Zonder map'}</h2>
@@ -336,7 +380,7 @@ export function AcOverzicht({ mappen, contracten, klanten = [], fout, beginMap =
                   {(huidig || lijst.length === 0) && <button type="button" onClick={() => setOpladen(true)} className="btn-secondary text-sm"><Upload className="h-4 w-4" />PDF opladen{huidig ? ` in ${huidig.naam}` : ''}</button>}
                 </div>
               ) : (
-                <Lijst lijst={hier} naamPad={naamPad} klantNaam={klantNaam} leeg="" onArchiveer={archiveerRij} onVerplaats={setVerplaatsVan} dnd={dnd} />
+                <Lijst lijst={hier} naamPad={naamPad} klantNaam={klantNaam} leeg="" onArchiveer={archiveerRij} onVerplaats={(c) => setVerplaatsVan([c])} onKies={kies} dnd={dnd} />
               )}
             </div>
           )}
@@ -347,15 +391,24 @@ export function AcOverzicht({ mappen, contracten, klanten = [], fout, beginMap =
         onKlaar={(id, tekenen) => { setOpladen(false); router.push(tekenen ? `/admin/algemene-contracten/${id}/tekenen` : `/admin/algemene-contracten/${id}`) }} />}
       {mapVenster && <MapVenster mappen={mappen} bewerk={mapVenster.modus === 'bewerk' ? mapVenster.map : null} beginOuder={mapVenster.modus === 'bewerk' ? mapVenster.map.parent_id ?? null : map}
         onSluit={() => setMapVenster(null)} onKlaar={(verwijderdNaar) => { setMapVenster(null); if (verwijderdNaar !== undefined) setMap(verwijderdNaar); router.refresh() }} />}
-      {verplaatsVan && <VerplaatsVenster contract={verplaatsVan} mappen={mappen} onSluit={() => setVerplaatsVan(null)} onKies={(naar) => { const c = verplaatsVan; setVerplaatsVan(null); void verplaats(c, naar) }} />}
+      {verplaatsVan && <VerplaatsVenster contracten={verplaatsVan} mappen={mappen} onSluit={() => setVerplaatsVan(null)} onKies={(naar) => { const c = verplaatsVan; setVerplaatsVan(null); void verplaatsSamen(c, naar) }} />}
+      {aangeduid.length > 0 && !verplaatsVan && (
+        <div className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-4 pointer-events-none pb-[calc(1rem+env(safe-area-inset-bottom))]">
+          <div className="m-op pointer-events-auto inline-flex items-center gap-2 rounded-full bg-gray-900 text-white pl-4 pr-1.5 py-1.5 text-sm shadow-xl" role="status">
+            <span>{aangeduid.length === 1 ? '1 contract' : `${aangeduid.length} contracten`}</span>
+            <button type="button" onClick={() => setVerplaatsVan(aangeduid)} className="rounded-full bg-white text-gray-900 px-3 py-1.5 text-sm font-medium inline-flex items-center gap-1.5"><FolderInput className="h-4 w-4" />In een map steken</button>
+            <button type="button" onClick={() => setGekozen(new Set())} aria-label="Niets meer aanduiden" title="Niets meer aanduiden" className="h-8 w-8 rounded-full inline-flex items-center justify-center hover:bg-white/20"><X className="h-4 w-4" /></button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
 /** De contracten als lijst; met het mappad erbij bij zoeken. Slepen naar een map, of het mapje rechts; archiveren met het icoontje ernaast. */
-function Lijst({ lijst, naamPad, klantNaam, toonPad = false, leeg, onArchiveer, onVerplaats, dnd }: {
+function Lijst({ lijst, naamPad, klantNaam, toonPad = false, leeg, onArchiveer, onVerplaats, onKies, dnd }: {
   lijst: AlgemeenContract[]; naamPad: (id: string | null) => string | null; klantNaam: (id: string | null | undefined) => string | null; toonPad?: boolean; leeg: string
-  onArchiveer: (c: AlgemeenContract) => void; onVerplaats: (c: AlgemeenContract) => void; dnd: Dnd
+  onArchiveer: (c: AlgemeenContract) => void; onVerplaats: (c: AlgemeenContract) => void; onKies: (id: string) => void; dnd: Dnd
 }) {
   if (!lijst.length) return <div className="card-base text-center py-8 text-sm text-gray-600">{leeg}</div>
   return (
@@ -366,13 +419,14 @@ function Lijst({ lijst, naamPad, klantNaam, toonPad = false, leeg, onArchiveer, 
         const p = naamPad(c.map_id)
         const k = klantNaam(c.client_id)
         const sleepbaar = !c.gearchiveerd_op
+        const aan = dnd.gekozen.has(c.id)
         return (
-          <li key={c.id} className={`group relative select-none ${dnd.sleept?.soort === 'contract' && dnd.sleept.id === c.id ? 'opacity-50' : ''}`}
+          <li key={c.id} className={`group relative select-none ${aan ? 'bg-gray-100' : ''} ${dnd.sleept?.soort === 'contract' && (dnd.sleept.id === c.id || (aan && dnd.gekozen.has(dnd.sleept.id))) ? 'opacity-50' : ''}`}
             draggable={sleepbaar} onDragStart={sleepbaar ? dnd.start({ soort: 'contract', id: c.id }) : undefined} onDragEnd={dnd.eind}>
             {/* De link zelf blijft sleepbaar (Safari start anders geen sleep vanaf een link); de rij vangt het op en zet het contract erin. */}
-            <Link href={`/admin/algemene-contracten/${c.id}`} draggable={sleepbaar} className={`flex items-start gap-3 px-4 py-3 pr-24 hover:bg-gray-50 ${sleepbaar ? 'lg:cursor-grab lg:active:cursor-grabbing' : ''}`}>
-              <FileText className="h-5 w-5 text-gray-400 mt-0.5 shrink-0" />
-              <div className="min-w-0 flex-1">
+            <Link href={`/admin/algemene-contracten/${c.id}`} draggable={sleepbaar} className={`flex max-sm:flex-wrap items-start gap-3 max-sm:gap-y-1.5 px-4 py-3 pr-24 hover:bg-gray-50 ${sleepbaar ? 'lg:cursor-grab lg:active:cursor-grabbing' : ''}`}>
+              <FileText className={`h-5 w-5 text-gray-400 mt-0.5 shrink-0 ${sleepbaar ? `${aan ? 'opacity-0' : 'max-lg:opacity-0 lg:group-hover:opacity-0'}` : ''}`} />
+              <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-2rem)]">
                 <div className="font-medium text-gray-900 truncate">{c.titel}</div>
                 <div className="text-xs text-gray-500 mt-0.5 flex flex-wrap gap-x-2">
                   {k && <span className="inline-flex items-center gap-1 font-medium text-gray-700"><Building2 className="h-3 w-3" />{k}</span>}
@@ -385,8 +439,14 @@ function Lijst({ lijst, naamPad, klantNaam, toonPad = false, leeg, onArchiveer, 
                   <div className="flex flex-wrap gap-1 mt-1.5">{c.labels.map((l) => <span key={l} className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-700">{l}</span>)}</div>
                 )}
               </div>
-              <span className={`status-badge border text-[11px] shrink-0 ${STATUS_INFO[s].cls}`}>{statusLabel(c)}</span>
+              <span className={`status-badge border text-[11px] shrink-0 max-sm:ml-8 ${STATUS_INFO[s].cls}`}>{statusLabel(c)}</span>
             </Link>
+            {/* Aanvinken: op de plaats van het icoontje, zodat de rij niet verspringt. */}
+            {sleepbaar && (
+              <label className={`absolute left-2 top-1.5 h-9 w-9 flex items-center justify-center cursor-pointer ${aan ? '' : 'lg:opacity-0 lg:group-hover:opacity-100 focus-within:opacity-100'}`}>
+                <input type="checkbox" checked={aan} onChange={() => onKies(c.id)} aria-label={`${c.titel} aanduiden`} />
+              </label>
+            )}
             <div className="absolute right-3 top-3 flex gap-0.5 lg:opacity-0 lg:group-hover:opacity-100 focus-within:opacity-100">
               {sleepbaar && (
                 <button type="button" onClick={() => onVerplaats(c)} title="In een map steken" aria-label={`${c.titel} in een map steken`}
@@ -405,7 +465,7 @@ function Lijst({ lijst, naamPad, klantNaam, toonPad = false, leeg, onArchiveer, 
 }
 
 /** In een map steken zonder slepen (gsm): een lijst van alle mappen. */
-function VerplaatsVenster({ contract, mappen, onSluit, onKies }: { contract: AlgemeenContract; mappen: Map[]; onSluit: () => void; onKies: (naar: string | null) => void }) {
+function VerplaatsVenster({ contracten, mappen, onSluit, onKies }: { contracten: AlgemeenContract[]; mappen: Map[]; onSluit: () => void; onKies: (naar: string | null) => void }) {
   const opties: { id: string | null; pad: string; diepte: number }[] = [{ id: null, pad: 'Zonder map', diepte: 0 }, ...boom(mappen).map(({ map: m, pad, diepte }) => ({ id: m.id, pad: m.naam || pad, diepte }))]
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" onClick={onSluit}>
@@ -413,20 +473,20 @@ function VerplaatsVenster({ contract, mappen, onSluit, onKies }: { contract: Alg
         <div className="flex items-start justify-between gap-2 px-5 py-4 border-b border-gray-100">
           <div className="min-w-0">
             <h3 className="font-semibold">In een map steken</h3>
-            <p className="text-xs text-gray-500 truncate">{contract.titel}</p>
+            <p className="text-xs text-gray-500 truncate">{contracten.length === 1 ? contracten[0].titel : `${contracten.length} contracten`}</p>
           </div>
           <button type="button" onClick={onSluit} className="h-8 w-8 shrink-0 flex items-center justify-center rounded-lg hover:bg-gray-100" aria-label="Sluiten"><X className="h-4 w-4" /></button>
         </div>
         <ul className="p-2 overflow-y-auto">
           {opties.map((o) => {
-            const nu = (contract.map_id ?? null) === o.id
+            const nu = contracten.every((c) => (c.map_id ?? null) === o.id)
             return (
               <li key={o.id ?? 'zonder'}>
                 <button type="button" disabled={nu} onClick={() => onKies(o.id)} style={{ paddingLeft: 10 + o.diepte * 16 }}
                   className={`w-full flex items-center gap-2 pr-3 py-2 rounded-lg text-sm text-left ${nu ? 'bg-gray-100 text-gray-500' : 'text-gray-800 hover:bg-gray-100'}`}>
                   {o.id ? <Folder className="h-4 w-4 shrink-0 text-amber-500 fill-amber-100" /> : <FolderOpen className="h-4 w-4 shrink-0 text-gray-400" />}
                   <span className="flex-1 truncate">{o.pad}</span>
-                  {nu && <span className="text-[11px]">zit er nu in</span>}
+                  {nu && <span className="text-[11px]">{contracten.length === 1 ? 'zit er nu in' : 'zitten er nu in'}</span>}
                 </button>
               </li>
             )

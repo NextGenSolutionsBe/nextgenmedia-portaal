@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, useCallback } from 'react'
+import { TOON_TOETSEN } from './sneltoetsen'
 import { useRouter } from 'next/navigation'
 import { Search, Loader2, FileText, Users, Newspaper, Receipt, TrendingUp, ListChecks, UserSquare2, CornerDownLeft, ClipboardPen, Ticket, AppWindow, Clock } from 'lucide-react'
 import { zoekVeld } from '@/lib/zoekveld'
@@ -128,6 +129,12 @@ export function GlobalSearch({ verborgen = false }: { verborgen?: boolean }) {
                   })}
                 </ul>
               )}
+            </div>
+            {/* Enkel met een toetsenbord zinvol. */}
+            <div className="hidden [@media(hover:hover)]:flex items-center justify-end border-t border-gray-100 px-4 py-2">
+              <button type="button" onClick={() => { setOpen(false); window.dispatchEvent(new Event(TOON_TOETSEN)) }} className="text-xs text-gray-500 hover:text-gray-900 inline-flex items-center gap-1.5">
+                <span>Alle sneltoetsen</span><kbd className="rounded border border-gray-300 px-1.5 font-mono text-[11px]">?</kbd>
+              </button>
             </div>
           </div>
         </div>

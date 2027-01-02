@@ -89,3 +89,54 @@ export function cirkelWissel(van: HTMLElement, wissel: () => void) {
   }).catch(() => undefined) // overgeslagen (snel twee keer geklikt): het thema staat al juist
   t.finished.finally(() => html.removeAttribute('data-cirkel')).catch(() => undefined)
 }
+
+// ── Een kaart klapt open tot haar venster ───────────────────────────────────
+let vanaf: { id: string | null; el: HTMLElement; t: number } | null = null
+/** Bij de klik op een kaart, net voor het venster opent: `onClick={(e) => { onthoudKaart(e.currentTarget); open() }}`. */
+export const onthoudKaart = (el: HTMLElement | null) => { vanaf = el ? { el, id: el.getAttribute('data-kaart'), t: Date.now() } : null }
+
+/** Een leeg vlak dat van de ene plaats naar de andere groeit of krimpt. Zo wordt er nooit tekst uitgerekt. */
+function vlakVan(naar: DOMRect, van: DOMRect, ms: number, krimp: boolean) {
+  const v = document.createElement('div')
+  v.setAttribute('aria-hidden', 'true'); v.className = 'bg-white shadow-2xl pointer-events-none'
+  Object.assign(v.style, { position: 'fixed', zIndex: '55', left: `${naar.left}px`, top: `${naar.top}px`, width: `${naar.width}px`, height: `${naar.height}px`, borderRadius: '16px', transformOrigin: '0 0' })
+  document.body.appendChild(v)
+  const klein = `translate(${van.left - naar.left}px, ${van.top - naar.top}px) scale(${van.width / naar.width}, ${van.height / naar.height})`
+  const a = v.animate(krimp ? [{ transform: 'none', opacity: 1 }, { opacity: 0.9, offset: 0.7 }, { transform: klein, opacity: 0 }] : [{ transform: klein, opacity: 1 }, { opacity: 1, offset: 0.55 }, { transform: 'none', opacity: 0 }], { duration: ms, easing: UIT })
+  a.onfinish = a.oncancel = () => v.remove()
+}
+const inBeeld = (r: DOMRect) => r.width > 0 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth
+
+/**
+ * In het venster van die kaart, in een layout-effect: het venster groeit uit de kaart en krimpt bij het sluiten terug.
+ * Geeft de opruimer terug. Op de gsm blijft het een blad van onder in; zonder kaart opent het venster zoals altijd.
+ */
+export function klapUitKaart(venster: HTMLElement | null): (() => void) | undefined {
+  const k = vanaf; vanaf = null
+  if (!venster || !k || Date.now() - k.t > 1000 || weinigBeweging() || window.innerWidth < 640) return undefined
+  const kaart = k.el.getBoundingClientRect(), doel = venster.getBoundingClientRect()
+  if (!inBeeld(kaart) || !doel.width || !doel.height) return undefined
+  venster.style.animation = 'none'
+  // Het lege vlak groeit boven het donkere, en maakt dan plaats voor de inhoud. Klikken en typen kan al van in het begin.
+  venster.animate([{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1, offset: 0.6 }, { opacity: 1 }], { duration: 300 })
+  vlakVan(doel, kaart, 300, false)
+  return () => {
+    // De kaart kan intussen in een andere kolom staan, of weg zijn.
+    const nu = k.el.isConnected ? k.el : k.id ? document.querySelector<HTMLElement>(`[data-kaart="${CSS.escape(k.id)}"]`) : null
+    if (!nu || document.hidden || weinigBeweging()) return
+    const terug = nu.getBoundingClientRect(), was = venster.getBoundingClientRect()
+    if (inBeeld(terug) && was.width) vlakVan(was, terug, 220, true)
+  }
+}
+
+/** Wat onder je muis hangt als je meerdere rijen sleept: hoogstens vier kaartjes op elkaar en het aantal. */
+export function stapelBeeld(e: { dataTransfer: DataTransfer }, titels: string[]) {
+  if (titels.length < 2) return
+  const s = document.createElement('div'); s.className = 'm-stapel'; s.setAttribute('aria-hidden', 'true')
+  const top = titels.slice(0, 4)
+  top.slice().reverse().forEach((t, i) => { const k = document.createElement('span'), diep = top.length - 1 - i; k.textContent = diep ? '' : t; k.style.transform = `translate(${diep * 5}px, ${diep * 7 + 6}px)`; s.append(k) })
+  const n = document.createElement('b'); n.textContent = String(titels.length); s.append(n)
+  document.body.append(s)
+  try { e.dataTransfer.setDragImage(s, 20, 24) } catch { /* oude browser: het gewone sleepbeeld */ }
+  window.setTimeout(() => s.remove(), 0)
+}

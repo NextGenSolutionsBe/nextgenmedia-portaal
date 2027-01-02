@@ -8,6 +8,7 @@ import { Loader2, FileText, Eye, Copy, Send, Ban, Trash2, Upload, Plus, Pencil, 
 import { createClient } from '@/lib/supabase/client'
 import { formatEuro } from '@/lib/utils'
 import { zoekVeld } from '@/lib/zoekveld'
+import { EigenWeergaven, useTerugFilters } from '@/components/admin/eigen-weergaven'
 import { kopieer } from '@/lib/kopieer'
 import { MERK_STIJL, type MailMerk } from '@/lib/merk-mail'
 import { verwijderVraag, offerteWeergave, moetOpvolgen, MAX_PDF, type Offerte, type Sjabloon } from '@/lib/offertes'
@@ -53,11 +54,15 @@ export function OffertesClient({ tabStart, focus, alleBedrijven = false }: { tab
   )
 }
 
+const STANDAARD_FILTERS = { filter: 'alles' as string, zoek: '' }
+
 function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBedrijven: boolean }) {
   const [rijen, setRijen] = useState<Rij[] | null>(null)
   const [mislukt, setMislukt] = useState(false)
   const [filter, setFilter] = useState<Filter>('alles')
   const [zoek, setZoek] = useState('')
+  const zetFilters = (f: typeof STANDAARD_FILTERS) => { setFilter(f.filter as Filter); setZoek(f.zoek) }
+  useTerugFilters('offertes', { filter, zoek }, STANDAARD_FILTERS, zetFilters)
   const [mail, setMail] = useState<Rij | null>(null)
   const [aanvaard, setAanvaard] = useState<Rij | null>(null)
   const [branding, setBranding] = useState<Rij | null>(null)
@@ -142,6 +147,7 @@ function OffertesLijst({ focus, alleBedrijven }: { focus: string | null; alleBed
 
       <div className="flex flex-wrap items-center gap-1.5">
         {FILTERS.map((f) => <button key={f.k} type="button" onClick={() => setFilter(f.k)} className={chip(filter === f.k)}>{f.l} ({aantal(f.k)})</button>)}
+        <EigenWeergaven lijst="offertes" stand={{ filter, zoek }} standaard={STANDAARD_FILTERS} zet={zetFilters} />
         <div className="relative w-full sm:w-auto sm:ml-auto">
           <Search className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input {...zoekVeld('offertes')} value={zoek} onChange={(e) => setZoek(e.target.value)} placeholder="Zoek klant of titel" className="h-8 w-full sm:w-48 pl-8 pr-2 text-xs border border-gray-200 rounded-lg bg-white" />

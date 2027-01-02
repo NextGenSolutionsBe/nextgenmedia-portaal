@@ -3,12 +3,14 @@
 import { useEffect, useState } from 'react'
 import { WifiOff } from 'lucide-react'
 import { weinigBeweging } from '@/lib/beweging'
+import { emailStand } from '@/lib/veld-stand'
 
 /**
  * Het gevoel van de app, één keer per layout (2 jan 2027, uit het UI/UX-handboek):
  * - een uitleg bij knoppen die meteen leesbaar is (in plaats van het trage gele vakje van de browser);
  * - op de gsm een venster van onder wegvegen, precies alsof je ernaast tikt;
- * - een seintje als het internet weg is.
+ * - een seintje als het internet weg is;
+ * - een e-mailadres dat niet klopt krijgt een rode rand zodra je het veld verlaat, en wordt groen zodra het juist is.
  * Alles luistert op het document: schermen hoeven niets te doen en blijven zonder ook gewoon werken.
  */
 export function AppGevoel() {
@@ -17,7 +19,7 @@ export function AppGevoel() {
     const kijk = () => setWeg(!navigator.onLine)
     kijk()
     window.addEventListener('online', kijk); window.addEventListener('offline', kijk)
-    const af = [tips(), wegvegen()]
+    const af = [tips(), wegvegen(), veldcheck()]
     return () => { window.removeEventListener('online', kijk); window.removeEventListener('offline', kijk); af.forEach((f) => f()) }
   }, [])
   return (
@@ -25,6 +27,24 @@ export function AppGevoel() {
       {weg && <div className="m-op inline-flex items-center gap-2 rounded-full bg-gray-900 text-white px-4 py-2 text-sm shadow-xl"><WifiOff className="h-4 w-4" />Geen internet. Bewaren lukt pas als je weer verbinding hebt.</div>}
     </div>
   )
+}
+
+/**
+ * E-mailvelden kleuren mee (enkel tonen: opslaan en versturen kijken zelf na, zoals altijd). Pas een fout als je klaar bent
+ * met typen en het veld verlaat; een fout die je verbetert, verdwijnt meteen.
+ */
+function veldcheck(): () => void {
+  const isVeld = (e: Event): HTMLInputElement | null => { const t = e.target; return t instanceof HTMLInputElement && t.type === 'email' && !t.readOnly && !t.disabled ? t : null }
+  const zet = (v: HTMLInputElement, uit: '' | 'goed' | 'fout') => {
+    if (uit) v.dataset.check = uit; else delete v.dataset.check
+    // Enkel ons eigen teken weghalen: een scherm dat zelf een fout meldt, blijft de baas.
+    if (uit === 'fout') { if (!v.hasAttribute('aria-invalid')) { v.setAttribute('aria-invalid', 'true'); v.dataset.checkAria = '' } }
+    else if (v.dataset.checkAria !== undefined) { v.removeAttribute('aria-invalid'); delete v.dataset.checkAria }
+  }
+  const typt = (e: Event) => { const v = isVeld(e); if (v) { const s = emailStand(v.value, v.multiple); zet(v, s === 'fout' ? '' : s) } }
+  const weg = (e: Event) => { const v = isVeld(e); if (v) { const s = emailStand(v.value, v.multiple); zet(v, s === 'goed' ? '' : s) } }
+  document.addEventListener('input', typt); document.addEventListener('focusout', weg)
+  return () => { document.removeEventListener('input', typt); document.removeEventListener('focusout', weg) }
 }
 
 /** Tooltips uit het gewone `title`-attribuut. Enkel met een muis; het attribuut staat terug zodra de muis weg is. */

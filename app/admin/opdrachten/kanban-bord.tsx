@@ -15,7 +15,7 @@ import { geopendTekst } from '@/lib/klant-geopend'
 import { datumKort, type KaartOpdracht } from './types'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { opvolgRegel } from '@/lib/opdrachten-opvolgtaak'
-import { vloei } from '@/lib/beweging'
+import { onthoudKaart, vloei } from '@/lib/beweging'
 import { RolCijfer } from '@/components/ui/rol-cijfer'
 
 const PER_KOLOM = 30
@@ -255,8 +255,8 @@ function Kaart({ o, sleept, menuOpen, onOpen, onTaak, onMenu, onKolom, onVerwijd
       draggable
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      onClick={onOpen}
-      onKeyDown={(e) => { if (e.key === 'Enter') onOpen() }}
+      onClick={(e) => { onthoudKaart(e.currentTarget); onOpen() }}
+      onKeyDown={(e) => { if (e.key === 'Enter') { onthoudKaart(e.currentTarget); onOpen() } }}
       tabIndex={0}
       className={`group relative rounded-xl border border-black/[0.07] hover:border-black/[0.16] bg-white pl-3.5 pr-3 py-2.5 cursor-pointer select-none shadow-[0_1px_2px_rgba(15,15,15,0.04)] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 ${sleept ? 'opacity-40 m-sleept' : ''}`}>
       {/* Het bedrijf als streep links (blauw = Solutions, geel = Media), zoals vroeger het randje. */}

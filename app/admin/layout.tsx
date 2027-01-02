@@ -6,6 +6,7 @@ import { AdminTopBar } from '@/components/admin/admin-topbar'
 import { MijnModules } from '@/components/admin/mijn-modules'
 import { Meldingen } from '@/components/ui/meldingen'
 import { AppGevoel } from '@/components/app-gevoel'
+import { Sneltoetsen } from '@/components/admin/sneltoetsen'
 import { SnelLaden } from '@/components/snel-laden'
 import { leesInstellingen, leesPersoon, leesVoorkeuren } from '@/lib/instellingen/laden'
 import { moduleBeschikbaar, magActie, openModules, MODULE_INSTELLINGEN_KEY } from '@/lib/instellingen/model'
@@ -52,6 +53,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <SnelLaden wie={ik.userId} />
       <Meldingen />
       <AppGevoel />
+      <Sneltoetsen />
       <AdminSidebar
         allowedModules={allowedModules}
         isEmployee={role === 'employee'}

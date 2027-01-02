@@ -5,7 +5,8 @@ import { bronNaam } from '@/lib/sales/bronnen'
 import { DoorgevenKnop } from '@/components/admin/doorgeven-knop'
 import { DoorverwezenDoor } from '@/components/admin/doorverwezen-door'
 import { isDoorverwezen } from '@/lib/sales/doorverwijzing'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { klapUitKaart } from '@/lib/beweging'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import {
@@ -252,6 +253,10 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
     return () => window.removeEventListener('keydown', toets)
   }, [bewaar, sluit])
 
+  // Het venster groeit uit de kaart waar je op klikte, en gaat bij het sluiten daarnaar terug.
+  const vak = useRef<HTMLElement>(null)
+  useLayoutEffect(() => klapUitKaart(vak.current), [])
+
   const wisselDienst = (d: string) => zet('diensten', c.diensten.includes(d) ? c.diensten.filter((x) => x !== d) : normaliseerDiensten([...c.diensten, d]))
   const voegEigenDienstToe = () => { if (!eigenDienst.trim()) return; zet('diensten', normaliseerDiensten([...c.diensten, eigenDienst])); setEigenDienst('') }
   const viaVast = OFFERTE_VIA.some((v) => v.key === c.offerte_via)
@@ -262,7 +267,7 @@ export function OpdrachtVenster({ o, nieuwKolom, klanten, contracten, facturen, 
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={sluit}>
-      <aside data-venster role="dialog" aria-modal="true" aria-label={o ? o.titel : 'Nieuw project'}
+      <aside ref={vak} data-venster role="dialog" aria-modal="true" aria-label={o ? o.titel : 'Nieuw project'}
         className="w-full sm:max-w-2xl h-full bg-white shadow-2xl flex flex-col" onClick={(e) => e.stopPropagation()}>
         {/* Kop in de kleur van de dienst: zo zie je meteen hoe de kaart eruitziet. */}
         <header className="px-5 pt-4 pb-4 border-b border-gray-200 bg-white">

@@ -7,6 +7,7 @@ import {
   ListChecks, Plus, RotateCcw, Search, Settings2, Timer, Trash2, X,
 } from 'lucide-react'
 import { zoekVeld } from '@/lib/zoekveld'
+import { EigenWeergaven, useTerugFilters } from '@/components/admin/eigen-weergaven'
 import { PersoonFoto } from '@/components/admin/persoon-foto'
 import { Kop, Venster, Chip, tijdstip } from '@/app/admin/nextgensolutions/ui'
 import {
@@ -25,7 +26,8 @@ import { haalKlanten } from '@/lib/klanten-lijst'
 import { useLaatsteVraag, useNieuwste } from '@/lib/laatste-vraag'
 import { LaadFout } from '@/components/ui/laad-fout'
 import { PaginaLink } from '@/components/admin/mijn-modules'
-import { vloei } from '@/lib/beweging'
+import { useConcept } from '@/lib/concept-tekst'
+import { onthoudKaart, vloei } from '@/lib/beweging'
 
 /**
  * Projecten (30 nov 2026): het werk na de Pipeline, per bedrijf. Bovenaan "Alles"
@@ -37,6 +39,7 @@ import { vloei } from '@/lib/beweging'
 type Bord = Omit<BordData, 'kaarten'> & { kaarten: (BordData['kaarten'][number] & { taken?: number; minuten?: number; facturatie?: FacturatieSoort; uurtarief?: number | null })[]; zaakvoerder?: boolean; ik?: string | null }
 type Kaart = Bord['kaarten'][number]
 
+const STANDAARD_FILTERS = { tab: 'alles', zoek: '', wie: null as string | null, archief: false }
 const vandaag = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' })
 const dagenSinds = (iso: string) => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 86_400_000))
 
@@ -62,6 +65,10 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
   const [nieuw, setNieuw] = useState(false)
   const [rendabel, setRendabel] = useState(false)
 
+  const weergaven = bedrijf === 'nextgensolutions' ? 'projecten-solutions' as const : 'projecten-media' as const
+  const filtersNu = { tab, zoek, wie, archief }
+  const zetFilters = (f: typeof STANDAARD_FILTERS) => { setTab(f.tab); setZoek(f.zoek); setWie(f.wie); setArchief(f.archief) }
+  useTerugFilters(weergaven, filtersNu, STANDAARD_FILTERS, zetFilters)
   // Welk bord er geladen is: het gewone bord mag nooit als Archief (of omgekeerd) in beeld blijven als het laden mislukt.
   const bord = `${pad}|${archief ? 'archief' : ''}`
   const [dataVan, setDataVan] = useState('')
@@ -175,6 +182,7 @@ export function ProjectenBord({ bedrijf, tabs }: { bedrijf: UitvoeringBedrijf; t
             {mensen.map((m) => <Chip key={m} aan={wie === m} onClick={() => setWie(wie === m ? null : m)}><span className="inline-flex items-center gap-1"><PersoonFoto naam={m} maat={16} />{m === data.ik || m.split(' ')[0] === data.ik ? 'Mijn projecten' : m.split(' ')[0]}</span></Chip>)}
           </div>
         )}
+        <EigenWeergaven lijst={weergaven} stand={filtersNu} standaard={STANDAARD_FILTERS} zet={zetFilters} rustig={['tab', 'archief']} />
       </div>
 
       {fout && dataVan === bord && <LaadFout klein opnieuw={laad} tekst="Het bord kon niet ververst worden." />}
@@ -237,8 +245,8 @@ function Wie({ namen }: { namen: string[] }) {
 function KaartBlok({ k, fases, sleept, archief, onOpen, onDrag, onVolgende, onImplementatie }: { k: Kaart; fases: Fase[]; sleept: boolean; archief: boolean; onOpen: () => void; onDrag: (aan: boolean) => void; onVolgende: (fase: string) => void; onImplementatie?: () => void }) {
   const volgende = volgendeFase(fases, k.fase)
   return (
-    <article draggable={!archief} onDragStart={() => onDrag(true)} onDragEnd={() => onDrag(false)} onClick={onOpen} tabIndex={0}
-      onKeyDown={(e) => { if (e.key === 'Enter') onOpen() }}
+    <article data-kaart={k.id} draggable={!archief} onDragStart={() => onDrag(true)} onDragEnd={() => onDrag(false)} onClick={(e) => { onthoudKaart(e.currentTarget); onOpen() }} tabIndex={0}
+      onKeyDown={(e) => { if (e.key === 'Enter') { onthoudKaart(e.currentTarget); onOpen() } }}
       className={`group relative rounded-lg border border-gray-200 bg-white px-2.5 py-2 cursor-pointer hover:border-gray-300 hover:shadow-sm transition ${sleept ? 'opacity-40 m-sleept' : ''}`}>
       <p className="text-[13px] font-medium text-gray-900 leading-snug truncate pr-6">{k.klant_naam || k.titel}</p>
       {k.klant_naam && k.titel && k.titel !== k.klant_naam && <p className="text-xs text-gray-500 leading-snug line-clamp-2">{k.titel}</p>}
@@ -292,7 +300,7 @@ function AllesLijst({ kaarten, fasesPer, onOpen, archief }: { kaarten: Kaart[]; 
         const fase = fases.length ? faseVanKaart(fases, k.fase) : null
         const stap = fase ? fases.findIndex((f) => f.key === fase.key) + 1 : 0
         return (
-          <button key={k.id} type="button" onClick={() => onOpen(k.id)} className="w-full text-left px-4 py-3 hover:bg-gray-50 flex items-center gap-3 flex-wrap sm:flex-nowrap">
+          <button key={k.id} type="button" data-kaart={k.id} onClick={(e) => { onthoudKaart(e.currentTarget); onOpen(k.id) }} className="w-full text-left px-4 py-3 hover:bg-gray-50 flex items-center gap-3 flex-wrap sm:flex-nowrap">
             <div className="min-w-0 flex-1 basis-full sm:basis-auto">
               <p className="text-sm font-medium text-gray-900 truncate">{k.klant_naam || k.titel}{k.klant_naam && k.titel !== k.klant_naam ? <span className="font-normal text-gray-500"> · {k.titel}</span> : null}</p>
               <p className="text-xs text-gray-500 flex items-center gap-1.5 flex-wrap">
@@ -331,7 +339,7 @@ function KiesRij({ kaart, onOpen, onKies }: { kaart: Kaart; onOpen: () => void; 
 function KaartVenster({ id, fasesPer, team, onSluit, onGewijzigd }: { id: string; fasesPer: Map<string, Fase[]>; team: string[]; onSluit: () => void; onGewijzigd: () => void }) {
   const [d, setD] = useState<{ kaart: UitvoeringKaart; notities: UitvoeringNotitie[]; contract: { id: string; titel: string } | null; levering?: { id: string } | null; bijlagen?: Bijlage[]; taken?: Taak[]; briefing?: string | null; briefing_json?: unknown } | null>(null)
   const [bezig, setBezig] = useState(false)
-  const [tekst, setTekst] = useState('')
+  const [tekst, setTekst] = useConcept(`project:${id}`)
   const [omschrijving, setOmschrijving] = useState('')
   const [titel, setTitel] = useState('')
 

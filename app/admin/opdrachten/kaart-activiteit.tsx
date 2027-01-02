@@ -3,6 +3,7 @@
 import { zekerWeten } from '@/lib/bevestig'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
+import { useConcept } from '@/lib/concept-tekst'
 import {
   ArrowDownLeft, ArrowRightLeft, ArrowUpRight, BellRing, Briefcase, CalendarCheck, Check, CheckCircle2, ChevronDown, ExternalLink, FileSignature,
   FileText, Info, ListTodo, Loader2, Lock, MessageSquare, PenLine, Plus, Receipt, RotateCcw, Send, Trash2,
@@ -240,7 +241,7 @@ export function KaartActiviteit({ opdrachtId, ik, taken, gebeurtenissen, versie 
 }) {
   const [lijst, setLijst] = useState<Notitie[] | null>(null)
   const [mislukt, setMislukt] = useState(false)
-  const [tekst, setTekst] = useState('')
+  const [tekst, setTekst] = useConcept(`opdracht:${opdrachtId}`)
   // "Opvolgen": de notitie plaatsen en meteen een opvolgtaak (wat, wanneer, wie) met de notitie erbij.
   const [opvolgen, setOpvolgen] = useState<{ notitie: string } | null>(null)
   const [bezig, setBezig] = useState(false)

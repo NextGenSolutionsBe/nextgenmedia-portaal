@@ -1,5 +1,7 @@
 'use client'
 
+import { useLayoutEffect, useRef } from 'react'
+import { klapUitKaart } from '@/lib/beweging'
 import Link from 'next/link'
 import { X } from 'lucide-react'
 import type { Fase } from '@/lib/ngs/model'
@@ -72,9 +74,12 @@ export function Kop({ actief, titel, sub, rechts, tabs }: { actief: KopTab; tite
 
 /** Op de gsm een blad van onderen, op de computer een venster in het midden. */
 export function Venster({ titel, sub, onSluit, children, breed }: { titel: React.ReactNode; sub?: React.ReactNode; onSluit: () => void; children: React.ReactNode; breed?: boolean }) {
+  // Geopend vanaf een kaart op een bord: het venster groeit eruit (enkel dan).
+  const vak = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => klapUitKaart(vak.current), [])
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/30 sm:p-4" onClick={onSluit}>
-      <div className={`bg-white w-full ${breed ? 'sm:max-w-2xl' : 'sm:max-w-lg'} rounded-t-2xl sm:rounded-2xl shadow-xl max-h-[92dvh] overflow-y-auto overscroll-contain`} onClick={(e) => e.stopPropagation()} role="dialog" aria-label={typeof titel === 'string' ? titel : undefined}>
+      <div ref={vak} className={`bg-white w-full ${breed ? 'sm:max-w-2xl' : 'sm:max-w-lg'} rounded-t-2xl sm:rounded-2xl shadow-xl max-h-[92dvh] overflow-y-auto overscroll-contain`} onClick={(e) => e.stopPropagation()} role="dialog" aria-label={typeof titel === 'string' ? titel : undefined}>
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-gray-100 sticky top-0 bg-white z-10">
           <div className="min-w-0"><h3 className="font-semibold truncate">{titel}</h3>{sub && <div className="text-xs text-gray-500 mt-0.5">{sub}</div>}</div>
           <button type="button" onClick={onSluit} className="h-8 w-8 shrink-0 rounded-lg flex items-center justify-center hover:bg-gray-100" aria-label="Sluiten"><X className="h-4 w-4" /></button>

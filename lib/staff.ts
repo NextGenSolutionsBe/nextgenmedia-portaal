@@ -119,6 +119,8 @@ export const STAFF_API_WHITELIST = [
   '/api/admin/bedrijven',
   // Adressen opzoeken terwijl je typt (afspraken, shoots): enkel het adres gaat naar OpenStreetMap.
   '/api/admin/adressen',
+  // Eigen weergaven (bewaarde filters van een lijst): enkel die van het eigen account.
+  '/api/admin/weergaven',
 ]
 
 /** Gevoelige API-paden die ALTIJD admin-only blijven, ook al valt het pad binnen

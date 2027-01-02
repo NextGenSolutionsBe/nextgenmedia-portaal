@@ -11659,3 +11659,17 @@ alter table public.invoices add column if not exists credit_reden text;
 create index if not exists invoices_credit_van_idx on public.invoices (credit_van) where credit_van is not null;
 create unique index if not exists invoices_credit_open_uniek on public.invoices (credit_van)
   where credit_van is not null and status not in ('verstuurd','gefactureerd','betaald','geannuleerd','gecrediteerd');
+
+-- ── Eigen weergaven (2 jan 2027): filters van een lijst onder een eigen naam, per gebruiker. Enkel de server leest. ──
+-- Terugdraaien: supabase/terugdraaien/eigen-weergaven.sql.
+create table if not exists public.eigen_weergaven (
+  id uuid primary key default gen_random_uuid(),
+  auth_user_id uuid not null,
+  lijst text not null,
+  naam text not null check (char_length(naam) between 1 and 40),
+  stand jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists eigen_weergaven_naam_uniek on public.eigen_weergaven (auth_user_id, lijst, lower(naam));
+alter table public.eigen_weergaven enable row level security;
+revoke all on public.eigen_weergaven from anon, authenticated;

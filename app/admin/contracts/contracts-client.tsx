@@ -32,6 +32,7 @@ import {
 } from '@/lib/contracten/looptijd'
 import { bewaarNavigatie, bewaarContext, leesContext } from '@/lib/contract-navigatie'
 import { zoekVeld } from '@/lib/zoekveld'
+import { EigenWeergaven } from '@/components/admin/eigen-weergaven'
 import { isTegentekenaar } from '@/lib/contracten/verantwoordelijke'
 
 export type Contract = OverzichtContract & {
@@ -74,6 +75,11 @@ type Template = { id: string; name: string }
 
 const ALL_SERVICES = ['social-media', 'webdesign', 'foto-video', 'grafisch-ontwerp', 'marketing-consultancy', 'ads']
 const MAPPEN_SLEUTEL = 'ngm.contractMappen'
+
+const STANDAARD_FILTERS = {
+  categorie: 'alle', filterClient: 'all', filterService: 'all', filterStatus: 'all', filterTemplate: 'all', filterType: 'all', filterDuration: 'all', filterLinked: 'all',
+  filterOns: 'all', filterInvoice: 'all', filterMail: 'all', dateFrom: '', dateTo: '', sorteer: 'klant', query: '',
+}
 
 export function ContractsClient({
   initialContracts, clients, templates = [], contracttypes = [], initialStatus = 'all', initialTegentekenen = false, bedrijfChip,
@@ -261,6 +267,13 @@ export function ContractsClient({
 
   const hasActiveFilters = categorie !== 'alle' || filterClient !== 'all' || filterService !== 'all' || filterStatus !== 'all' || filterTemplate !== 'all' || filterType !== 'all' || filterDuration !== 'all' || filterLinked !== 'all' || filterOns !== 'all' || filterInvoice !== 'all' || filterMail !== 'all' || dateFrom !== '' || dateTo !== '' || query.trim() !== ''
 
+  // Eigen weergaven: alle filters samen onder een naam.
+  const filtersNu = { categorie: categorie as string, filterClient, filterService, filterStatus, filterTemplate, filterType, filterDuration, filterLinked, filterOns, filterInvoice, filterMail, dateFrom, dateTo, sorteer: sorteer as string, query: query.trim() }
+  const zetFilters = (f: typeof filtersNu) => {
+    setCategorie(isCategorie(f.categorie) ? f.categorie : 'alle'); setFilterClient(f.filterClient); setFilterService(f.filterService); setFilterStatus(f.filterStatus); setFilterTemplate(f.filterTemplate)
+    setFilterType(f.filterType); setFilterDuration(f.filterDuration); setFilterLinked(f.filterLinked); setFilterOns(f.filterOns); setFilterInvoice(f.filterInvoice); setFilterMail(f.filterMail)
+    setDateFrom(f.dateFrom); setDateTo(f.dateTo); setSorteer(f.sorteer as Sortering); setQuery(f.query)
+  }
   const clearFilters = () => {
     setCategorie('alle')
     setFilterClient('all')
@@ -386,9 +399,10 @@ export function ContractsClient({
 
       {/* Werkbalk + filters */}
       <div className="card-base">
-        <div className="flex items-center gap-2 mb-3">
+        <div className="flex items-center gap-2 mb-3 min-h-[30px] flex-wrap">
           <FilterIcon className="h-4 w-4 text-gray-400" />
           <h2 className="text-sm font-semibold text-gray-700">Zoeken & filteren</h2>
+          <EigenWeergaven lijst="contracten" stand={filtersNu} standaard={STANDAARD_FILTERS} zet={zetFilters} rustig={['categorie', 'sorteer']} />
           {hasActiveFilters && (
             <button onClick={clearFilters} className="ml-auto text-xs text-gray-500 hover:text-black flex items-center gap-1">
               <X className="h-3 w-3" />

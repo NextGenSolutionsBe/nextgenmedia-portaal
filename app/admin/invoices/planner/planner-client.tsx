@@ -20,6 +20,7 @@ import { KilometerVenster } from '../kilometer-venster'
 import { ExportKnop } from '@/components/admin/export-knop'
 import { facturenWerkmap, type FactuurExportRij } from '@/lib/excel/rapporten/facturen'
 import { zoekVeld } from '@/lib/zoekveld'
+import { EigenWeergaven, useTerugFilters } from '@/components/admin/eigen-weergaven'
 import { MaanddoelPerBedrijf, useMaanddoelen } from './maanddoel-bedrijf'
 import { pastBijFilter, BEDRIJF_FILTERS, type BedrijfFilter } from '@/lib/bedrijven/model'
 import { haalJson, uitGeheugen } from '@/lib/snel-laden'
@@ -61,6 +62,11 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
   const [anker, setAnker] = useState<string>(isDatum(startDatum) ? startDatum : vandaag)
   const [filters, setFilters] = useState<Filters>(LEEG_FILTERS)
   const [sortering, setSortering] = useState<Sortering | null>(null)
+  // Eigen weergaven: alle filters samen onder een naam; de maand hoort er niet bij, die kies je zelf.
+  const standaardFilters = { bedrijf: startBedrijf as string, weergave: 'lijst' as string, tab: 'te_factureren' as string, ...LEEG_FILTERS }
+  const filtersNu: typeof standaardFilters = { bedrijf, weergave, tab, ...filters }
+  const zetFilters = ({ bedrijf: b, weergave: w, tab: t, ...f }: typeof standaardFilters) => { setBedrijf(b as BedrijfFilter); setWeergave(w as Weergave); setTab(t as Tab); setSortering(null); setFilters(f) }
+  useTerugFilters('facturen', filtersNu, standaardFilters, zetFilters)
   const [data, setData] = useState<Data | null>(null)
   const [laden, setLaden] = useState(false)
   const [fout, setFout] = useState<string | null>(null)
@@ -408,6 +414,7 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
             <span className="text-xs text-gray-500">Op geplande facturatiedatum{filtersActief(filters) ? ' · met je zoekopdracht/filters' : ''}</span>
           </div>
         )}
+        <EigenWeergaven lijst="facturen" stand={filtersNu} standaard={standaardFilters} zet={zetFilters} rustig={['tab', 'weergave']} />
         {weergave !== 'lijst' && <div className="flex items-center gap-2 flex-wrap">{maandNav}<DatumInvoer type="month" waarde={ym} onKies={(m) => setAnker(`${m}-01`)} className={sel} aria-label="Maand kiezen" /></div>}
 
         {toonFilters && (
