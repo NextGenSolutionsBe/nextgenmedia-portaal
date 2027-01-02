@@ -1,0 +1,17 @@
+-- Terugdraaien werking versie 3, fase 6b (28 nov 2026). Enkel uitvoeren als het echt moet.
+-- Alles van deze fase is additief: de kolommen, de tabel en de bucket mogen blijven staan; oude schermen lezen ze niet.
+-- Er werd geen bestaande rij aangepast of gewist.
+-- 1. Geen sparsessies meer (de rapporten zelf blijven bewaard):
+-- UPDATE klant_meetings SET meeting_soort = NULL WHERE meeting_soort = 'sparren';
+-- 2. Taken die uit een sparrapport bij de klant kwamen, blijven gewone klanttaken; de sleutel weghalen kan:
+-- UPDATE client_tasks SET bron_ref = NULL WHERE bron_ref LIKE 'sparrapport:%';
+-- 3. Website-onderhoud zonder uren (pakket en bestede tijd blijven als gegevens staan):
+-- UPDATE clients SET onderhoud_pakket = NULL WHERE onderhoud_pakket IS NOT NULL;
+-- 4. De instellingen van deze fase (Instellingen → Werking → Shoots, Website-onderhoud, Sparrapport):
+-- UPDATE app_settings SET value = value - 'uitvoering' WHERE key = 'werking';
+-- 5. Volledig weg (enkel als niemand de gegevens nog nodig heeft; dit verwijdert data):
+-- DROP TABLE IF EXISTS sparrapporten;
+-- ALTER TABLE klant_meetings DROP COLUMN IF EXISTS meeting_soort;
+-- ALTER TABLE client_tasks DROP COLUMN IF EXISTS bron_ref;
+-- ALTER TABLE clients DROP COLUMN IF EXISTS onderhoud_pakket, DROP COLUMN IF EXISTS onderhoud_database;
+-- ALTER TABLE webdesign_change_requests DROP COLUMN IF EXISTS besteed_minuten, DROP COLUMN IF EXISTS afgerond_op;

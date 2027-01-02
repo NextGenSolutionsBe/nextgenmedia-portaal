@@ -1,21 +1,25 @@
-import { createAdminSupabaseClient } from '@/lib/supabase/server'
+import { createAdminSupabaseClient, getSessionUser } from '@/lib/supabase/server'
+import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronLeft } from 'lucide-react'
 import { SignatureZoneEditor } from './signature-zone-editor'
+import { onsZoneVan } from '@/lib/contracten/tegenhandtekening'
+import { rijOfFout } from '@/lib/leesfout'
 
 export default async function ContractSetupPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const admin = createAdminSupabaseClient()
 
   // Use select('*') so missing sig_* columns don't error
-  const { data: contractRaw } = await admin
+  const contractRaw = rijOfFout(await admin
     .from('contracts')
     .select('*')
     .eq('id', id)
-    .maybeSingle()
+    .maybeSingle())
 
   if (!contractRaw || contractRaw.status === 'signed') notFound()
+  if (!(await magRijZien((await getSessionUser())?.id, 'contracts', id))) notFound()
 
   // Default sig fields in case the migration hasn't run yet
   const contract = {
@@ -42,7 +46,7 @@ export default async function ContractSetupPage({ params }: { params: Promise<{ 
           <ChevronLeft className="h-4 w-4" />
         </Link>
         <div>
-          <h1 className="text-xl font-bold">Handtekeningzone instellen</h1>
+          <h1 className="text-xl font-semibold">AI-velden & handtekeningen</h1>
           <p className="text-sm text-gray-500 mt-0.5">{contract.title}</p>
         </div>
       </div>
@@ -50,6 +54,7 @@ export default async function ContractSetupPage({ params }: { params: Promise<{ 
       <SignatureZoneEditor
         contractId={id}
         pdfUrl={pdfUrl}
+        initialFields={Array.isArray(contractRaw.detected_fields) ? contractRaw.detected_fields : []}
         initialZone={{
           sig_page:   contract.sig_page,
           sig_x_pct:  contract.sig_x_pct,
@@ -57,6 +62,8 @@ export default async function ContractSetupPage({ params }: { params: Promise<{ 
           sig_width:  contract.sig_width,
           sig_height: contract.sig_height,
         }}
+        initialOns={onsZoneVan(contract)}
+        onsBewaard={!!contractRaw.ons_sig_page}
       />
     </div>
   )

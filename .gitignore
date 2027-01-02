@@ -1,3 +1,26 @@
+# Next.js build output
+.next/
+out/
+next-env.d.ts
+
+# Build info / caches
+tsconfig.tsbuildinfo
+*.tsbuildinfo
+
+# Environment files (never commit secrets)
+.env
+.env.local
+.env*.local
+.env.*
+!.env.example
+
+# Sleutels voor het ondertekenen, en het rapport met leadgegevens (scripts/leads-controle.ts)
+*.p8
+*.p12
+*.pfx
+*.pem
+leads-controle-rapport*.json
+
 # Logs
 logs
 *.log
@@ -30,3 +53,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# pdf.js-worker: bij elke build gekopieerd uit node_modules (scripts/kopieer-pdf-worker.mjs)
+/public/pdfjs/
+.claude/worktrees/

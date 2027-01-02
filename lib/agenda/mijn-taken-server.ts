@@ -1,0 +1,106 @@
+import 'server-only'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { persoonVanGebruiker } from '@/lib/agenda/personen-server'
+import { lijstOfFout, stopBijLeesfout } from '@/lib/leesfout'
+import type { Notif } from '@/lib/notifications'
+import { GROEPEN, groepVan, wanneerVan, type MijnTaak } from './mijn-taken'
+
+export { nodigErbij } from './mijn-taken'
+export type { MijnTaak } from './mijn-taken'
+
+const TZ = 'Europe/Brussels'
+const dagVan = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: TZ })
+
+type Admin = SupabaseClient
+
+/**
+ * Mijn taken (2 dec 2026): het dashboard van een medewerker op het Command Center.
+ * Alle open taken waar hij op staat, gegroepeerd (te laat, vandaag, deze week,
+ * later, zonder datum), met waar ze vandaan komen (project, voorstel) en wat hij
+ * nog nodig heeft. Wie op een taak staat, ziet ze altijd (zelfde regel als de
+ * agenda), dus geen verdere zichtbaarheidscontrole.
+ */
+
+type Rij = { id: string; titel: string; deadline_op: string | null; start_op: string | null; eind_op: string | null; heel_dag: boolean | null; urgent: boolean; lijst_id: string | null; bron_ref: string | null; velden: Record<string, unknown> | null; gemaakt_door: string | null }
+
+export async function mijnTaken(admin: Admin, userId: string, nu: Date = new Date()): Promise<MijnTaak[]> {
+  const persoon = await persoonVanGebruiker(admin, userId)
+  if (!persoon) return []
+  // Eén vraag met een join op de taak: eerst alle toegewezen ids lezen geeft er hoogstens
+  // 1000 (ook de afgevinkte), en dan vallen open taken weg. Ze begint bij de toewijzing:
+  // vanaf ag_items leest de databank eerst alle taken van iedereen.
+  const data = await lijstOfFout(admin.from('ag_toegewezen')
+    .select('ag_items!inner(id, titel, deadline_op, start_op, eind_op, heel_dag, urgent, lijst_id, bron_ref, velden, gemaakt_door)')
+    .eq('persoon_id', persoon.id).is('ag_items.verwijderd_op', null).eq('ag_items.status', 'open').eq('ag_items.soort', 'taak')
+    .order('item_id').limit(1000))
+  const rijen = (data as unknown as { ag_items: Rij }[]).map((r) => r.ag_items)
+  if (!rijen.length) return []
+
+  const lijstIds = [...new Set(rijen.map((r) => r.lijst_id).filter(Boolean))] as string[]
+  const kaartIds = [...new Set(rijen.map((r) => /^project:([0-9a-f-]{36}):/i.exec(r.bron_ref ?? '')?.[1]).filter(Boolean))] as string[]
+  const [lj, kaarten] = await Promise.all([
+    lijstIds.length ? admin.from('ag_lijsten').select('id, naam, map_id').in('id', lijstIds) : Promise.resolve({ data: [], error: null }),
+    kaartIds.length ? admin.from('uitvoering_kaarten').select('id, bedrijf, klant_naam, titel').in('id', kaartIds) : Promise.resolve({ data: [], error: null }),
+  ])
+  stopBijLeesfout(lj, kaarten)
+  const lijsten = (lj.data ?? []) as { id: string; naam: string; map_id: string | null }[]
+  const mapIds = [...new Set(lijsten.map((l) => l.map_id).filter(Boolean))] as string[]
+  const { data: mp } = mapIds.length ? await admin.from('ag_mappen').select('id, naam').in('id', mapIds) : { data: [] }
+  const mapNaam = new Map(((mp ?? []) as { id: string; naam: string }[]).map((m) => [m.id, m.naam]))
+  const lijstPer = new Map(lijsten.map((l) => [l.id, l]))
+  const kaartPer = new Map(((kaarten.data ?? []) as { id: string; bedrijf: string; klant_naam: string | null; titel: string }[]).map((k) => [k.id, k]))
+  const vandaag = dagVan(nu.toISOString())
+
+  return rijen.map((r) => {
+    const l = r.lijst_id ? lijstPer.get(r.lijst_id) : null
+    const kaartId = /^project:([0-9a-f-]{36}):/i.exec(r.bron_ref ?? '')?.[1]
+    const opdrachtId = /^voorstel:([0-9a-f-]{36}):/i.exec(r.bron_ref ?? '')?.[1]
+    const kaart = kaartId ? kaartPer.get(kaartId) : null
+    const link = kaart
+      ? { href: `/admin/projecten/${kaart.bedrijf === 'nextgensolutions' ? 'solutions' : 'media'}?kaart=${kaart.id}`, label: `Project: ${kaart.klant_naam || kaart.titel}` }
+      : opdrachtId ? { href: `/admin/opdrachten?opdracht=${opdrachtId}`, label: 'Voorstel in de Pipeline' } : null
+    const n = r.velden?.nodig as { tekst?: unknown; op?: unknown } | undefined
+    return {
+      id: r.id, titel: r.titel,
+      ...wanneerVan(r),
+      groep: groepVan(r, vandaag, nu),
+      urgent: !!r.urgent,
+      pad: l ? [l.map_id ? mapNaam.get(l.map_id) : null, l.naam].filter(Boolean).join(' › ') : '',
+      link,
+      van: r.gemaakt_door && r.gemaakt_door !== persoon.naam && r.gemaakt_door !== 'De app' ? r.gemaakt_door : null,
+      nodig: n && typeof n.tekst === 'string' ? { tekst: n.tekst, op: typeof n.op === 'string' ? n.op : '' } : null,
+    } satisfies MijnTaak
+  }).sort((a, b) => GROEPEN.findIndex((g) => g.key === a.groep) - GROEPEN.findIndex((g) => g.key === b.groep) || (a.wanneer ?? '9').localeCompare(b.wanneer ?? '9'))
+}
+
+/**
+ * Belletje (2 dec 2026): een nieuwe taak voor jou die iemand anders je gaf (de
+ * voorbije 3 dagen, nog open), en wat iemand nog nodig heeft voor een taak die jij
+ * maakte (de voorbije 14 dagen, nog open). Zo hoort de medewerker het meteen en
+ * ziet wie de taak gaf wat er ontbreekt.
+ */
+export async function takenMeldingenVoor(admin: Admin, userId: string, nu: Date = new Date()): Promise<Notif[]> {
+  const persoon = await persoonVanGebruiker(admin, userId)
+  if (!persoon) return []
+  const sinds3 = new Date(nu.getTime() - 3 * 86_400_000).toISOString()
+  const sinds14 = new Date(nu.getTime() - 14 * 86_400_000).toISOString()
+  const [nieuwR, nodigR] = await Promise.all([
+    admin.from('ag_items').select('id, titel, gemaakt_door, created_at, ag_toegewezen!inner(persoon_id)').eq('ag_toegewezen.persoon_id', persoon.id)
+      .eq('status', 'open').is('verwijderd_op', null).is('clickup_id', null).gte('created_at', sinds3).order('created_at', { ascending: false }).limit(200),
+    admin.from('ag_items').select('id, titel, velden, gemaakt_door, updated_at').eq('status', 'open').is('verwijderd_op', null)
+      .not('velden->nodig', 'is', null).gte('updated_at', sinds14).limit(200),
+  ])
+  const nieuw: Notif[] = []
+  for (const r of (nieuwR.data ?? []) as unknown as { id: string; titel: string; gemaakt_door: string | null; created_at: string }[]) {
+    if (!r.gemaakt_door || r.gemaakt_door === persoon.naam) continue
+    const van = r.gemaakt_door === 'De app' ? null : r.gemaakt_door.split(' ')[0]
+    nieuw.push({ id: `nieuwe-taak:${r.id}`, kind: 'agenda', priority: 'med', title: van ? `Nieuwe taak van ${van}: ${r.titel}` : `Nieuwe taak voor jou: ${r.titel}`, date: r.created_at.slice(0, 10), href: `/admin/agenda?item=${r.id}` })
+  }
+  const nodig: Notif[] = []
+  for (const r of (nodigR.error ? [] : (nodigR.data ?? [])) as { id: string; titel: string; velden: Record<string, unknown> | null; gemaakt_door: string | null; updated_at: string }[]) {
+    const n = r.velden?.nodig as { tekst?: string; door?: string; op?: string } | undefined
+    if (!n?.tekst || r.gemaakt_door !== persoon.naam || n.door === persoon.naam) continue
+    nodig.push({ id: `taak-nodig:${r.id}:${n.op ?? ''}`, kind: 'agenda', priority: 'high', title: `${(n.door ?? 'Iemand').split(' ')[0]} heeft iets nodig voor "${r.titel}": ${n.tekst.slice(0, 120)}`, date: (n.op ?? r.updated_at).slice(0, 10), href: `/admin/agenda?item=${r.id}` })
+  }
+  return [...nodig, ...nieuw]
+}

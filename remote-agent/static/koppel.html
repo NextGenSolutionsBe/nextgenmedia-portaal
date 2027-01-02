@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<title>NGM Remote koppelen</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body data-pagina="koppel">
+<main>
+  <header>
+    <img src="ster.png" alt="" class="ster" width="40" height="40">
+    <div>
+      <p class="label-mono">NGM Remote</p>
+      <h1>Koppel deze laptop</h1>
+    </div>
+  </header>
+  <p class="uitleg">Vraag een code aan in het portaal en vul ze hier in. Daarna neem je deze laptop over vanaf je gsm.</p>
+  <button type="button" id="open" class="knop knop-tweede">Code aanvragen in het portaal</button>
+  <form id="formulier" autocomplete="off" novalidate>
+    <label for="code">Code</label>
+    <input id="code" class="veld code" placeholder="K7QM-4TXP" maxlength="12" spellcheck="false" autocapitalize="characters" inputmode="text">
+    <label for="naam">Naam van deze laptop</label>
+    <input id="naam" class="veld" maxlength="60" spellcheck="false">
+    <button type="submit" id="koppel" class="knop">Koppelen</button>
+    <p id="melding" class="melding" role="status" aria-live="polite"></p>
+  </form>
+  <footer><span id="versie" class="label-mono"></span></footer>
+</main>
+<script src="ui.js"></script>
+</body>
+</html>

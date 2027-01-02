@@ -1,0 +1,15 @@
+{
+  "name": "NGM Remote",
+  "short_name": "Remote",
+  "description": "Je eigen laptop overnemen vanaf je gsm",
+  "lang": "nl-BE",
+  "start_url": "/admin/remote",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/apple-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }
+  ]
+}

@@ -1,0 +1,21 @@
+-- Terugdraaien werking versie 3, fase 6a (28 nov 2026). Enkel uitvoeren als het echt moet.
+-- 1. Betaaltermijn van Media terug naar de algemene instelling (vóór fase 6a stond er niets):
+-- UPDATE bedrijven SET betaaltermijn_dagen = NULL WHERE slug = 'nextgenmedia' AND betaaltermijn_dagen = 30;
+--
+-- 2. Wachtende brandingfacturen eerst vrijgeven (anders verdwijnt de reden waarom ze wachten):
+-- UPDATE invoices SET wacht_op = NULL WHERE wacht_op IS NOT NULL;
+-- Facturen uit een brandingpakket herken je aan voorstel_sleutel 'branding:%'. Nooit wissen: een factuur
+-- die nog niet verstuurd is, zet je in Facturen op geannuleerd.
+--
+-- 3. Kolommen en controles weg (de koppeling oplevering ↔ brandingofferte gaat dan verloren):
+-- ALTER TABLE invoices DROP CONSTRAINT IF EXISTS invoices_wacht_op_check;
+-- DROP INDEX IF EXISTS invoices_wacht_op;
+-- ALTER TABLE invoices DROP COLUMN IF EXISTS wacht_op;
+-- ALTER TABLE opleveringen DROP CONSTRAINT IF EXISTS opleveringen_branding_fase_check;
+-- ALTER TABLE opleveringen DROP CONSTRAINT IF EXISTS opleveringen_branding_offerte_fkey;
+-- DROP INDEX IF EXISTS opleveringen_branding_offerte;
+-- ALTER TABLE opleveringen DROP COLUMN IF EXISTS branding_fase;
+-- ALTER TABLE opleveringen DROP COLUMN IF EXISTS branding_offerte_id;
+--
+-- De instellingen (Instellingen → Werking → presets, Community management per pakket) staan in
+-- app_settings.werking; de code leest wat ontbreekt als de beginwaarde. Daar hoeft niets terug.

@@ -1,0 +1,138 @@
+# NGM Remote (remote-agent/): bouwen, ondertekenen als de geheimen er zijn, en opladen
+# naar het portaal met het OIDC-token van GitHub (geen opslagsleutel in GitHub).
+#
+# Starten: git tag agent-v0.1.0 && git push origin agent-v0.1.0
+# of met de hand (Actions > Remote agent release > Run workflow) vanaf main met een versie.
+name: Remote agent release
+
+on:
+  push:
+    tags: ['agent-v*']
+  workflow_dispatch:
+    inputs:
+      versie:
+        description: 'Versie, bv. 0.1.1'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: remote-agent-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: mac
+          - os: windows-latest
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: remote-agent
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      # De Electron-binary uit npm is niet nodig: electron-builder haalt zijn eigen.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: remote-agent/package-lock.json
+
+      - name: Versie bepalen
+        id: versie
+        env:
+          INVOER: ${{ inputs.versie }}
+          REF_NAAM: ${{ github.ref_name }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then v="$INVOER"; else v="${REF_NAAM#agent-v}"; fi
+          if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Ongeldige versie: $v (verwacht bv. 0.1.1)"
+            exit 1
+          fi
+          echo "versie=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Installeren
+        run: npm ci
+
+      - name: Versie zetten
+        env:
+          VERSIE: ${{ steps.versie.outputs.versie }}
+        run: npm version "$VERSIE" --no-git-tag-version --allow-same-version
+
+      - name: Typecheck en bundelen
+        run: |
+          npm run typecheck
+          npm run build
+
+      - name: Apple-sleutel klaarzetten
+        if: matrix.platform == 'mac'
+        env:
+          APPLE_API_KEY_INHOUD: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          if [ -n "$APPLE_API_KEY_INHOUD" ]; then
+            pad="$RUNNER_TEMP/apple-api-key.p8"
+            printf '%s\n' "$APPLE_API_KEY_INHOUD" > "$pad"
+            chmod 600 "$pad"
+            echo "APPLE_API_KEY=$pad" >> "$GITHUB_ENV"
+          fi
+
+      - name: Inpakken (macOS)
+        if: matrix.platform == 'mac'
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for v in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID; do
+            if [ -z "${!v}" ]; then unset "$v"; fi
+          done
+          if [ -z "${CSC_LINK:-}" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            echo "::warning::Geen Apple-certificaat: de app is ad-hoc ondertekend en niet genotariseerd."
+          elif [ -z "${APPLE_API_KEY:-}" ] || [ -z "${APPLE_API_KEY_ID:-}" ] || [ -z "${APPLE_API_ISSUER:-}" ]; then
+            echo "::warning::Ondertekend, maar niet genotariseerd (Apple API-sleutel ontbreekt)."
+          fi
+          npx electron-builder --config electron-builder.config.cjs --mac --publish never
+
+      - name: Inpakken (Windows)
+        if: matrix.platform == 'windows'
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
+          AZURE_PUBLISHER_NAME: ${{ secrets.AZURE_PUBLISHER_NAME }}
+        run: |
+          for v in AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_CERT_PROFILE AZURE_PUBLISHER_NAME; do
+            if [ -z "${!v}" ]; then unset "$v"; fi
+          done
+          if [ -z "${AZURE_CLIENT_SECRET:-}" ] || [ -z "${AZURE_SIGNING_ENDPOINT:-}" ]; then
+            echo "::warning::Geen Azure Artifact Signing: de installer is niet ondertekend (SmartScreen waarschuwt)."
+          fi
+          npx electron-builder --config electron-builder.config.cjs --win --publish never
+
+      - name: Opladen naar het portaal
+        env:
+          VERSIE: ${{ steps.versie.outputs.versie }}
+        run: node scripts/upload-release.mjs --platform "$PLATFORM" --versie "$VERSIE"

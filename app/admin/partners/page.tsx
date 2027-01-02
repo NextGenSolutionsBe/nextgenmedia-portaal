@@ -1,9 +1,11 @@
 export const dynamic = 'force-dynamic'
 
+import { KaartTabel } from '@/components/ui/kaart-tabel'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { formatDate } from '@/lib/utils'
 import Link from 'next/link'
 import { Plus, UserSquare2, Mail } from 'lucide-react'
+import { lijstOfFout } from '@/lib/leesfout'
 
 const ROLE_LABELS: Record<string, string> = {
   photographer: 'Fotograaf',
@@ -16,29 +18,19 @@ const ROLE_LABELS: Record<string, string> = {
   other: 'Overig',
 }
 
-async function getPartners() {
-  try {
-    const admin = createAdminSupabaseClient()
-    const { data } = await admin
-      .from('freelancers')
-      .select('*, freelancer_assignments(id, status)')
-      .order('created_at', { ascending: false })
-    return data ?? []
-  } catch {
-    return []
-  }
-}
-
 export default async function PartnersPage() {
-  const partners = await getPartners()
+  const partners = await lijstOfFout(createAdminSupabaseClient()
+    .from('freelancers')
+    .select('*, freelancer_assignments(id, status)')
+    .order('created_at', { ascending: false }))
 
   const activeCount = partners.filter((p) => p.active).length
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="text-2xl font-bold">Partners</h1>
+          <h1 className="text-xl sm:text-2xl font-semibold">Partners</h1>
           <p className="text-sm text-gray-500 mt-0.5">{activeCount} actieve partners</p>
         </div>
         <Link href="/admin/partners/new" className="btn-primary">
@@ -58,7 +50,8 @@ export default async function PartnersPage() {
             </Link>
           </div>
         ) : (
-          <table className="w-full">
+          <div className="overflow-x-auto">
+          <KaartTabel><table className="w-full min-w-[560px]">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>
                 <th className="table-th">Partner</th>
@@ -105,7 +98,7 @@ export default async function PartnersPage() {
                         : '—'}
                     </td>
                     <td className="table-td">
-                      <span className={`status-badge ${p.active ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
+                      <span className={`status-badge ${p.active ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>
                         {p.active ? 'Actief' : 'Inactief'}
                       </span>
                     </td>
@@ -113,7 +106,8 @@ export default async function PartnersPage() {
                 )
               })}
             </tbody>
-          </table>
+          </table></KaartTabel>
+          </div>
         )}
       </div>
     </div>
