@@ -5,6 +5,7 @@ import { magRijZien } from '@/lib/bedrijven/afscherming-server'
 import { safeMessage } from '@/lib/api-error'
 import { rijOfFout } from '@/lib/leesfout'
 import { bestaandeFacturatie, planFacturenUitContract, voegFacturenToe, voorstelFacturen } from '@/lib/facturatie/contract-plan-server'
+import { leesOnderhoud } from '@/lib/facturatie/onderhoud-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -16,6 +17,7 @@ const UUID = /^[0-9a-f-]{36}$/i
  *  GET  → de laatste poging (gepland, onvolledig of fout) en of er al facturen zijn.
  *  GET  ?voorstel=1 → Slim invullen: het contract lezen en de facturen voorstellen
  *         (ook vóór ondertekening of als er al facturen zijn; wat er al staat is aangeduid).
+ *  GET  ?onderhoud=1 → enkel wat het contract over onderhoud en hosting zegt.
  *  POST → nu (opnieuw) plannen. Nooit dubbels: heeft het contract al facturen,
  *         dan gebeurt er niets.
  *  POST { facturen: [...] } → de gekozen (en eventueel aangepaste) facturen toevoegen als Te factureren.
@@ -29,6 +31,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!(await magRijZien(actor.userId, 'contracts', id))) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
     if (!UUID.test(id)) return NextResponse.json({ error: 'Ongeldig id' }, { status: 400 })
     const admin = createAdminSupabaseClient()
+    if (req.nextUrl.searchParams.get('onderhoud') === '1') return NextResponse.json(await leesOnderhoud(admin, id))
     if (req.nextUrl.searchParams.get('voorstel') === '1') return NextResponse.json(await voorstelFacturen(admin, id))
     // Dezelfde telling als bij het plannen: ook een maandreeks of een samengevoegde factuur telt, en de facturen uit
     // de brandingofferte of van de deal als ze heel het contract dekken.

@@ -22,6 +22,9 @@ import { isUrenItem } from '@/lib/facturen/contract-stand'
 import { normaliseerVerzendstatus } from '@/lib/facturen/status'
 import { billingDateFor, maandIsGefactureerd } from '@/lib/invoices'
 import { maandInhoud } from '@/lib/facturatie/reeks'
+import { isOnderhoudReeks } from '@/lib/facturatie/onderhoud'
+import { maandenTussen } from '@/lib/facturatie/maanden'
+import { laatsteMaand } from './looptijd'
 
 export type AflStatus = 'te_factureren' | 'verstuurd' | 'betaald' | 'geannuleerd' | 'gecrediteerd'
 // Zelfde benamingen als in Facturen: verstuurd = "Gefactureerd"; een oude status betaald leest ook zo
@@ -183,10 +186,21 @@ export function itemUitFactuur(f: RuweFactuur, regels: RuweRegel[], contractId: 
   return { ...basis, contractCent, extraCent: totaal - contractCent, verdelingOnbekend: !bekend, gedeeld: false, creditnota: totaal < 0 }
 }
 
-export type RuweReeks = { id: string; contract_id: string | null; description: string | null; start_month: string; end_month: string | null; amount_excl: number | string | null; invoice_day?: string | null; deleted_at?: string | null }
+export type RuweReeks = { id: string; contract_id: string | null; description: string | null; soort?: string | null; start_month: string; end_month: string | null; amount_excl: number | string | null; invoice_day?: string | null; deleted_at?: string | null }
 export type RuweMaand = { recurring_id: string; month: string; status: string | null; amount_excl?: number | string | null; billing_date?: string | null; invoice_id?: string | null; betaald_op?: string | null; verwijderd_op?: string | null; cancelled_at?: string | null; extern_factuurnummer?: string | null; factuur_inhoud?: unknown }
 
 const maandPlus = (ym: string, n: number) => { const [y, m] = ym.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7) }
+
+/**
+ * Tot welke maand een reeks zonder eigen einde bij dit contract telt: de laatste maand van de looptijd. Onderhoud start
+ * vaak later dan het contract (pas als de website loopt): dat telt even veel maanden, maar vanaf zijn eigen start.
+ */
+export function eindVoorReeks(r: RuweReeks, maanden: RuweMaand[], c: { start_date?: string | null; end_date?: string | null }): string | null {
+  const laatste = laatsteMaand({ start_date: c.start_date ?? null, end_date: c.end_date ?? null }), start = String(r.start_month).slice(0, 7)
+  if (!laatste || !c.start_date || !isOnderhoudReeks(r)) return laatste
+  const al = maanden.filter((m) => m.recurring_id === r.id && m.month.slice(0, 7) < start && !m.verwijderd_op && (m.invoice_id || maandIsGefactureerd(m))).length
+  return maandPlus(start, maandenTussen(String(c.start_date).slice(0, 7), laatste) - al)
+}
 
 /**
  * Maandelijkse facturatie van een contract → één item per maand. Tot de

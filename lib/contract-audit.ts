@@ -31,7 +31,7 @@ export type ContractEvent =
   // NextGenMedia tekende na de klant (lib/contracten/tegenhandtekening-server.ts).
   | 'tegengetekend'
   // Facturen automatisch gepland na ondertekening (lib/facturatie/contract-plan-server.ts).
-  | 'facturen_gepland' | 'facturen_plannen_onvolledig'
+  | 'facturen_gepland' | 'facturen_plannen_onvolledig' | 'onderhoud_ingesteld' | 'onderhoud_verschoven'
   // Een nieuwe versie van de pdf in hetzelfde contract (lib/contracten/pdf-vervangen.ts).
   | 'pdf_vervangen'
   // IP-adres van de ondertekenaar uit de getekende pdf gehaald (lib/contracten/ip-weghalen-server.ts).

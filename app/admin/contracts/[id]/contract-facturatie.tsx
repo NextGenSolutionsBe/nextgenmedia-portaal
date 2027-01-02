@@ -18,6 +18,8 @@ import { FactuurEditor, StatusChip } from '@/app/admin/invoices/factuur-editor'
 import { KostenEnWinstDialoog } from '@/app/admin/invoices/kosten-en-winst'
 import { INP } from '@/app/admin/instellingen/ui'
 import { FactuurVoorstellen } from './factuur-voorstellen'
+import { OnderhoudBlok } from './onderhoud-blok'
+import type { OnderhoudOverzicht } from '@/lib/facturatie/onderhoud-server'
 import { SlimInvullen } from '@/app/admin/invoices/slim-invullen'
 import { dagBrussel } from '@/lib/personeel/tijd'
 import { enkelGewijzigd } from '@/lib/enkel-gewijzigd'
@@ -55,6 +57,7 @@ type Data = {
   regels: Regel[]
   waardeVoorstel?: { waarde: number; uitleg: string; bron: string; op: string } | null
   kanVoorstellen?: boolean
+  onderhoud?: OnderhoudOverzicht
 }
 
 const d = (s: string | null | undefined) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '—')
@@ -217,6 +220,8 @@ export function ContractFacturatie({ contractId, clientId, contractTitle, isSign
           <ArrowRight className="h-5 w-5 shrink-0" />
         </button>
       )}
+
+      {data?.onderhoud && !nietDoorgegaan && <OnderhoudBlok contractId={contractId} onderhoud={data.onderhoud} bezig={bezig} heeftKlant={!!clientId} actie={actie} />}
 
       {/* Facturen van een niet-getekend contract staan nog niet bij "te factureren" in Facturen. */}
       {!isSigned && !enkelUren && (

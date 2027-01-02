@@ -94,6 +94,8 @@ export const GEBEURTENIS_LABEL: Record<string, string> = {
   melding_mislukt: 'Melding naar Legal mislukt',
   tegengetekend: 'Ondertekend door NextGenMedia',
   facturen_gepland: 'Facturen automatisch gepland uit het contract',
+  onderhoud_ingesteld: 'Onderhoud ingesteld',
+  onderhoud_verschoven: 'Start van het onderhoud verschoven',
   facturen_plannen_onvolledig: 'Facturen nog niet gepland: gegevens ontbreken',
   bestelbon_gelezen: 'Bestelbonnummer uit de bijgevoegde bestelbon gelezen',
 }

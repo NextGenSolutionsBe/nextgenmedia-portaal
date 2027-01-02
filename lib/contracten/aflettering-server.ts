@@ -2,11 +2,10 @@
 // Leest de bestaande facturatietabellen (geen kopieën) en rekent via de pure module.
 
 import {
-  berekenAflettering, berekenContractWinst, factuurStatus, itemUitFactuur, itemsUitReeks, verminderingVan,
+  berekenAflettering, berekenContractWinst, eindVoorReeks, factuurStatus, itemUitFactuur, itemsUitReeks, verminderingVan,
   type AflItem, type Aflettering, type ContractWinst, type RuweFactuur, type RuweKost, type RuweMaand, type RuweReeks, type RuweRegel, type Wijziging,
 } from './aflettering'
 import { rijenBijIds } from '@/lib/alle-rijen'
-import { laatsteMaand } from './looptijd'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = { from: (t: string) => any }
@@ -53,7 +52,7 @@ export async function laadAflettering(admin: Admin, contractIds?: string[]): Pro
   const [rechtstreeks, regelsMetContract, reeksen] = await Promise.all([
     inLijst<RuweFactuur & { kind?: string }>(admin, 'invoices', FACTUUR_VELDEN, 'contract_id', ids),
     inLijst<RuweRegel>(admin, 'invoice_lines', '*', 'contract_id', ids).catch(bestaatNog(() => [] as RuweRegel[])),
-    inLijst<RuweReeks & { contract_id: string }>(admin, 'recurring_invoices', 'id, contract_id, description, start_month, end_month, amount_excl, invoice_day, deleted_at', 'contract_id', ids),
+    inLijst<RuweReeks & { contract_id: string }>(admin, 'recurring_invoices', '*', 'contract_id', ids),
   ])
   const reeksIds = reeksen.map((r) => r.id)
   const [maanden, wijzigingen, regelsVanReeksen, kostenVanReeksen] = await Promise.all([
@@ -96,7 +95,7 @@ export async function laadAflettering(admin: Admin, contractIds?: string[]): Pro
     }
     let doorlopend = false
     for (const r of reeksen.filter((x) => x.contract_id === c.id)) {
-      const res = itemsUitReeks(r, maanden, regels, laatsteMaand(c), nuMaand, factuurIds)
+      const res = itemsUitReeks(r, maanden, regels, eindVoorReeks(r, maanden, c), nuMaand, factuurIds)
       items.push(...res.items); doorlopend = doorlopend || res.doorlopend
     }
     items.sort((a, b) => (a.datum ?? '9999').localeCompare(b.datum ?? '9999'))

@@ -3,8 +3,7 @@ import { alleRijen, rijenBijIds } from '@/lib/alle-rijen'
 import { lijstOfFout } from '@/lib/leesfout'
 import { maandIsGefactureerd, normalizeInvoiceStatus, recurringActiveInMonth, reeksMaandenVanJaar, type RecurringInvoice } from '@/lib/invoices'
 import { maandInhoud } from '@/lib/facturatie/reeks'
-import { isActiefItem, itemsUitReeks, type RuweMaand, type RuweReeks } from '@/lib/contracten/aflettering'
-import { laatsteMaand } from '@/lib/contracten/looptijd'
+import { eindVoorReeks, isActiefItem, itemsUitReeks, type RuweMaand, type RuweReeks } from '@/lib/contracten/aflettering'
 import { dagBrussel } from '@/lib/personeel/tijd'
 import { isAfgesloten, normaliseerVerzendstatus } from './status'
 import {
@@ -193,7 +192,7 @@ async function reeksenVanContracten(admin: Admin, contractIds: string[]): Promis
   ])
   const facturen = await rijenBijIds<{ id: string }>(maanden.map((m) => m.invoice_id), (blok, a, b) => admin.from('invoices').select('id').in('id', blok).order('id').range(a, b))
   const bestaat = new Set(facturen.map((f) => f.id))
-  const eind = new Map(contracten.map((c) => [c.id, laatsteMaand(c)]))
+  const contractVan = new Map(contracten.map((c) => [c.id, c]))
   const nuMaand = dagBrussel(new Date()).slice(0, 7)
   const reeksContract = new Map(reeksen.map((r) => [r.id, r.contract_id!]))
   return {
@@ -201,7 +200,7 @@ async function reeksenVanContracten(admin: Admin, contractIds: string[]): Promis
     kosten: reeksen.flatMap((r) => {
       const eigen = kosten.filter((k) => k.recurring_id === r.id && !k.invoice_id && k.maand && k.status !== 'geannuleerd')
       if (!eigen.length) return []
-      const telt = new Set(itemsUitReeks(r, maanden, [], eind.get(r.contract_id!) ?? null, nuMaand, bestaat).items.filter((i) => isActiefItem(i.status)).map((i) => i.maand))
+      const telt = new Set(itemsUitReeks(r, maanden, [], eindVoorReeks(r, maanden, contractVan.get(r.contract_id!) ?? {}), nuMaand, bestaat).items.filter((i) => isActiefItem(i.status)).map((i) => i.maand))
       return eigen.filter((k) => telt.has(String(k.maand).slice(0, 7))).map((k) => ({ contract_id: r.contract_id!, kost: naarKost(k) }))
     }),
   }

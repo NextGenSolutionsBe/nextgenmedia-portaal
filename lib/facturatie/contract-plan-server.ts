@@ -8,13 +8,15 @@ import { brandingDekt, brandingSom } from '@/lib/branding/model'
 import { nietTeLezen, rijOfFout } from '@/lib/leesfout'
 import { dealFacturenVan, eigenFacturatie } from './contract-facturen-server'
 import { bewaarMetRegels } from './factuur-bewaren'
+import { FREQUENTIES } from './factuurvoorstellen'
 import { formatEuro } from '@/lib/utils'
 import { logAudit } from '@/lib/audit'
 import { logContractEvent } from '@/lib/contract-audit'
 import { canonicalStatus } from '@/lib/contract-status'
 import { contractPdf } from '@/lib/contracten/pdf-herstel'
 import { leesFacturatieplan } from '@/lib/contracten/facturatieplan-ai'
-import { maakPlan, planSamenvatting, postenVoorContract, type AiPosten, type Plan, type PlanFactuur } from './contract-plan'
+import { laatOnderhoudWachten, naarOnderhoudPost } from './onderhoud'
+import { ONBEPAALD_MAANDEN, maakPlan, planSamenvatting, postenVoorContract, type AiPosten, type Plan, type PlanFactuur } from './contract-plan'
 
 /**
  * Facturen automatisch plannen zodra een contract getekend is (tekenlink,
@@ -104,7 +106,7 @@ export async function berekenPlan(admin: Admin, contractId: string, opties: { me
   // Nog niet getekend (Slim invullen vóór ondertekening): wat geen datum heeft, plannen we vanaf vandaag.
   const vandaag = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
   const getekendOp = c.signed_at ? dagBrussel(c.signed_at) : opties.terugvalVandaag ? vandaag : null
-  const plan = maakPlan({ contractTitel: c.title ?? 'contract', getekendOp, posten, btwPct, moment, ...(!c.signed_at && opties.terugvalVandaag ? { terugvalLabel: 'vandaag' } : {}) })
+  const plan = maakPlan({ contractTitel: c.title ?? 'contract', getekendOp, posten: laatOnderhoudWachten(posten), btwPct, moment, ...(!c.signed_at && opties.terugvalVandaag ? { terugvalLabel: 'vandaag' } : {}) })
   plan.opmerkingen.unshift(...opmerkingen)
   if (aiFout) plan.opmerkingen.push(`Het contract kon niet gelezen worden (${aiFout}); gepland uit de gegevens in de app.`)
   return { plan, aiFout, contract: c, klant }
@@ -134,8 +136,10 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
   if (intussen > 0) return { status: 'al_gepland', aantal: intussen }
   // Eerst opschrijven wat er moet komen: valt de databank onderweg weg, dan weet de planner nog wat ontbreekt.
   const samenvatting = planSamenvatting(plan), opmerkingen = plan.opmerkingen
+  // Onderhoud naast een website wacht op een startmaand: het contract onthoudt wat erover in de pdf staat.
+  const onderhoud = plan.onderhoud ? { onderhoud: plan.onderhoud.map(naarOnderhoudPost) } : {}
   const { data: begin } = await admin.from('contract_facturatie_log')
-    .insert({ contract_id: contractId, gebeurtenis: 'facturen_plannen', contractstatus: status, verwerking_sleutel: `plan:${contractId}`, sync_status: 'bezig', details: { samenvatting, opmerkingen, niet_gelukt: plan.facturen } }).select('id').single()
+    .insert({ contract_id: contractId, gebeurtenis: 'facturen_plannen', contractstatus: status, verwerking_sleutel: `plan:${contractId}`, sync_status: 'bezig', details: { samenvatting, opmerkingen, ...onderhoud, niet_gelukt: plan.facturen } }).select('id').single()
   const { ids, nietGelukt, fout } = await bewaarFacturen(admin, contract, c.client_id, plan.facturen, { ...opties, ...AUTOMATISCH })
   if (nietGelukt.length && !ids.length && !(await bestaandeFacturatie(admin, contractId))) {
     // Er staat niets: dan blijft het contract gewoon om facturen vragen. Ook een vorige poging die bleef steken, telt dan niet meer.
@@ -147,7 +151,9 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
   const hoofd = plan.facturen.filter((f) => f.post === 0)
   const patch: Record<string, unknown> = {}
   if (contract.contract_waarde_excl === null || contract.contract_waarde_excl === undefined) {
-    patch.contract_waarde_excl = plan.totaal; patch.contract_waarde_gewijzigd_op = new Date().toISOString(); patch.contract_waarde_gewijzigd_door = 'automatisch uit het contract'
+    // Het onderhoud hoort bij de waarde, ook al staat de start nog niet vast.
+    const wachtend = (plan.onderhoud ?? []).reduce((t, p) => t + (p.bedrag ?? 0) * (p.perioden ?? Math.ceil(ONBEPAALD_MAANDEN / (FREQUENTIES.find((f) => f.key === p.frequentie)?.maanden || ONBEPAALD_MAANDEN))), 0)
+    patch.contract_waarde_excl = Math.round((plan.totaal + wachtend) * 100) / 100; patch.contract_waarde_gewijzigd_op = new Date().toISOString(); patch.contract_waarde_gewijzigd_door = 'automatisch uit het contract'
   }
   if (!contract.expected_invoice_count && hoofd.length) patch.expected_invoice_count = hoofd.length
   if ((contract.expected_invoice_amount_excl === null || contract.expected_invoice_amount_excl === undefined) && hoofd.length) patch.expected_invoice_amount_excl = hoofd[0].bedrag
@@ -159,7 +165,7 @@ export async function planFacturenUitContract(admin: Admin, contractId: string, 
     break
   }
 
-  const uitkomst = { sync_status: nietGelukt.length ? 'fout' as const : 'ok' as const, fout: nietGelukt.length ? fout : null, details: { invoice_ids: ids, samenvatting, opmerkingen, ...(nietGelukt.length ? { niet_gelukt: nietGelukt } : {}) } }
+  const uitkomst = { sync_status: nietGelukt.length ? 'fout' as const : 'ok' as const, fout: nietGelukt.length ? fout : null, details: { invoice_ids: ids, samenvatting, opmerkingen, ...onderhoud, ...(nietGelukt.length ? { niet_gelukt: nietGelukt } : {}) } }
   if (begin) {
     // Zonder deze stand denkt de planner dat er nog facturen ontbreken: lukt ze niet, dan meteen nog één keer.
     const bewaar = () => admin.from('contract_facturatie_log').update(uitkomst).eq('id', begin.id)
@@ -187,7 +193,7 @@ const regelVan = (f: PlanFactuur) => ({ volgnr: 1, artikel: f.titel, omschrijvin
  * pas tijdens het plannen uit de bestelbon gelezen werd. Lukt er één niet, dan gaat
  * de rest door: wat niet gelukt is, komt terug in `nietGelukt`.
  */
-async function bewaarFacturen(admin: Admin, contract: Record<string, unknown>, clientId: string, facturen: PlanFactuur[], opties: { door?: string | null; userId?: string | null; note: string; bron: string }): Promise<{ ids: string[]; nietGelukt: PlanFactuur[]; fout: string }> {
+export async function bewaarFacturen(admin: Admin, contract: Record<string, unknown>, clientId: string, facturen: PlanFactuur[], opties: { door?: string | null; userId?: string | null; note: string; bron: string }): Promise<{ ids: string[]; nietGelukt: PlanFactuur[]; fout: string }> {
   const contractId = String(contract.id)
   // Betaaltermijn van het bedrijf van het contract, anders de algemene (nieuwe werking fase 5).
   const termijn = await betaaltermijnVan(admin, typeof contract.bedrijf === 'string' ? contract.bedrijf : null)

@@ -10,6 +10,7 @@ import { INVOICE_DAYS, DEFAULT_VAT, inclFromExcl, normalizeInvoiceStatus } from 
 import { stopRecurring } from '@/lib/facturatie/recurring'
 import { reeksMetBtw, zetReeksLijnen, zetReeksOpNul, zetReeksMaandenOpBtw } from '@/lib/facturatie/reeks-server'
 import { legMaandenVast } from '@/lib/facturatie/maand-vastleggen'
+import { OnderhoudFout, schuifOnderhoud } from '@/lib/facturatie/onderhoud-server'
 import { heeftMaand } from '@/lib/facturatie/maanden'
 import { reeksMaandVertrokken } from '@/lib/facturen/nummer-vertrokken'
 import { klantBtwVerlegd } from '@/lib/facturen/btw-klant-server'
@@ -144,6 +145,15 @@ async function patchHandler(req: NextRequest, { params }: { params: Promise<{ id
       if (vertrokken || (maanden.data ?? []).some((m) => !m.invoice_id && normalizeInvoiceStatus(m.status) === 'verstuurd')) {
         return NextResponse.json({ error: 'Van deze reeks zijn al maanden gefactureerd. Zet ze stop en maak een nieuwe reeks voor de andere klant.' }, { status: 409 })
       }
+    }
+    // Onderhoud dat op het contract ingesteld is, met een andere start: alle open maanden en hun facturen schuiven mee, zoals op het contract.
+    if (anders('start_month') && oud.soort === 'onderhoud' && !oud.deleted_at) {
+      try { await schuifOnderhoud(admin as never, id, { naar: start, eind: heeft('end_month') ? patch.end_month as string | null : undefined }, { userId: actor.id, email: actor.email ?? null }) } catch (e) {
+        if (e instanceof OnderhoudFout) return NextResponse.json({ error: e.message }, { status: 409 })
+        throw e
+      }
+      delete patch.start_month; delete patch.end_month
+      if (!Object.keys(patch).length) { ververs(oud.client_id); return NextResponse.json({ ok: true }) }
     }
     // Wat al gefactureerd is, houdt zijn titel, artikelen, referentie en termijn.
     if (opFactuur) await legMaandenVast(admin, id)

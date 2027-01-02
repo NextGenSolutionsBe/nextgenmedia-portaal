@@ -244,6 +244,14 @@ export function PlannerClient({ startWeergave, startDatum, startFactuur = null, 
       const r = await fetch('/api/admin/invoices/planner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actie: 'verplaats', id: m.id, datum }) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error((j as { error?: string }).error || 'Datum aanpassen mislukt')
+      // Onderhoud: de volgende facturen schoven mee. Dan laadt de lijst opnieuw, en het item kan een ander id hebben (zijn maand).
+      if ((j as { herladen?: boolean }).herladen) {
+        const nu = { ...na, id: String((j as { id?: string }).id ?? na.id) }
+        cache.current.clear(); setVersie((v) => v + 1)
+        setGeselecteerd((g) => (g === m.id ? nu.id : g))
+        toast.success(String((j as { melding?: string }).melding ?? 'Datum aangepast.'), ongedaan ? undefined : { duration: 10000, action: { label: 'Ongedaan maken', onClick: () => { void verplaatsSnel(nu, terug.datum, true) } } })
+        return true
+      }
       if (ongedaan) toast.success('Datum teruggezet.')
       else toast.success(`${m.klant}: gepland op ${datumLang(datum)}.`, { action: { label: 'Ongedaan maken', onClick: () => { void verplaatsSnel(na, terug.datum, true) } } })
       return true

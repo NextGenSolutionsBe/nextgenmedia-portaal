@@ -30,6 +30,8 @@ export type PlanPost = {
   inbegrepen: string[]
   /** Eén of twee zakelijke zinnen voor op de factuur (uit het contract gelezen). Optioneel. */
   omschrijving?: string | null
+  /** Onderhoud naast een website: niet vanzelf plannen, de start kiest een mens (lib/facturatie/onderhoud.ts). */
+  wacht?: boolean
 }
 
 export type PlanInvoer = {
@@ -59,7 +61,8 @@ export type PlanFactuur = {
   post: number
 }
 
-export type Plan = { facturen: PlanFactuur[]; totaal: number; ontbreekt: string[]; opmerkingen: string[] }
+/** `onderhoud` = wat het contract over onderhoud zegt en nog niet gepland is, omdat de start nog niet vastligt. */
+export type Plan = { facturen: PlanFactuur[]; totaal: number; ontbreekt: string[]; opmerkingen: string[]; onderhoud?: PlanPost[] }
 
 /** Zonder einddatum plannen we één jaar vooruit. */
 export const ONBEPAALD_MAANDEN = 12
@@ -149,6 +152,11 @@ export function maakPlan(invoer: PlanInvoer): Plan {
   invoer.posten.forEach((post, i) => {
     const naam = post.naam.trim() || 'Dienstverlening'
     const wie = invoer.posten.length > 1 ? ` (${naam})` : ''
+    if (post.wacht) {
+      const per = FREQUENTIES.find((x) => x.key === post.frequentie)?.label.toLowerCase()
+      opmerkingen.push(`${naam} staat ook in het contract${post.bedrag ? ` (${euro(post.bedrag)}${per ? ` ${per}` : ''})` : ''}. Dat start pas als het werk af is: kies de startmaand bij Onderhoud op het contract.`)
+      return
+    }
     if (!(post.bedrag !== null && post.bedrag > 0)) { ontbreekt.push(`bedrag${wie}`); return }
     const bedrag = rond(post.bedrag)
     const voor = i === 0 ? '' : `p${i + 1}:`
@@ -187,7 +195,8 @@ export function maakPlan(invoer: PlanInvoer): Plan {
     }
   })
   const totaal = rond(facturen.reduce((s, f) => s + f.bedrag, 0))
-  return { facturen, totaal, ontbreekt, opmerkingen }
+  const onderhoud = invoer.posten.filter((p) => p.wacht)
+  return { facturen, totaal, ontbreekt, opmerkingen, ...(onderhoud.length ? { onderhoud } : {}) }
 }
 
 /** Korte samenvatting voor de tijdlijn en het contract: "6 facturen, juli – december 2026, € 5.874". */

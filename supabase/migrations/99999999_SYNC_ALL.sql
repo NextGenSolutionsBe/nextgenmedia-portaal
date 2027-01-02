@@ -11673,3 +11673,81 @@ create table if not exists public.eigen_weergaven (
 create unique index if not exists eigen_weergaven_naam_uniek on public.eigen_weergaven (auth_user_id, lijst, lower(naam));
 alter table public.eigen_weergaven enable row level security;
 revoke all on public.eigen_weergaven from anon, authenticated;
+
+-- ── Onderhoud bij een contract (2 jan 2027, op vraag) ──
+-- Een maandreeks met `soort = 'onderhoud'` start pas als de website loopt. Verschuift die start, dan schuiven alle open
+-- maanden en hun facturen in één keer mee (alles of niets): nooit twee onderhoudsfacturen in dezelfde maand. Gefactureerde
+-- maanden en samengevoegde facturen blijven staan. Terugdraaien: supabase/terugdraaien/onderhoud.sql.
+alter table public.recurring_invoices add column if not exists soort text;
+
+create or replace function public.onderhoud_schuif(
+  p_reeks uuid, p_gezien jsonb, p_patch jsonb, p_rijen jsonb, p_overslaan text[], p_weg uuid[],
+  p_facturen jsonb, p_regels jsonb, p_kosten_vanaf text, p_delta integer, p_door text
+) returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  r public.recurring_invoices%rowtype;
+  x jsonb;
+  n integer;
+  aantal integer := 0;
+  vaste text[];
+begin
+  if p_reeks is not null then
+    select * into r from public.recurring_invoices where id = p_reeks for update;
+    if not found or r.deleted_at is not null then raise exception 'intussen_gewijzigd'; end if;
+    perform 1 from public.recurring_invoice_months where recurring_id = p_reeks order by id for update;
+    -- Alles moet nog zijn zoals de server het net las.
+    if left(r.start_month, 7) is distinct from p_gezien->>'start' or left(r.end_month, 7) is distinct from p_gezien->>'eind'
+       or (select coalesce(jsonb_object_agg(m.id::text, m.month || '|' || coalesce(m.status, '') || '|' || coalesce(m.invoice_id::text, '')), '{}'::jsonb)
+             from public.recurring_invoice_months m where m.recurring_id = p_reeks) <> coalesce(p_gezien->'maanden', '{}'::jsonb) then
+      raise exception 'intussen_gewijzigd';
+    end if;
+    select coalesce(array_agg(m.month), '{}') into vaste from public.recurring_invoice_months m
+      where m.recurring_id = p_reeks and m.status in ('verstuurd', 'gefactureerd', 'betaald');
+    delete from public.recurring_invoice_months
+      where recurring_id = p_reeks and id = any(coalesce(p_weg, '{}'::uuid[])) and coalesce(status, '') not in ('verstuurd', 'gefactureerd', 'betaald');
+    -- In twee stappen: een maand kan de plaats innemen van een andere die ook opschuift.
+    update public.recurring_invoice_months m set month = 'schuift:' || m.id::text
+      from jsonb_array_elements(coalesce(p_rijen, '[]'::jsonb)) e where m.recurring_id = p_reeks and m.id = (e->>'id')::uuid;
+    for x in select * from jsonb_array_elements(coalesce(p_rijen, '[]'::jsonb)) loop
+      if x->>'id' is null then
+        insert into public.recurring_invoice_months (recurring_id, month, status, billing_date) values (p_reeks, x->>'maand', 'te_versturen', (x->>'datum')::date);
+        continue;
+      end if;
+      update public.recurring_invoice_months set month = x->>'maand', billing_date = (x->>'datum')::date, updated_at = now()
+        where recurring_id = p_reeks and id = (x->>'id')::uuid and coalesce(status, '') not in ('verstuurd', 'gefactureerd', 'betaald');
+      get diagnostics n = row_count;
+      if n <> 1 then raise exception 'intussen_gewijzigd'; end if;
+    end loop;
+    insert into public.recurring_invoice_months (recurring_id, month, status, billing_date, verwijderd_op, verwijderd_door, note)
+      select p_reeks, o, 'geannuleerd', ((o || '-01')::date + interval '1 month' - interval '1 day')::date, now(), p_door, 'Geen onderhoud deze maand: verschoven'
+      from unnest(coalesce(p_overslaan, '{}'::text[])) o;
+    if p_delta <> 0 and p_kosten_vanaf is not null then
+      update public.invoice_costs set maand = to_char((maand || '-01')::date + make_interval(months => p_delta), 'YYYY-MM')
+        where recurring_id = p_reeks and maand ~ '^\d{4}-\d{2}$' and maand >= p_kosten_vanaf and maand <> all(vaste);
+    end if;
+    update public.recurring_invoices set
+      start_month = coalesce(p_patch->>'start', start_month), end_month = p_patch->>'eind',
+      invoice_day = coalesce(p_patch->>'dag', invoice_day), description = coalesce(p_patch->>'titel', description),
+      soort = 'onderhoud', updated_at = now()
+      where id = p_reeks;
+  end if;
+  for x in select * from jsonb_array_elements(coalesce(p_facturen, '[]'::jsonb)) loop
+    update public.invoices set invoice_date = (x->>'datum')::date, invoice_month = left(x->>'datum', 7), due_date = (x->>'vervalt')::date,
+        periode = coalesce(x->>'periode', periode), description = coalesce(x->>'titel', description),
+        prestatie_van = coalesce((x->>'van')::date, prestatie_van), prestatie_tot = coalesce((x->>'tot')::date, prestatie_tot), updated_at = now()
+      where id = (x->>'id')::uuid and invoice_date = (x->>'oud')::date and gebundeld_in is null
+        and coalesce(status, '') not in ('verstuurd', 'gefactureerd', 'betaald', 'geannuleerd', 'gecrediteerd');
+    get diagnostics n = row_count;
+    if n <> 1 then raise exception 'intussen_gewijzigd'; end if;
+    insert into public.invoice_wijzigingen (invoice_id, actie, veld, oud, nieuw, reden, actor_email)
+      values ((x->>'id')::uuid, 'verplaatst', 'invoice_date', x->>'oud', x->>'datum', 'Onderhoud verschoven', p_door);
+    aantal := aantal + 1;
+  end loop;
+  for x in select * from jsonb_array_elements(coalesce(p_regels, '[]'::jsonb)) loop
+    update public.invoice_lines set artikel = x->>'artikel', omschrijving = coalesce(x->>'omschrijving', omschrijving), updated_at = now() where id = (x->>'id')::uuid;
+  end loop;
+  return aantal;
+end $$;
+revoke all on function public.onderhoud_schuif(uuid, jsonb, jsonb, jsonb, text[], uuid[], jsonb, jsonb, text, integer, text) from public, anon, authenticated;
+grant execute on function public.onderhoud_schuif(uuid, jsonb, jsonb, jsonb, text[], uuid[], jsonb, jsonb, text, integer, text) to service_role;

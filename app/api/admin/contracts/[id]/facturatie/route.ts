@@ -20,6 +20,8 @@ import { maakWaardeVoorstel, voorstelVan } from '@/lib/contracten/waarde-voorste
 import { dagBrussel } from '@/lib/personeel/tijd'
 import { klantBtwVerlegd, zetInvoerVerlegd } from '@/lib/facturen/btw-klant-server'
 import { isBtwVerlegd } from '@/lib/facturen/btw-klant'
+import { OnderhoudFout, maakOnderhoud, onderhoudVanContract, schuifLosOnderhoud, schuifOnderhoud, type NieuwOnderhoud } from '@/lib/facturatie/onderhoud-server'
+import { isMaand } from '@/lib/facturatie/onderhoud'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -92,7 +94,7 @@ async function laad(admin: Admin, contractId: string, userId: string) {
   }
   // Losse facturen van dezelfde klant die achteraf aan dit contract gekoppeld kunnen worden.
   // Aflettering: contractwaarde ↔ gekoppelde facturen (zelfde bron als de lijst).
-  const afl = (await laadAflettering(admin, [contractId])).get(contractId) ?? null
+  const [afl, onderhoud] = await Promise.all([laadAflettering(admin, [contractId]).then((m) => m.get(contractId) ?? null), onderhoudVanContract(admin as never, contractId)])
   const factuurIds = [...new Set((afl?.items ?? []).map((i) => i.invoice_id).filter((x): x is string => !!x))]
   let kandidaten: { id: string; invoice_date: string | null; description: string | null; amount_excl: number; status: string; factuurnummer: string | null }[] = []
   if (c.client_id) {
@@ -123,7 +125,7 @@ async function laad(admin: Admin, contractId: string, userId: string) {
   }
   return {
     contract: { id: c.id, title: c.title, client_id: c.client_id, status: c.status, klant_naam: klant?.company_name ?? null, btw_verlegd: isBtwVerlegd(klant ? { btw: klant.btw_nummer, land: klant.adres_land } : null) },
-    facturen: rijen, totalen, kandidaten, gekoppeldElders, andereContracten, afl, regels,
+    facturen: rijen, totalen, kandidaten, gekoppeldElders, andereContracten, afl, regels, onderhoud,
     // Voorstel voor de contractwaarde (enkel zolang ze ontbreekt); bevestigen = actie 'waarde'.
     waardeVoorstel: c.contract_waarde_excl === null || c.contract_waarde_excl === undefined ? voorstelVan(c) : null,
     kanVoorstellen: !!(c.pdf_path || c.signed_pdf_path || c.expected_invoice_amount_excl),
@@ -167,6 +169,24 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!c) return NextResponse.json({ error: 'Contract niet gevonden' }, { status: 404 })
 
     switch (b.action) {
+      // ── Onderhoud en hosting: pas starten als de website loopt (lib/facturatie/onderhoud.ts) ──
+      case 'onderhoud.maak': case 'onderhoud.schuif': case 'onderhoud.los': {
+        const wie = { userId: actor.userId, email: actor.email ?? null }
+        try {
+          if (b.action === 'onderhoud.maak') return await klaar(await maakOnderhoud(admin as never, id, b as NieuwOnderhoud, wie))
+          if (!isMaand(b.naar)) return NextResponse.json({ error: 'Kies de maand van de eerste factuur.' }, { status: 400 })
+          if (b.action === 'onderhoud.los') return await klaar(await schuifLosOnderhoud(admin as never, id, b.naar, wie))
+          const reeksId = String(b.reeks_id ?? '')
+          const reeks = UUID.test(reeksId) ? rijOfFout<{ contract_id: string | null } | null>(await admin.from('recurring_invoices').select('contract_id').eq('id', reeksId).maybeSingle()) : null
+          if (reeks?.contract_id !== id) return NextResponse.json({ error: 'Dit onderhoud hoort niet bij dit contract.' }, { status: 404 })
+          const eind = 'eind' in b ? (b.eind ? String(b.eind) : null) : undefined
+          const { melding } = await schuifOnderhoud(admin as never, reeksId, { naar: b.naar, eind }, wie)
+          return await klaar({ melding })
+        } catch (e) {
+          if (e instanceof OnderhoudFout) return NextResponse.json({ error: e.message }, { status: 409 })
+          throw e
+        }
+      }
       case 'reeks': {
         // Handmatig ingevulde reeks: één, meerdere, of maandelijks (met of zonder einde).
         if (!c.client_id) return NextResponse.json({ error: 'Koppel eerst een klant aan het contract.' }, { status: 400 })

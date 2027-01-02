@@ -11,6 +11,7 @@ import { verwijderFactuur, VerwijderFout } from '@/lib/facturen/verwijder'
 import { magIk } from '@/lib/instellingen/laden'
 import { nietTeLezen, stopBijLeesfout } from '@/lib/leesfout'
 import { billingDateFor, inclFromExcl, normalizeInvoiceStatus, termijnOfStandaard } from '@/lib/invoices'
+import { OnderhoudFout, onderhoudVanItem, schuifOnderhoud } from '@/lib/facturatie/onderhoud-server'
 import { kostenPerFactuur, rijSleutel } from '@/lib/facturen/kosten-data'
 import { leesGetal } from '@/lib/getal'
 import { leesActorNamen } from '@/lib/actor-namen'
@@ -178,6 +179,21 @@ async function postHandler(req: NextRequest) {
       klaar(); return NextResponse.json({ ok: true, waarschuwingen, verwijderdeItems })
     }
 
+    // Een onderhoudsfactuur naar een andere maand: de volgende schuiven mee, zodat er nooit twee in dezelfde maand staan.
+    const naarAndereMaand = async (huidig: string, open: boolean, item: { invoice_id?: string; recurring_id?: string; maand?: string }) => {
+      if (!open || !isDatum(b.datum ?? '') || ymVan(b.datum!) === ymVan(huidig)) return null
+      const o = await onderhoudVanItem(admin as never, item)
+      if (!o || o.maand === ymVan(b.datum!)) return null
+      try {
+        const { melding } = await schuifOnderhoud(admin as never, o.reeksId, { vanaf: o.maand, naar: ymVan(b.datum!), datum: b.datum }, { userId: actor.id, email: actor.email ?? null })
+        klaar()
+        return NextResponse.json({ ok: true, waarschuwingen, melding, herladen: true, id: item.invoice_id ? b.id : `rec:${o.reeksId}:${ymVan(b.datum!)}` })
+      } catch (e) {
+        if (e instanceof OnderhoudFout) return NextResponse.json({ error: e.message }, { status: 409 })
+        throw e
+      }
+    }
+
     // ── Eenmalige factuur ──
     if (sleutel.bron === 'invoice') {
       const { data: inv, error: invLeesfout } = await admin.from('invoices').select('*').eq('id', sleutel.bronId).maybeSingle()
@@ -203,6 +219,8 @@ async function postHandler(req: NextRequest) {
       }
       if (b.actie === 'verplaats') {
         if (!isDatum(b.datum ?? '')) return NextResponse.json({ error: 'Geef een geldige datum.' }, { status: 400 })
+        const samen = await naarAndereMaand(String(inv.invoice_date), !definitief && !inv.gebundeld_in && normalizeInvoiceStatus(inv.status) === 'te_versturen', { invoice_id: inv.id })
+        if (samen) return samen
         // Ook een verstuurde of betaalde factuur mag van datum veranderen (een
         // verkeerde datum moet je kunnen rechtzetten); contract en Facturen volgen mee.
         // De vervaldatum schuift mee: geplande datum + betaaltermijn (standaard 30 dagen).
@@ -358,6 +376,8 @@ async function postHandler(req: NextRequest) {
       }
       if (b.actie === 'verplaats') {
         if (!isDatum(b.datum ?? '')) return NextResponse.json({ error: 'Geef een geldige datum.' }, { status: 400 })
+        const samen = await naarAndereMaand(huidigeDatum, !definitief && !rij?.verwijderd_op && normalizeInvoiceStatus(rij?.status) === 'te_versturen', { recurring_id: rec.id, maand: sleutel.maand })
+        if (samen) return samen
         // Ook een verstuurde maand mag van datum veranderen; een gekoppelde factuur volgt mee.
         const { ok, error } = await zetMaandVelden({ billing_date: b.datum })
         if (error) throw new Error(error.message)
